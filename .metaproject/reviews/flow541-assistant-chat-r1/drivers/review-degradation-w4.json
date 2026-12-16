@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-degradation",
+  "wave": 4,
+  "waves": 5,
+  "slices": [
+    "slice-08"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-08",
+      "path": "/Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r1/slices/slice-08.diff",
+      "bytes": 124387
+    }
+  ],
+  "result": "raw/review-degradation-w4.txt",
+  "tier": "strong",
+  "tierReason": "Reviewer skill declares this tier.",
+  "modelClass": "expert",
+  "declaredTier": "deep",
+  "definition": ".metaproject/skills/gdskills/review/review-degradation/SKILL.md"
+}

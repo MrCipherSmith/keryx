@@ -1,0 +1,72 @@
+[
+ {
+  "id": "F-001",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+  "quote": "for (const key of order.filter(changed)) {",
+  "problem": "The assistant chat's provider and model are one value split over two config keys, and this round gives them two writers with different granularity: Settings \u2192 Assistant writes `chat.provider` and `chat.model` one `config set` at a time, choosing which keys to write by comparing the draft with `saved`, which is the `config` read when the tab loaded; the chat's own model switch (`rememberModelFor(\"assistant\")` \u2192 `rememberAssistantChatModel`, src/commands/acp.ts) writes both keys as a pair. Nothing re-reads before the Settings write (unlike the T18 fixes for rights and the Telegram chat/users), and there is no pair-write verb.",
+  "impact": "Trigger: Settings \u2192 Assistant is open (provider P0 loaded), the operator picks provider P1/model M1 in the assistant chat, then in Settings changes only the model to M2 (a P0 model) and saves. `changed(\"chat.provider\")` is false against the stale `saved`, so only `chat.model` is written. Outcome: config.json holds `chat.provider: P1, chat.model: M2`, a pair neither surface chose; the next chat process starts on it (readAssistantChatSelection takes it when both are set) and its first prompt fails on an unknown model, while the tab shows P0.",
+  "suggested_fix": "Give the pair one write path: a config-write function (and CLI verb, e.g. `config set-chat-model <provider> <model>` or `config set chat <provider>/<model>`) that writes both keys in one locked edit, used by Settings, the Rust/bridge `configSet` mirrors and `rememberAssistantChatModel`. Until then, re-read the config before the Settings write and refuse with the same \"changed elsewhere, reloaded\" message T18 uses for the Telegram chat when either key differs from what the tab loaded.",
+  "evidence": "ChatModelSection.tsx: `saved = config ? valuesOf(config) : EMPTY`; `changed = (key) => draft[key].trim() !== saved[key]`; `for (const key of order.filter(changed)) { await api.configSet(key, ...) }` with no re-read. src/commands/acp.ts `rememberAssistantChatModel` writes `{ ...previous, provider: choice.providerId, model: choice.modelId }`; src/acp/server.ts:1983 calls it on every explicit model switch. Same stale-snapshot class as round-1 F-011, whose fix covered only RightsEditor and TelegramSection.",
+  "confidence": "medium",
+  "reviewer": "review-architecture",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx (save: per-key configSet from load-time saved)",
+    "src/commands/acp.ts rememberAssistantChatModel (pair write from the chat's model switch)",
+    "src/assistant/config-write.ts setAssistantConfigValue (per-key path behind `config set chat.provider|chat.model`)",
+    "apps/desktop/src-tauri/src/assistant.rs SettingsAction::ConfigSet (per-key mirror)",
+    "apps/desktop/dev/bridge.ts case \"configSet\" (per-key mirror)"
+   ],
+   "enumeration_method": "keryx ctx rg -n 'chat\\.provider|chat\\.model|chat: \\{|\"chat\"\\]' over src, apps/desktop/src, apps/desktop/src-tauri/src, apps/desktop/dev (tests and docs excluded), keeping only writes of the assistant config's chat block (Telegram `chat:` objects in src/remote are unrelated); every writer is one of the per-key `config set` path (CLI, Rust, bridge, Settings) or rememberAssistantChatModel. ModelTimingSection writes independent single keys (no pair), so it is not in the class."
+  }
+ },
+ {
+  "id": "F-015",
+  "severity": "major",
+  "reviewer": "review-highload",
+  "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+  "quote": "    fn ended(&mut self) {\n        self.pending.clear();\n        self.turns.clear();\n    }",
+  "problem": "A send_to_project outlives the chat process that asked for it. `ended()` (agent_exited, assistant_acp_stop) clears only `pending` and `turns`; `launched()` clears `in_flight` but leaves `deliveries` alone. The claimed send keeps running in its spawn_blocking wait (45 s untaken, 120 s more once taken), the project view still takes the queued text and submits it to its session, and `finish_send` then discards the answer because the generation moved or no process runs. The fix withdraws a queued text only on keryx's `$/cancel_request`, which a stopped or crashed process never sends. The dev bridge has the same gap: `assistantChatStop` and the exit handler leave `inFlight` and `deliveries` running, and the launch path clears `inFlight` without finishing its deliveries.",
+  "evidence": "round-1 F-020 (the text is still submitted after the requester withdrew) still reproduces when the requester is the process itself. Trace: assistant_send_to_project claims under generation g -> send_claimed queues delivery d for project-3 (view still starting its session) -> operator presses Stop/Restart -> assistant_acp_stop calls inner.ended() (pending/turns only) -> deliveries[project-3] still holds d -> useAssistantDeliveries takes d once the session is ready and deliverToSession sends the prompt -> answer_keryx: finish_send(key, g) returns None (launched bumped generation, or session(CHANNEL) is None) -> nothing is reported anywhere. The module doc at assistant_chat.rs says the `$/cancel_request` of \"a stopped turn\" drops an untaken text; a stopped process is the same intent with no cancel line.",
+  "impact": "Trigger: Stop or restart of the assistant chat, or keryx exiting, while an approved send still waits for a project view (the view the send just opened is still starting its keryx, or its slot is held; up to 45 s). Outcome: the project's session runs a turn the operator meant to abort by stopping the chat, and neither the old nor the new chat hears about it.",
+  "suggested_fix": "Before clearing, withdraw every in-flight send: in `ended()` and at the top of `launched()` call `self.withdraw(key)` for each key of `in_flight` (an untaken delivery is removed and its waiter answered `cancelled`; a taken one is left to its real report, which is then dropped by the generation check). Mirror it in bridge.ts: call `withdrawSend(key)` for every `assistantChat.inFlight` key in `assistantChatStop`, in the proc exit handler, and before `inFlight.clear()` at launch. Add a host test: claim, queue, `ended()`, then `take_delivery` returns None and the waiter reads `cancelled:`.",
+  "confidence": "high",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs:342 (ended, called from agent_exited and assistant_acp_stop)",
+    "apps/desktop/src-tauri/src/assistant_chat.rs:333 (launched, clears in_flight, keeps deliveries)",
+    "apps/desktop/dev/bridge.ts:754 (assistantChatStop)",
+    "apps/desktop/dev/bridge.ts:719 (proc exit handler)",
+    "apps/desktop/dev/bridge.ts:684 (launch clears inFlight without finishing deliveries)"
+   ],
+   "enumeration_method": "keryx ctx rg 'fn ended|fn launched|function assistantChatStop|assistantChat.proc = null;|inFlight.clear' over assistant_chat.rs and dev/bridge.ts: every place the chat's process ends or is replaced; none touches deliveries"
+  },
+  "dedupe_key": "assistant-send-outlives-chat-process",
+  "merged_from": [
+   "review-logic"
+  ],
+  "merged_problems": [
+   "When the assistant chat's keryx exits, is stopped or is restarted, nothing withdraws the deliveries its sends queued. `ended()` (agent_exited, assistant_acp_stop) clears only `pending` and `turns`; `launched()` clears `in_flight` and `settled` but not `deliveries`. A text still waiting for its project view stays in `deliveries`, the view takes it on its next nudge and submits it to the project's session; the answer is then dropped (`answer_keryx` finds no session or a newer generation). The dev bridge mirrors it: its stop and exit handlers and its launch reset `pending`/`turns`/`inFlight` but "
+  ]
+ },
+ {
+  "id": "F-027",
+  "severity": "major",
+  "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+  "quote": "if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;",
+  "problem": "New chat checks for a running turn only before it awaits `session/new`. Neither `sendPrompt` nor `submit` (nor the queue arbiter effect) checks `startingChat`, and the composer is not disabled while `newChatBusy`. A message sent during the round trip starts a turn on the previous session (`l.sessionId` still names it); when `session/new` answers, newChat removes that conversation (`dialogs.dropSession(previous)`, `removed`) and switches `l.sessionId` to the new session while the turn keeps running in keryx.",
+  "impact": "Operator clicks New chat and presses Enter before keryx answers session/new: the message disappears from the view, its turn runs in an abandoned session whose streamed updates have no conversation to land in, and any approval it raises is answered `cancelled` because `admit` now compares against the new session id. `l.turn` stays true until that hidden turn ends, so the new chat cannot send meanwhile either.",
+  "suggested_fix": "Refuse (or queue on the new session) in `sendPrompt`/`submit` while `startingChat.current` is true, and/or disable the composer while `newChatBusy`; after the `session/new` await, re-check `l.turn` and, if a turn started meanwhile, keep the previous session instead of removing it.",
+  "evidence": "useAssistantChat.ts newChat (head lines ~380-406): guard before `await client.request(\"session/new\", ...)`, no re-check after; sendPrompt (409-443) guards only `l.turn` and `convs[sessionId]?.busy`; AssistantView passes `canStartNewChat` only to the New chat button; AssistantChat.tsx wires `onSend={(text) => chat.submit(text)}` with no busy gate.",
+  "confidence": "medium",
+  "reviewer": "review-logic",
+  "class_scope": {
+   "sites": [
+    "apps/desktop/src/assistant/useAssistantChat.ts:457 (submit -> sendPrompt)",
+    "apps/desktop/src/assistant/useAssistantChat.ts:481 (queue arbiter effect -> sendPrompt)"
+   ],
+   "enumeration_method": "grep `sendPrompt(` in useAssistantChat.ts: the two callers that can start a turn on `l.sessionId`; neither reads `startingChat`/`newChatBusy`."
+  }
+ }
+]

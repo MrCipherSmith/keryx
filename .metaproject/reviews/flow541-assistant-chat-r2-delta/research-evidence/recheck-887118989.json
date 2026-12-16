@@ -1,0 +1,64 @@
+{
+ "status": "DONE",
+ "verifier": "review-verifier",
+ "head": "887118989",
+ "verifications": [
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-001",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f001b.dom.test.ts (verifier-b's f001 harness, real AssistantSettings + real keryx config writers, assertion flipped) -> 2 pass. Control (no chat switch): writes provider+model together, stored anthropic/sonnet. Repro (chat switch to ollama/qwen after the tab loaded, then Chat model=sonnet, Save): writes=[] stored={ollama,qwen} shownAfter=[ollama,qwen]. At 77c422b46 the same scenario wrote only chat.model and stored {ollama,sonnet}. ChatModelSection.save now re-reads, refuses a pair changed since load (reloads the tab, 'Nothing was overwritten') and writes both keys."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-006",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f006b.test.ts (f006 adapted: harness passes newSessionModel: () => readAssistantChatChoice(), the wiring acp.ts now adds for profile assistant) -> 1 pass. session 1 test/x; after setAssistantConfigValue chat.model=y 'session 2 (New chat after save) model: test/y' (was test/x at 77c422b46); in-chat pick z carries to session 3 (test/z); a later Settings save of y wins in session 4 (test/y; was test/z). Unadapted f006.test.ts still prints test/x because it does not pass the new option; the production path acp.ts now sets it (site-confirmed in diff 887118989)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-015",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "cd apps/desktop/src-tauri && cargo test --offline assistant -> 32 passed 0 failed, incl. assistant_ended_process_withdraws_its_untaken_sends (after ended(): take_delivery None, waiter answered 'cancelled:', finish_send None even after relaunch), assistant_relaunch_withdraws_the_last_process_untaken_sends (take_delivery None, waiter cancelled), assistant_taken_delivery_is_dropped_with_the_process_that_asked (delivery_wanted false after ended, finish_delivery refused). Relied on those new tests (the verifier-b crate copy was deleted); they assert the exact outcomes that were wrong at 77c422b46 (take_delivery = Some, no cancelled answer). Dev bridge mirror not re-executed."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-020",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f020.test.ts (unchanged) -> control passes, repro test fails on its defect assertion: 'request on disk has a deadline field: [deadlineMs]'; escalatePending({deadlineMs:600000}) -> 'posted: [] expired: [r1] record.deadlineMs: undefined', so a raised live deadline no longer posts a request whose session already fell back at its own asked deadline. At 77c422b46: posted [r1], press accepted, answered by operator."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-021",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f021.test.ts (unchanged) -> part A fails on its defect assertion: 5 calls x 2 hung paths: 'checks started for the 2 hung paths over 5 calls: 2 still in flight: 2' (was 10/10 at 77c422b46); rows still [a,b active; c stale] so the tool still answers. checkOnce memoises the in-flight check per checker+path in assistant-project-refresh.ts, so a non-answering path holds at most one pool worker. Pool-starvation premise (part B) not re-run: it only amplified the 10 abandoned checks, which no longer occur."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-027",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -> 18 pass 0 fail, incl. 'R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat' (composer disabled, placeholder 'Starting a new chat', prompts stay ['old topic'], promptSessions ['chat-1','chat-2']) and 'a queue resumed while New chat waits ... sends nothing into the old session'. These are the repo's own tests of the same scenario as the r2 repro (hold on session/new, type + Enter), which at 77c422b46 sent 'sent during new chat' into chat-1 and lost it from the view. My scratch f027 harness was not recreated (copied desktop src removed)."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-028",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f028b.test.ts (f028 adapted to the new DeliverySurface: stillWanted, queuePaused; assertions now expect the truthful answer) -> 1 pass. Desktop answers {sessionId:s1,queued:true,paused:true}; keryx tool result to the model: paused:true, note 'waits in the paused queue ... not sent until the operator resumes that project's queue'. The paused queue still does not drain at turn end (pendingQueueSend null; control unpaused returns the item), but the model is no longer told 'sent when that turn ends'. Also cargo test assistant_text_queued_into_a_paused_queue_is_answered_paused passes. Note: the defect is closed by reporting it, not by draining the paused queue."
+  },
+  {
+   "finding": "flow541-assistant-chat-r2-delta#F-037",
+   "verdict": "refuted",
+   "method": "execution",
+   "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f037.test.ts (unchanged) -> the two defect assertions fail, control passes. rememberModelFor('assistant') then restart: 'make calls: [{name:deepseek,model:deepseek-chat,baseUrl:https://deepseek.internal.example}]' (baseUrl undefined at 77c422b46); same-provider case with saved baseUrl and chat.provider deepseek: baseUrl now passed. savedEndpointFor in commands/acp.ts resolves baseUrls[provider] ?? saved baseUrl, --base-url still wins."
+  }
+ ],
+ "stats": {
+  "total": 8,
+  "refuted": 8,
+  "confirmed": 0,
+  "unverifiable": 0,
+  "execution": 8,
+  "site_check": 0
+ },
+ "notes": "Scripts and adapted copies under /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/. No file in the worktree was edited by this check (cargo/bun wrote only to ignored build dirs)."
+}

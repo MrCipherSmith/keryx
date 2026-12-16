@@ -151,3 +151,98 @@
   - The screenshots stay local and are not committed: they show the operator's real session titles and home paths. Their location is `screenshots/` in this flow directory, untracked.
 - 2026-12-15T23:26:05.970Z - task-done: T13: Verify: check:static, docs:check and Desktop build
 - 2026-12-15T23:26:06.337Z - task-done: T14: Verify: live Desktop run of chat, project send and settings (AC15)
+- 2026-12-16 Review round 1 (package `.metaproject/reviews/flow541-assistant-chat-r1`, full: 11 reviewers selected, 9 ran; core-boundaries and flow-graph got no slice). 51 dispatches over 9 slices. 174 findings: blocker 0, major 22, minor 75, info 77. Findings cap truncated 7; 167 retained.
+  - Wave C (review-verifier, 2 passes) on 22 majors: 21 confirmed by execution, 1 unverifiable (F-005, needs a native two-window run), 0 refuted.
+  - Wave D (review-premise, 2 passes) on 97 findings >= minor: 87 upheld, 2 downgraded (F-003, F-012 to minor), 5 owner-decision, 3 challenged.
+  - Operator answers (host-question, recorded with `review decide-premise`):
+    - uphold: F-005 (attention mark on the rail Assistant item), F-017 (chat id in `status --json`), F-027 (bound the project-list refresh in the tool), F-064 (own assistant provider/model in Settings), F-079 (New chat);
+    - dismiss: F-022 (amend R21 and spec 6.1: the chat keeps unconfined shell_exec under the permission mode; asked twice, answer "Dismiss — amend R21" both times), F-035 (per-section primaries), F-066 (client already drops stale replies).
+  - Fix scope chosen: "Majors + решения": 19 open majors plus the five upheld decisions and the R21/spec 6.1 amendment; minors deferred.
+  - Not run: dispatch-check (tier routing workaround), `review chunks plan` (blast-radius cap dropped 120 of 427), mutation pass.
+  - Orchestrator finding ORCH-001 (F-013): src/cli.test.ts help pin fails on the branch (110/111), confirmed by the verifier.
+- 2026-12-16T05:13:48.255Z - task-added: T15: Fix review r1: assistant process (Telegram settle, deadline, relay probe, status chat id, help pins, chat model keys)
+- 2026-12-16T05:13:48.572Z - task-added: T16: Fix review r1: assistant ACP (queued result, bounded refresh, own chat model, R21 amendment)
+- 2026-12-16T05:13:48.917Z - task-added: T17: Fix review r1: Desktop chat (takeover replay, delivery outcomes, same-view send, rail attention, New chat)
+- 2026-12-16T05:13:49.235Z - task-added: T18: Fix review r1: Desktop Settings Assistant (clearable fields, stale overwrite, chat model picker)
+- 2026-12-16T05:13:56.581Z - task-attempt: T15: started (attempt 1) — 541-T15
+- 2026-12-16T05:13:57.490Z - task-attempt: T17: started (attempt 1) — 541-T17
+- 2026-12-16T05:33:27.721Z - task-done: T15: Fix review r1: assistant process (Telegram settle, deadline, relay probe, status chat id, help pins, chat model keys)
+- T15 (review r1 fixes, keryx assistant process) DONE, commit 34632fcd0. Fixed F-001/F-002 (settle edit: not-modified and not-found count as closed, transient retries capped at 5 with backoff), F-015 (deadline read live; min of posted and current), F-016 (daemon retries its Telegram loop; probe needs the running pid to report active in telegram-state.json), F-017 (status --json chatId, plain "Telegram chat:" line), F-013/F-014 (help pins), F-064 keryx half (config keys chat.provider/chat.model). Suites 448/448 (src/assistant 292, commands/assistant 45, cli 111); typecheck, eslint, docs:check clean. Five behaviour changes flagged needs_operator (wordings, 5-attempt cap, deadline min rule, chat.* value rule) - put to the operator.
+- 2026-12-16T05:33:28.451Z - task-attempt: T16: started (attempt 1) — 541-T16
+- 2026-12-16T05:33:29.438Z - task-attempt: T18: started (attempt 1) — 541-T18
+- 2026-12-16T05:47:11.354Z - task-done: T16: Fix review r1: assistant ACP (queued result, bounded refresh, own chat model, R21 amendment)
+- 2026-12-16T05:47:11.678Z - task-done: T17: Fix review r1: Desktop chat (takeover replay, delivery outcomes, same-view send, rail attention, New chat)
+- 2026-12-16T05:47:11.993Z - task-done: T18: Fix review r1: Desktop Settings Assistant (clearable fields, stale overwrite, chat model picker)
+- Operator accepted all five T15 behaviour changes ("Принять всё"): config set wording "applies immediately", the "Telegram chat:" status line plus chatId, the 5-attempt settle-edit cap, closing posted rows past a lowered deadline, and the chat.* value rule.
+- T16 (review r1 fixes, ACP) DONE, commit c7a0da41b: F-004 queued reported as queued; F-027 bounded project refresh (`listProjectsBounded`, stale rows) in the assistant tools only; F-064 chat.provider/chat.model used and saved by --profile assistant, never rememberModel; F-022 R21/spec 6.1/PRD/README/plan amended, package 0.3.1. Touched suites 48 pass; src/acp 875 pass / 69 fail: 67 from the local git template hook, 2 load timeouts that pass alone. docs:check 67 pass.
+  - Deviation: the registry check before approval is now a file read with no stat, so a vanished project is refused after approval but before sending.
+- T17 (review r1 fixes, Desktop chat) DONE, commit 70a6f33b4: F-006..F-009 (host claims a send by request id, so no replay or double delivery); F-018 (a taken delivery is answered from its real report, never "nothing was sent"); F-020 (a withdrawn send drops an untaken delivery); F-021 (taken only when the session can start a turn); F-019 (reuses the chat view); F-005 (rail attention dot); F-079 (New chat).
+  - Checks: desktop bun test src 2195 pass; cargo test assistant 27 pass; clippy clean; build green.
+  - Fails-before not run for these tests: they use APIs the old code did not have.
+- T18 (review r1 fixes, Desktop Settings) DONE, commit 77c422b46: F-010 (blank field keeps and shows the saved value); F-011 (re-read and refuse a revision or config change made elsewhere); F-064 provider/model fields.
+  - Checks: bun test src 2202 pass; build and tsc green; 8 new tests fail against HEAD copies.
+  - Shared App.tsx, platform/assistant.ts and dev/bridge.ts hunks landed in the T17 commit.
+  - Remaining window: a rights write between the re-read and `rights set` can still be lost; closing it needs a revision check under the lock in rights-write.ts (minor, deferred).
+- 2026-12-16T06:27:16.287Z - task-added: T19: Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs
+- 2026-12-16T06:27:16.612Z - task-added: T20: Fix review r2: Desktop withdraw sends on chat exit, New chat race, Settings chat-model pair, paused-queue answer
+- 2026-12-16T06:27:17.256Z - task-attempt: T19: started (attempt 1) — 541-T19
+- 2026-12-16T06:27:18.199Z - task-attempt: T20: started (attempt 1) — 541-T20
+
+## Review round 2 (fix delta 170188e4..77c422b46) — 2026-12-16
+- Package flow541-assistant-chat-r2-delta. Round 1 is still draft (`review complete` is operator-only), so `review start --prior` fell back to a full round. The package flow541-assistant-chat-r2 was created and left unused. A second package took target-ref 170188e4 so it covers only the fix commits, sliced from a diff of src/apps/docs (56 files, 3 slices). Round-1 findings are attached as prior context.
+- Reviewers, all read-only:
+  - roles: architecture, degradation, highload, layout, logic, performance, regression, security-code, testing-practices, ui-ux.
+  - not run: core-boundaries and flow-graph (no slice).
+  - findings: 51 raw, 47 after merging same-defect majors: 8 major, 25 minor, 14 info.
+- Verifier:
+  - all 8 majors confirmed by execution, each with a control run.
+  - Verifier B's first cargo run hit ENOSPC (disk full); no verdict rests on it.
+- Premise judge: 7 upheld; F-021 (hung-mount checks pile up) downgraded to minor; none held.
+- Open majors:
+  - F-001 Settings writes chat.provider/model one key at a time from a stale snapshot;
+  - F-006 chat.* is read once per process;
+  - F-015 queued deliveries outlive the chat process;
+  - F-020 deadline recorded at post, not at ask;
+  - F-027 New chat race;
+  - F-028 paused queue reported as "sent when the turn ends";
+  - F-037 the chat model loses its baseUrl (regression from base).
+- Round-1 closures confirmed. Half-closed: r1 F-004, F-015, F-020, F-027 and F-064, re-filed above.
+- Operator decisions 2026-12-16:
+  - chat model: "Читать при New chat (Recommended)" — chat.provider/chat.model are read again for every new chat session;
+  - fix scope: "Major + важные minor" — the 7 majors plus minors F-021/F-035 (in-flight checks) and F-005/F-010/F-031 (send_to_project docs drift); same-defect minors F-018 and F-029 go with their majors.
+- Tasks: T19 (keryx) and T20 (Desktop) run in parallel. Their contract: a paused queue answers {queued: true, paused: true}.
+- Not run: mutation pass; live Telegram and Desktop; layout measurement.
+- 2026-12-16T06:41:32.880Z - task-done: T20: Fix review r2: Desktop withdraw sends on chat exit, New chat race, Settings chat-model pair, paused-queue answer
+- 2026-12-16T06:45:51.180Z - task-done: T19: Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs
+- T20 (review r2 fixes, Desktop) DONE, commit b73b90679. Fixed:
+  - F-015: an ended or relaunched chat process withdraws its untaken deliveries, and a taken text is not submitted once its chat is gone;
+  - F-027: the composer is held during New chat;
+  - F-001/F-018: Settings re-reads, then writes the chat model as a pair;
+  - F-028 Desktop half: the paused-queue answer.
+
+  Checks: desktop bun test src 2209 pass; build green; cargo test assistant 32 pass; clippy clean.
+
+  Gaps:
+  - dev/bridge.ts change untested (the module starts a server when imported);
+  - a session starting between the two `config set` calls can still read a mixed pair (needs a keryx pair-write verb).
+- T19 (review r2 fixes, keryx) DONE, commit 887118989. Fixed:
+  - F-020/F-029: deadline stamped when the session asks;
+  - F-006: chat.* read per new session;
+  - F-037: endpoint taken from keryx shell's saved baseUrls;
+  - F-028 keryx half: paused-queue note;
+  - F-021/F-035: in-flight path checks reused;
+  - docs F-005/F-010/F-031: requirements 0.3.2.
+
+  Checks: targeted suites 519 pass; check:static and docs:check green; each test proven red by reverting the 9 source files to 77c422b46.
+
+  Gaps:
+  - the acpCommand wiring line is untested;
+  - clearing chat.* while the chat runs leaves new sessions on the startup model;
+  - an endpoint the picker probed but never saved is not kept.
+- Operator accepted all six T19/T20 behaviour changes ("Принять всё"):
+  1. composer disabled during New chat;
+  2. chat model written as a pair, refused on a concurrent change, previous provider restored on refusal;
+  3. a taken text is not sent once its chat has ended;
+  4. New chat model precedence: a later Settings save beats the in-chat pick;
+  5. endpoint from keryx shell's saved baseUrls, with --base-url winning;
+  6. paused-queue wording.

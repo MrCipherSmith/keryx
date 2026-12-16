@@ -1,0 +1,141 @@
+STATUS: DONE_WITH_CONCERNS
+
+## High-Load Review
+
+Scope: branch feat/assistant-chat-agent, base 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f, diff mode, slice-08 read in full. I opened these files at head for context: src/assistant/process.ts (runAssistant tick loop, assistantRelayAvailable), src/assistant/callbacks.ts (poller wiring), src/assistant/escalation.ts (escalatePending), src/assistant/answer-provider.ts (provider, askViaAssistant), src/assistant/broker.ts (awaitResolution), src/acp/assistant-leg.ts (relay seam), src/lib/file-lock.ts (withFileLock), src/commands/assistant.ts (config/telegram verbs), src/assistant/telegram-config.ts (telegramStatus, loadAssistantBot), and the Desktop settings call sites.
+Load profile: none was stated. The concrete triggers I used: one per-machine assistant daemon whose tick loop (escalatePending, then sweep) runs at the same time as its UpdatePoller (handle) in the same event loop; CLI and Desktop write verbs (`config set`, `telegram set-*`, `rights set`) run as separate processes while the daemon runs; assistant-chat sessions race their chat card against the relay leg.
+
+Summary: The new write paths are serialised correctly. Every writer of config.json and rights.json goes through the new locked read-modify-write, Desktop shells out to the CLI rather than writing the files itself, and the rights revision is read and bumped under its lock. The concurrency problems are elsewhere. The daemon captures state once, at start, while the sessions and the probe read live files. First, `config set deadlineSeconds` makes the session's deadline and the daemon's deadline disagree, which breaks the "not answered late" invariant. Second, the new relay probe reports "available" for a daemon whose Telegram runtime never started. Third, both new locks use a timeout shorter than their stale window. Stats: blocker 0 | major 2 | minor 1 | info 1.
+
+Not refiled, per the dispatch: performance/degradation already filed the per-tick, uncapped closeSettledInChat edit retry, the extra inbox listing, and the `settledChecked` growth. One more trigger for that finding, for whoever ingests it: the tick's closeSettledInChat and a concurrent press in handleCallback can both see `closedAt === undefined` and both edit the same message. The loser gets "message is not modified". If the loser is closeSettledInChat, the row is never added to `settledChecked`, and the filed retry loop starts. So the state does not need an external cause; the daemon's own two loops produce it.
+
+### CLI / Multi-Session
+- [F-001] major: deadlineSeconds is now settable while the daemon runs, and the daemon keeps its start-time deadline while sessions read the new one.
+- [F-002] major: assistantRelayAvailable reads files, but the daemon's Telegram runtime is fixed at start. The relay reports "available" when nothing will post.
+
+### Concurrency & Races
+- See F-001 (two deadlines judge one row).
+
+### Resources
+None detected.
+
+### Caching
+- F-001 and F-002 are also stale-snapshot defects: a value is captured at daemon start and never invalidated when the CLI writes the file.
+
+### Lock Contention
+- [F-003] minor: both new locks time out at 5 s, but a lock is only stale after 10 s. A crashed writer therefore makes every write fail "busy" for that window.
+
+### Async / Queues
+None detected.
+
+### Retry / Timeout / Circuit Breaker
+None new (the edit retry is already filed).
+
+### Idempotency & Distributed Invariants
+- [F-004] info: the escalation record's rightsVersion and the rights the decision used are two separate reads of a file that `rights set` can now replace between them.
+
+Clean Areas (reviewed, nothing found):
+- config.json writers: config-write.ts editAssistantConfigFile is the only writer. saveAssistantTelegramConfig, `config set`, `set-users` and `set-topic` all route through it under `config.json.lock`. Rust assistant.rs and dev/bridge.ts call the CLI and never write the file. Enumerated with `keryx ctx rg "assistantConfigPath\(|assistantRightsPath\("` over src, src-tauri and dev: one writer each.
+- rights.json writer: replaceRightsFile reads the revision, writes it and reads it back, all under `rights.json.lock`. The rename is atomic and 0444 before the swap, so the daemon's per-request loadRights never sees a torn or writable file.
+- Bot token: one file, an atomic write and no read-modify-write, so the last writer wins correctly.
+- closeExpired (sweep) vs commitAnswer (press) vs closeWhenSettledElsewhere (session): every close goes through resolveRequest, which is O_EXCL, so exactly one wins. A chat row closed while escalatePending was posting it is still caught by closeSettledInChat, because the record is listed after it is written.
+- closeSettledInChat's writeEscalation({...record, closedAt}) is a read-modify-write of the escalation record. The only other writer, escalatePending, writes only when no record exists, so no update is lost.
+
+```json
+REVIEW_RESULT
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-highload",
+  "summary": "Writers of config.json and rights.json are serialised correctly. Two daemon-vs-CLI consistency defects remain: (1) `config set deadlineSeconds` changes the deadline sessions use but not the one the running daemon uses, so a press can be recorded and shown as applied after the session stopped waiting, or a row can expire early; (2) the new relay availability probe reads files while the daemon's Telegram runtime is fixed at start, so a daemon started before Telegram was configured makes chat approvals go to an inbox nobody posts. One minor finding: both new locks time out before a crashed holder's lock becomes stale. One info finding: the rights version is read twice.",
+  "slices": ["slice-08"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "src/assistant/config-write.ts",
+      "line": null,
+      "quote": "export const SETTABLE_CONFIG_KEYS = [\"deadlineSeconds\", \"tiers.triage\", \"tiers.judgement\", \"telegram.topicName\"] as const;",
+      "problem": "This change makes deadlineSeconds a live write verb: `keryx assistant config set deadlineSeconds`, and Desktop's ModelTimingSection calls it through assistant_settings configSet. The two sides of one row then judge its deadline from different values. The daemon reads `config.config.deadlineSeconds` once, in runAssistant (src/assistant/process.ts:192, passed at :221 to startTelegramPoller/createCallbackHandler and at :258 to escalatePending). Every session reads config.json again for each request (askViaAssistant, src/assistant/answer-provider.ts:203-206: `deps.deadlineMs ?? (() => { const config = loadAssistantConfig(deps.dir); ...deadlineSeconds...})()`, and the relay seam passes no deadlineMs in production). awaitResolution (broker.ts:162-177) never writes when it gives up, so the row stays pending and only the daemon's isExpired (callbacks.ts, `Date.parse(request.raisedAt) + deps.deadlineMs <= now()`) decides whether a press still counts.",
+      "evidence": "Lowering, for example 600 s to 60 s while the daemon runs: a session raises a row at T, its leg stops polling at T+60 s, and the human legs (the chat card) are still open. The operator presses Deny or Other in Telegram at T+300 s. The daemon's isExpired uses the start-time 600 s and returns false, offeredVerbs passes, and commitAnswer resolves the row `answered`, journals an operator answer and edits the message into its final answered state. Nobody is polling the inbox any more, so the answer is never applied. The callbacks.ts header promises check 4, \"the row is not past its deadline (a session that stopped waiting is not answered late)\", and assistant-leg.ts promises \"an answer recorded as given is an answer the session acts on\". Both are broken. Raising, for example 120 s to 600 s: the daemon's sweep runs closeExpired at T+120 s (dropped `deadline-passed`, message edited to \"Expired\"), and the session, still willing to wait, falls back at once. The new value silently has no effect on the Telegram leg. The CLI prints only \"A running assistant reads some settings only when it starts: restart it ... to be sure\" (commands/assistant.ts reportConfigSet). The Desktop settings path restarts nothing.",
+      "impact": "Lowering the deadline while the assistant runs (Desktop Settings or the CLI) gives a window in which an operator's Telegram answer is recorded in the journal and shown in Telegram as given, but the session never receives it. The operator believes the request was handled; the chat card keeps waiting. Raising it does nothing for Telegram until a restart.",
+      "suggested_fix": "Make the daemon read the deadline live, the way it already reads the Telegram chat and allowlist on every press and tick (readLiveTelegram). Pass a `deadlineMs: () => number` that calls loadAssistantConfig into createCallbackHandler and escalatePending, and evaluate it inside isExpired and at each escalation. Better still, so that both sides judge one row by one number, stamp the session's effective deadline on the row at submit (for example `deadlineAt` in AssistantRequest, validated in requestProblems) and have isExpired and escalatePending use `row.deadlineAt` instead of `raisedAt + deps.deadlineMs`. Until then, reportConfigSet should name deadlineSeconds explicitly as restart-required, and Desktop should restart or warn.",
+      "confidence": "high",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/assistant/process.ts:192 (start-time loadAssistantConfig)",
+          "src/assistant/process.ts:221 (deadlineMs to startTelegramPoller -> callbacks isExpired)",
+          "src/assistant/process.ts:258 (deadlineMs to escalatePending endsAt)",
+          "src/assistant/answer-provider.ts:203-206 (session reads deadlineSeconds per request)",
+          "src/assistant/config-write.ts SETTABLE_CONFIG_KEYS (new live writer of deadlineSeconds)",
+          "apps/desktop/src/assistant/settings/ModelTimingSection.tsx:12 (Desktop writer of deadlineSeconds)"
+        ],
+        "enumeration_method": "keryx ctx rg -n \"deadlineSeconds|deadlineMs\" over src/acp/assistant-leg.ts, src/commands/assistant.ts, src/assistant/process.ts, src/acp/server.ts, then over apps/desktop/src. The daemon reads it only in runAssistant; sessions read it only in askViaAssistant; the writers are config-write.ts (CLI) and ModelTimingSection (Desktop via the CLI). The other settable keys were checked: tiers.* is re-read for each call in createAssistantProvider (answer-provider.ts:144-147), and telegram.topicName is re-read on each tick through readLiveTelegram, so only deadlineSeconds is captured at start."
+      }
+    },
+    {
+      "id": "F-002",
+      "severity": "major",
+      "reviewer": "review-highload",
+      "file": "src/assistant/process.ts",
+      "line": null,
+      "quote": "    return runningPid(dir, isAlive) !== null && telegramStatus(dir).state === \"configured\";",
+      "problem": "The new relay probe decides \"can a relayed request reach the operator now\" from files: the pid file is alive, and config.json plus bot-token are configured. The daemon fixes its Telegram runtime once, at start (process.ts:209-236). loadAssistantBot runs once, and if the chat, allowlist or token is missing then, `telegram` stays undefined for the life of the process: no escalatePending, no sweep. Likewise, when startTelegramPoller returns lock-held, or the poller later ends on a 409 conflict, nothing posts. Nothing in the tick loop tries again. So the probe and the daemon can disagree, and the probe says available.",
+      "evidence": "Trigger: `keryx assistant start` (or a Desktop start) before `keryx assistant telegram set-token` / `set-chat`. The CLI allows this order, and set-chat even prints \"This applies immediately ... no restart is needed\" (commands/assistant.ts:234). After that, telegramStatus(dir).state is \"configured\" and the pid is alive, so createAssistantSeam's relayUnavailable() is false for every assistant-chat approval and question. Each one then submits a row and askViaAssistant polls the inbox every 500 ms until the deadline (default 120 s) or until the card answers. When the card answers, closeWhenSettledElsewhere writes a `dropped` resolution and a journal line. The daemon never posts the row, because the tick loop only escalates when `telegram !== undefined` (process.ts:248). The chat-relay test 'process running but Telegram not configured: unavailable as well' covers only the file states, never a daemon that started before the files changed.",
+      "impact": "With a daemon started before Telegram was set up (or whose poller is lock-held or in conflict), every assistant-chat approval is written to the inbox, polled for up to the whole deadline, and journalled. None of them reaches the operator's Telegram topic, while `status` shows Telegram configured and the relay counts as available. AC6 promises that the relay says nothing at once and writes nothing when it cannot reach the operator; this case breaks that. Rows from a chat session that dies mid-race stay pending, because this daemon never runs sweep.",
+      "suggested_fix": "Have the probe read what the daemon actually runs, not the inputs it started from. For example, the daemon writes its Telegram tick state (active | not-configured | lock-held | conflict) to an owner-only status file beside assistant.pid on every tick, and assistantRelayAvailable requires `active`, a fresh timestamp and a pid match. Additionally or alternatively, have the tick loop call loadAssistantBot/startTelegramPoller again when `telegram === undefined` and the files now say configured, so set-token and set-chat really need no restart.",
+      "confidence": "high",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/assistant/process.ts:328 assistantRelayAvailable (file-based probe, new)",
+          "src/acp/assistant-leg.ts:139 (the only production caller of the probe)",
+          "src/assistant/process.ts:209 loadAssistantBot (the only creation of the daemon's Bot API, once at start)",
+          "src/assistant/process.ts:218 startTelegramPoller (the only start of the poller, once)"
+        ],
+        "enumeration_method": "keryx ctx rg -n \"assistantRelayAvailable\\(|loadAssistantBot\\(|startTelegramPoller\\(\" src (excluding tests): one probe, one caller, one bot load, one poller start, none of them inside the tick loop."
+      }
+    },
+    {
+      "id": "F-003",
+      "severity": "minor",
+      "reviewer": "review-highload",
+      "file": "src/assistant/config-write.ts",
+      "line": null,
+      "quote": "const CONFIG_LOCK_TIMEOUT_MS = 5_000;",
+      "problem": "Both new interactive locks pass `timeoutMs: 5_000` and keep the default `staleMs` of LOCK_STALE_MS = 10_000 (file-lock.ts). The file-lock header records this exact pairing as a fixed defect: \"with the shorter value a caller gave up before a genuinely crashed holder's lock became breakable, so every write failed for a window instead of waiting it out\". The same pair appears in src/assistant/rights-write.ts (`RIGHTS_LOCK_TIMEOUT_MS = 5_000`).",
+      "evidence": "Suppose a `keryx assistant config set` / `telegram set-*` / `rights set` child is killed inside its critical section, for example when Desktop closes and kills the settings child. That leaves `config.json.lock` or `rights.json.lock` behind. Every write started in the next 10 s waits 5 s and then returns \"another write of ... holds its lock; try again\" (the `busy` result).",
+      "impact": "For up to 10 s after a crashed writer, Desktop Settings saves and CLI writes fail with a busy message, and each one also blocks for 5 s. Nothing persisted is wrong and it heals itself, so this is minor.",
+      "suggested_fix": "The critical sections are a few file operations long, so pass a short `staleMs` below the timeout, for example `{ timeoutMs: 5_000, staleMs: 2_000 }`, in both editAssistantConfigFile and replaceRightsFile, keeping timeout > stale as file-lock.ts requires.",
+      "confidence": "medium",
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/assistant/config-write.ts:19 CONFIG_LOCK_TIMEOUT_MS / withFileLock in editAssistantConfigFile",
+          "src/assistant/rights-write.ts:24 RIGHTS_LOCK_TIMEOUT_MS / withFileLock in replaceRightsFile"
+        ],
+        "enumeration_method": "Both withFileLock call sites added by this diff under src/assistant (the slice's only new lock users)."
+      }
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "reviewer": "review-highload",
+      "file": "src/assistant/escalation.ts",
+      "line": null,
+      "quote": "    const base: DecisionBase = { request: row, ruleMatched: null, rightsVersion: rightsVersion(), model: null };",
+      "problem": "The rightsVersion stored in the escalation record and journal comes from its own loadRights (escalation.ts:555, currentRightsVersion). The provider's decision comes from a second loadRights (answer-provider.ts:134), and that decision is applied after a model call of up to 30 s (DEFAULT_PROPOSE_TIMEOUT_MS). With `keryx assistant rights set` now a first-class verb (and Desktop's rights editor), another process can replace rights.json between the two reads. The record would then name a rights file other than the one the decision used. A rights change that lands during the model call likewise does not affect the suggestion being prepared.",
+      "evidence": "The two reads are separate file reads in the daemon, and rights-write replaces the file atomically from another process at any moment. rights.ts states that the content-hash rightsVersion exists so that \"a record names the file it was decided under\".",
+      "impact": "An audit record can carry the wrong rightsVersion when a `rights set` lands in that window. No answer is given automatically in this phase (suggest-only), so the effect is limited to the audit field. The code is pre-existing; this diff only makes the trigger routine.",
+      "suggested_fix": "Load rights once per row: have the provider return the LoadRightsResult (or rightsVersion) it decided under in the AnswerOutcome, and record that value in the escalation record and journal instead of calling rightsVersion() separately.",
+      "confidence": "medium",
+      "location_class": "pre-existing"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 2, "minor": 1, "info": 1 },
+  "follow_ups": []
+}
+```
+
+Routing audit: graph_used: no (not-relevant: the slice and its callers were named in the brief and found with keryx ctx rg) | wiki_used: no (not-relevant: the flow brief carried the spec) | ctx_used: yes (keryx ctx rg/read) | raw_rg_used: no. I ran no tests. research-evidence/verify-tests-to-run-1.txt is present, and the failures I sampled were the known git-template email noise.

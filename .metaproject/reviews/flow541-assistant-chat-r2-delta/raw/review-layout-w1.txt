@@ -1,0 +1,58 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-layout",
+  "summary": "Flow 541 round 2, slice-01. In scope for this lens: the rendered boxes the fix commits added or touched. These are the New chat button in the Assistant view's `.settings-head`, the Assistant rail item's dot (`.rail-btn .rail-dot { top: 3px; right: 9px; }`), the new ChatModelSection fields (`.select-compact` and typed inputs inside `.field`), and the placeholder and hint changes in TelegramSection and ModelTimingSection. Nothing could be measured. A probe page in the session scratchpad that links the app's stylesheets was opened in the Browser pane over file://, but the pane refuses scripts and screenshots on local files. A local static server would be needed, and the brief forbids servers. Both observations are therefore `info` and marked unverified. Neither claims a collapse or a sideways scroll. The supported widths come from tauri.conf.json: window minWidth 720 and default width 1180. The 320px floor applies to the web view as well. The Desktop UI has no translation catalog (`keryx ctx rg 'i18next|useTranslation|react-intl|locales/' apps/desktop/src`: no match), so locale geometry is N/A. The changed rules carry no physical gradient, shadow or transform that would need to flip under RTL. No round-1 major in this slice belongs to this lens; the claimed closures were left to their lenses.",
+  "slices": [
+    { "id": "slice-01", "status": "DONE", "coverage": "read in full (2531 lines); at head: styles.css (.rail, .rail-btn, .rail-dot, .settings-head), styles/assistant.css, styles/components.css (.field, .select-compact), AppShell.tsx rail, AssistantView.tsx, App.tsx AssistantView call sites, ChatModelSection.tsx" }
+  ],
+  "prior_dispositions": [],
+  "findings": [
+    {
+      "id": "LY-001",
+      "severity": "info",
+      "reviewer": "review-layout",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "          <Icon name=\"plus\" size={13} /> New chat",
+      "problem": "Unverified. The New chat button is a direct child of `.settings-head`, which is `display: flex; justify-content: space-between`. The project window renders two children (the title and New chat), so the button sits at the right edge. The welcome-screen Assistant renders three (the title, New chat and the `actions` Back button). With three children, space-between places New chat in the middle of the bar, away from both the title and Back. Its x-position then depends on the window width. By arithmetic only (not measured): at 720px the two free gaps are each about (720 − 32 padding − title − New chat − Back) / 2.",
+      "impact": "If confirmed, the welcome screen shows a lone button floating mid-header, and the project window shows it at the far right. The same control would sit in a different place on the two surfaces of the one chat. There is no clipping or overflow claim.",
+      "suggested_fix": "Group the header's actions so they line up the same way on both surfaces. One way: wrap New chat and `{actions}` in one container, e.g. `<div className=\"settings-head-actions\">` with `display: flex; gap: var(--sp-2)`, so `.settings-head` always has two children.",
+      "evidence": "styles.css `.settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); ... }`. AssistantView.tsx renders `<h1>`, the New chat `<Button>` and `{actions}` as siblings. App.tsx (welcome) `<AssistantView actions={<Button size=\"sm\" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />`; App.tsx (project) `<AssistantView visible={view === \"assistant\"} />` with no actions. Probe tried: a scratch HTML page at /private/tmp/claude-502/s/906515792823/scratchpad/layout-probe/probe.html, linking tokens.css, themes.css, styles.css, components.css and assistant.css, with hosts at 720 and 1180px. The Browser pane opened it over file:// but refused javascript_exec and screenshots on a local file. Settle it by rendering the welcome Assistant at 720 and 1180px and reading `getBoundingClientRect()` of the title, New chat and Back.",
+      "confidence": "medium"
+    },
+    {
+      "id": "LY-002",
+      "severity": "info",
+      "reviewer": "review-layout",
+      "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "line": null,
+      "quote": "className=\"select-compact\" value={draft[\"chat.model\"]}",
+      "problem": "Unverified. In picking mode, the Chat provider and Chat model selects use `.select-compact`, which caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (components.css). That leaves about 146px for the selected text at `--fs-md` (13px). The model option text is keryx's model config option name (`label: option.name`, from App.tsx reviewModels). A saved model that is not in the list is shown by its raw id. A long name or id is cut when the select is closed, so two models that differ only in their suffix look the same. This is the shape round-1 F-123 reported for the Rights editor selects, now on a new surface.",
+      "impact": "If confirmed, the operator cannot read which model is saved without opening the select. The Saved: hint shows the full value only while the field is changed.",
+      "suggested_fix": "Drop `select-compact` for these two selects, so `.field select { width: 100% }` gives them the section's width. Or give the field a wider cap, and set the full value as the select's `title`.",
+      "evidence": "components.css `.select-compact { height: 28px; padding: 0 24px 0 8px; ... font-size: var(--fs-md); max-width: 180px; }`, and `.field select { width: 100% }` does not lift max-width. ChatModelSection.tsx uses both selects with className=\"select-compact\". App.tsx `reviewModels`: `[{ provider, model, label: option.name }]`. Not measured, for the probe limitation named in LY-001. Settle it by rendering Settings -> Assistant in a project window at the 720px window floor with the longest model name keryx lists, and reading the select's clientWidth and scrollWidth.",
+      "confidence": "medium"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 },
+  "inputs_unreadable": []
+}
+```
+
+## Summary (review-layout, wave 1, slice-01)
+
+DONE. There are no measured findings and two unverified `info` observations.
+
+- **LY-001.** In the welcome-screen Assistant, `.settings-head` is `space-between` with three children, which puts New chat mid-header. In the project window it sits at the right edge.
+- **LY-002.** The ChatModelSection selects are capped at 180px by `.select-compact`, so a long model name is cut when the select is closed. This is the same shape as round-1 F-123.
+
+**Not filed, after checking:**
+- The Assistant rail dot. `.rail-btn` is `position: relative`, and `.rail-btn .rail-dot` (0,2,0) overrides `.rail-dot` (0,1,0). By arithmetic the dot sits over the 18px mark's top-right corner (x 31–41 against the mark's x 16–34 in the 50px button). That is the conventional badge placement, with no clipping claim.
+- RTL. The changed rules have no physical gradient, shadow or transform.
+- Locale. There is no translation catalog.
+
+**Measurement gap:** no real-engine measurement was possible. The Browser pane blocks scripts and screenshots on file:// pages, and the brief forbids starting a server. Each finding says what would settle it.

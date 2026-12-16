@@ -1,0 +1,95 @@
+STATUS: DONE
+
+## Logic Review
+
+### Review Scope
+- Branch: feat/assistant-chat-agent
+- Merge-base: 2fb767a16c6c571836fd94727429693900f66730 (head 170188e4238fa16bfd3d4846eac451d056da0d2f)
+- Scope mode: explicit-hash-range (supplied slice text, not rebuilt)
+- Slice read in full: slice-02 (2204 lines). It holds the flow 541 dispatch records (dispatch/T5..T12.json), flow.json, the resolved context files (resolved/T6..T12.implement.json) and one hunk of apps/desktop/README.md (the assistant chat paragraph of the dev bridge section). There is no executable code in the slice.
+- Spec compliance gate: ran only as a counterpart check of the claims this slice makes. The per-criterion spec gate was done in wave 1 (slice-01, raw/review-logic-w1.txt). I did not repeat it.
+- Test evidence: research-evidence/verify-tests-to-run-1.txt is not in the package. The tests-to-run output was not available yet. I ran no tests.
+- History: not read (no git log/blame needed for these records).
+
+### Summary
+Slice 2 is the flow's own records plus a short README paragraph. I checked each behavioural claim in the README hunk against the code at head:
+- the bridge runs one `acp --profile assistant` in `~/.keryx/assistant`, honouring KERYX_HOME like `assistantWorkspaceDir()` (dev/bridge.ts:585-617; src/lib/keryx-home.ts:40);
+- the tab that last called start drives the chat (dev/bridge.ts:608-611, 667);
+- the settings verbs are the same fixed argv table as the Rust `settings_call`, with the token and the rights document on stdin (dev/bridge.ts:773-801; src-tauri/src/assistant.rs:131-181);
+- send_to_project cannot open windows (dev/bridge.ts:719-722).
+
+All four claims hold. The dispatch records name the right acceptance criteria and verify commands, and they agree with flow.json `acKinds`. Nothing in the slice can produce a runtime defect. Two info-level observations about how precise the records are follow below.
+
+### Stats
+- blocker: 0  |  major: 0  |  minor: 0  |  info: 2
+
+### Spec Gaps (blocker)
+None detected in this slice (the AC15 wording gap is already filed by wave 1).
+
+### Logic Bugs
+None detected.
+
+### Async & Concurrency
+None detected.
+
+### Error Handling
+None detected.
+
+### Null / Undefined Safety
+None detected.
+
+### Type Contract Violations
+None detected.
+
+### Edge Cases
+- [F-001] info: the README says send_to_project reaches "a project already open in another tab". The bridge picks the first connection whose root matches (dev/bridge.ts:719), and that can be the owner tab itself.
+- [F-002] info: every task in flow.json has an empty `acRefs`/`evidenceRefs`, and T13/T14 are `completed` with `attempts.count: 0`.
+
+### Suggested Patches
+None warranted.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-logic",
+  "summary": "Slice 2 holds flow 541 records (dispatch T5-T12, flow.json, resolved context) and the README assistant-chat paragraph, with no executable code. Every README claim was checked against dev/bridge.ts, src-tauri/src/assistant.rs and src/lib/keryx-home.ts at head, and they hold: one acp --profile assistant process in ~/.keryx/assistant with KERYX_HOME honoured, the last-start tab drives the chat, settings use the same argv table as Rust with the token and rights on stdin, and the bridge cannot open windows. There are two info observations about record precision. Tests-to-run output was not yet available.",
+  "slices": ["slice-02"],
+  "inputs_unreadable": [],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "file": "apps/desktop/README.md",
+      "line": null,
+      "quote": "`assistant_send_to_project` reaches only a project already open in another",
+      "problem": "The README says the bridge delivers send_to_project only to a project open in *another* tab. The bridge looks up the target as the first connection whose realpath root equals the project (`[...connections].find((c) => c.data.root === real)`, dev/bridge.ts:719). It does not exclude the owner tab. So when the assistant is driven from a project tab and the agent targets that same project, the delivery goes to the owner tab itself. When two tabs show the same project, the first one in Set insertion order wins, whichever tab is in front.",
+      "impact": "Documentation precision only. A developer reading the README expects a same-tab target to fail with open-failed, but it succeeds. No runtime defect in this slice.",
+      "suggested_fix": "Say 'a project already open in a bridge tab (this one or another)', and note that the first tab showing that project gets it. Or, if 'another' is intended, exclude `ws` in the find at dev/bridge.ts:719.",
+      "evidence": "README hunk at slice-02 lines 2177-2183; dev/bridge.ts:706-744 (assistantSendToProject); dev/bridge.ts:497-522 shows conn.root is set from realpathSync(cwd) for every project tab, including the assistant owner.",
+      "confidence": "medium",
+      "reviewer": "review-logic",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/flow.json",
+      "line": null,
+      "quote": "\"title\": \"Verify: live Desktop run of chat, project send and settings (AC15)\",",
+      "problem": "None of T5-T14 records `acRefs` or `evidenceRefs`, although each dispatch names its criteria (for example T10 -> AC12, T11 -> AC9/AC16). T13 and T14 are recorded `status: done`, `disposition: completed` with `attempts.count: 0` and no log entry. The other implement tasks each carry a `started` attempt.",
+      "impact": "The flow record cannot answer which task delivered which criterion, or where its evidence is, without reading the dispatch files and the journal. The flow validator only flags attempts.count 0 for failed/blocked (src/flow/service.ts:2071-2086), so nothing catches this. The T14 evidence does exist in journal.md (lines ~138-153). No runtime effect.",
+      "suggested_fix": "When closing tasks, pass `acRefs` (and an evidence pointer such as the journal anchor or the screenshot folder for T14) through `keryx flow task done`. Record a `started` attempt for T13/T14 with `keryx flow task attempt`. Do not edit flow.json by hand.",
+      "evidence": "slice-02 flow.json hunk lines 672-956 (every task acRefs: [] and evidenceRefs: []; T13/T14 attempts.count 0); src/flow/service.ts:1176-1218 (taskDone accepts acRefs/evidenceRefs); src/flow/service.ts:2071-2086 (attempt check limited to failed/blocked).",
+      "confidence": "high",
+      "reviewer": "review-logic",
+      "location_class": "pr-process",
+      "publication": "omit"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 2 }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: the slice is records plus a README hunk; counterparts were named in the brief). wiki_used: no (not-relevant). ctx_used: yes (keryx ctx rg / ctx read). raw_rg_used: no. One raw `ls`/`grep` over the review package's own diff headers was escaped with a stated reason; it was not a search of project code.

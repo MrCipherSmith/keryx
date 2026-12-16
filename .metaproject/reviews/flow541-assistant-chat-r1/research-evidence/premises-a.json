@@ -1,0 +1,354 @@
+{
+  "judge": "review-premise",
+  "model": "claude-opus-5-5",
+  "premises": [
+    {
+      "finding_id": "F-001",
+      "verdict": "upheld",
+      "reasoning": "No intent signal for an uncapped retry. The editClosed comment (callbacks.ts:167) itself names 'already in this state' as a failure, and the sibling hub.ts:946-959 treats not-modified as done. The press-first order is reachable, and the fix brings this site in line with that sibling."
+    },
+    {
+      "finding_id": "F-002",
+      "verdict": "upheld",
+      "reasoning": "Same defect as F-001, filed by a second lens. No intent or practice signal against it, and classifying a 'rejected' edit as closed matches the sibling editServiceMessage/isNotModified handling in src/remote."
+    },
+    {
+      "finding_id": "F-004",
+      "verdict": "upheld",
+      "reasoning": "The operator chose queue-until-the-turn-ends and an answer of opened+queued (journal.md:85-86, :94). Desktop sends `queued` so the agent can tell the operator, and dropping it into `sent: true` defeats that choice. Showing system status is Nielsen #1. The fix is sound and consistent with R21's own `queued` wording (prd.md:133)."
+    },
+    {
+      "finding_id": "F-013",
+      "verdict": "upheld",
+      "reasoning": "A pinned help-contract test fails at head and passes at base, and src/cli.test.ts is untouched by the diff. Nothing marks the old text as kept on purpose. Updating NEW_LINES is the standard fix."
+    },
+    {
+      "finding_id": "F-014",
+      "verdict": "upheld",
+      "reasoning": "Same red pin as F-013, traced from the changed help text. cli-reference.md was updated, so the new wording is intended and only the test pin is stale."
+    },
+    {
+      "finding_id": "F-015",
+      "verdict": "upheld",
+      "reasoning": "The base design promises that a session which stopped waiting is not answered late (callbacks.ts header, check 4), and the daemon already reads Telegram settings live (readLiveTelegram). The CLI's 'restart it to be sure' line (commands/assistant.ts:276) comes from this branch and cannot ratify itself, and the Desktop writer restarts nothing. The defect stands at the severity reported."
+    },
+    {
+      "finding_id": "F-016",
+      "verdict": "upheld",
+      "reasoning": "Since base, set-chat promises 'applies immediately ... no restart is needed' (base commands/assistant.ts:211), but the daemon loads its bot once at start. The new file-based probe then reports a relay that cannot post. No signal shows this was intended, and AC6's 'unavailable at once' is broken."
+    },
+    {
+      "finding_id": "F-017",
+      "verdict": "owner-decision",
+      "intent_signals": [
+        {
+          "ref": "git show 2fb767a16c:src/assistant/display.ts:74,83",
+          "says": "since flow 540 the status view is a state-only snapshot: Telegram travels as a state or a classified error, 'no remedy text or secret travels'; it never carried a chat id"
+        },
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:100",
+          "says": "operator decision during T12: config read-back is a new `keryx assistant config show --json`, not the status view"
+        },
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:147-148",
+          "says": "the T14 run records 'status carries no chat id by design' and names the AC15 wording deviation openly"
+        }
+      ],
+      "reasoning": "The fact reproduces: status --json has no chat id. But the status view has been state-only since base, and the operator later chose config show as the read-back path. The gap is between a frozen criterion written before that decision and the decision itself. The code cannot settle which one should give way.",
+      "question": "AC15 says `assistant status --json` reports the saved chat id. The status view is state-only by design, and you chose `config show --json` for read-back. Amend AC15 or change status?",
+      "options": [
+        "amend AC15 via `keryx flow ac update` to name `config show --json`, recording the reason",
+        "add the chat id to the `status --json` view so AC15 holds as written"
+      ]
+    },
+    {
+      "finding_id": "F-022",
+      "verdict": "owner-decision",
+      "intent_signals": [
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md:7",
+          "says": "planned: 'The roster is the shell roster plus three assistant tools', with the profile as 'shell behaviour + assistant roster + pinned root'"
+        },
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:24",
+          "says": "operator decision 1: 'The assistant chat is a full agent.'"
+        },
+        {
+          "ref": "src/commands/acp.ts:642-645",
+          "says": "the help defines --profile assistant as 'the shell profile' bound to the workspace"
+        },
+        {
+          "ref": "docs/requirements/keryx-operator-assistant/prd.md:133",
+          "says": "R21, written in this branch: 'The agent never edits a project's files itself.'"
+        },
+        {
+          "ref": "docs/requirements/keryx-operator-assistant/specification.md:138",
+          "says": "spec 6.1: 'edits no project's files. It acts in a project only through project_session_send.'"
+        }
+      ],
+      "reasoning": "The full shell roster, including unconfined shell_exec, is what the plan and the operator's 'full agent' decision asked for. It matches every shell-profile session, whose shell_exec is cwd-only too. The R21 and 6.1 sentences written in the same branch promise a confinement that nothing enforces. Which side gives way (a reduced or always-ask roster, or amended requirements) is a product choice. Security severity is left as reported; this only holds the finding for the owner.",
+      "question": "R21 says the chat never edits project files, but the planned 'full agent' roster includes the shell profile's unconfined shell_exec, which trust and auto run unasked. Enforce the boundary or amend R21?",
+      "options": [
+        "enforce: deny or force approval for shell_exec, shell_job_* and external spawn runs in the assistant profile",
+        "amend R21 and spec 6.1: the chat may act outside its workspace under the permission mode, and trust/auto lift approval"
+      ]
+    },
+    {
+      "finding_id": "F-027",
+      "verdict": "challenged",
+      "intent_signals": [
+        {
+          "ref": "src/lib/serve-server.ts:1069",
+          "says": "the long-running serve server calls the same synchronous listProjects refresh on its event loop"
+        },
+        {
+          "ref": "src/lib/serve-turn.ts:216",
+          "says": "serve turns iterate the refreshed listProjects the same way"
+        },
+        {
+          "ref": "src/assistant/session-feed.ts:180",
+          "says": "the session feed behind sessions_list, in the same ACP process, calls listProjects and its per-entry stat on every call"
+        },
+        {
+          "ref": "src/acp/assistant-tools.ts:231",
+          "says": "the second lookup in invoke is deliberate: 'the registry may have changed while the operator was deciding'"
+        }
+      ],
+      "reasoning": "The cost the finding names, a synchronous stat per registered project, belongs to the shared listProjects helper. Every long-running caller pays it: serve-server, serve-turn and the session feed this same session uses. The reviewer rates it microseconds on a local disk. The trigger, a hung hard-mounted volume, stalls those siblings the same way. Special-casing prepareSend would make one site differ from its siblings without removing the stall from the process, so the premise is weak at this site.",
+      "question": "This tool uses the shared listProjects refresh like serve and the session feed do. A hung network mount stalls all of them alike. Keep it consistent, or special-case this tool anyway?"
+    },
+    {
+      "finding_id": "F-030",
+      "verdict": "upheld",
+      "reasoning": "The module's own header (rights-write.ts:13) promises that any input revision is replaced, and the code refuses a bad one first. No signal picks the refusal over the header. The fix (validate without the writer-owned field) matches the stated contract."
+    },
+    {
+      "finding_id": "F-031",
+      "verdict": "upheld",
+      "reasoning": "'Nothing was written.' is false after a rename that already happened. No signal makes the wording deliberate, and the fix only splits one reason."
+    },
+    {
+      "finding_id": "F-032",
+      "verdict": "upheld",
+      "reasoning": "The roadmap header requires runtime claims to match source. The other changelog entries record per-state precision, such as 'merged into the package branch, nothing on main' (0.29.43). 'Nothing of A3 is built yet' contradicts the package docs in the same diff. The line dates from T5, before implementation (journal.md:38-39), and was never revisited."
+    },
+    {
+      "finding_id": "F-033",
+      "verdict": "upheld",
+      "reasoning": "Names are sanitized for display, and the matcher compares raw values. The tool description tells the model to copy the path it was shown. No signal of intent. The fix keeps the ambiguity check."
+    },
+    {
+      "finding_id": "F-034",
+      "verdict": "upheld",
+      "reasoning": "The Rust comment states the intent: 45 s sits 'below keryx's own 60 s wait, so keryx gets a reason, not a silence' (assistant_chat.rs:60-62). The unbounded open phase breaks that intent. A silently dropped late success that invites a duplicate send has no signal behind it."
+    },
+    {
+      "finding_id": "F-041",
+      "verdict": "upheld",
+      "reasoning": "The pin exists for a git home (assistant-workspace.ts:3-7), and session/list before session/new skips it. No signal of intent. The fix routes storeCwd through the same ensure call the registry uses."
+    },
+    {
+      "finding_id": "F-042",
+      "verdict": "upheld",
+      "reasoning": "The sibling field `expired` reaches the tick, and `settledInChat` does not. Nothing marks it as test-only. A dead production field is a minor clean-code defect."
+    },
+    {
+      "finding_id": "F-043",
+      "verdict": "upheld",
+      "reasoning": "The project's own practice for this class is ensureKeryxSubdir (config-dir.ts:297-329), which walks and chmods every level because mkdir's mode applies only at creation. The help claims 'created owner-only' (acp.ts:643), but an existing or symlinked directory is accepted as is. Security finding: held at the reported severity."
+    },
+    {
+      "finding_id": "F-044",
+      "verdict": "upheld",
+      "reasoning": "loadHeldSession compares a path.resolve'd root with an unresolved one. No signal accepts a relative KERYX_HOME on purpose, and resolving once at the boundary is the idiomatic fix."
+    },
+    {
+      "finding_id": "F-045",
+      "verdict": "upheld",
+      "reasoning": "The journal accepted the pin for 'store key, lease, hooks and slate' (journal.md:59). The plan's risk names both resolvers that must respect it (plan.md:74). The contained-path resolver was not covered, so the workspace module's 'every tool agrees' claim is untrue. Security finding: held as reported."
+    },
+    {
+      "finding_id": "F-047",
+      "verdict": "upheld",
+      "reasoning": "The guard was copied from the 0600 writer, where chmod is meaningless on Windows. Here the missing chmod makes the loader refuse every file. No platform decision is recorded: the journal lists Windows chmod as untested (journal.md:47). The fix offers to declare the feature POSIX-only, which is sound either way."
+    },
+    {
+      "finding_id": "F-048",
+      "verdict": "upheld",
+      "reasoning": "The journal leaves the copy open for review (journal.md:104), and nothing marks it as accepted. The CLI view already exports floorClasses, so exporting requestClasses beside it is the consistent fix."
+    },
+    {
+      "finding_id": "F-052",
+      "verdict": "upheld",
+      "reasoning": "The branch already records the gap: 'hub_sessions requests are not pinned' (journal.md:61). One root boundary agrees with the plan's alias design (plan.md:7) and does not touch the 51 shellProfile sites the plan rejected."
+    },
+    {
+      "finding_id": "F-053",
+      "verdict": "upheld",
+      "reasoning": "At base, assistant-leg imported only leaf decision modules. Pulling the daemon runner into every ACP session for a read-only probe has no signal behind it, and moving it to a leaf module is the standard fix."
+    },
+    {
+      "finding_id": "F-054",
+      "verdict": "upheld",
+      "reasoning": "The operator decided that tokenSet exists (journal.md:101), not where it is computed. telegramStatus already loads the token inside the status model, so moving the boolean there is consistent and removes a secret-returning import from the view."
+    },
+    {
+      "finding_id": "F-055",
+      "verdict": "upheld",
+      "reasoning": "The header declares config-write operator-only, but the daemon's reader imports it. The sibling rights-write is guarded by an importer pin and this one is not. No signal makes the split deliberate."
+    },
+    {
+      "finding_id": "F-056",
+      "verdict": "upheld",
+      "reasoning": "Same root-mismatch class as F-045, filed by the architecture lens. The journal's acceptance (journal.md:59) covers only the session resolver."
+    },
+    {
+      "finding_id": "F-057",
+      "verdict": "upheld",
+      "reasoning": "The sibling rights loader in the same change has a typed reason. Prefix-matching prose for an exit code consumed by Desktop has no signal of intent. The fix aligns the two loaders."
+    },
+    {
+      "finding_id": "F-062",
+      "verdict": "upheld",
+      "reasoning": "The option's own doc says 'an answer (not a cancel or an error)' (assistant-leg.ts:289-290), keryx reads `cancelled` as a decline, and the approval twin counts only `selected`. The predicate contradicts its stated intent."
+    },
+    {
+      "finding_id": "F-063",
+      "verdict": "upheld",
+      "reasoning": "The closed key list is deliberate, and the reviewer keeps it. The finding is about unannounced skew when revision was added without a schema version bump (journal.md:42). A restart notice is a sound, minimal fix."
+    },
+    {
+      "finding_id": "F-064",
+      "verdict": "owner-decision",
+      "intent_signals": [
+        {
+          "ref": "src/commands/acp.ts:446-450",
+          "says": "base doc of rememberAcpModel scopes the shared default to 'the terminal and the desktop' starting new sessions on the same model, which are project surfaces"
+        },
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md:7",
+          "says": "the assistant profile is deliberately the shell profile by alias, inheriting shell behaviour rather than branching"
+        },
+        {
+          "ref": "src/commands/acp.ts:642",
+          "says": "help: '--profile assistant is ... the shell profile'"
+        }
+      ],
+      "reasoning": "Inheriting rememberModel follows from the planned alias. Whether the operator's model choice in the above-projects chat should move the shell's saved default is a product choice that no flow decision covers (the reviewer searched the plan, ACs and context and found none). Either answer is coherent.",
+      "question": "A model picked in the assistant chat becomes the saved model for new shell and Desktop project sessions. Share one saved model, or give the chat its own?",
+      "options": [
+        "keep one shared saved model, and say so in the chat's model picker and the --profile assistant help",
+        "give the assistant profile its own saved model (no rememberModel into the shell config)"
+      ]
+    },
+    {
+      "finding_id": "F-065",
+      "verdict": "upheld",
+      "reasoning": "The project's file-lock.ts header records this exact pairing (timeout below stale) as a fixed defect. Project practice supports the finding, and the fix follows the documented rule."
+    },
+    {
+      "finding_id": "F-066",
+      "verdict": "challenged",
+      "intent_signals": [
+        {
+          "ref": "apps/desktop/src/acp/client.ts:46-47",
+          "says": "idPrefix doc: a client that takes over a connection gets its own request-id prefix 'so a late reply to the other client's request never resolves one of this client's'"
+        },
+        {
+          "ref": "apps/desktop/src/acp/client.ts:104-105",
+          "says": "a response whose id is not in this client's pending map is dropped (`if (!p) return;`)"
+        },
+        {
+          "ref": "apps/desktop/src/assistant/useAssistantChat.ts:204-206",
+          "says": "each new owner builds its client with a random `${uuid}:` prefix for exactly this host behaviour"
+        },
+        {
+          "ref": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md:112",
+          "says": "the client-side idPrefix fix is recorded as the accepted mitigation"
+        }
+      ],
+      "reasoning": "The finding comes from a journal line and was not checked in code (confidence low). In code, a stale reply forwarded by the host carries an id from the old owner's prefix, so the new owner's client cannot match it and drops it silently. The stated impact, a stale reply delivered to the new owner, has no effect. What remains is a defence-in-depth preference for filtering in the host.",
+      "question": "The host forwards stale replies, but each owner's unique id prefix makes the client drop them. Dismiss, or also require the Rust host to drop them?"
+    },
+    {
+      "finding_id": "F-080",
+      "verdict": "upheld",
+      "reasoning": "Each tick re-reads an inbox that is never pruned, and the reads repeat work done earlier in the same tick. No signal shows this was chosen. Minor as reported."
+    },
+    {
+      "finding_id": "F-081",
+      "verdict": "upheld",
+      "reasoning": "The journal makes the screenshots deliberately local (journal.md:151), and the repository is public. Other flows commit evidence images under evidence/ (flow 487), so ignoring only `screenshots/` is a narrow, consistent hardening. Security finding: held as reported."
+    },
+    {
+      "finding_id": "F-082",
+      "verdict": "upheld",
+      "reasoning": "The branch asks review to look at this (journal.md:71). The PRD's injection mitigation assumes approval-gated sends (prd.md:185). Session names can be model-written, unlike registry rows, so marking only sessions_list untrusted is a scoped, sound fix. Security finding: held as reported."
+    },
+    {
+      "finding_id": "F-085",
+      "verdict": "upheld",
+      "reasoning": "No test drives the withdrawal of a pending send_to_project. Nothing marks the gap as accepted."
+    },
+    {
+      "finding_id": "F-086",
+      "verdict": "upheld",
+      "reasoning": "Only the timeout path is tested, and turn-cancel reaching the injected send is unpinned. No signal against it."
+    },
+    {
+      "finding_id": "F-087",
+      "verdict": "upheld",
+      "reasoning": "The post-approval re-lookup is deliberate (assistant-tools.ts:231), so it deserves a test, and none changes the registry between the two calls."
+    },
+    {
+      "finding_id": "F-088",
+      "verdict": "upheld",
+      "reasoning": "Sanitization is pinned for projects_list only. sessions_list names come from other processes and are the riskier input (see F-082)."
+    },
+    {
+      "finding_id": "F-089",
+      "verdict": "upheld",
+      "reasoning": "The tool description documents the 'partial' source state, and no fixture builds it. Minor test gap, no signal against."
+    },
+    {
+      "finding_id": "F-090",
+      "verdict": "upheld",
+      "reasoning": "Only the held-session reload is driven. A not-held load under the pinned root, which is the restart path, is untested."
+    },
+    {
+      "finding_id": "F-091",
+      "verdict": "upheld",
+      "reasoning": "The omitted-cwd listing is covered for the assistant profile only. Low cost, no signal against."
+    },
+    {
+      "finding_id": "F-092",
+      "verdict": "upheld",
+      "reasoning": "Two behaviours the closeSettledInChat comment states (a retry after a failed edit, skipping while pending) have no test. FakeBotApi.failNext exists to drive them, and F-001 shows this code path is fragile."
+    },
+    {
+      "finding_id": "F-093",
+      "verdict": "upheld",
+      "reasoning": "The guards that keep the sweep off rows it does not own have no separating fixture. No signal against it."
+    },
+    {
+      "finding_id": "F-094",
+      "verdict": "upheld",
+      "reasoning": "The rights.ts header states the revision rule, and no fixture pins the new validated field."
+    },
+    {
+      "finding_id": "F-095",
+      "verdict": "upheld",
+      "reasoning": "The revision-floor and failure branches of the writer (non-JSON, bad previous revision, unreadable, busy, read-back mismatch) are untested."
+    },
+    {
+      "finding_id": "F-096",
+      "verdict": "upheld",
+      "reasoning": "The gate was changed so the assistant profile gets session sync, and no fixture passes profile 'assistant'. Reverting the gate would stay green."
+    },
+    {
+      "finding_id": "F-097",
+      "verdict": "upheld",
+      "reasoning": "The changed spread that gives the assistant profile routingProviders is unpinned, and the reviewer offers 'accept the gap and say so' as an option. No signal against it."
+    }
+  ]
+}

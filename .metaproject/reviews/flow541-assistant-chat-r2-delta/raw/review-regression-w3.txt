@@ -1,0 +1,44 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Wave 3, slice-03 (src/commands/acp.ts: the assistant chat's own model, F-064; src/commands/assistant.ts: config set message, config show chat keys, status help). Question asked: does the fix delta break a behaviour that already worked in the code that depends on these files? One major regression: the assistant chat no longer restarts on the endpoint of the model it was on. Before the delta, a model picked in the assistant chat went through `rememberAcpModel`, which saves the choice's `baseUrl` (acp.ts:497-504), and the next `keryx acp --profile assistant` start took `resolveTuiStartup`'s saved-selection branch, which applies `savedCfg.baseUrl` (src/commands/shell.ts:3638-3652). After it, `rememberAssistantChatModel` stores only provider and model, and the start passes them as `providerArg`/`modelArg`, so `resolveTuiStartup` takes its flag branch (shell.ts:3628-3636), which uses only the `--base-url` flag. Other paths checked and found unchanged: `rememberModelFor` for `shell`/`editor` still calls `rememberAcpModel` (only an explicit undefined `configDir` is passed, as before); the server treats a throwing `rememberModel` as best effort (server.ts:1982-1986), so an invalid assistant config.json only logs; `readAssistantChatSelection` falls back to the shell's selection when the config cannot be used; `config set` messages and `config show` lines are accepted output changes. Claimed round-1 closure in this slice: F-064 is partial. The shell's saved selection is no longer touched, but the chat's own selection loses the endpoint (finding RR-W3-001). Coverage limits: the blast-radius set holds 40 files and the cap dropped 14, among them src/cli.ts, scripts/verify-native-coverage.ts and src/commands/help.ts via acp.ts, and src/commands/shell.ts via display.ts. I opened shell.ts (resolveTuiStartup, realMakeProvider), src/acp/models.ts, src/acp/server.ts and src/harness/provider/make-provider.ts by hand, because the break lands across that boundary. Not run: no test, and no live start of the assistant chat (read-only lane).",
+  "slices": [
+    { "id": "slice-03", "status": "DONE", "coverage": "read in full (221 lines); acp.ts opened at head around resolveAcpProvider, rememberAcpModel and the server options" }
+  ],
+  "findings": [
+    {
+      "id": "RR-W3-001",
+      "severity": "major",
+      "reviewer": "review-regression",
+      "file": "src/commands/acp.ts",
+      "line": null,
+      "quote": "    providerArg: chat?.provider ?? parsed.provider,",
+      "problem": "The assistant chat's own model selection (`chat.provider`/`chat.model`, review r1 F-064) drops the endpoint of the chosen model, so the next assistant chat start builds the provider against its default endpoint. `rememberModelFor(\"assistant\")` saves through `rememberAssistantChatModel`, which writes only `choice.providerId` and `choice.modelId` (acp.ts:137). `AcpModelChoice.baseUrl` (src/acp/models.ts:28) is discarded, although the choice list fills it from auth.json `baseUrls` (pinned by acp.test.ts 'a saved per-provider endpoint (auth.json baseUrls) is what a switch is built against'). On the next start, `resolveAcpProvider` passes the chat pair as `providerArg`/`modelArg` (acp.ts:266-269). `resolveTuiStartup`'s flag branch (src/commands/shell.ts:3628-3636) then sets `initial` with only the `--base-url` flag and never reads `savedCfg.baseUrl` or `baseUrls[provider]`. `make(initial.provider, initial.model, initial.baseUrl)` (acp.ts:296) goes to `realMakeProvider`/`makeProvider`, which use only `opts.baseUrl` (shell.ts:1448-1452). The provider therefore gets its built-in endpoint. Before the delta, the assistant profile saved through `rememberAcpModel`, which keeps `choice.baseUrl` (acp.ts:497-504). The start then took the saved-selection branch, which applies `savedCfg.baseUrl` (shell.ts:3644).",
+      "impact": "This affects an operator whose provider needs a saved endpoint: Ollama on another host, a gateway or internal endpoint saved in auth.json `baseUrls`, or an OpenAI-compatible endpoint. After that operator picks a model in the assistant chat, or saves Chat provider/Chat model in Settings → Assistant (ChatModelSection writes the same keys, also without an endpoint), the next start of the chat runs against the provider's default endpoint. The start can come from a Desktop relaunch, a chat restart or the process exiting. Turns then fail with a connection error, or reach the provider's public endpoint instead of the operator's gateway. Before the delta, the restarted chat ran on the saved endpoint. This is reached by the ordinary model picker in the chat. The flag branch also ignores the saved endpoint when `chat.provider` equals keryx shell's saved provider.",
+      "suggested_fix": "Keep the endpoint with the chat's selection. Either save `choice.baseUrl` beside the pair (for example `chat.baseUrl`, validated by `parseAssistantConfig` and cleared when a choice has none, as `rememberAcpModel` does), or resolve it at start for `chat.provider` by the shell's own rule: `baseUrls[provider]`, else `savedCfg.baseUrl` when `savedCfg.provider === provider` (the rule src/commands/review-desk-provider.ts:17 already applies). Then pass it to `resolveTuiStartup` as `baseUrl`, without letting a `--base-url` flag lose precedence. Add a case to the F-064 block of src/commands/acp.test.ts: auth.json with `baseUrls: { deepseek: <url> }`, a remembered chat choice carrying that `baseUrl`, and a restart through `resolveAcpProvider`. The test must assert that `makeProvider` receives the URL.",
+      "evidence": "Traced at head 77c422b46 by reading, not run. Write: acp.ts:132-139 `rememberAssistantChatModel` → `editAssistantConfigFile(... chat: { ...previous, provider: choice.providerId, model: choice.modelId })`, with no baseUrl. Read: acp.ts:561 `readAssistantChatSelection` → acp.ts:266-274 `resolveTuiStartup({ providerArg: chat?.provider ?? parsed.provider, modelArg: chat?.model ?? parsed.model, baseUrl: parsed.baseUrl, ... })` → shell.ts:3628 `if (providerArg !== undefined && modelArg !== undefined) return { initial: baseUrl === undefined ? { provider, model } : {..., baseUrl} }` (flag only) versus shell.ts:3644 `const savedBase = savedCfg.baseUrl ?? baseUrl` (saved branch, the base behaviour). Build: acp.ts:296 → shell.ts:1448-1452 `makeProvider(name, model, { fetch, ...(baseUrl !== undefined ? { baseUrl } : {}), ...oauth })`; src/harness/provider/make-provider.ts:90 reads only `opts`. Base save path: acp.ts:497-504 `rememberAcpModel` writes `...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {})`. Round-1 F-064 (src/commands/acp.ts:561, the assistant profile inherited `rememberAcpModel`) is closed for the shell's selection and half-closed for the chat's own: the endpoint of the chat's choice is lost (round-1 F-064 still reproduces as a wrong restart model binding when the choice carries a baseUrl). The new tests in acp.test.ts (F-064 block) use providers with no saved endpoint, so they cannot see this.",
+      "confidence": "high",
+      "blocking_merge": false,
+      "location_class": "in-diff",
+      "class_scope": {
+        "sites": [
+          "src/commands/acp.ts:268",
+          "src/commands/acp.ts:137"
+        ],
+        "enumeration_method": "`keryx ctx rg` for `rememberModel|providerArg|assistantChat|readAssistantChatSelection` over src/commands/acp.ts and src/acp/server.ts. `rememberModel` has one producer for the assistant profile (`rememberModelFor`, acp.ts:609 → acp.ts:137) and one consumer (server.ts:1983). The chat selection has one reader (`readAssistantChatSelection`, acp.ts:561), and it reaches the start resolver at one place (acp.ts:266-269). `resolveTuiStartup` (src/commands/shell.ts:3614) is the only start resolver, and its flag branch is the one that ignores saved endpoints. The Settings writer (apps/desktop/src/assistant/settings/ChatModelSection.tsx) has no endpoint to save. It reaches the same start site, so it is covered by acp.ts:268 and is not a separate breaking caller."
+      }
+    }
+  ],
+  "prior_dispositions": [
+    { "id": "F-064", "disposition": "partial" }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 1, "minor": 0, "info": 0 }
+}
+```
+
+Summary: one major regression. The assistant chat's own model selection (F-064 fix, src/commands/acp.ts) saves no endpoint, and its start bypasses the saved one. A chat restarted after a model pick therefore runs against the provider's default endpoint instead of the saved gateway or host. The cap dropped 14 files from the blast radius. The break lands in src/commands/shell.ts, which is one of them, so it was read by hand.

@@ -1,0 +1,132 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-ui-ux",
+  "summary": "Flow 541 round 2, slice-01 (code mode; no render supplied). Product: Keryx Desktop. Audience: the operator who runs projects and the assistant chat above them. Primary task of the touched surfaces: chat with the assistant and act on its approvals (Assistant view, rail Assistant item); keep the assistant's Settings correct (Settings -> Assistant). Surface type: app screens, so only Behavioral slop, Components & surfaces, Motion and the craft thresholds apply. Round-1 closures checked: F-005 is closed (every view now hears the chat's attention state and the rail's Assistant item shows a warn or pulsing dot with the words in its aria-label and title while the chat is off screen); F-010 is closed (a blank Telegram or deadline field now says 'Saved: X. A blank field keeps it', shows the saved value as placeholder, and every field the operator did not edit is refreshed after a save); F-011's in-UI path is closed (rights and Telegram re-read before writing and refuse on a changed revision or value; the re-read-to-write window is the known, deferred minor). New in the fix code: a refused stale save throws away the operator's unsaved edits (UX-001); New chat drops the conversation from the only UI that shows it, with no confirm and no way back (UX-002); the Telegram section's whole-section conflict is filed as an error on the Chat id field and marks it invalid (UX-003). Slop score 0 (T1 0, T2 0, T3 0) on the changed surfaces. WCAG 2.2 AA floor from code: no failing focus, name, target or motion check found on the changed controls (kit Button sm 24px high; the busy dot's pulse is stopped by the global prefers-reduced-motion rule in tokens.css); one 3.3.1 error-identification miss (UX-003). Viewports: not run.",
+  "slices": [
+    { "id": "slice-01", "status": "DONE", "coverage": "read in full (2531 lines); changed UI files opened at head: AssistantView.tsx, AppShell.tsx, styles.css, assistant.css, TelegramSection.tsx, ModelTimingSection.tsx, RightsEditor.tsx, ChatModelSection.tsx, AssistantSettings.tsx, SettingsField.tsx, components.css" }
+  ],
+  "prior_dispositions": [
+    { "id": "F-005", "disposition": "closed", "note": "Attention {pending, turn} is emitted to every view on change (assistant_chat.rs attention_change/emit_attention; bridge.ts announceAttention) and read at mount (assistant_attention). AppShell.tsx draws rail-dot-action/-busy on the Assistant item with aria-label 'Assistant, an approval waits for you' / 'Assistant, answering' and the same words in title while view !== 'assistant'. Opening Assistant from the project the window switched to attaches and receives the approval through pendingRequests. The window still switches to the target project; that is R21's 'open or bring forward', and the hidden chat is no longer silent." },
+    { "id": "F-010", "disposition": "closed", "note": "TelegramSection keeps()/hint(): 'Saved: X. A blank field keeps it: it cannot be cleared here.' and placeholder = saved value; topic help reworded to 'Not set: the default ... A saved name cannot be cleared here.'; save() refreshes every untouched field (refresh = done || !touched). ModelTimingSection: same hint and placeholder for deadlineSeconds; untouched fields refreshed after save." },
+    { "id": "F-011", "disposition": "closed", "note": "UI path only: RightsEditor re-reads rightsShow and refuses when revisionOf differs; TelegramSection re-reads config before a chat/users write and refuses when chat, users or topic differ from the baseline. The re-read-to-write window is the brief's known, deferred minor and is not re-raised." }
+  ],
+  "findings": [
+    {
+      "id": "UX-001",
+      "severity": "minor",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "        setDraft(now);\n        setBaseline(now);",
+      "problem": "A save refused because the settings changed elsewhere throws away the operator's unsaved edits. TelegramSection replaces the whole draft with the fresh values (`setDraft(now)`), so a typed chat id and user list are gone; RightsEditor's refusal calls `read()`, which does `setDraft(loaded)`, so every level the operator changed in the rights table is reset. The message then asks the operator to 'check them and save again', but what they meant to save is no longer on screen.",
+      "impact": "Trigger: the operator edits Chat id and Allowed user ids (or several rights rows) while another window or `keryx assistant config/rights` changes the same settings, then presses Save. Outcome: the save is refused (correct) and the operator's edits are erased; they must remember and retype them. Criterion: State: error, input kept; Nielsen #9 (help users recover from errors). Settings is a secondary view, so minor by the ui-anti-slop table.",
+      "suggested_fix": "On a conflict, update only the baseline (Telegram) or `view`/`saved` (rights) from the fresh read and keep the draft, so the next save compares against what keryx holds now. The existing 'Saved: X' hints and the rights table's saved-level column then show the operator both their edit and the other editor's value side by side; the refusal text becomes 'changed elsewhere: the saved values are shown beside your edits; save again to replace them'. The no-silent-overwrite guarantee is kept because the operator saves again knowingly.",
+      "evidence": "TelegramSection.tsx save(): on `normal(field, now[field]) !== normal(field, baseline[field])` it runs `setDraft(now); setBaseline(now);` then the 'They are reloaded: check them and save again' error. RightsEditor.tsx save(): on `revisionOf(current) !== revisionOf(view)` it calls `await read()`, and `read` does `setView(next); setSaved(loaded); setDraft(loaded);`. The reason in the comments (avoid overwriting another editor's change, review r1 F-011) is served by the refusal itself; discarding the draft is not needed for it (shared law 4 read).",
+      "confidence": "high",
+      "dedupe_key": "assistant-settings-conflict-discards-draft",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/settings/TelegramSection.tsx: save() conflict branch `setDraft(now)`",
+          "apps/desktop/src/assistant/settings/RightsEditor.tsx: save() revision-conflict branch `await read()`"
+        ],
+        "enumeration_method": "Read every save() in apps/desktop/src/assistant/settings/ (TelegramSection, ModelTimingSection, ChatModelSection, RightsEditor). Only TelegramSection and RightsEditor have a stale-write refusal; ModelTimingSection and ChatModelSection write per key and have none."
+      }
+    },
+    {
+      "id": "UX-002",
+      "severity": "minor",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/assistant/AssistantView.tsx",
+      "line": null,
+      "quote": "        <Button size=\"sm\" onClick={() => void chat.newChat()} disabled={!chat.canStartNewChat}",
+      "problem": "New chat replaces the conversation in one click, with no confirm and no Undo, and Desktop has no way back to the old one. `newChat` drops the previous session's dialogs and transcript (`dispatch({ t: \"removed\", sessionId: previous })`) and overwrites the one stored chat session id (`host.sessions.write(r.sessionId)`). The assistant chat has no session list: the stored id is the only session any view ever loads. The button's tooltip says the old chat 'is kept by keryx but no longer opened', which is true and leaves the operator nothing to open it with.",
+      "impact": "Trigger: the operator clicks New chat (deliberately or by mistake, it sits next to the title and, on the welcome screen, near Back) while the conversation holds context they still need (a plan, a list of projects it was told about). Outcome: the transcript disappears from every window for good, as far as Desktop goes. Criterion: destructive action with no confirm or Undo (ui-anti-slop Review severities), Nielsen #3 (user control and freedom). New chat is a secondary action of the Assistant view, so minor.",
+      "suggested_fix": "Either ask once ('Start a new chat? The current conversation will no longer be shown here.' with Cancel/Start new chat, skipped when the transcript is empty), or keep the previous session id and offer a short-lived Undo toast that writes it back and reloads it. If keeping old chats reachable is wanted later, a small 'Earlier chats' list over keryx's stored sessions would make the tooltip's promise usable.",
+      "evidence": "AssistantView.tsx: the New chat Button calls chat.newChat() directly, title 'Start a new conversation with the assistant. The current one is kept by keryx but no longer opened.' useAssistantChat.ts newChat(): `dialogs.dropSession(previous); dispatch({ t: \"removed\", sessionId: previous });` and `host.sessions.write(r.sessionId);`. `keryx ctx rg 'session/list|listSessions|sessions.write|sessions.read' apps/desktop/src/assistant`: only the stored-id read at connect and the two writes; the file header says session/list belongs to project windows only. F-079 (round 1) asked for the action; the action is fine, its lack of recovery is what this finding is about.",
+      "confidence": "high",
+      "dedupe_key": "assistant-new-chat-no-confirm-no-undo",
+      "class_scope": {
+        "sites": [
+          "apps/desktop/src/assistant/AssistantView.tsx: New chat Button"
+        ],
+        "enumeration_method": "Searched apps/desktop/src/assistant for every caller of newChat and every write of the stored chat session id (`keryx ctx rg 'newChat|sessions.write'`): one UI trigger (AssistantView) and the connect-time write that only replaces a session keryx no longer knows."
+      }
+    },
+    {
+      "id": "UX-003",
+      "severity": "minor",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+      "line": null,
+      "quote": "        setErrors({ chat: \"The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.\" });",
+      "problem": "Two section-wide conditions are reported as an error of the Chat id field: the stale-settings refusal and 'could not be re-read'. SettingsField then sets `aria-invalid` on the Chat id input (red border via `.field [aria-invalid=\"true\"]`) and announces the alert as that field's error, also when the operator only edited Allowed user ids and the Chat id is valid and untouched.",
+      "impact": "Trigger: the operator changes only Allowed user ids; another editor changed the topic meanwhile; Save. Outcome: the Chat id field turns red and its screen-reader description says it is in error, though nothing is wrong with it; the operator looks for a fault in the chat id. Criterion: WCAG 3.3.1 Error Identification (the item in error is identified; here a valid item is identified), Nielsen #9. Not on the primary flow, so minor.",
+      "suggested_fix": "Report the two section-wide conditions in a section-level `Banner tone=\"warn\"` (or the error line under the Save button), as RightsEditor does with its `error` state, and keep field errors for refusals that name a field.",
+      "evidence": "TelegramSection.tsx save(): `setErrors({ chat: \"The saved Telegram settings could not be re-read, so nothing was changed. Retry.\" })` and `setErrors({ chat: \"The Telegram settings changed elsewhere ...\" })`; the conflict test covers chat, users and topic. SettingsField.tsx passes `aria-invalid: true` to the control whenever `error` is set and renders the error with role=\"alert\". components.css: `.field [aria-invalid=\"true\"] { border-color: var(--danger); }`.",
+      "confidence": "high",
+      "dedupe_key": "telegram-section-conflict-on-chat-field"
+    },
+    {
+      "id": "UX-004",
+      "severity": "info",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+      "line": null,
+      "quote": "Saving takes effect on the chat's next session.",
+      "problem": "The section says a saved provider/model applies to 'the chat's next session', but nothing tells the operator when that is. The chat reloads its one stored session on every attach and launch, so a next session only starts through the new New chat button in the Assistant view (or when keryx forgets the stored one). An operator who saves a model and keeps chatting, or restarts the app, may expect the new model.",
+      "impact": "Unverified against a live run: whether a restart keeps the old model was not observed. If it does, the setting looks ignored until the operator discovers New chat. Nielsen #1 and #10.",
+      "suggested_fix": "Say it in the operator's terms: 'Applies to the next chat you start with New chat in the Assistant view; the current chat keeps its model.' Optionally add a link-styled action that opens the Assistant view.",
+      "evidence": "ChatModelSection.tsx help paragraph; useAssistantChat.ts connect loads `host.sessions.read()` and newChat is the only path to session/new besides a forgotten session (F-079 evidence). The keryx side that reads chat.provider/chat.model at session start is in slice-03 and was not read here.",
+      "confidence": "medium",
+      "publication": "question"
+    },
+    {
+      "id": "UX-005",
+      "severity": "info",
+      "reviewer": "review-ui-ux",
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "    canStartNewChat: status.kind === \"ready\" && !state.busy && !newChatBusy,",
+      "problem": "While `session/new` runs, New chat only turns disabled: no spinner, no 'Starting…' label, and the old transcript stays until the new session arrives. Every other async button on the touched surfaces swaps its label ('Saving…').",
+      "impact": "Unmeasured: if session/new takes longer than ~300 ms the operator sees a greyed button and an unchanged chat with no sign that anything is happening. Nielsen #1.",
+      "suggested_fix": "Pass `aria-busy` and swap the label to 'Starting…' (or the kit Spinner) while `newChatBusy` is true, as the Settings sections do with 'Saving…'.",
+      "evidence": "useAssistantChat.ts: `setNewChatBusy(true)` around `client.request(\"session/new\", ...)`; AssistantView.tsx renders the same 'New chat' content in every state. Timing of session/new not measured (no render, no live run).",
+      "confidence": "medium"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 3, "info": 2 },
+  "inputs_unreadable": []
+}
+```
+
+## Summary (review-ui-ux, wave 1, slice-01)
+
+**Verdict:** DONE. No blocker or major. Three minors, two info. Round-1 F-005, F-010 and the UI path of F-011 are closed at head.
+
+**Context:** Keryx Desktop, app screens (Assistant view, the rail's Assistant item, Settings -> Assistant). Primary task: chat with the assistant and act on its approvals; keep the assistant's settings correct. Mode: code only. No URL or screenshots were supplied.
+
+**Scores:** slop score 0 (T1 0, T2 0, T3 0; app-screen rows only: Behavioral, Components & surfaces, Motion). The WCAG 2.2 AA floor passes from the code except one 3.3.1 miss (UX-003). Viewports were not run.
+
+**Top 3 changes**
+1. Keep the operator's edits when a stale save is refused. Today Telegram and Rights throw them away (UX-001).
+2. Give New chat a confirm or an Undo. Today the old conversation cannot be reached again from Desktop (UX-002).
+3. Report the Telegram section-wide conflict and re-read failure at section level, not as a Chat id error (UX-003).
+
+**What works (keep)**
+- The rail Assistant dot reuses the project rail's dot and states. Its words are in `aria-label` and `title`, so the status is not carried by colour alone. It hides while the chat is on screen.
+- The blank-field hints now name the saved value and say a blank keeps it.
+- The chat-model section uses a picker list when there is one and typed fields when there is none, and says which.
+- The New chat tooltip says the old conversation is kept by keryx.
+
+**Remove one thing:** the duplicated reason text "A blank field keeps it: it cannot be cleared here." on Telegram versus "A blank field keeps it." on Model and timing. Pick one wording.
+
+**Checks not run**
+- Live render at 1440, 768 and 390 px, light and dark. There is no URL or screenshots, and starting the app or a server is outside this reviewer's read-only limits. A render of Settings -> Assistant, and of the project rail with the Assistant dot in both states, would close this gap.
+- Computed contrast of the warn dot and its `--bg-canvas` ring on `.rail-btn:hover`. Not measured.
+- Tabbing through the conflict refusal and New chat with a screen reader.
+- Timing of `session/new` for the New chat busy state.
+- The keryx side of chat.provider/chat.model (slice-03), which is not in this slice.

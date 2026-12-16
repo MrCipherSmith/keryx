@@ -1,0 +1,680 @@
+[
+  {
+    "file": "apps/desktop/src/App.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/acp/client.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpClient"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/components/Markdown.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/panels/RunButton.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/panels/SideTabs.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/platform/assistant.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "apps/desktop/src/session/ChildPanel.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/session/Composer.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/session/ProvidersDialog.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpClient"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/session/SessionInfoPanel.dom.test.tsx",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/session/sessionFlagsWrite.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpClient"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/session/sessionSync.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "apps/desktop/src/shell/paletteNav.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "*"
+    ]
+  },
+  {
+    "file": "src/acp/assistant-leg.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCallbackHandler"
+    ]
+  },
+  {
+    "file": "src/acp/assistant-profile.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpShellRosterInput"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-tools.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-wake.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/child-channel-wiring.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/delegate-history-replay.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/editor-profile-golden.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hook-notices.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-sessions-cancel.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share-stored-copy.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/mcp-servers.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/acp/operator-cards.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/plan-staleness.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/prepare-review.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note-nonce.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note-rewind.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restore-origin-note.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/restored-system-line.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/server-archive.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-mcp.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-models.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-remember-model.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-side.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/server-turn-mark.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/session-lease.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/session-sync-status.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-command-views.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-commands.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-delegate-model.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-delegate-terminal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-goal-delegate.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-profile-modes.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-profile.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "buildAcpShellSessionTools"
+    ]
+  },
+  {
+    "file": "src/acp/shell-providers.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-routing.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-session-organize.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-session-switch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpShellRosterInput",
+      "buildAcpShellSessionTools"
+    ]
+  },
+  {
+    "file": "src/acp/shell-subagents.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-tasks.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/shell-voice-recap.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-hub-link.network.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/telegram-session.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "harness"
+    ]
+  },
+  {
+    "file": "src/acp/terminal-result-hub-share.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/acp/terminal-result.server.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "AcpServerOptions"
+    ]
+  },
+  {
+    "file": "src/assistant/answer-provider.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "askViaAssistant",
+      "createAssistantProvider"
+    ]
+  },
+  {
+    "file": "src/assistant/audit-journal.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCallbackHandler"
+    ]
+  },
+  {
+    "file": "src/assistant/fail-open-to-human.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "askViaAssistant",
+      "createAssistantProvider"
+    ]
+  },
+  {
+    "file": "src/assistant/never-auto-floor.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createAssistantProvider"
+    ]
+  },
+  {
+    "file": "src/assistant/process.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "loadAssistantConfig"
+    ]
+  },
+  {
+    "file": "src/assistant/rights-write.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createAssistantProvider"
+    ]
+  },
+  {
+    "file": "src/assistant/telegram-callbacks.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "createCallbackHandler"
+    ]
+  },
+  {
+    "file": "src/assistant/telegram-config.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "loadAssistantConfig"
+    ]
+  },
+  {
+    "file": "src/assistant/telegram-escalation.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "escalatePending",
+      "readEscalation"
+    ]
+  },
+  {
+    "file": "src/assistant/telegram-topic.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "defaultAssistantConfig"
+    ]
+  },
+  {
+    "file": "src/cli-registry.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/acp.process.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-ac-check-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-ci-triage-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-comments-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-conform-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-floor-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-comments-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-contract-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-docs-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-profile-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-risk-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-rules-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-scenarios-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-select-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-jev-triage-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-learn-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-learn-reviewer-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-operator-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-parity-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/review-premises-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/commands/serve.cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/flow/base-branch-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/flow/owner-status-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/harness/external/codec/antigravity-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/harness/external/codec/claude-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/harness/external/codec/codex-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/hub/work/cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/integrations/issues-launch.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/remote/desktop-telegram-loopback.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/review/cost-cli.test.ts",
+    "reason": "related-test",
+    "symbols": []
+  },
+  {
+    "file": "src/session/sync/emit-points.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "shellHarness"
+    ]
+  },
+  {
+    "file": "src/tui/assistant-command.test.ts",
+    "reason": "graph-consumer",
+    "symbols": [
+      "buildStatusView",
+      "renderStatusText"
+    ]
+  }
+]

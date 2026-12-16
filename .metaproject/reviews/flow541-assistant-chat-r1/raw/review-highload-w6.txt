@@ -1,0 +1,68 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-highload",
+  "summary": "I read slice-09 in full against base 2fb767a16c. It covers src/commands/acp.ts (assistant profile wiring), commands/agent.ts (refuseBeforeApproval for write-risk tools), commands/assistant.ts with its tests (config set/show, telegram set-users/set-topic, rights show/set, the set-token argv refusal), interactive-tools.ts (doc), config-dir.ts writeReadOnlyFileAtomic, group-subcommands.ts, keryx-home.ts assistantWorkspaceDir and session/paths.ts resolveProjectRoot with the .keryx-root pin. I found no concurrency defect in this slice. Every config.json writer the new verbs reach goes through editAssistantConfigFile under `${file}.lock`: config set, set-users, set-topic, and set-chat via saveAssistantTelegramConfig. rights set does its revision read-modify-write under `${file}.lock`. Both files are replaced with a temp-file-then-rename (pid+uuid temp name), so the running decider never reads a torn file. Desktop (assistant.rs) and the dev bridge write only by running these CLI verbs, with a timeout, and close stdin, so no second writer bypasses the lock. The `revision` counter is only what the operator sees: the decider keys its records on rightsVersion, which is a hash of the file's content (rights.ts:137), so a counter restart after a corrupt file cannot make the decider read old rights. Starting a session sync sender for the assistant profile adds one sender per assistant `keryx acp` process beside the shell one. sender.ts is already multi-process: it takes a per-entry outbox lock, and a session another process is uploading is skipped, not counted as a failure. refuseBeforeApproval is synchronous and has no side effect, and invoke looks the project up again after approval (assistant-tools.ts:231), so there is no TOCTOU between the refusal and the send. One info: the new piped-stdin reader buffers its whole input with no cap. Not refiled: the 5 s / 10 s lock wait vs stale window (already filed). Also not refiled: the send_to_project takeover replay (review-highload w2 F-001) and the late answer and registry stat cost (review-highload w4 F-001/F-002).",
+  "slices": [{ "id": "slice-09", "coverage": "full", "status": "DONE" }],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "info",
+      "repo": "keryx",
+      "file": "src/commands/assistant.ts",
+      "line": 386,
+      "quote": "for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));",
+      "problem": "`readPipedStdin` (rights set) keeps every stdin chunk in memory until EOF, with no byte cap and no time limit. The rights document is a few KB. Nothing stops `keryx assistant rights set` from buffering an endless or very large pipe before JSON.parse ever runs. The token path at line 161 has the same shape.",
+      "impact": "Trigger: the operator pipes the wrong thing, for example a log, `yes`, or a stream that never closes. The CLI process grows memory until it is killed, or it waits forever. No shared state is damaged: the lock is taken only after the read, so a hung reader blocks no other writer. Both Desktop callers bound it from outside: assistant.rs runs the CLI with SETTINGS_TIMEOUT 30 s and writes a fixed buffer, then closes stdin, and bridge.ts aborts after 30 s. So only a hand-typed misuse reaches it. Info: no concurrent or load trigger, and the damage stays inside one operator's own process.",
+      "suggested_fix": "Cap the read: stop and throw once the buffered total passes a fixed limit, for example 256 KB for rights and 4 KB for a token. Report it as \"the rights document is larger than N KB; nothing was written\" (exit 2). Optional: share one bounded reader between readPipedStdin and the piped branch of readSecretFromStdin.",
+      "evidence": "assistant.ts:382-388 readPipedStdin: `const chunks: Buffer[] = []; for await (...) chunks.push(...)`, then `Buffer.concat(chunks)`, with no size check. runRightsSet calls `(deps.readInput ?? readPipedStdin)()` before replaceRightsFile takes the lock (rights-write.ts replaceRightsFile → withFileLock). assistant.ts:161 has the same loop for the token. Counterparts: apps/desktop/src-tauri/src/assistant.rs:95 SETTINGS_TIMEOUT 30 s, :256-264 stdin piped then dropped (closed); apps/desktop/dev/bridge.ts:812 AbortSignal.timeout(30_000).",
+      "confidence": "high",
+      "reviewer": "review-highload",
+      "dedupe_key": "assistant-cli-piped-stdin-unbounded",
+      "location_class": "in-diff"
+    }
+  ],
+  "needs_context": [],
+  "inputs_unreadable": [],
+  "follow_ups": [
+    "Test evidence research-evidence/verify-tests-to-run-1.txt is present and records exit 0 for the tests-to-run command (it includes src/commands/assistant.test.ts, src/lib/config-dir.*.test.ts and src/commands/acp.test.ts). No tests were run by this reviewer (read-only)."
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 1 }
+}
+```
+
+## High-Load Review
+Scope: branch feat/assistant-chat-agent, base 2fb767a16c..170188e42 (diff mode). I read slice-09 in full. Load profile: none was provided. The concrete triggers I used: several `keryx acp` processes (shell and assistant profiles) on one data directory, Desktop's Settings tab and a terminal writing the same assistant config/rights files at once, and the running decider reading while a writer replaces the file.
+
+Summary: I found no race, lost update or unbounded shared growth in this slice. All new config/rights writes are serialised by a file lock and are atomic renames. The extra session sync sender is safe across processes. Stats: blocker 0 | major 0 | minor 0 | info 1.
+
+### CLI / Multi-Session
+None detected. config set, set-users, set-topic and set-chat share `config.json.lock` through editAssistantConfigFile. rights set holds `rights.json.lock` for its revision read-modify-write. Desktop and the dev bridge only run these CLI verbs, so there is no unlocked writer. The assistant-profile sender in serveWithSessionSync depends on sender.ts's per-entry outbox locks, and a session another process is uploading is skipped.
+
+### Concurrency & Races
+None detected. writeReadOnlyFileAtomic sets 0444 on the temporary file before the rename, so a reader never sees a torn file or a writable one. The temp name carries pid+uuid, so concurrent writers never collide on it. refuseBeforeApproval is rechecked in invoke after approval. resolveProjectRoot now also checks for the pin file, but it reads only, with no mutation.
+
+### Resources
+F-001 (info): readPipedStdin buffers the whole stdin with no cap. Desktop callers are bounded by a 30 s timeout and close stdin.
+
+### Caching
+None detected. The decider keys on rightsVersion, the content hash, not on `revision`.
+
+### Lock Contention
+None beyond the item already filed: the 5 s lock wait vs the 10 s stale window. It is not refiled here.
+
+### Async / Queues
+None detected.
+
+### Retry / Timeout / Circuit Breaker
+None detected. A busy lock returns `busy` once with "try again". There is no retry loop.
+
+### Idempotency & Distributed Invariants
+None detected in this slice. The project_session_send replay and late-answer issues are w2 F-001 and w4 F-001. They are not refiled here.
+
+Clean Areas: Part 0, A, C, D, E, F and G reviewed with no findings. Part B has one info.
+
+Routing audit: graph_used: no (not-relevant: the slice and named counterparts were given); wiki_used: no (not-relevant); ctx_used: yes (keryx ctx rg/read); raw_rg_used: no.

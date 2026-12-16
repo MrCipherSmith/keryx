@@ -1,0 +1,1202 @@
+[
+  {
+    "id": "F-001",
+    "reviewer": "review-architecture",
+    "severity": "major",
+    "problem": "The assistant chat's provider and model are one value split over two config keys, and this round gives them two writers with different granularity: Settings → Assistant writes `chat.provider` and `chat.model` one `config set` at a time, choosing which keys to write by comparing the draft with `saved`, which is the `config` read when the tab loaded; the chat's own model switch (`rememberModelFor(\"assistant\")` → `rememberAssistantChatModel`, src/commands/acp.ts) writes both keys as a pair. Nothing re-reads before the Settings write (unlike the T18 fixes for rights and the Telegram chat/users), and there is no pair-write verb.",
+    "impact": "Trigger: Settings → Assistant is open (provider P0 loaded), the operator picks provider P1/model M1 in the assistant chat, then in Settings changes only the model to M2 (a P0 model) and saves. `changed(\"chat.provider\")` is false against the stale `saved`, so only `chat.model` is written. Outcome: config.json holds `chat.provider: P1, chat.model: M2`, a pair neither surface chose; the next chat process starts on it (readAssistantChatSelection takes it when both are set) and its first prompt fails on an unknown model, while the tab shows P0.",
+    "suggested_fix": "Give the pair one write path: a config-write function (and CLI verb, e.g. `config set-chat-model <provider> <model>` or `config set chat <provider>/<model>`) that writes both keys in one locked edit, used by Settings, the Rust/bridge `configSet` mirrors and `rememberAssistantChatModel`. Until then, re-read the config before the Settings write and refuse with the same \"changed elsewhere, reloaded\" message T18 uses for the Telegram chat when either key differs from what the tab loaded.",
+    "evidence": "ChatModelSection.tsx: `saved = config ? valuesOf(config) : EMPTY`; `changed = (key) => draft[key].trim() !== saved[key]`; `for (const key of order.filter(changed)) { await api.configSet(key, ...) }` with no re-read. src/commands/acp.ts `rememberAssistantChatModel` writes `{ ...previous, provider: choice.providerId, model: choice.modelId }`; src/acp/server.ts:1983 calls it on every explicit model switch. Same stale-snapshot class as round-1 F-011, whose fix covered only RightsEditor and TelegramSection.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "line": null,
+    "quote": "for (const key of order.filter(changed)) {",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/assistant/settings/ChatModelSection.tsx (save: per-key configSet from load-time saved)",
+        "src/commands/acp.ts rememberAssistantChatModel (pair write from the chat's model switch)",
+        "src/assistant/config-write.ts setAssistantConfigValue (per-key path behind `config set chat.provider|chat.model`)",
+        "apps/desktop/src-tauri/src/assistant.rs SettingsAction::ConfigSet (per-key mirror)",
+        "apps/desktop/dev/bridge.ts case \"configSet\" (per-key mirror)"
+      ],
+      "enumeration_method": "keryx ctx rg -n 'chat\\.provider|chat\\.model|chat: \\{|\"chat\"\\]' over src, apps/desktop/src, apps/desktop/src-tauri/src, apps/desktop/dev (tests and docs excluded), keeping only writes of the assistant config's chat block (Telegram `chat:` objects in src/remote are unrelated); every writer is one of the per-key `config set` path (CLI, Rust, bridge, Settings) or rememberAssistantChatModel. ModelTimingSection writes independent single keys (no pair), so it is not in the class."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-001",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f001b.dom.test.ts (verifier-b's f001 harness, real AssistantSettings + real keryx config writers, assertion flipped) -> 2 pass. Control (no chat switch): writes provider+model together, stored anthropic/sonnet. Repro (chat switch to ollama/qwen after the tab loaded, then Chat model=sonnet, Save): writes=[] stored={ollama,qwen} shownAfter=[ollama,qwen]. At 77c422b46 the same scenario wrote only chat.model and stored {ollama,sonnet}. ChatModelSection.save now re-reads, refuses a pair changed since load (reloads the tab, 'Nothing was overwritten') and writes both keys.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "There is no sign that the per-key write from the snapshot taken at load is deliberate for the chat pair. The section's own comment ('Provider first: a model is never saved under a provider that was refused', ChatModelSection.tsx save) shows that keeping the pair consistent is a design goal. T18 added re-reads for the same class of stale snapshot (round-1 F-011) in RightsEditor and TelegramSection, so the fix makes the Settings tab more consistent. The operator's known-and-deferred residual covers only the narrow window between the re-read and `rights set` in the rights save. It does not cover a section that never re-reads. The trigger and the outcome (a provider/model pair neither surface chose, and a chat that fails on its first prompt) stand."
+    }
+  },
+  {
+    "id": "F-002",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "The session layer's rule \"the turn slot is free\" (held, no turn, no keryx command in flight, no load holding it for its caller) now exists in three hand-written copies in useAcpSession.ts: `sendTerminalResults` (the `l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)` guard), the `arbitrate` filter, and the new `canStartTurn`. The public `sendPrompt` still enforces only the first two parts, and its doc comment tells callers to call `canStartTurn` first, so the invariant is pushed out to each caller (now `deliverToSession` in the assistant module).",
+    "impact": "Structural: the next rule added to the slot (another command kind, another hold) has to be added in three places and remembered by every caller of `sendPrompt` that must not be refused by keryx; a miss reproduces F-021 for that caller. No current defect.",
+    "suggested_fix": "Extract one `slotFree(reg, sessionId)` predicate in the session registry (or the hook) and use it in `sendTerminalResults`, `arbitrate` and `canStartTurn`; consider a `sendPromptIfFree` (or a flag on `sendPrompt`) so callers cannot forget the check.",
+    "evidence": "useAcpSession.ts: sendTerminalResults `if (!client || !l.initialized || !l.reg.held.has(sessionId) || l.reg.hasTurn(sessionId) || l.reg.commands.has(sessionId) || l.reg.heldForCaller.has(sessionId)) return null;`; arbitrate `&& !l.reg.heldForCaller.has(c.sessionId) && !l.reg.commands.has(c.sessionId)`; canStartTurn doc: \"`sendPrompt` checks only the first two, so a caller that must not have its prompt refused by keryx ... checks this first\".",
+    "confidence": "high",
+    "file": "apps/desktop/src/session/useAcpSession.ts",
+    "line": 1586,
+    "quote": "return reg.held.has(sessionId) && !reg.hasTurn(sessionId) && !reg.commands.has(sessionId) && !reg.heldForCaller.has(sessionId);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/session/useAcpSession.ts sendTerminalResults guard",
+        "apps/desktop/src/session/useAcpSession.ts arbitrate filter",
+        "apps/desktop/src/session/useAcpSession.ts canStartTurn",
+        "apps/desktop/src/assistant/sendToProject.ts deliverToSession (caller that must remember the check)"
+      ],
+      "enumeration_method": "keryx ctx rg `reg\\.commands\\.has|heldForCaller\\.has` in apps/desktop/src/session/useAcpSession.ts: three matches (562, 645, 1586)."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-002"
+  },
+  {
+    "id": "F-003",
+    "reviewer": "review-architecture",
+    "severity": "info",
+    "problem": "The host's attention count (\"approval cards and questions waiting for the operator\") is computed by exclusion: every pending agent → client request except `send_to_project`. The list of requests that actually raise an operator dialog lives in the client (`session/agentRequests.ts`: `session/request_permission`, `_keryx/ask_user`; `_keryx/prepare_review` is answered without a dialog). The bridge repeats the same exclusion (`method !== SEND_TO_PROJECT`).",
+    "impact": "Today every other agent → client request is answered at once, so the count is right. A future non-operator agent → client request that waits (or `prepare_review` while it is pending) would light the rail's \"an approval waits for you\".",
+    "suggested_fix": "Count by inclusion (an explicit set of operator-dialog methods shared by host and bridge, named next to `answerAgentRequest`), or leave a comment at `answerAgentRequest` that a new waiting method must be added to the host's exclusion.",
+    "evidence": "assistant_chat.rs `operator_requests`; dev/bridge.ts `assistantAttentionNow`; apps/desktop/src/session/agentRequests.ts lines 24-43.",
+    "confidence": "medium",
+    "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "line": 179,
+    "quote": "self.lines.iter().filter(|r| r.method != SEND_TO_PROJECT_METHOD).count()",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-003"
+  },
+  {
+    "id": "F-004",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "What makes a registered path an initialized keryx project (`<path>/.metaproject` is a directory) is a project-registry rule owned by `src/lib/project-registry.ts` (`isInitializedProject`, private, synchronous). The bounded refresh restates it in `src/acp/assistant-project-refresh.ts` as its own async `isInitialized`, and also re-derives `state: active|missing` from it, instead of the registry module exporting an async/bounded check that both the shared helper and the assistant tools use.",
+    "impact": "Structural: a change to the rule (another marker file, a symlink policy, a different `missing` meaning) has to be made in two modules, and the assistant's `projects_list` would silently disagree with `serve`, the session feed and the shell about a project's state if only one is changed. No current defect: the two definitions agree today.",
+    "suggested_fix": "Export an async `isInitializedProjectAsync(path)` (or `refreshProjectStateBounded`) from `src/lib/project-registry.ts`, keep `isInitializedProject` beside it, and have `listProjectsBounded` call the exported one; the operator's decision (only the assistant tools use the bounded read) is unaffected.",
+    "evidence": "src/lib/project-registry.ts:581-582 `function isInitializedProject(projectPath: string): boolean { return statSync(path.join(projectPath, \".metaproject\"), { throwIfNoEntry: false })?.isDirectory() === true;`; src/acp/assistant-project-refresh.ts `isInitialized` and `return { ...entry, state: answer ? \"active\" : \"missing\" };`.",
+    "confidence": "high",
+    "file": "src/acp/assistant-project-refresh.ts",
+    "line": 34,
+    "quote": "return (await stat(path.join(projectPath, \".metaproject\"))).isDirectory();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/lib/project-registry.ts isInitializedProject",
+        "src/acp/assistant-project-refresh.ts isInitialized"
+      ],
+      "enumeration_method": "keryx ctx rg -n '\\.metaproject\"\\)' in src/lib/project-registry.ts and the slice's src/acp files: one definition in each."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-004"
+  },
+  {
+    "id": "F-005",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "T17 changed the `_keryx/assistant/send_to_project` answer contract: the host (not the client) answers keryx; `cancelled` is a new refusal word (a withdrawn, untaken send); a text the project view took but never reported on is answered with a JSON-RPC error (-32000) saying the outcome is unknown, after 45 s + 120 s, not with `timeout ... nothing was sent` at 45 s. R21 was amended in this round (T16) but still lists the old seven words and \"Desktop gives up after 45 s with `timeout`\"; specification section 6.2 (`Desktop delivery`) still says \"The client answers ...\", lists the seven words and \"Desktop waits 45 s ... then answers `timeout`\". The code comments (assistant_chat.rs module doc, platform/assistant.ts `SendToProjectAnswer`) carry the new contract.",
+    "impact": "The requirements package is the contract between keryx (`src/acp/assistant-tools.ts`) and Desktop's answer; a reader implementing or testing against it misses `cancelled` and the unknown-outcome error. No runtime effect: keryx's `sendResult` already handles an error answer and any `opened: false` reason.",
+    "suggested_fix": "Amend R21 and spec 6.2: the host answers once per request id; add `cancelled`; state that a taken text without a report is answered as a JSON-RPC error with an unknown outcome (never \"nothing was sent\") after the further 120 s wait, usually after keryx's own 60 s wait has ended.",
+    "evidence": "prd.md R21 (this round's text); specification.md:155 and :158 (`The client answers ...`, `Desktop waits 45 s for the project's session to take the text, then answers timeout`); apps/desktop/src-tauri/src/assistant_chat.rs module doc and `CANCELLED`, `UNKNOWN_OUTCOME_CODE`, `TAKEN_REPORT_TIMEOUT`; apps/desktop/src/platform/assistant.ts `SendToProjectAnswer` doc lists `cancelled`.",
+    "confidence": "high",
+    "file": "docs/requirements/keryx-operator-assistant/prd.md",
+    "line": null,
+    "quote": "The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`.",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "class_scope": {
+      "sites": [
+        "docs/requirements/keryx-operator-assistant/prd.md R21",
+        "docs/requirements/keryx-operator-assistant/specification.md:155",
+        "docs/requirements/keryx-operator-assistant/specification.md:158"
+      ],
+      "enumeration_method": "keryx ctx rg -n 'queue-full' docs/requirements/keryx-operator-assistant: prd.md R21 and specification.md 155/157; 157 (16 per view) is still correct."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-005"
+  },
+  {
+    "id": "F-006",
+    "reviewer": "review-architecture",
+    "severity": "major",
+    "problem": "The assistant chat's own provider/model is read in `acpCommand`'s startup (src/commands/acp.ts), once, into `resolveAcpProvider` → `options.providerId/modelId` of `runAcpServer`, which fixes `launchChoice` for the life of the process; a new session starts on `rememberedValue` (the last model picked in the chat on this connection) or on that launch model (src/acp/server.ts `launchChoice`, `startOnRememberedModel`). Nothing re-reads `chat.provider`/`chat.model` per session. The user-facing contract written in this round says otherwise: Settings → Assistant \"Saving takes effect on the chat's next session.\" (ChatModelSection.tsx) and `keryx assistant config set chat.*` prints \"The assistant chat reads it when it starts a chat session.\" (src/commands/assistant.ts). Desktop keeps one `keryx acp --profile assistant` process across views, takeovers and New chat (assistant_chat.rs attach; useAssistantChat `newChat` sends `session/new` on the same process).",
+    "impact": "Trigger: the assistant chat is running in Desktop; the operator chooses provider P/model M in Settings → Assistant, saves, and starts a New chat (or waits for the next session). Outcome: the new session runs on the launch model or the model last picked in the chat, not P/M, although Settings said the save takes effect on the next session; P/M applies only after the chat process restarts (Restart in the chat, or quitting Desktop). The F-064 requirement \"the chat has its own model, chosen in Settings\" is therefore only half met.",
+    "suggested_fix": "Either read the selection per session: give `runAcpServer` an assistant-profile seam (e.g. `assistantChatModel: () => AssistantChatSelection | undefined`) consulted in `session/new` before `rememberedValue`/`launchChoice`, and have Settings' save clear the connection's remembered pick or let the explicit Settings choice win; or keep the read-once design and change the contract: Settings and `config set` say \"applies when the assistant chat restarts\" and Settings offers a restart of the chat process after a save. Update R20/spec 6.1 wording to whichever is chosen.",
+    "evidence": "src/commands/acp.ts:561 (the only call of readAssistantChatSelection outside tests) inside the startup `resolveAcpProvider(...)`; src/acp/server.ts:1736 `const launchChoice = acpModelChoice(options.providerId, options.modelId);` and the `rememberedValue` / `startOnRememberedModel` comment \"A NEW session starts on it ... else on the launch model\"; apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 \"Saving takes effect on the chat's next session.\"; src/commands/assistant.ts:280 \"The assistant chat reads it when it starts a chat session.\"; apps/desktop/src-tauri/src/bridge.rs:492 `ASSISTANT_ACP_ARGS = [\"acp\", \"--profile\", \"assistant\"]` (no flags, so the config is the only source). Round-1 F-064 was claimed closed by T15/T18.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 584,
+    "quote": "assistantChat: readAssistantChatSelection(undefined",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "src/commands/acp.ts:561 readAssistantChatSelection at process start (the only reader)",
+        "apps/desktop/src/assistant/settings/ChatModelSection.tsx:95 'Saving takes effect on the chat's next session.'",
+        "src/commands/assistant.ts:280 'The assistant chat reads it when it starts a chat session.'",
+        "apps/desktop/src/assistant/settings/ChatModelSection.tsx:2 header comment 'read when the assistant chat starts a session'"
+      ],
+      "enumeration_method": "keryx ctx rg -n 'readAssistantChatSelection\\(' over src and apps/desktop/src: one production call (acp.ts:561) plus tests; keryx ctx rg -n -F 'next session' / 'starts a chat session' / 'starts a session' over the changed Desktop and CLI files for the per-session claims. docs/docs/cli-reference.md and the spec say only 'starts on chat.provider and chat.model', which is ambiguous, not wrong."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-006",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f006b.test.ts (f006 adapted: harness passes newSessionModel: () => readAssistantChatChoice(), the wiring acp.ts now adds for profile assistant) -> 1 pass. session 1 test/x; after setAssistantConfigValue chat.model=y 'session 2 (New chat after save) model: test/y' (was test/x at 77c422b46); in-chat pick z carries to session 3 (test/z); a later Settings save of y wins in session 4 (test/y; was test/z). Unadapted f006.test.ts still prints test/x because it does not pass the new option; the production path acp.ts now sets it (site-confirmed in diff 887118989).",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "The operator's acceptance of the T15 wording 'The assistant chat reads it when it starts a chat session.' does not accept a read-once design. It accepts that sentence as the contract, and the Desktop text 'Saving takes effect on the chat's next session.' (ChatModelSection.tsx) says the same. The code reads chat.provider/chat.model once per process (acp.ts:561), and the Desktop chat process outlives New chat. So the code diverges from the contract the operator accepted. Either way the fix goes, code or text must change. The operator's F-064 decision ('own provider and model, chosen in Settings → Assistant') supports the per-session reading. Picking between the two fix options belongs to the fixer and the operator. The premise, that behaviour and the stated contract disagree, is not in doubt."
+    },
+    "merged_from": [
+      "review-degradation",
+      "review-logic"
+    ]
+  },
+  {
+    "id": "F-007",
+    "reviewer": "review-architecture",
+    "severity": "minor",
+    "problem": "The layout of the assistant's `config.json` (section/key nesting, how a missing or non-object section is treated) is owned by `src/assistant/config-write.ts` (`withNested`, `setAssistantConfigValue`, `SETTABLE_CONFIG_KEYS`). `rememberAssistantChatModel` in the ACP command module re-implements that nesting for the `chat` section by hand inside an `editAssistantConfigFile` callback, so the command layer now knows the persisted document shape of another module.",
+    "impact": "Structural: a change to how the chat selection is stored (a renamed key, a combined `provider/model` value, the pair write W1-F1 asks for) must be made in config-write.ts and in src/commands/acp.ts; a miss writes a document the loader refuses, which disables the whole assistant config (decider, relay) until fixed. No current defect: the write is validated by `editAssistantConfigFile`.",
+    "suggested_fix": "Add `setAssistantChatModel(provider, model, dir)` to src/assistant/config-write.ts (one locked edit of both keys via `withNested`) and call it from `rememberAssistantChatModel`; the same function can back a pair-write CLI verb for Settings (W1-F1).",
+    "evidence": "src/commands/acp.ts rememberAssistantChatModel: `const previous = typeof doc[\"chat\"] === \"object\" && doc[\"chat\"] !== null && !Array.isArray(doc[\"chat\"]) ? ... : {};` duplicating config-write.ts `withNested`'s `const previous = isRecord(doc[section]) ? doc[section] : {};`.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 159,
+    "quote": "return { ...doc, chat: { ...previous, provider: choice.providerId, model: choice.modelId } };",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-007"
+  },
+  {
+    "id": "F-008",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "show_project_for_assistant now returns the owner's own label when the owner view shows the target project, after only `touch` (projects.rs:253, which bumps recency and does not change `front`). It never activates that view. Two reachable cases: (a) a send to project B switched the owner's window to B (switch_project_view -> activate_project), so the owner view A is hidden; a later send to A now goes to the hidden view A while the window keeps showing B; (b) the owner view shows the chat (view === \"assistant\") and the send targets its own project: the text goes into the project session behind the chat view. Base (round-1 F-019) opened a second view of the folder and activated it, so the delivery was on screen (with the duplicate keryx F-019 reported).",
+    "impact": "The duplicate view of F-019 is gone, but the operator no longer sees the send land in case (a): R21 says Desktop 'opens or focuses that project's window' and the operator decision says acting in a project is 'visible in the UI'. The text is delivered correctly; only the visibility is lost.",
+    "suggested_fix": "In the early return, bring the owner view forward when it is not front (`if !inner.is_front(owner.label())` then activate it in its window, as switch_project_view's `Some((view, true, _))` branch does for another window), and leave case (b) as is or switch the view to the session only if the operator should watch it.",
+    "evidence": "Read projects.rs:1027-1045 (early return with touch only), projects.rs:253-259 (touch sets `shown`, not `front`), projects.rs:1069-1104 (switch_project_view activates the target and hides the caller via activate_project), assistant_chat.rs send_claimed (delivers to the returned label). Refute: no activation on the early-return path; useAssistantDeliveries runs in the hidden webview, so delivery succeeds unseen. Round-1 F-019 itself (second view) is closed.",
+    "confidence": "medium",
+    "file": "apps/desktop/src-tauri/src/projects.rs",
+    "line": 1032,
+    "quote": "if inner.shows(owner.label(), &identity) {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "flow541-assistant-chat-r2-delta#F-008"
+  },
+  {
+    "id": "F-009",
+    "reviewer": "review-degradation",
+    "severity": "info",
+    "problem": "take_delivery now marks the front delivery taken and answers None while it is taken. A project view whose webview reloads (not a close: view_closed does not run) after taking a text never reports it; the reloaded hook's take gets None, so every later text queued for that view waits behind the taken one until its 45 + 120 s wait drops it, and each of those times out after 45 s as `nothing was sent`. On base the reloaded view re-took the same front text and the queue moved on (at the cost of a possible double send, which the fix deliberately prevents).",
+    "impact": "Rare trigger (a webview reload mid-delivery); sends to that project fail for about two minutes, truthfully reported as not sent.",
+    "suggested_fix": "Release a taken delivery back to untaken, or answer it unknown, when the view's page loads again (an on_page_load hook or a take from a fresh hook instance carrying a page-generation id).",
+    "evidence": "base: `fn take_delivery(&self, label)` returned `waiting.front()` without a mark; head: assistant_chat.rs take_delivery returns None while `front.taken`; view_closed is called only from the close path (assistant_chat.rs:582), no page-load hook found by `keryx ctx rg 'view_closed|PageLoad|on_page_load' apps/desktop/src-tauri/src`.",
+    "confidence": "medium",
+    "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "line": 485,
+    "quote": "fn take_delivery(&mut self, label: &str) -> Option<DeliveryRequest> {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "base-diff",
+    "global_id": "flow541-assistant-chat-r2-delta#F-009"
+  },
+  {
+    "id": "F-010",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "T17 changed the send_to_project wire contract: a new refusal word `cancelled` (keryx withdrew the request before a view took the text), a JSON-RPC error with code -32000 instead of a result when a view took the text and then closed or never reported, a taken text waited for up to 45 + 120 s instead of 45 s, and a text queued (answer `queued: true`) also when a keryx command or a load holds the session's slot, not only when a turn runs. The docs this delta amended still describe base: spec 6.2 lists the old seven words and 'Desktop waits 45 s ... then answers `timeout`'; PRD R21 (rewritten in T16) lists the same seven words and 'gives up after 45 s with `timeout`'; cli-reference lines 607-612 likewise; the keryx tool's queued note says 'queued behind the running turn ... sent when that turn ends' when it may wait behind /compact. The Rust module doc (assistant_chat.rs) and platform/assistant.ts carry the new contract, so the two halves disagree.",
+    "impact": "A reader of the requirements or the CLI reference (or a non-Desktop client implementing the request) gets a contract that omits a refusal word and the error answer; the brief asks for doc/code mismatches after the R21 amendment to be reported.",
+    "suggested_fix": "Add `cancelled` and the unknown-outcome JSON-RPC error (and the 45 + 120 s taken wait) to spec 6.2, PRD R21 and cli-reference; say the text is queued while the session's turn slot is held (a turn, a command such as /compact, a load); word the tool note as 'queued until the session's turn slot is free'.",
+    "evidence": "head assistant_chat.rs module doc lists `cancelled` and the JSON-RPC error; specification.md:155 and :158, prd.md R21 (line 133), cli-reference.md:607-612 list only base words and the 45 s timeout; assistant-tools.ts sendResult note 'queued behind the running turn'; sendToProject.ts deliverToSession queues when canStartTurn is false. Refute: none of these docs were left untouched on purpose (R21 was edited in this delta).",
+    "confidence": "high",
+    "file": "docs/requirements/keryx-operator-assistant/specification.md",
+    "line": null,
+    "quote": "The reason starts with one of these words: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed`, `timeout`.",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "class_scope": {
+      "sites": [
+        "docs/requirements/keryx-operator-assistant/specification.md:155",
+        "docs/requirements/keryx-operator-assistant/specification.md:158",
+        "docs/requirements/keryx-operator-assistant/prd.md:133",
+        "docs/docs/cli-reference.md:607",
+        "src/acp/assistant-tools.ts (sendResult queued note)",
+        "apps/desktop/src-tauri/src/assistant_chat.rs (module doc, already correct)",
+        "apps/desktop/src/platform/assistant.ts (SendToProjectAnswer doc, already correct)"
+      ],
+      "enumeration_method": "keryx ctx rg 'cancelled|queue-full|45 s|whether it was sent' over docs/requirements/keryx-operator-assistant and docs/docs/cli-reference.md, plus every doc comment of the send contract in the slice-01/slice-02 diffs"
+    },
+    "degradation_class": "diff-vs-description",
+    "evidence_kind": "base-diff",
+    "global_id": "flow541-assistant-chat-r2-delta#F-010"
+  },
+  {
+    "id": "F-011",
+    "reviewer": "review-degradation",
+    "severity": "info",
+    "problem": "The host now answers a text a view took and then lost (CLOSED_TAKEN, reachable within keryx's 60 s wait) with a JSON-RPC error. keryx's error branch renders every error as 'project_session_send failed: the client refused the request for <project> (-32000: closed: ... whether it was sent is unknown)'. 'refused' and 'whether it was sent is unknown' contradict; a model may read 'refused' and send again.",
+    "impact": "Possible duplicate send by the agent after a view closed mid-delivery; the message text itself carries the truth.",
+    "suggested_fix": "For code -32000 (or any error), say 'the client could not say whether the text reached a session (<message>)' instead of 'refused'.",
+    "evidence": "assistant_chat.rs SendAnswer::Unknown line() writes `error: {code: UNKNOWN_OUTCOME_CODE, message}`; assistant-tools.ts sendResult `outcome.kind === \"error\"` branch.",
+    "confidence": "medium",
+    "file": "src/acp/assistant-tools.ts",
+    "line": 147,
+    "quote": "the client refused the request for ${where}",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "flow541-assistant-chat-r2-delta#F-011"
+  },
+  {
+    "id": "F-012",
+    "reviewer": "review-degradation",
+    "severity": "info",
+    "problem": "config.json now gains a top-level `chat` block as soon as the operator saves a chat model (Settings or an in-chat pick, rememberAssistantChatModel). The loader refuses unknown top-level keys, so a keryx built before this change that reads the same file refuses the whole config: an older running assistant then reads no Telegram chat (fail closed: posts nothing, no press counts) and an older session's askViaAssistant falls back to the default deadline. Whether that older keryx can be the one reading the file (Desktop bundles its own keryx; a terminal `keryx` on PATH may be older) is outside the code. If true: minor, the assistant's Telegram relay stops after a chat model is saved until both binaries match.",
+    "impact": "Version skew between Desktop's bundled keryx and the PATH keryx.",
+    "suggested_fix": "Check: with a released keryx (pre-flow-541) run `keryx assistant config show` against a config.json containing {\"chat\":{\"provider\":\"x\",\"model\":\"y\"}} and see whether it is refused.",
+    "evidence": "base parseAssistantConfig unknownKeys list had no `chat`; head adds it; rememberAssistantChatModel writes it.",
+    "confidence": "low",
+    "file": "src/assistant/config.ts",
+    "line": 88,
+    "quote": "const top = unknownKeys(raw, [\"telegram\", \"deadlineSeconds\", \"breaker\", \"tiers\", \"chat\"], \"config.json\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "degradation_class": "default-change",
+    "evidence_kind": "base-diff",
+    "global_id": "flow541-assistant-chat-r2-delta#F-012"
+  },
+  {
+    "id": "F-013",
+    "reviewer": "review-degradation",
+    "severity": "info",
+    "problem": "The comment says 'A poll that failed before Telegram ran', but tick.error is also set when escalatePending or the sweep throws after the loop is running (process.ts:301-303). Such a poll publishes `not-configured`, so assistantRelayAvailable answers false for that poll and a chat approval raised in that window goes to the chat card only. escalatePending catches most failures itself, so the trigger is an inbox read/write error.",
+    "impact": "Rare: one poll without relay after an inbox I/O error; base reported configured throughout.",
+    "suggested_fix": "Publish the poller's state (or keep the last reported one) when the error came after Telegram ran; reserve `not-configured` for a failure of recoverPending.",
+    "evidence": "process.ts:269-306 read; escalation.ts:557-666 catches send and record failures.",
+    "confidence": "medium",
+    "file": "src/assistant/process.ts",
+    "line": 306,
+    "quote": "reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? \"not-configured\") : \"not-configured\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "degradation_class": "behaviour-delta",
+    "evidence_kind": "consumer-trace",
+    "global_id": "flow541-assistant-chat-r2-delta#F-013"
+  },
+  {
+    "id": "F-014",
+    "reviewer": "review-degradation",
+    "severity": "minor",
+    "problem": "Settings refuses a model without a provider but saves a provider with the model left 'Not chosen' (ChatModelSection.save checks only `model !== \"\" && provider === \"\"`; choosing a provider clears the model), and `config set chat.provider x` alone is accepted. readAssistantChatSelection then returns undefined with no warning, so the chat starts on keryx shell's selection while Settings and `config show` display the saved provider. The same half pair given as flags is refused loudly (acp.ts:244-251).",
+    "impact": "The operator sees a provider chosen for the chat that is not used, with nothing saying why.",
+    "suggested_fix": "Refuse a provider without a model in Settings (as the reverse is), or warn on stderr / in the chat when only one of the two is set.",
+    "evidence": "acp.ts readAssistantChatSelection; ChatModelSection.tsx save guard and provider onChange clearing chat.model; acp.ts:244-251 refuses a half flag pair.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 127,
+    "quote": "return provider !== null && model !== null ? { provider, model } : undefined;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "degradation_class": "diff-vs-description",
+    "evidence_kind": "consumer-trace",
+    "global_id": "flow541-assistant-chat-r2-delta#F-014"
+  },
+  {
+    "id": "F-015",
+    "reviewer": "review-highload",
+    "severity": "major",
+    "problem": "A send_to_project outlives the chat process that asked for it. `ended()` (agent_exited, assistant_acp_stop) clears only `pending` and `turns`; `launched()` clears `in_flight` but leaves `deliveries` alone. The claimed send keeps running in its spawn_blocking wait (45 s untaken, 120 s more once taken), the project view still takes the queued text and submits it to its session, and `finish_send` then discards the answer because the generation moved or no process runs. The fix withdraws a queued text only on keryx's `$/cancel_request`, which a stopped or crashed process never sends. The dev bridge has the same gap: `assistantChatStop` and the exit handler leave `inFlight` and `deliveries` running, and the launch path clears `inFlight` without finishing its deliveries.",
+    "impact": "Trigger: Stop or restart of the assistant chat, or keryx exiting, while an approved send still waits for a project view (the view the send just opened is still starting its keryx, or its slot is held; up to 45 s). Outcome: the project's session runs a turn the operator meant to abort by stopping the chat, and neither the old nor the new chat hears about it.",
+    "suggested_fix": "Before clearing, withdraw every in-flight send: in `ended()` and at the top of `launched()` call `self.withdraw(key)` for each key of `in_flight` (an untaken delivery is removed and its waiter answered `cancelled`; a taken one is left to its real report, which is then dropped by the generation check). Mirror it in bridge.ts: call `withdrawSend(key)` for every `assistantChat.inFlight` key in `assistantChatStop`, in the proc exit handler, and before `inFlight.clear()` at launch. Add a host test: claim, queue, `ended()`, then `take_delivery` returns None and the waiter reads `cancelled:`.",
+    "evidence": "round-1 F-020 (the text is still submitted after the requester withdrew) still reproduces when the requester is the process itself. Trace: assistant_send_to_project claims under generation g -> send_claimed queues delivery d for project-3 (view still starting its session) -> operator presses Stop/Restart -> assistant_acp_stop calls inner.ended() (pending/turns only) -> deliveries[project-3] still holds d -> useAssistantDeliveries takes d once the session is ready and deliverToSession sends the prompt -> answer_keryx: finish_send(key, g) returns None (launched bumped generation, or session(CHANNEL) is None) -> nothing is reported anywhere. The module doc at assistant_chat.rs says the `$/cancel_request` of \"a stopped turn\" drops an untaken text; a stopped process is the same intent with no cancel line.",
+    "confidence": "high",
+    "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "line": null,
+    "quote": "    fn ended(&mut self) {\n        self.pending.clear();\n        self.turns.clear();\n    }",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "dedupe_key": "assistant-send-outlives-chat-process",
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src-tauri/src/assistant_chat.rs:342 (ended, called from agent_exited and assistant_acp_stop)",
+        "apps/desktop/src-tauri/src/assistant_chat.rs:333 (launched, clears in_flight, keeps deliveries)",
+        "apps/desktop/dev/bridge.ts:754 (assistantChatStop)",
+        "apps/desktop/dev/bridge.ts:719 (proc exit handler)",
+        "apps/desktop/dev/bridge.ts:684 (launch clears inFlight without finishing deliveries)"
+      ],
+      "enumeration_method": "keryx ctx rg 'fn ended|fn launched|function assistantChatStop|assistantChat.proc = null;|inFlight.clear' over assistant_chat.rs and dev/bridge.ts: every place the chat's process ends or is replaced; none touches deliveries"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-015",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "cd apps/desktop/src-tauri && cargo test --offline assistant -> 32 passed 0 failed, incl. assistant_ended_process_withdraws_its_untaken_sends (after ended(): take_delivery None, waiter answered 'cancelled:', finish_send None even after relaunch), assistant_relaunch_withdraws_the_last_process_untaken_sends (take_delivery None, waiter cancelled), assistant_taken_delivery_is_dropped_with_the_process_that_asked (delivery_wanted false after ended, finish_delivery refused). Relied on those new tests (the verifier-b crate copy was deleted); they assert the exact outcomes that were wrong at 77c422b46 (take_delivery = Some, no cancelled answer). Dev bridge mirror not re-executed.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "The host's own intent is against keeping deliveries across processes. `launched()` is documented as 'A new process runs: nothing of the last one is answered or handed over' (assistant_chat.rs ChatInner::launched), and the module doc drops an untaken text on the `$/cancel_request` of a stopped turn. Yet `deliveries` survives both `ended()` and `launched()`. No operator decision keeps an approved send alive after the chat is stopped. The T10 note 'a queued text survives a session release' concerns texts the project already took into its composer queue, not untaken deliveries. The fix (withdraw every in-flight key on end and on launch) reuses the existing withdraw path and aligns the bridge mirror."
+    },
+    "merged_from": [
+      "review-logic"
+    ]
+  },
+  {
+    "id": "F-016",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "A taken delivery whose report never comes blocks every later delivery for that view for up to 165 s (DELIVERY_TIMEOUT + TAKEN_REPORT_TIMEOUT). `take_delivery` returns None while the front is taken, so each send queued behind it is never taken and times out at 45 s. The report is lost when `assistantDeliveryResult` rejects (useAssistantDeliveries swallows it in its catch) or when the project webview reloads between take and report (same label, so `view_closed` never runs). The bridge's `assistant_take_delivery` gates the same way.",
+    "impact": "Trigger: one lost report (IPC failure or view reload mid-delivery). Outcome: for about two minutes every other send to that project is refused as `timeout: ... nothing was sent`. The reason is true, so nothing is mis-reported; the cost is a stalled project queue.",
+    "suggested_fix": "On the view, retry a failed `assistantDeliveryResult` a few times before giving up. On the host, let a freshly mounted delivery hook declare earlier takes lost, for example an `assistant_take_delivery` carrying a mount nonce that settles a taken front from another nonce as `Unknown` and moves on.",
+    "evidence": "useAssistantDeliveries.ts: `await assistantDeliveryResult(delivery.id, report);` inside `try { ... } catch { /* The host could not be reached: it times the delivery out ... */ }`. Before the fix the front could be taken again (the F-018 double delivery); the claim traded that for a head-of-line stall with no bound below 165 s.",
+    "confidence": "medium",
+    "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "line": 486,
+    "quote": "        let front = self.deliveries.get_mut(label)?.front_mut()?;\n        if front.taken {\n            return None;\n        }",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-taken-delivery-head-of-line",
+    "global_id": "flow541-assistant-chat-r2-delta#F-016"
+  },
+  {
+    "id": "F-017",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "The generation is checked under the chat lock, but the process is looked up afterwards. `assistant_acp_start` registers the new process in AppState inside `start_or_attach` and bumps the generation only later, in `inner.launched()` under a fresh chat lock. A send claimed by the old process whose report lands in that gap passes `finish_send` (generation not bumped yet) and `session(CHANNEL)` returns the new process, which receives the old request's answer.",
+    "impact": "Trigger: restart of the chat while a send claimed by the old process gets its report. Outcome: the new keryx gets an unsolicited JSON-RPC response (logged by src/acp/server.ts:4316 as an unexpected response); it would settle the wrong request only if its own outstanding request reused that id.",
+    "suggested_fix": "Keep the process in the claim: store the `Arc<AcpProcess>` (or a process identity) in `InFlight` at `claim_send` and write the answer to it only if it is still the running one. Or bump the generation in the same critical section that registers the process.",
+    "evidence": "assistant_chat.rs:653 `start_or_attach(CHANNEL, start, || bridge::launch_assistant(&app))?` then :654-657 `let mut inner = chat.inner.lock().unwrap(); ... inner.launched();`. Sends wait up to 165 s regardless of the process, so a report can arrive during a restart. The InFlight doc says \"an answer is written only to that process\".",
+    "confidence": "medium",
+    "file": "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "line": 811,
+    "quote": "    let id = app.state::<AssistantChat>().inner.lock().unwrap().finish_send(key, generation);\n    let Some(id) = id else { return };\n    let Some(proc) = app.state::<AppState>().session(CHANNEL) else { return };",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-answer-keryx-generation-gap",
+    "global_id": "flow541-assistant-chat-r2-delta#F-017"
+  },
+  {
+    "id": "F-018",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "The chat's provider and model are one choice but are saved by two separate `keryx assistant config set` processes. `readAssistantChatSelection` (src/commands/acp.ts) reads both when the chat starts a session. If a session starts between the two writes, or the second write fails (5 s config lock timeout, CLI failure, refusal), the chat runs on a pair nobody chose: the new provider with the previous provider's model. The comment \"a model is never saved under a provider that was refused\" covers only the other failure order.",
+    "impact": "Trigger: the second write fails, or New chat or an attach starts a session during the save. Outcome: the chat session starts on a mismatched provider/model (a provider error or the wrong model) until the operator saves again.",
+    "suggested_fix": "Write the pair in one locked edit: a verb that takes both (for example `config set-chat-model <provider> <model>`) backed by `editAssistantConfigFile`, as `rememberAssistantChatModel` does.",
+    "evidence": "The picker clears the model draft when the provider changes (`edit(\"chat.model\", \"\")`), so a provider switch is saved as provider=X, then model=\"\". Between the two, config.json holds X with the old model. The ACP side already writes both keys in one locked edit (`rememberAssistantChatModel`).",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "line": 123,
+    "quote": "    const order: ChatConfigKey[] = provider === \"\" ? [\"chat.model\", \"chat.provider\"] : [\"chat.provider\", \"chat.model\"];",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-chat-model-pair-non-atomic",
+    "global_id": "flow541-assistant-chat-r2-delta#F-018"
+  },
+  {
+    "id": "F-019",
+    "reviewer": "review-highload",
+    "severity": "info",
+    "problem": "The Telegram chat-id save re-reads the config and then calls `set-chat` in a separate CLI process. A users list another editor writes between the re-read and `set-chat` is still overwritten. This is the window the brief records as known and deferred for the T18 rights save; the Telegram path is a second site of that class.",
+    "impact": "No new outcome beyond the deferred rights window; recorded so the deferral names both sites.",
+    "suggested_fix": "When the deferred item is taken up, give `telegram set-chat` an expected-current guard (compare-and-set under the config lock), as for rights.",
+    "evidence": "TelegramSection.tsx:144 re-read, then the `saveChatAndUsers` step writes chat id and users together through `telegram set-chat`.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "line": 144,
+    "quote": "      const current = await readConfig();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-settings-reread-then-write-window",
+    "global_id": "flow541-assistant-chat-r2-delta#F-019"
+  },
+  {
+    "id": "F-020",
+    "reviewer": "review-highload",
+    "severity": "major",
+    "problem": "A row's deadline is still decided from two different reads. The session reads `deadlineSeconds` once, at submit (answer-provider.ts:204), waits that long, and never writes when it gives up (broker.ts awaitResolution: 'Never writes, so a session that gives up leaves the row pending'). escalatePending, however, decides whether to post and records `deadlineMs` from `deps.deadlineMs`, the assistant's live value at posting time (process.ts:285 `deadlineMs: liveDeadlineMs()`). A row submitted under 120 s and posted after a raise to 600 s is posted with endsAt = raisedAt + 600 s and recorded `deadlineMs: 600000`. callbacks' `isExpired` then takes min(600000, live 600000), so a press at 300 s is accepted though the session fell back at 120 s. The record comment '(the session read the same value when it asked)' holds only when config.json did not change between submit and post.",
+    "impact": "Trigger: `keryx assistant config set deadlineSeconds` (or Settings) raises the deadline while rows wait unposted, e.g. the assistant was stopped, or is triaging earlier rows. Outcome: Telegram posts requests no session still waits for, and a press resolves the row `answered` by the operator and journals an operator decision the session never received: a persisted record that does not match what happened.",
+    "suggested_fix": "Stamp the session's own deadline on the request at submit: add `deadlineMs` to AssistantRequest, set by askViaAssistant to the value it passes to awaitResolution and validated by the broker. Then use min(request.deadlineMs, live) for escalatePending's `endsAt`, for the recorded `deadlineMs`, and in callbacks' `isExpired`. A request without the field (written before) keeps today's behaviour.",
+    "evidence": "round-1 F-015 ('the two sides of one row then judge its deadline from different values') still reproduces for every row submitted before a raise and posted after it. escalation.ts:579 `const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;` and :643 `...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {})`. The new test 'a row posted before a raise keeps the deadline it was posted with' covers only a raise after the post. The window is real: rows stay pending while the assistant is stopped, and a running assistant posts sequentially, with each non-chat row waiting up to DEFAULT_PROPOSE_TIMEOUT_MS (30 s) for the model, plus DEFAULT_POLL_MS (1 s).",
+    "confidence": "high",
+    "file": "src/assistant/escalation.ts",
+    "line": null,
+    "quote": "    const endsAt = Date.parse(row.raisedAt) + deps.deadlineMs;",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "dedupe_key": "assistant-deadline-stamped-at-post-not-submit",
+    "class_scope": {
+      "sites": [
+        "src/assistant/escalation.ts:579 (endsAt from the live deadline: decides whether to post)",
+        "src/assistant/escalation.ts:643 (records the live deadline as the row's deadline)",
+        "src/assistant/callbacks.ts isExpired (falls back to the live value when record.deadlineMs is absent)",
+        "src/assistant/answer-provider.ts:204 (the session's value is known here but never persisted)",
+        "src/assistant/process.ts:285 (passes liveDeadlineMs() to escalatePending)"
+      ],
+      "enumeration_method": "keryx ctx rg 'deadlineMs' over src/assistant/{escalation,callbacks,answer-provider,process,broker}.ts: every reader and writer of a row's deadline; only answer-provider knows the session's value, and nothing stores it"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-020",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f020.test.ts (unchanged) -> control passes, repro test fails on its defect assertion: 'request on disk has a deadline field: [deadlineMs]'; escalatePending({deadlineMs:600000}) -> 'posted: [] expired: [r1] record.deadlineMs: undefined', so a raised live deadline no longer posts a request whose session already fell back at its own asked deadline. At 77c422b46: posted [r1], press accepted, answered by operator.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "The accepted T15 min rule is not what is disputed; the finding is about which deadline the row records. The operator accepted the T15 behaviour as 'Raising it applies to rows asked after the raise; a row posted before the raise keeps its posted deadline as an upper bound', and spec §'relay deadline' says 'a later raise never answers a row whose session already stopped waiting'. The code stamps the live value at post time (escalation.ts:579, :643, process.ts:285), so a row asked before a raise but posted after it gets the raised deadline. That breaks the invariant the operator accepted. The T15 result note says stamping on the request was skipped only because src/acp belonged to T16. That was a scope deferral by the implementer, never put to the operator and absent from the brief's known-and-deferred list, so it is no intent signal against the premise."
+    },
+    "merged_from": [
+      "review-security-code"
+    ]
+  },
+  {
+    "id": "F-021",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "The bounded refresh bounds the tool's wait but not the resource behind it. Every call starts a new async `stat` for every registered path, including paths whose stat from an earlier call has not returned. Nothing remembers a check in flight. The file header says the abandoned check 'holds one libuv thread until the mount answers'; in fact it holds one pool thread per call per hung path. keryx runs on Bun (package.json engines bun, build --target bun), whose async fs work runs on a bounded worker pool, as libuv's does under Node. Each `projects_list` call and each `project_session_send` invoke (assistant-tools.ts:195 and :268) adds k stuck workers for k dead paths. After pool-size/k calls the pool is full of stats that never return, and every async fs operation of the assistant's ACP process queues behind them until the mount gives up. Each call also fans out one stat per registered project with no concurrency cap.",
+    "impact": "Trigger: a registered project on an unresponsive hard-mounted volume (F-027's own premise) and a handful of projects_list/project_session_send calls in the long-lived assistant chat. Outcome: the chat's other file work (tool reads and writes, session persistence through fs.promises) hangs until the mount answers, while this tool keeps answering 'stale' within 2 s.",
+    "suggested_fix": "Keep a module-level `Map<string, Promise<boolean>>` of checks in flight. A path whose earlier check has not settled is answered `stale` at once and no new stat is started for it; the entry is deleted when the stat finally settles. Optionally skip a timed-out path for a cooldown. Cap concurrent stats per call (for example 4). Correct the header's 'one libuv thread'.",
+    "evidence": "round-1 F-027 (a hung mount stalls the assistant session) is only moved, not closed: the event-loop stall becomes a worker-pool stall after a few calls. assistant-project-refresh.ts header: 'The abandoned check is left to the OS: it holds one libuv thread until the mount answers.' The refresh runs per call (server.ts:1072 `refreshProjects: (onWarn) => listProjectsBounded(...)`). The tool description tells the model a stale row was 'not checked now', which invites another `projects_list`. The pool size was not measured on this machine (confidence medium).",
+    "confidence": "medium",
+    "file": "src/acp/assistant-project-refresh.ts",
+    "line": null,
+    "quote": "        const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "dedupe_key": "assistant-project-refresh-leaks-pool-threads",
+    "class_scope": {
+      "sites": [
+        "src/acp/assistant-project-refresh.ts:57 (the per-path stat raced against the deadline)",
+        "src/acp/server.ts:1072 (refreshProjects wired per call)",
+        "src/acp/assistant-tools.ts:195 (projects_list invoke)",
+        "src/acp/assistant-tools.ts:268 (project_session_send invoke)"
+      ],
+      "enumeration_method": "keryx ctx rg 'refreshProjects|listProjectsBounded' over src/acp (tests excluded): one producer and every caller"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-021",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f021.test.ts (unchanged) -> part A fails on its defect assertion: 5 calls x 2 hung paths: 'checks started for the 2 hung paths over 5 calls: 2 still in flight: 2' (was 10/10 at 77c422b46); rows still [a,b active; c stale] so the tool still answers. checkOnce memoises the in-flight check per checker+path in assistant-project-refresh.ts, so a non-answering path holds at most one pool worker. Pool-starvation premise (part B) not re-run: it only amplified the 10 abandoned checks, which no longer occur.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "downgraded",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "severity": "minor",
+      "original_severity": "major",
+      "intent_signals": [
+        {
+          "ref": "src/acp/assistant-project-refresh.ts:6-7",
+          "says": "`serve` and the session feed keep the shared helper (operator decision: uphold, special-case the assistant tools only): the sibling readers still stall the whole event loop on the same hung mount, by decision"
+        },
+        {
+          "ref": "src/acp/assistant-project-refresh.ts:10",
+          "says": "The abandoned check is left to the OS: it holds one libuv thread until the mount answers — the leftover stat on a hung path is an acknowledged trade-off of the bounded design"
+        },
+        {
+          "ref": "../flow541-assistant-chat-r1 prior_findings F-027 (severity minor) and operator-decisions.json F-027",
+          "says": "round 1 rated the hung-mount stall itself minor; the operator chose 'Special-case it — bound or special-case the refresh in this tool anyway' without raising it"
+        }
+      ],
+      "practice_sources": [
+        {
+          "name": "Node.js docs — libuv threadpool (UV_THREADPOOL_SIZE), 'Don't Block the Event Loop' guide",
+          "says": "async fs calls run on a bounded worker pool; a call stuck in the kernel (hard NFS mount) holds a worker, which is the known cost of moving blocking fs work off the event loop"
+        }
+      ],
+      "reasoning": "The fact may hold: each call starts a new stat per hung path, and the in-flight map is a cheap, sound fix. But the effect is a softened residual of a defect that round 1 rated minor. Round 1's case stalled the event loop on the first call. Here the tool keeps answering 'stale' within 2 s, and the pool fills only after several calls while a registered mount hangs. Meanwhile `serve` and the session feed still stall outright on the same mount, by operator decision. A residual of a minor fix cannot rank above the defect it softens."
+    }
+  },
+  {
+    "id": "F-022",
+    "reviewer": "review-highload",
+    "severity": "minor",
+    "problem": "The relay probe trusts `telegram-state.json`, but runAssistant writes it only once per tick, after escalatePending and the sweep. escalatePending goes through the pending rows one at a time and gives each non-chat row a model call of up to 30 s, so a tick can last minutes. A poller that ends on a 409 conflict during that time is still published as `active` until the tick ends.",
+    "impact": "Trigger: a second consumer of the bot token causes a 409 while the assistant triages several rows. Outcome: for the rest of that tick the chat's relay leg still posts approvals to Telegram whose presses this process no longer receives. The chat card still answers, so the cost is dead Telegram buttons for that window.",
+    "suggested_fix": "Publish the state when the poller's status changes (an onStatus hook from UpdatePoller), or at least before escalatePending as well as after it. Alternatively, have the probe reject a state file older than a few poll intervals and refresh its mtime each tick.",
+    "evidence": "process.ts:281-300: `poller.status()` is read after `await escalatePending(...)` and `await ...sweep()`; :306 publishes then. assistantRelayAvailable (process.ts) returns true for `state === \"active\"` with a live pid.",
+    "confidence": "medium",
+    "file": "src/assistant/process.ts",
+    "line": 306,
+    "quote": "      reportTelegramState(tick.error === undefined ? (tick.telegram?.state ?? \"not-configured\") : \"not-configured\");",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-relay-state-published-per-tick",
+    "global_id": "flow541-assistant-chat-r2-delta#F-022"
+  },
+  {
+    "id": "F-023",
+    "reviewer": "review-highload",
+    "severity": "info",
+    "problem": "Once the poller ends on a conflict, `telegram` stays defined, so `connectTelegram` is never tried again: the relay is off until the assistant restarts. The probe correctly says unavailable, so F-016's disagreement does not return. But the new docs say the chat card alone decides 'while ... Telegram reports a conflict', which reads as temporary.",
+    "impact": "No wrong outcome shown; a recovery the docs suggest does not happen.",
+    "suggested_fix": "Either stop the dead poller and set `telegram = undefined` on conflict so the next poll reconnects (with a backoff), or say in the docs that a conflict needs a restart.",
+    "evidence": "process.ts:259 `if (telegram === undefined) { ... connectTelegram(); }`; nothing resets `telegram` after `poller.state === \"conflict\"`. docs/docs/cli-reference.md and specification 6.3 use 'while'.",
+    "confidence": "high",
+    "file": "src/assistant/process.ts",
+    "line": 296,
+    "quote": "                  state: poller.state === \"conflict\" ? \"conflict\" : \"active\",",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-telegram-conflict-no-reconnect",
+    "global_id": "flow541-assistant-chat-r2-delta#F-023"
+  },
+  {
+    "id": "F-024",
+    "reviewer": "review-highload",
+    "severity": "info",
+    "problem": "A model switch in the assistant chat now writes config.json from the long-running ACP server. `editAssistantConfigFile` takes `withFileLock`, which waits synchronously (Bun.sleepSync, 15 ms steps) for up to CONFIG_LOCK_TIMEOUT_MS = 5 s. server.ts:1983 calls `options.rememberModel?.(choice)` synchronously, so that wait runs on the ACP event loop. Normal contention (a CLI `config set` holding the lock for milliseconds) costs nothing. A lock left by a writer that crashed less than LOCK_STALE_MS (10 s) ago blocks every frame of the chat for 5 s and then fails the save. The config-write.ts header ('Only operator commands write here ...') no longer lists every writer.",
+    "impact": "Rare: needs a crashed config writer within 10 s of a model switch. No outcome beyond a 5 s stall and a failed save was shown.",
+    "suggested_fix": "Pass a short lock timeout (for example 250 ms) from `rememberAssistantChatModel`, and report a contended save as not saved instead of waiting. Update the config-write.ts header to name the ACP assistant chat as a writer.",
+    "evidence": "src/assistant/config-write.ts:18 `const CONFIG_LOCK_TIMEOUT_MS = 5_000;` and :76 `withFileLock(..., { timeoutMs: CONFIG_LOCK_TIMEOUT_MS })`; src/lib/file-lock.ts:23 `LOCK_STALE_MS = 10_000`, :34 `sleepSync`; src/acp/server.ts:1983.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 157,
+    "quote": "  const saved = editAssistantConfigFile((doc) => {",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-chat-model-save-sync-lock-on-acp-loop",
+    "global_id": "flow541-assistant-chat-r2-delta#F-024"
+  },
+  {
+    "id": "F-025",
+    "reviewer": "review-layout",
+    "severity": "info",
+    "problem": "Unverified. The New chat button is a direct child of `.settings-head`, which is `display: flex; justify-content: space-between`. The project window renders two children (the title and New chat), so the button sits at the right edge. The welcome-screen Assistant renders three (the title, New chat and the `actions` Back button). With three children, space-between places New chat in the middle of the bar, away from both the title and Back. Its x-position then depends on the window width. By arithmetic only (not measured): at 720px the two free gaps are each about (720 − 32 padding − title − New chat − Back) / 2.",
+    "impact": "If confirmed, the welcome screen shows a lone button floating mid-header, and the project window shows it at the far right. The same control would sit in a different place on the two surfaces of the one chat. There is no clipping or overflow claim.",
+    "suggested_fix": "Group the header's actions so they line up the same way on both surfaces. One way: wrap New chat and `{actions}` in one container, e.g. `<div className=\"settings-head-actions\">` with `display: flex; gap: var(--sp-2)`, so `.settings-head` always has two children.",
+    "evidence": "styles.css `.settings-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); ... }`. AssistantView.tsx renders `<h1>`, the New chat `<Button>` and `{actions}` as siblings. App.tsx (welcome) `<AssistantView actions={<Button size=\"sm\" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />`; App.tsx (project) `<AssistantView visible={view === \"assistant\"} />` with no actions. Probe tried: a scratch HTML page at /private/tmp/claude-502/s/906515792823/scratchpad/layout-probe/probe.html, linking tokens.css, themes.css, styles.css, components.css and assistant.css, with hosts at 720 and 1180px. The Browser pane opened it over file:// but refused javascript_exec and screenshots on a local file. Settle it by rendering the welcome Assistant at 720 and 1180px and reading `getBoundingClientRect()` of the title, New chat and Back.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/AssistantView.tsx",
+    "line": 40,
+    "quote": "          <Icon name=\"plus\" size={13} /> New chat",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-025"
+  },
+  {
+    "id": "F-026",
+    "reviewer": "review-layout",
+    "severity": "info",
+    "problem": "Unverified. In picking mode, the Chat provider and Chat model selects use `.select-compact`, which caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (components.css). That leaves about 146px for the selected text at `--fs-md` (13px). The model option text is keryx's model config option name (`label: option.name`, from App.tsx reviewModels). A saved model that is not in the list is shown by its raw id. A long name or id is cut when the select is closed, so two models that differ only in their suffix look the same. This is the shape round-1 F-123 reported for the Rights editor selects, now on a new surface.",
+    "impact": "If confirmed, the operator cannot read which model is saved without opening the select. The Saved: hint shows the full value only while the field is changed.",
+    "suggested_fix": "Drop `select-compact` for these two selects, so `.field select { width: 100% }` gives them the section's width. Or give the field a wider cap, and set the full value as the select's `title`.",
+    "evidence": "components.css `.select-compact { height: 28px; padding: 0 24px 0 8px; ... font-size: var(--fs-md); max-width: 180px; }`, and `.field select { width: 100% }` does not lift max-width. ChatModelSection.tsx uses both selects with className=\"select-compact\". App.tsx `reviewModels`: `[{ provider, model, label: option.name }]`. Not measured, for the probe limitation named in LY-001. Settle it by rendering Settings -> Assistant in a project window at the 720px window floor with the longest model name keryx lists, and reading the select's clientWidth and scrollWidth.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "line": 162,
+    "quote": "className=\"select-compact\" value={draft[\"chat.model\"]}",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-026"
+  },
+  {
+    "id": "F-027",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "New chat checks for a running turn only before it awaits `session/new`. Neither `sendPrompt` nor `submit` (nor the queue arbiter effect) checks `startingChat`, and the composer is not disabled while `newChatBusy`. A message sent during the round trip starts a turn on the previous session (`l.sessionId` still names it); when `session/new` answers, newChat removes that conversation (`dialogs.dropSession(previous)`, `removed`) and switches `l.sessionId` to the new session while the turn keeps running in keryx.",
+    "impact": "Operator clicks New chat and presses Enter before keryx answers session/new: the message disappears from the view, its turn runs in an abandoned session whose streamed updates have no conversation to land in, and any approval it raises is answered `cancelled` because `admit` now compares against the new session id. `l.turn` stays true until that hidden turn ends, so the new chat cannot send meanwhile either.",
+    "suggested_fix": "Refuse (or queue on the new session) in `sendPrompt`/`submit` while `startingChat.current` is true, and/or disable the composer while `newChatBusy`; after the `session/new` await, re-check `l.turn` and, if a turn started meanwhile, keep the previous session instead of removing it.",
+    "evidence": "useAssistantChat.ts newChat (head lines ~380-406): guard before `await client.request(\"session/new\", ...)`, no re-check after; sendPrompt (409-443) guards only `l.turn` and `convs[sessionId]?.busy`; AssistantView passes `canStartNewChat` only to the New chat button; AssistantChat.tsx wires `onSend={(text) => chat.submit(text)}` with no busy gate.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+    "line": 388,
+    "quote": "if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/assistant/useAssistantChat.ts:457 (submit -> sendPrompt)",
+        "apps/desktop/src/assistant/useAssistantChat.ts:481 (queue arbiter effect -> sendPrompt)"
+      ],
+      "enumeration_method": "grep `sendPrompt(` in useAssistantChat.ts: the two callers that can start a turn on `l.sessionId`; neither reads `startingChat`/`newChatBusy`."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-027",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "cd apps/desktop && bun test src/assistant/AssistantChat.dom.test.tsx -> 18 pass 0 fail, incl. 'R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat' (composer disabled, placeholder 'Starting a new chat', prompts stay ['old topic'], promptSessions ['chat-1','chat-2']) and 'a queue resumed while New chat waits ... sends nothing into the old session'. These are the repo's own tests of the same scenario as the r2 repro (hold on session/new, type + Enter), which at 77c422b46 sent 'sent during new chat' into chat-1 and lost it from the view. My scratch f027 harness was not recreated (copied desktop src removed).",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "There is no intent signal for letting the composer send while `session/new` is in flight. T17's own behaviour note disables New chat while the assistant answers, which shows the design guards the turn/session switch; the guard just does not cover the reverse order. Disabling input across a pending session switch is the usual pattern. The outcome (a message lost from view, a hidden turn, and approvals answered `cancelled`) stands as reported."
+    }
+  },
+  {
+    "id": "F-028",
+    "reviewer": "review-logic",
+    "severity": "major",
+    "problem": "A `queued: true` answer is now reported as `sent: false, queued: true`, but the note and the tool description tell the model the text 'is sent when that turn ends'. Desktop answers `queued` whenever it could put the text in the session's composer queue (`deliverToSession` -> `queuePrompt`, which only checks `held`), including when that queue is paused. A paused queue is not drained when the turn ends: `pendingQueueSend` returns null while `conv.queuePaused` (reducer.ts:712), and `queueAdd` keeps the pause while the queue is non-empty (reducer.ts:1022). The text waits until the operator resumes the queue by hand. It is also queued when no turn runs at all (a /compact in flight, a caller hold), where 'behind the running turn' is wrong.",
+    "impact": "Project session with a paused queue (the operator pressed Stop with a message queued, then started another turn): the assistant sends to it, Desktop answers queued, keryx tells the model, and the model tells the operator, that the text goes out when the turn ends. It does not; it sits paused with no further report. Round-1 F-004 named this paused-queue case; the fix changed only the `sent` flag.",
+    "suggested_fix": "Have Desktop say why it queued: add `paused: true` to the answer when the target conversation's queue is paused (or refuse with `not-ready: the project's queue is paused; nothing was sent`, or unpause it explicitly), and word keryx's note from that: 'waits in the session's queue; sent when the session is free' / 'waits in a paused queue until the operator resumes it'. Update the tool description and PRD R21 to match.",
+    "evidence": "Round-1 F-004 still reproduces for a paused queue: F-004's text says the queued text 'stays put while the project's queue is paused (reducer `queueAdd` does not unpause, `pendingQueueSend` returns null while `queuePaused`)'. Head: sendToProject.ts deliverToSession queues whenever `canStartTurn` is false; useAcpSession.ts:1593 queuePrompt checks only text/held/conv; reducer.ts:712 and :1022 as quoted above; assistant-tools.ts note and description ('waits in its queue until the running turn ends').",
+    "confidence": "medium",
+    "file": "src/acp/assistant-tools.ts",
+    "line": null,
+    "quote": "note: `queued behind the running turn in ${where}; it is sent when that turn ends, and is lost if the session closes first`,",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "class_scope": {
+      "sites": [
+        "src/acp/assistant-tools.ts:sendResult (queued note)",
+        "src/acp/assistant-tools.ts:projectSessionSendTool description ('waits in its queue until the running turn ends')",
+        "apps/desktop/src/assistant/sendToProject.ts:deliverToSession (queue branch, no pause check)",
+        "apps/desktop/src/session/useAcpSession.ts:1593 (queuePrompt)",
+        "docs/requirements/keryx-operator-assistant/prd.md:R21 ('waits in its queue (`sent: false, queued: true`)')"
+      ],
+      "enumeration_method": "The one producer of a `queued` answer (deliverToSession -> surface.queuePrompt -> useAcpSession queuePrompt) and every text that says when a queued text goes out: grep 'queued' in src/acp/assistant-tools.ts and the requirements package; reducer queuePaused reads (grep `queuePaused` in reducer.ts) for the drain condition."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-028",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f028b.test.ts (f028 adapted to the new DeliverySurface: stillWanted, queuePaused; assertions now expect the truthful answer) -> 1 pass. Desktop answers {sessionId:s1,queued:true,paused:true}; keryx tool result to the model: paused:true, note 'waits in the paused queue ... not sent until the operator resumes that project's queue'. The paused queue still does not drain at turn end (pendingQueueSend null; control unpaused returns the item), but the model is no longer told 'sent when that turn ends'. Also cargo test assistant_text_queued_into_a_paused_queue_is_answered_paused passes. Note: the defect is closed by reporting it, not by draining the paused queue.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "Round-1 F-004 named the paused-queue case explicitly, and the fix changed only the `sent` flag. T16's note says the Desktop half was left out of scope ('Desktop-side refusal of a paused queue is out of scope'). That was the implementer's scope split, not an operator decision. The spec's 'the answer is final' accepts that a queued text the view drops later goes unreported. It does not accept the model telling the operator a text 'is sent when that turn ends' when the queue is paused, or when no turn runs (the T17 /compact queueing). No operator decision covers the project queue's pause in this flow; the T11 decisions are about the chat's own queue."
+    }
+  },
+  {
+    "id": "F-029",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "The record's `deadlineMs` is documented as 'the session deadline when the message was posted (the session read the same value when it asked)', and isExpired uses it as the upper bound. It is the daemon's live read at post time (`deadlineMs: liveDeadlineMs()` per tick), not the session's read at ask time; the request itself carries no deadline. A `config set deadlineSeconds` raise between a session's ask and the next poll records the raised value, so a press after that session stopped waiting can still be recorded as an answer.",
+    "impact": "Narrow window (one poll between submit and post), so the cost is mostly the false invariant the comment states; the outcome when hit is the original F-015 outcome (an answer recorded for a session that already fell back).",
+    "suggested_fix": "Write the session's deadline into the request at submitRequest (e.g. `deadlineAt` or `deadlineMs` on AssistantRequest) and judge expiry by it; or correct the record comment to say it is the daemon's read at post time.",
+    "evidence": "process.ts run loop passes `deadlineMs: liveDeadlineMs()` to escalatePending on every tick; answer-provider.ts reads `currentDeadlineMs(deps.dir)` at ask time; types.ts/broker.ts carry no per-request deadline (keryx ctx rg 'deadline' over types.ts/broker.ts).",
+    "confidence": "medium",
+    "file": "src/assistant/escalation.ts",
+    "line": null,
+    "quote": "...(Number.isSafeInteger(deps.deadlineMs) && deps.deadlineMs > 0 ? { deadlineMs: deps.deadlineMs } : {}),",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-029"
+  },
+  {
+    "id": "F-030",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "The attempt count is not kept in memory: each sweep recomputes it from the record on disk (`(record.closeAttempts ?? 0) + 1`). When `writeEscalation` keeps failing, the count never advances, `attempts < MAX_CLOSE_ATTEMPTS` stays true, and the edit is retried every 5 s for as long as the process runs, which is the unbounded retry F-001/F-002 removed.",
+    "impact": "Only under a persistent record-write failure; the comment misleads the next editor about the bound.",
+    "suggested_fix": "Keep a per-id in-memory attempt count beside `retryAt` and use `max(memory, record.closeAttempts)`; or correct the comment.",
+    "evidence": "callbacks.ts closeSettledInChat at head: `const record = readEscalation(id, deps.dir)` each pass, `attempts = (record.closeAttempts ?? 0) + 1`, catch block only emits `record-failed`.",
+    "confidence": "high",
+    "file": "src/assistant/callbacks.ts",
+    "line": 254,
+    "quote": "// The count stays in memory through the backoff; a restart may then try once more than the cap.",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-030"
+  },
+  {
+    "id": "F-031",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "R21 (amended in this round) still lists the refusal words without `cancelled`, which Desktop now answers when keryx withdraws a send, and still says Desktop 'gives up after 45 s with `timeout`'. A text the project view took is now waited for 120 s more and answered with a JSON-RPC error saying the outcome is unknown, not a `timeout` refusal.",
+    "impact": "Requirements and code disagree on the answer contract of `_keryx/assistant/send_to_project`; the next change written against R21 misses two outcomes.",
+    "suggested_fix": "Add `cancelled` to the word list and describe the taken-but-unreported path (an error whose message says whether it was sent is unknown) next to the 45 s timeout.",
+    "evidence": "assistant_chat.rs module doc and platform/assistant.ts SendToProjectAnswer list `cancelled`; assistant_chat.rs TAKEN_REPORT_TIMEOUT (120 s) and SendAnswer::Unknown.",
+    "confidence": "high",
+    "file": "docs/requirements/keryx-operator-assistant/prd.md",
+    "line": null,
+    "quote": "The refusal words are `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`, `closed` and `timeout`.",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": null
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-031"
+  },
+  {
+    "id": "F-032",
+    "reviewer": "review-logic",
+    "severity": "minor",
+    "problem": "The chat uses its own selection only when both keys are set; a provider saved alone is ignored without a word, and Settings allows saving exactly that (choosing a provider clears the model to 'Not chosen', and Save is enabled). The Settings hint then says 'Not chosen: the chat starts on keryx's default model', while the code falls back to keryx shell's saved selection.",
+    "impact": "An operator who saves only a provider sees it stored and shown as saved, and the chat keeps running on the shell's model; the hint names a different fallback than the one used.",
+    "suggested_fix": "Refuse saving a provider without a model in ChatModelSection (as it already refuses a model without a provider), or warn in the hint that both are needed; word the fallback as 'keryx shell's current model'.",
+    "evidence": "ChatModelSection.tsx save() refuses only `model !== \"\" && provider === \"\"`; provider select onChange calls `edit(\"chat.model\", \"\")`; acp.ts help text and PRD R20 say 'when both are set ... the shell's current selection otherwise'.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 127,
+    "quote": "return provider !== null && model !== null ? { provider, model } : undefined;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-032"
+  },
+  {
+    "id": "F-033",
+    "reviewer": "review-performance",
+    "severity": "minor",
+    "problem": "assistantAttentionNow() re-parses every kept pending line with JSON.parse, and announceAttention() calls it after every agent stdout line (pump callback) and every client send. The change gate (`now.pending === attention.pending`) runs only after the full recompute. The Rust host avoids this: PendingRequest stores `method` once at insert and operator_requests() only filters.",
+    "impact": "Per streamed session/update line (tens to hundreds per second while a turn streams) the bridge does pending-count JSON.parses. The pending map is unbounded in the bridge (the Rust side caps it at 256) and holds approval cards and send lines, normally 0 to a few, so the cost is small. It sits in the browser dev bridge only (apps/desktop/dev), not the shipped Tauri host.",
+    "suggested_fix": "Store the method (or an operator/non-operator flag) next to the line when trackAgentLine sets it, or keep a running operator-pending counter updated in trackAgentLine, and drop the per-line parse. Optionally cap `pending` like the Rust side.",
+    "evidence": "apps/desktop/dev/bridge.ts: announceAttention() is called in the stdout pump after trackAgentLine for each line; assistantAttentionNow() iterates assistantChat.pending.values() and parses each. Compare src-tauri assistant_chat.rs PendingRequest.method / operator_requests().",
+    "confidence": "medium",
+    "file": "apps/desktop/dev/bridge.ts",
+    "line": 609,
+    "quote": "if ((JSON.parse(line) as Json).method !== SEND_TO_PROJECT) pending++;",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 608
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-033"
+  },
+  {
+    "id": "F-034",
+    "reviewer": "review-performance",
+    "severity": "minor",
+    "problem": "In sweep, `readEscalation` (a sync file read and JSON parse) was moved ahead of the expiry test, because isExpired now needs the record's recorded deadline. Before, `if (!isExpired(request)) continue;` skipped every unexpired row without touching its escalation file. Now every pending row costs a file read on every sweep, whether or not it can be expired.",
+    "impact": "The poll loop runs every DEFAULT_POLL_MS = 1 s and sweeps all `listPending` rows; listPending already reads each request file, so this roughly doubles the per-poll file reads for pending rows. Pending rows are normally a handful, so the cost is small and does not scale beyond that.",
+    "suggested_fix": "Keep a cheap pre-filter: skip when raisedAt + max(live deadline, any plausible recorded deadline) is still in the future. A lower bound is enough, because the effective deadline is min(record, live) and so never exceeds the live one. Test `Date.parse(request.raisedAt) + deadlineNow > now()` first and continue, then read the record only for rows past the live deadline. The recorded deadline can only shorten the window, so also skip the read when the row is under the shortest deadline the config allows.",
+    "evidence": "src/assistant/callbacks.ts sweep loop at head: `const record = readEscalation(...)` precedes `if (!isExpired(request, record, deadlineNow)) continue;`. process.ts DEFAULT_POLL_MS = 1_000.",
+    "confidence": "medium",
+    "file": "src/assistant/callbacks.ts",
+    "line": 462,
+    "quote": "const record = readEscalation(request.id, deps.dir);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 462
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-034"
+  },
+  {
+    "id": "F-035",
+    "reviewer": "review-performance",
+    "severity": "minor",
+    "problem": "round-1 F-027 is half-closed. The event loop no longer blocks, but a check that loses the race is abandoned, not cancelled, and nothing remembers that the path did not answer. Every later projects_list call, and every project_session_send invoke, issues a fresh stat for each unreachable path. Each one parks a worker thread in the fs pool until the mount answers.",
+    "impact": "With a hard-mounted volume that stopped answering, each tool call adds one parked worker per unreachable path. Under Node's default 4-thread libuv pool, four such calls would starve every other async fs call, DNS lookup and crypto job in the ACP process until the mount returns, a stall of the whole connection again, and now accumulating. Bun's work pool is larger, so the exposure depends on the runtime. The trigger is environmental (a dead network mount), the same reason round 1 rated it minor.",
+    "suggested_fix": "Keep a module-level map path -> in-flight check promise: while a check for a path is still pending, reuse it (race the same promise against the new deadline) instead of starting another stat, and report the row stale at once. This bounds parked workers to one per unreachable path.",
+    "evidence": "assistant-project-refresh.ts: `listProjectsBounded` builds a new `initialized(entry.path)` call per entry per invocation; the file header says 'The abandoned check is left to the OS: it holds one libuv thread until the mount answers.' invoke in assistant-tools.ts calls refreshProjects on every send and on every projects_list. Round-1 F-027 (review-highload).",
+    "confidence": "medium",
+    "file": "src/acp/assistant-project-refresh.ts",
+    "line": null,
+    "quote": "const answer = await Promise.race([initialized(entry.path).catch(() => false), deadline]);",
+    "locator": {
+      "state": "unlocatable",
+      "reason": "the quote does not appear in the file",
+      "reported_line": 60
+    },
+    "quote_unlocated": {
+      "reason": "absent"
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-035"
+  },
+  {
+    "id": "F-036",
+    "reviewer": "review-performance",
+    "severity": "info",
+    "problem": "While `telegram` is undefined (Telegram not set up, token missing, or lock held elsewhere), every poll calls connectTelegram: loadAssistantBot (config.json plus token file, sync), a bot client build, and for lock-held a lock attempt. The same state was previously settled once at start.",
+    "impact": "One to a few small sync file reads per second for as long as the assistant idles unconfigured. It is the price of picking up a late token or chat without a restart (round-1 F-016) and each read is microseconds, so this is a note, not a defect.",
+    "suggested_fix": "None needed. If it ever matters, retry on a slower cadence (every N ticks) or stat the config and token mtimes before re-reading.",
+    "evidence": "process.ts loop: `if (telegram === undefined) { connectTelegram(); }` at the top of each iteration; DEFAULT_POLL_MS = 1_000.",
+    "confidence": "medium",
+    "file": "src/assistant/process.ts",
+    "line": 261,
+    "quote": "connectTelegram();",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 261
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-036"
+  },
+  {
+    "id": "F-037",
+    "reviewer": "review-regression",
+    "severity": "major",
+    "problem": "The assistant chat's own model selection (`chat.provider`/`chat.model`, review r1 F-064) drops the endpoint of the chosen model, so the next assistant chat start builds the provider against its default endpoint. `rememberModelFor(\"assistant\")` saves through `rememberAssistantChatModel`, which writes only `choice.providerId` and `choice.modelId` (acp.ts:137). `AcpModelChoice.baseUrl` (src/acp/models.ts:28) is discarded, although the choice list fills it from auth.json `baseUrls` (pinned by acp.test.ts 'a saved per-provider endpoint (auth.json baseUrls) is what a switch is built against'). On the next start, `resolveAcpProvider` passes the chat pair as `providerArg`/`modelArg` (acp.ts:266-269). `resolveTuiStartup`'s flag branch (src/commands/shell.ts:3628-3636) then sets `initial` with only the `--base-url` flag and never reads `savedCfg.baseUrl` or `baseUrls[provider]`. `make(initial.provider, initial.model, initial.baseUrl)` (acp.ts:296) goes to `realMakeProvider`/`makeProvider`, which use only `opts.baseUrl` (shell.ts:1448-1452). The provider therefore gets its built-in endpoint. Before the delta, the assistant profile saved through `rememberAcpModel`, which keeps `choice.baseUrl` (acp.ts:497-504). The start then took the saved-selection branch, which applies `savedCfg.baseUrl` (shell.ts:3644).",
+    "impact": "This affects an operator whose provider needs a saved endpoint: Ollama on another host, a gateway or internal endpoint saved in auth.json `baseUrls`, or an OpenAI-compatible endpoint. After that operator picks a model in the assistant chat, or saves Chat provider/Chat model in Settings → Assistant (ChatModelSection writes the same keys, also without an endpoint), the next start of the chat runs against the provider's default endpoint. The start can come from a Desktop relaunch, a chat restart or the process exiting. Turns then fail with a connection error, or reach the provider's public endpoint instead of the operator's gateway. Before the delta, the restarted chat ran on the saved endpoint. This is reached by the ordinary model picker in the chat. The flag branch also ignores the saved endpoint when `chat.provider` equals keryx shell's saved provider.",
+    "suggested_fix": "Keep the endpoint with the chat's selection. Either save `choice.baseUrl` beside the pair (for example `chat.baseUrl`, validated by `parseAssistantConfig` and cleared when a choice has none, as `rememberAcpModel` does), or resolve it at start for `chat.provider` by the shell's own rule: `baseUrls[provider]`, else `savedCfg.baseUrl` when `savedCfg.provider === provider` (the rule src/commands/review-desk-provider.ts:17 already applies). Then pass it to `resolveTuiStartup` as `baseUrl`, without letting a `--base-url` flag lose precedence. Add a case to the F-064 block of src/commands/acp.test.ts: auth.json with `baseUrls: { deepseek: <url> }`, a remembered chat choice carrying that `baseUrl`, and a restart through `resolveAcpProvider`. The test must assert that `makeProvider` receives the URL.",
+    "evidence": "Traced at head 77c422b46 by reading, not run. Write: acp.ts:132-139 `rememberAssistantChatModel` → `editAssistantConfigFile(... chat: { ...previous, provider: choice.providerId, model: choice.modelId })`, with no baseUrl. Read: acp.ts:561 `readAssistantChatSelection` → acp.ts:266-274 `resolveTuiStartup({ providerArg: chat?.provider ?? parsed.provider, modelArg: chat?.model ?? parsed.model, baseUrl: parsed.baseUrl, ... })` → shell.ts:3628 `if (providerArg !== undefined && modelArg !== undefined) return { initial: baseUrl === undefined ? { provider, model } : {..., baseUrl} }` (flag only) versus shell.ts:3644 `const savedBase = savedCfg.baseUrl ?? baseUrl` (saved branch, the base behaviour). Build: acp.ts:296 → shell.ts:1448-1452 `makeProvider(name, model, { fetch, ...(baseUrl !== undefined ? { baseUrl } : {}), ...oauth })`; src/harness/provider/make-provider.ts:90 reads only `opts`. Base save path: acp.ts:497-504 `rememberAcpModel` writes `...(choice.baseUrl !== undefined ? { baseUrl: choice.baseUrl } : {})`. Round-1 F-064 (src/commands/acp.ts:561, the assistant profile inherited `rememberAcpModel`) is closed for the shell's selection and half-closed for the chat's own: the endpoint of the chat's choice is lost (round-1 F-064 still reproduces as a wrong restart model binding when the choice carries a baseUrl). The new tests in acp.test.ts (F-064 block) use providers with no saved endpoint, so they cannot see this.",
+    "confidence": "high",
+    "file": "src/commands/acp.ts",
+    "line": 290,
+    "quote": "    providerArg: chat?.provider ?? parsed.provider,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "blocking_merge": false,
+    "class_scope": {
+      "sites": [
+        "src/commands/acp.ts:268",
+        "src/commands/acp.ts:137"
+      ],
+      "enumeration_method": "`keryx ctx rg` for `rememberModel|providerArg|assistantChat|readAssistantChatSelection` over src/commands/acp.ts and src/acp/server.ts. `rememberModel` has one producer for the assistant profile (`rememberModelFor`, acp.ts:609 → acp.ts:137) and one consumer (server.ts:1983). The chat selection has one reader (`readAssistantChatSelection`, acp.ts:561), and it reaches the start resolver at one place (acp.ts:266-269). `resolveTuiStartup` (src/commands/shell.ts:3614) is the only start resolver, and its flag branch is the one that ignores saved endpoints. The Settings writer (apps/desktop/src/assistant/settings/ChatModelSection.tsx) has no endpoint to save. It reaches the same start site, so it is covered by acp.ts:268 and is not a separate breaking caller."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-037",
+    "verification": {
+      "verdict": "refuted",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-recheck/f037.test.ts (unchanged) -> the two defect assertions fail, control passes. rememberModelFor('assistant') then restart: 'make calls: [{name:deepseek,model:deepseek-chat,baseUrl:https://deepseek.internal.example}]' (baseUrl undefined at 77c422b46); same-provider case with saved baseUrl and chat.provider deepseek: baseUrl now passed. savedEndpointFor in commands/acp.ts resolves baseUrls[provider] ?? saved baseUrl, --base-url still wins.",
+      "verifier": "review-verifier"
+    },
+    "premise": {
+      "verdict": "upheld",
+      "judge": "review-premise",
+      "model": "claude-opus-5-5",
+      "reasoning": "The operator's F-064 decision chose an own provider/model for the chat. It did not choose to drop the endpoint, and the spec names only two keys because it did not consider endpoints, not because it excluded them. This is a regression against base: the old save through `rememberAcpModel` kept `choice.baseUrl` (acp.ts:497-504). The suggested fix can follow an existing sibling rule (`baseUrls[provider]`, else `savedCfg.baseUrl` for the same provider: src/commands/review-desk-provider.ts:17) with no new config key, which makes the system more consistent. Sending an operator's gateway traffic to a provider's public default endpoint is an outcome no surface chose."
+    }
+  },
+  {
+    "id": "F-038",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "The next edit to the serve wiring can send the assistant chat's model choice back into keryx shell's auth.json, the exact defect F-064 reported, with the suite green.",
+    "impact": "The next edit to the serve wiring can send the assistant chat's model choice back into keryx shell's auth.json, the exact defect F-064 reported, with the suite green.",
+    "suggested_fix": "Add one test that builds the assistant-profile server options with a stub, performs a model switch, and asserts `chat.model` is written and auth.json is untouched; and that a session started with `chat.*` set uses it.",
+    "evidence": "Round-1 F-064 is closed in the helpers: the new tests in src/commands/acp.test.ts call `rememberModelFor(...)` and `resolveAcpProvider({}, { assistantChat })` directly with injected deps. The two production call sites that connect them to the server are not driven by any test: acp.ts:609 (`rememberModel: rememberModelFor(profile)`) and acp.ts:561 (`assistantChat: readAssistantChatSelection(...)` for `profile === \"assistant\"`). Replacing line 609 with `rememberAcpModel` (the pre-fix behaviour) or dropping the line-561 spread leaves all new tests green, since none builds the serve options. Searched src/commands/acp.test.ts and src/acp/server.test.ts for rememberModel / assistantChat: only the direct helper calls match.",
+    "confidence": "medium",
+    "file": "src/commands/acp.ts",
+    "line": 632,
+    "quote": "rememberModel: rememberModelFor(profile),",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 609
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-038"
+  },
+  {
+    "id": "F-039",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "A telegram-state.json left `active` by a daemon that died, read next to a newer daemon's pid file, would make the relay claim availability and swallow a request into a row nobody posts; the next edit to this gate is unprotected.",
+    "impact": "A telegram-state.json left `active` by a daemon that died, read next to a newer daemon's pid file, would make the relay claim availability and swallow a request into a row nobody posts; the next edit to this gate is unprotected.",
+    "suggested_fix": "Add a case writing a runtime file `{ pid: 1, state: \"active\" }` next to a pid file for another live pid and asserting `assistantRelayAvailable` is false.",
+    "evidence": "The F-016 tests pin `state` (not-configured, active, lock-held all asserted) and the missing runtime file. No fixture builds a runtime file whose pid differs from the pid file: the daemon tests start `runAssistant` with pid 4242 and write both consistently, and the static test writes no runtime file at all. Deleting `runtime.pid === pid` leaves chat-relay.test.ts green.",
+    "confidence": "medium",
+    "file": "src/assistant/process.ts",
+    "line": 400,
+    "quote": "return runtime !== undefined && runtime.pid === pid && runtime.state === \"active\";",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 400
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-039"
+  },
+  {
+    "id": "F-040",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "The rail can silently stop showing an approval that waits while the chat view is hidden, which is the F-005 outcome, with no failing test.",
+    "impact": "The rail can silently stop showing an approval that waits while the chat view is hidden, which is the F-005 outcome, with no failing test.",
+    "suggested_fix": "A small DOM test for the hook with the platform mocked: an initial `{pending:1}` read shows `action`; an event heard before the read resolves wins over the stale read; unmount unlistens.",
+    "evidence": "Round-1 F-005 (rail attention) is pinned only for the pure `railAttention` mapping and for AppShell given an `assistantAttention` prop (ProjectNavigation.dom.test.tsx). Nothing renders `useAssistantAttention` or App. The hook's initial read, the `heard` newer-wins race and the unlisten cleanup, and App.tsx:278/983 passing the hook's value into AppShell, are unpinned. Replacing App's value with a constant `\"idle\"`, or dropping `!heard`, leaves every test green. Only the platform fixture asserts that `assistantAttention()` is callable.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/useAssistantAttention.ts",
+    "line": 32,
+    "quote": "if (alive && !heard && now) setAttention(now);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 32
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-040"
+  },
+  {
+    "id": "F-041",
+    "reviewer": "review-testing-practices",
+    "severity": "minor",
+    "problem": "If the real host drifts from the fake, this test still passes; the double-delivery guard rests on the Rust tests alone. Not a defect in the fix.",
+    "impact": "If the real host drifts from the fake, this test still passes; the double-delivery guard rests on the Rust tests alone. Not a defect in the fix.",
+    "suggested_fix": "State in the test comment that the host rule is pinned by the cargo test (and name it), and replace the 20 ms sleep with a wait on a state (for example that b's mount finished replaying).",
+    "evidence": "The F-006..F-009 test asserts one forward and one answer, but the rules that make that true (a request in flight is not handed to the taking view, a request id runs once, the host settles and deletes the pending entry) are implemented inside the test's own FakeAssistant (`inFlight`, `settled`, the filter above, `this.pending.delete(key)`). The real counterpart is the Rust `claim_send`, covered by cargo tests outside this slice. The DOM test therefore pins only the client's half (passes the request id, writes no answer, forwards what it is handed). Its closing negative check waits a fixed 20 ms (line 398), where tdd-workflow asks for a wait on a state.",
+    "confidence": "low",
+    "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "line": 136,
+    "quote": "pendingRequests: [...this.pending].filter(([id]) => !this.inFlight.has(id)).map(([, line]) => line)",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": 131
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-041"
+  },
+  {
+    "id": "F-042",
+    "reviewer": "review-testing-practices",
+    "severity": "info",
+    "problem": "Maintenance cost only.",
+    "impact": "Maintenance cost only.",
+    "suggested_fix": "Assert the observable (the saved value, the verb sequence) rather than the read count, or keep the count with a comment tying it to F-011.",
+    "evidence": "The count pins how many times the editor re-reads the config (load, two re-reads before chat id writes, one read back). It is the F-011 mechanism, but a harmless extra or dropped re-read breaks it, while the F-011 behaviour is already pinned by the two dedicated tests. Also: round-1 F-018, F-019 and F-020 have no regression test in slice-02; they depend on the Rust host tests, which this slice does not contain.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx",
+    "line": 379,
+    "quote": "expect(cli.count(\"configShow\")).toBe(4);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": 379
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-042"
+  },
+  {
+    "id": "F-043",
+    "reviewer": "review-ui-ux",
+    "severity": "minor",
+    "problem": "A save refused because the settings changed elsewhere throws away the operator's unsaved edits. TelegramSection replaces the whole draft with the fresh values (`setDraft(now)`), so a typed chat id and user list are gone; RightsEditor's refusal calls `read()`, which does `setDraft(loaded)`, so every level the operator changed in the rights table is reset. The message then asks the operator to 'check them and save again', but what they meant to save is no longer on screen.",
+    "impact": "Trigger: the operator edits Chat id and Allowed user ids (or several rights rows) while another window or `keryx assistant config/rights` changes the same settings, then presses Save. Outcome: the save is refused (correct) and the operator's edits are erased; they must remember and retype them. Criterion: State: error, input kept; Nielsen #9 (help users recover from errors). Settings is a secondary view, so minor by the ui-anti-slop table.",
+    "suggested_fix": "On a conflict, update only the baseline (Telegram) or `view`/`saved` (rights) from the fresh read and keep the draft, so the next save compares against what keryx holds now. The existing 'Saved: X' hints and the rights table's saved-level column then show the operator both their edit and the other editor's value side by side; the refusal text becomes 'changed elsewhere: the saved values are shown beside your edits; save again to replace them'. The no-silent-overwrite guarantee is kept because the operator saves again knowingly.",
+    "evidence": "TelegramSection.tsx save(): on `normal(field, now[field]) !== normal(field, baseline[field])` it runs `setDraft(now); setBaseline(now);` then the 'They are reloaded: check them and save again' error. RightsEditor.tsx save(): on `revisionOf(current) !== revisionOf(view)` it calls `await read()`, and `read` does `setView(next); setSaved(loaded); setDraft(loaded);`. The reason in the comments (avoid overwriting another editor's change, review r1 F-011) is served by the refusal itself; discarding the draft is not needed for it (shared law 4 read).",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "line": 152,
+    "quote": "        setDraft(now);\n        setBaseline(now);",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-settings-conflict-discards-draft",
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/assistant/settings/TelegramSection.tsx: save() conflict branch `setDraft(now)`",
+        "apps/desktop/src/assistant/settings/RightsEditor.tsx: save() revision-conflict branch `await read()`"
+      ],
+      "enumeration_method": "Read every save() in apps/desktop/src/assistant/settings/ (TelegramSection, ModelTimingSection, ChatModelSection, RightsEditor). Only TelegramSection and RightsEditor have a stale-write refusal; ModelTimingSection and ChatModelSection write per key and have none."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-043"
+  },
+  {
+    "id": "F-044",
+    "reviewer": "review-ui-ux",
+    "severity": "minor",
+    "problem": "New chat replaces the conversation in one click, with no confirm and no Undo, and Desktop has no way back to the old one. `newChat` drops the previous session's dialogs and transcript (`dispatch({ t: \"removed\", sessionId: previous })`) and overwrites the one stored chat session id (`host.sessions.write(r.sessionId)`). The assistant chat has no session list: the stored id is the only session any view ever loads. The button's tooltip says the old chat 'is kept by keryx but no longer opened', which is true and leaves the operator nothing to open it with.",
+    "impact": "Trigger: the operator clicks New chat (deliberately or by mistake, it sits next to the title and, on the welcome screen, near Back) while the conversation holds context they still need (a plan, a list of projects it was told about). Outcome: the transcript disappears from every window for good, as far as Desktop goes. Criterion: destructive action with no confirm or Undo (ui-anti-slop Review severities), Nielsen #3 (user control and freedom). New chat is a secondary action of the Assistant view, so minor.",
+    "suggested_fix": "Either ask once ('Start a new chat? The current conversation will no longer be shown here.' with Cancel/Start new chat, skipped when the transcript is empty), or keep the previous session id and offer a short-lived Undo toast that writes it back and reloads it. If keeping old chats reachable is wanted later, a small 'Earlier chats' list over keryx's stored sessions would make the tooltip's promise usable.",
+    "evidence": "AssistantView.tsx: the New chat Button calls chat.newChat() directly, title 'Start a new conversation with the assistant. The current one is kept by keryx but no longer opened.' useAssistantChat.ts newChat(): `dialogs.dropSession(previous); dispatch({ t: \"removed\", sessionId: previous });` and `host.sessions.write(r.sessionId);`. `keryx ctx rg 'session/list|listSessions|sessions.write|sessions.read' apps/desktop/src/assistant`: only the stored-id read at connect and the two writes; the file header says session/list belongs to project windows only. F-079 (round 1) asked for the action; the action is fine, its lack of recovery is what this finding is about.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/AssistantView.tsx",
+    "line": 38,
+    "quote": "        <Button size=\"sm\" onClick={() => void chat.newChat()} disabled={!chat.canStartNewChat}",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "assistant-new-chat-no-confirm-no-undo",
+    "class_scope": {
+      "sites": [
+        "apps/desktop/src/assistant/AssistantView.tsx: New chat Button"
+      ],
+      "enumeration_method": "Searched apps/desktop/src/assistant for every caller of newChat and every write of the stored chat session id (`keryx ctx rg 'newChat|sessions.write'`): one UI trigger (AssistantView) and the connect-time write that only replaces a session keryx no longer knows."
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-044"
+  },
+  {
+    "id": "F-045",
+    "reviewer": "review-ui-ux",
+    "severity": "minor",
+    "problem": "Two section-wide conditions are reported as an error of the Chat id field: the stale-settings refusal and 'could not be re-read'. SettingsField then sets `aria-invalid` on the Chat id input (red border via `.field [aria-invalid=\"true\"]`) and announces the alert as that field's error, also when the operator only edited Allowed user ids and the Chat id is valid and untouched.",
+    "impact": "Trigger: the operator changes only Allowed user ids; another editor changed the topic meanwhile; Save. Outcome: the Chat id field turns red and its screen-reader description says it is in error, though nothing is wrong with it; the operator looks for a fault in the chat id. Criterion: WCAG 3.3.1 Error Identification (the item in error is identified; here a valid item is identified), Nielsen #9. Not on the primary flow, so minor.",
+    "suggested_fix": "Report the two section-wide conditions in a section-level `Banner tone=\"warn\"` (or the error line under the Save button), as RightsEditor does with its `error` state, and keep field errors for refusals that name a field.",
+    "evidence": "TelegramSection.tsx save(): `setErrors({ chat: \"The saved Telegram settings could not be re-read, so nothing was changed. Retry.\" })` and `setErrors({ chat: \"The Telegram settings changed elsewhere ...\" })`; the conflict test covers chat, users and topic. SettingsField.tsx passes `aria-invalid: true` to the control whenever `error` is set and renders the error with role=\"alert\". components.css: `.field [aria-invalid=\"true\"] { border-color: var(--danger); }`.",
+    "confidence": "high",
+    "file": "apps/desktop/src/assistant/settings/TelegramSection.tsx",
+    "line": 154,
+    "quote": "        setErrors({ chat: \"The Telegram settings changed elsewhere (another window or the CLI) since this tab loaded. They are reloaded: check them and save again. Nothing was overwritten.\" });",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "dedupe_key": "telegram-section-conflict-on-chat-field",
+    "global_id": "flow541-assistant-chat-r2-delta#F-045"
+  },
+  {
+    "id": "F-046",
+    "reviewer": "review-ui-ux",
+    "severity": "info",
+    "problem": "The section says a saved provider/model applies to 'the chat's next session', but nothing tells the operator when that is. The chat reloads its one stored session on every attach and launch, so a next session only starts through the new New chat button in the Assistant view (or when keryx forgets the stored one). An operator who saves a model and keeps chatting, or restarts the app, may expect the new model.",
+    "impact": "Unverified against a live run: whether a restart keeps the old model was not observed. If it does, the setting looks ignored until the operator discovers New chat. Nielsen #1 and #10.",
+    "suggested_fix": "Say it in the operator's terms: 'Applies to the next chat you start with New chat in the Assistant view; the current chat keeps its model.' Optionally add a link-styled action that opens the Assistant view.",
+    "evidence": "ChatModelSection.tsx help paragraph; useAssistantChat.ts connect loads `host.sessions.read()` and newChat is the only path to session/new besides a forgotten session (F-079 evidence). The keryx side that reads chat.provider/chat.model at session start is in slice-03 and was not read here.",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/settings/ChatModelSection.tsx",
+    "line": 141,
+    "quote": "Saving takes effect on the chat's next session.",
+    "locator": {
+      "state": "derived",
+      "method": "substring",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-046"
+  },
+  {
+    "id": "F-047",
+    "reviewer": "review-ui-ux",
+    "severity": "info",
+    "problem": "While `session/new` runs, New chat only turns disabled: no spinner, no 'Starting…' label, and the old transcript stays until the new session arrives. Every other async button on the touched surfaces swaps its label ('Saving…').",
+    "impact": "Unmeasured: if session/new takes longer than ~300 ms the operator sees a greyed button and an unchanged chat with no sign that anything is happening. Nielsen #1.",
+    "suggested_fix": "Pass `aria-busy` and swap the label to 'Starting…' (or the kit Spinner) while `newChatBusy` is true, as the Settings sections do with 'Saving…'.",
+    "evidence": "useAssistantChat.ts: `setNewChatBusy(true)` around `client.request(\"session/new\", ...)`; AssistantView.tsx renders the same 'New chat' content in every state. Timing of session/new not measured (no render, no live run).",
+    "confidence": "medium",
+    "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+    "line": 566,
+    "quote": "    canStartNewChat: status.kind === \"ready\" && !state.busy && !newChatBusy,",
+    "locator": {
+      "state": "derived",
+      "method": "exact",
+      "reported_line": null
+    },
+    "global_id": "flow541-assistant-chat-r2-delta#F-047"
+  }
+]

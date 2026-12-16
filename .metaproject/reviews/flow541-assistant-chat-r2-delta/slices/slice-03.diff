@@ -1,0 +1,221 @@
+--- src/commands/acp.ts
+@@ 14,21 @@
+ import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
+ import { loadAcpFixture } from "../acp/fixture-provider";
+ import { acpModelChoice, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
++import { loadAssistantConfig } from "../assistant/config";
++import { editAssistantConfigFile } from "../assistant/config-write";
+ import { loadRoutingProviders } from "./routing-providers";
+ import { FakeProvider } from "../harness/provider/fake-provider";
+ import type { ProviderPort } from "../harness/provider/types";
+
+--- src/commands/acp.ts
+@@ 96,102 @@
+       readonly providerId: string;
+       readonly modelId: string;
+       /** Where the pair came from — for the stderr line and for tests. */
+-      readonly source: "flags" | "shell-config" | "fixture";
++      readonly source: "flags" | "shell-config" | "assistant-config" | "fixture";
+       /**
+        * The per-turn settings `keryx shell` applies to this provider, resolved
+        * by the shell's own resolvers (see `resolveAcpTurnSettings`).
+
+--- src/commands/acp.ts
+@@ 107,157 @@
+     }
+   | { readonly kind: "unconfigured"; readonly message: string };
+ 
++/** The provider and model the operator chose for the assistant chat (both set, or none). */
++export interface AssistantChatSelection {
++  readonly provider: string;
++  readonly model: string;
++}
++
++/**
++ * The assistant chat's own selection from `chat.provider` / `chat.model`, or `undefined` when either is unset or the
++ * config cannot be used (then the chat starts on the shell's current default, and nothing is written back).
++ */
++export function readAssistantChatSelection(assistantDir?: string, warn?: (line: string) => void): AssistantChatSelection | undefined {
++  const loaded = loadAssistantConfig(assistantDir);
++  if (!loaded.ok) {
++    warn?.(`the assistant config cannot be used (${loaded.reason}); the chat starts on keryx shell's current selection`);
++    return undefined;
++  }
++  const { provider, model } = loaded.config.chat;
++  return provider !== null && model !== null ? { provider, model } : undefined;
++}
++
++/**
++ * A model picked in the assistant chat is the chat's own choice: saved to `chat.provider` / `chat.model` of the assistant
++ * config, never to keryx shell's saved provider/model (review r1 F-064). Throws with the reason when it cannot be saved.
++ */
++export function rememberAssistantChatModel(choice: AcpModelChoice, assistantDir?: string): void {
++  const saved = editAssistantConfigFile((doc) => {
++    const previous = typeof doc["chat"] === "object" && doc["chat"] !== null && !Array.isArray(doc["chat"]) ? (doc["chat"] as Record<string, unknown>) : {};
++    return { ...doc, chat: { ...previous, provider: choice.providerId, model: choice.modelId } };
++  }, assistantDir);
++  if (!saved.ok) throw new Error(saved.reason);
++}
++
++/** The saver an ACP server of `profile` hands to `rememberModel`: the assistant keeps its own, every other profile the shell's. */
++export function rememberModelFor(profile: AcpProfile, dirs: { shellConfigDir?: string; assistantDir?: string } = {}): (choice: AcpModelChoice) => void {
++  return profile === "assistant" ? (choice) => rememberAssistantChatModel(choice, dirs.assistantDir) : (choice) => rememberAcpModel(choice, dirs.shellConfigDir);
++}
++
+ export interface ResolveAcpProviderDeps {
+   /** `auth.json`'s directory; the per-user config directory otherwise. The test seam. */
+   readonly configDir?: string | undefined;
++  /**
++   * The assistant chat's own provider and model (`chat.provider` / `chat.model` of the assistant config, review r1
++   * F-064). Used only when neither flag was given; the shell's saved selection otherwise.
++   */
++  readonly assistantChat?: AssistantChatSelection | undefined;
+   /** Provider construction; `keryx shell`'s own factory (`realMakeProvider`) otherwise. */
+   readonly makeProvider?: (name: string, model: string, baseUrl?: string) => ProviderPort;
+   /**
+
+--- src/commands/acp.ts
+@@ 263,272 @@
+     }
+   }
+ 
++  const chat = parsed.provider === undefined && parsed.model === undefined ? deps.assistantChat : undefined;
+   const startup = await resolveTuiStartup({
+-    providerArg: parsed.provider,
+-    modelArg: parsed.model,
++    providerArg: chat?.provider ?? parsed.provider,
++    modelArg: chat?.model ?? parsed.model,
+     baseUrl: parsed.baseUrl,
+     // No picker over this wire — see the doc comment above.
+     detect: async () => [],
+
+--- src/commands/acp.ts
+@@ 279,287 @@
+       message: `keryx acp: no provider is configured — ${remedy}`,
+     };
+   }
+-  const source = parsed.provider !== undefined ? "flags" : "shell-config";
+-  const sourceLabel = source === "flags" ? "from --provider/--model" : `saved by keryx shell in ${configFile}`;
++  const source = chat !== undefined ? "assistant-config" : parsed.provider !== undefined ? "flags" : "shell-config";
++  const sourceLabel =
++    source === "flags" ? "from --provider/--model" : source === "assistant-config" ? "chosen for the assistant chat (chat.provider/chat.model)" : `saved by keryx shell in ${configFile}`;
+ 
+   if (initial.provider === "fake") {
+     return {
+
+--- src/commands/acp.ts
+@@ 558,564 @@
+     // provider from a stored grant (K-013).
+     refreshGrants: shellGrantRefresh(),
+     warn: (line) => logError(`keryx: ${line}`),
++    ...(profile === "assistant" ? { assistantChat: readAssistantChatSelection(undefined, (line) => logError(`keryx: ${line}`)) } : {}),
+   });
+   if (resolution.kind === "unconfigured") {
+     // AC2: said ONCE, at startup, on stderr — and again, on the wire, to every
+
+--- src/commands/acp.ts
+@@ 604,612 @@
+             modelId: resolution.modelId,
+             turnSettings: resolution.turnSettings,
+             ...(resolution.models !== undefined ? { models: resolution.models } : {}),
+-      // An explicit model switch is keryx shell's saved selection too (the keys its /model saves).
+-      rememberModel: (choice) => rememberAcpModel(choice),
++      // An explicit model switch is keryx shell's saved selection too (the keys its /model saves); in the
++      // assistant chat it is the chat's own (chat.provider/chat.model), never the shell's.
++      rememberModel: rememberModelFor(profile),
+           }
+         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
+       agentInfo: { name: "keryx", version: packageJson.version },
+
+--- src/commands/acp.ts
+@@ 690,699 @@
+ --profile assistant is the keryx desktop app's assistant chat: the shell
+ profile, with every session bound to the assistant workspace (~/.keryx/assistant,
+ created owner-only when missing) whatever cwd the client sends, also when a
+-parent directory is a git repository.
++parent directory is a git repository. The chat has its own model: it starts on
++chat.provider/chat.model of the assistant config when both are set (flags win),
++on keryx shell's saved selection otherwise, and a model picked in the chat is
++saved to those keys, never to keryx shell's.
+ initialize reports the profile in _meta.keryx, and _keryx/info answers
+ the version, profile and extensions in either profile. An unknown profile
+ exits with status 2.
+
+--- src/commands/assistant.ts
+@@ 273,285 @@
+     return;
+   }
+   console.log(`Saved ${key} in config.json.`);
+-  console.log("A running assistant reads some settings only when it starts: restart it (keryx assistant stop, then start) to be sure it uses the new value.");
++  // The deadline, the tiers and the topic name are read again on every request, press and poll (review r1 F-015);
++  // the chat's own model is read when the assistant chat starts a session.
++  console.log(
++    key.startsWith("chat.")
++      ? "The assistant chat reads it when it starts a chat session."
++      : "This applies immediately: a running assistant uses the new value from its next request, press or poll; no restart is needed.",
++  );
+ }
+ 
+ const CONFIG_SET_USAGE = `Usage: keryx assistant config set <key> <value>   (keys: ${SETTABLE_CONFIG_KEYS.join(", ")})`;
+
+--- src/commands/assistant.ts
+@@ 298,305 @@
+         breaker: AssistantConfig["breaker"];
+         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
+         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
++        /** The assistant chat's own provider and model (review r1 F-064); `null`: not chosen. */
++        chat: { provider: string | null; model: string | null };
+       };
+     }
+   | { schemaVersion: 1; outcome: "invalid" | "unreadable"; path: string; detail: string };
+
+--- src/commands/assistant.ts
+@@ 328,334 @@
+         allowedUserIds: [...(config.telegram.allowedUserIds ?? [])],
+         topicName: config.telegram.topicName ?? null,
+       },
++      chat: { provider: config.chat.provider, model: config.chat.model },
+     },
+   };
+ }
+
+--- src/commands/assistant.ts
+@@ 345,352 @@
+     `telegram.chatId: ${config.telegram.chatId ?? "(not set)"}`,
+     `telegram.allowedUserIds: ${ids.length === 0 ? "(not set)" : ids.join(", ")}`,
+     `telegram.topicName: ${config.telegram.topicName ?? "(default)"}`,
++    `chat.provider: ${config.chat.provider ?? "(not chosen)"}`,
++    `chat.model: ${config.chat.model ?? "(not chosen)"}`,
+   ].join("\n");
+ }
+ 
+
+--- src/commands/assistant.ts
+@@ 562,569 @@
+ falls back to its usual prompts.
+ 
+ start runs it as a detached background process; stop sends SIGTERM and waits, and never kills
+-by force. status shows whether it runs, whether its Telegram bot is set up, which session
+-sources it covers, the sessions it sees and what is pending. pending lists the requests
++by force. status shows whether it runs, whether its Telegram bot is set up and the chat id it is
++set to, which session sources it covers, the sessions it sees and what is pending. pending lists the requests
+ waiting for an answer. --json prints exactly what the Shell /assistant command and the
+ Desktop panel read.
+ 
+
+--- src/commands/assistant.ts
+@@ 577,588 @@
+ 
+ config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
+ checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name
+-and the file is left as it was. config show prints the settings as the assistant loads them
+-(--json: the same, for a program); config.json never holds the bot token.
++and the file is left as it was. A running assistant uses a new value from its next request, press
++or poll. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
++chosen); they never change the model of keryx shell or of project sessions. config show prints the
++settings as the assistant loads them (--json: the same, for a program); config.json never holds
++the bot token.
+ 
+ rights show prints the rights file (--json: the same, for a program). rights set reads a whole rights
+ document on standard input, refuses one that sets a floor class or the default to "answer" (naming
+

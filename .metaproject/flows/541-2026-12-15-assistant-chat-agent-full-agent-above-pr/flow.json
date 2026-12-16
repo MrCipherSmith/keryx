@@ -11,7 +11,7 @@
   "title": "Assistant chat agent: full agent above projects in Desktop, assistant settings tab",
   "status": "in-progress",
   "createdAt": "2026-12-15T19:37:54.172Z",
-  "updatedAt": "2026-12-15T23:26:06.337Z",
+  "updatedAt": "2026-12-16T06:45:51.180Z",
   "source": {
     "type": "description",
     "ref": null
@@ -307,6 +307,171 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Fix review r1: assistant process (Telegram settle, deadline, relay probe, status chat id, help pins, chat model keys)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T05:13:56.581Z",
+            "outcome": "started",
+            "detail": "541-T15"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC7",
+        "AC15"
+      ],
+      "evidenceRefs": [
+        "34632fcd0"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Fix review r1: assistant ACP (queued result, bounded refresh, own chat model, R21 amendment)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T15"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T05:33:28.451Z",
+            "outcome": "started",
+            "detail": "541-T16"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC2",
+        "AC3",
+        "AC13"
+      ],
+      "evidenceRefs": [
+        "c7a0da41b"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Fix review r1: Desktop chat (takeover replay, delivery outcomes, same-view send, rail attention, New chat)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T05:13:57.490Z",
+            "outcome": "started",
+            "detail": "541-T17"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC9",
+        "AC12"
+      ],
+      "evidenceRefs": [
+        "70a6f33b4"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Fix review r1: Desktop Settings Assistant (clearable fields, stale overwrite, chat model picker)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T15"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T05:33:29.438Z",
+            "outcome": "started",
+            "detail": "541-T18"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC10",
+        "AC11"
+      ],
+      "evidenceRefs": [
+        "77c422b46"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T06:27:17.256Z",
+            "outcome": "started",
+            "detail": "541-T19"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC2",
+        "AC3",
+        "AC7",
+        "AC13"
+      ],
+      "evidenceRefs": [
+        "887118989"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Fix review r2: Desktop withdraw sends on chat exit, New chat race, Settings chat-model pair, paused-queue answer",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T06:27:18.199Z",
+            "outcome": "started",
+            "detail": "541-T20"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC9",
+        "AC10",
+        "AC11",
+        "AC12"
+      ],
+      "evidenceRefs": [
+        "b73b90679"
+      ],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -482,6 +647,96 @@
       "at": "2026-12-15T23:26:06.337Z",
       "event": "task-done",
       "detail": "T14: Verify: live Desktop run of chat, project send and settings (AC15)"
+    },
+    {
+      "at": "2026-12-16T05:13:48.255Z",
+      "event": "task-added",
+      "detail": "T15: Fix review r1: assistant process (Telegram settle, deadline, relay probe, status chat id, help pins, chat model keys)"
+    },
+    {
+      "at": "2026-12-16T05:13:48.572Z",
+      "event": "task-added",
+      "detail": "T16: Fix review r1: assistant ACP (queued result, bounded refresh, own chat model, R21 amendment)"
+    },
+    {
+      "at": "2026-12-16T05:13:48.917Z",
+      "event": "task-added",
+      "detail": "T17: Fix review r1: Desktop chat (takeover replay, delivery outcomes, same-view send, rail attention, New chat)"
+    },
+    {
+      "at": "2026-12-16T05:13:49.235Z",
+      "event": "task-added",
+      "detail": "T18: Fix review r1: Desktop Settings Assistant (clearable fields, stale overwrite, chat model picker)"
+    },
+    {
+      "at": "2026-12-16T05:13:56.581Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 541-T15"
+    },
+    {
+      "at": "2026-12-16T05:13:57.490Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 541-T17"
+    },
+    {
+      "at": "2026-12-16T05:33:27.721Z",
+      "event": "task-done",
+      "detail": "T15: Fix review r1: assistant process (Telegram settle, deadline, relay probe, status chat id, help pins, chat model keys)"
+    },
+    {
+      "at": "2026-12-16T05:33:28.451Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 541-T16"
+    },
+    {
+      "at": "2026-12-16T05:33:29.438Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 541-T18"
+    },
+    {
+      "at": "2026-12-16T05:47:11.354Z",
+      "event": "task-done",
+      "detail": "T16: Fix review r1: assistant ACP (queued result, bounded refresh, own chat model, R21 amendment)"
+    },
+    {
+      "at": "2026-12-16T05:47:11.678Z",
+      "event": "task-done",
+      "detail": "T17: Fix review r1: Desktop chat (takeover replay, delivery outcomes, same-view send, rail attention, New chat)"
+    },
+    {
+      "at": "2026-12-16T05:47:11.993Z",
+      "event": "task-done",
+      "detail": "T18: Fix review r1: Desktop Settings Assistant (clearable fields, stale overwrite, chat model picker)"
+    },
+    {
+      "at": "2026-12-16T06:27:16.287Z",
+      "event": "task-added",
+      "detail": "T19: Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs"
+    },
+    {
+      "at": "2026-12-16T06:27:16.612Z",
+      "event": "task-added",
+      "detail": "T20: Fix review r2: Desktop withdraw sends on chat exit, New chat race, Settings chat-model pair, paused-queue answer"
+    },
+    {
+      "at": "2026-12-16T06:27:17.256Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — 541-T19"
+    },
+    {
+      "at": "2026-12-16T06:27:18.199Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — 541-T20"
+    },
+    {
+      "at": "2026-12-16T06:41:32.880Z",
+      "event": "task-done",
+      "detail": "T20: Fix review r2: Desktop withdraw sends on chat exit, New chat race, Settings chat-model pair, paused-queue answer"
+    },
+    {
+      "at": "2026-12-16T06:45:51.180Z",
+      "event": "task-done",
+      "detail": "T19: Fix review r2: keryx deadline at ask, chat model per session with endpoint, paused-queue wording, in-flight checks, send_to_project docs"
     }
   ],
   "acKinds": {

@@ -1,0 +1,66 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-degradation",
+  "slices": ["slice-03"],
+  "summary": "Slice 03 (dev/bridge.ts, src-tauri assistant.rs / assistant_chat.rs / bridge.rs / lib.rs / projects.rs, App.tsx, acp/client.ts, AssistantChat.tsx, AssistantStatus.tsx) read in full against base 2fb767a16c. Nothing in this slice makes pre-existing behaviour, defaults or speed worse than base; the three findings are mirror drift and one duplicated path rule in the dev-only bridge (2 minor, 1 info). No acceptance criteria were frozen into the payload beyond the flow's acceptance-criteria.md, which was read (AC9, AC12, AC16 bear on this slice). Test evidence: tests-to-run output not yet available (research-evidence/ holds only ingest-screened.json); no tests were run (read-only, exec_budget_s 0).\n\nConsumer coverage: the degradation brief's capped list (40 of 399) names only two consumers of exports in this slice: apps/desktop/src/platform/commands.ts (imports acp/client.ts) and apps/desktop/src/review/prWork.ts (imports session/useAcpSession.ts, whose change is in another slice and was not traced here). The cap dropped 359 consumers, none traced; this is not a complete sweep. Changed exports in this slice with no graph consumer (Rust modules, bridge.ts, App.tsx components) were traced by search (search-derived).\n\nVerified clean (one line per trace):\n- AcpClient constructor (acp/client.ts): every `new AcpClient(` in apps/desktop/src (useAcpSession.ts:855, sessionFlagsWrite.test.ts, ProvidersDialog.dom.test.tsx, client.test.ts) passes at most 2 args, so idPrefix is undefined and request ids stay numeric exactly as on base; response matching uses `pending.get(msg.id as Id)` with `type Id = number | string`; platform/commands.ts does not construct AcpClient (search-derived).\n- bridge.rs spawn_bridge: `Route::View(label)` emits acp://message|error|exit to the same label with the same payloads as base's `emit_label`; launch/launch_ssh only swap `label` for `Route::View(label.to_string())` (base-diff).\n- bridge.rs start_session / begin_stop / view_closed / stop_all: unchanged; start_or_attach and forget_exited are new and only called with assistant_chat::CHANNEL; `session()` visibility widened only.\n- projects.rs switch_project: the removed-projects restore moved verbatim into restore_to_catalog; switch_project_view returns (changed, label) and both callers (projects.rs:1001 project switch, :1024 show_project_for_assistant) read it; the early-return and add/move paths compute `changed` as on base (base-diff).\n- projects.rs release(): the added AssistantChat::view_closed runs on every view release path (close_view, close_over_cap, window destroyed :858; the add_child failure path :551 never had assistant state). Lock order checked: no path holds AssistantChat.inner while taking ProjectWindows or holds AppState.sessions while taking AssistantChat.inner (assistant_acp_send takes chat -> sessions only; agent_exited/release take them sequentially) — no new deadlock.\n- assistant.rs assistant_status/run(): body unchanged; only the `use` lines were split.\n- App.tsx Assistant view: base mounted `<AssistantView />` only while view==='assistant' and polled `keryx assistant status --json` every 5 s while shown; head retains it via the existing RetainedView (`[hidden] { display: none !important; }` in styles.css:28 hides it) and AssistantStatus skips ticks while `visible` is false and re-reads on becoming visible, so polling cost is the same as base. Unmount of useAssistantChat does not stop the app-wide process (useAssistantChat.ts:321-333). A retained hidden Composer/Transcript adds no document/window-level listeners and no production code queries composers globally (search: only tests match), so the project session's keys and focus are unaffected.\n- App.tsx useAssistantDeliveries(s) in every ProjectWindow: one assistant_take_delivery IPC per readiness change (deliveryReadiness, sendToProject.ts:85) and per delivery nudge; no loop (missed is only set after a delivery was taken); cost negligible versus base.\n- Welcome onAssistant and SettingsView assistant props are optional (Welcome.tsx:19, SettingsView.tsx:93), so existing callers and fixtures keep base behaviour.\n- Workspace path: Rust assistant_launch (KERYX_HOME else HOME, /.keryx/assistant) and keryx's assistantWorkspaceDir (src/lib/keryx-home.ts:18-19,40) agree; `keryx assistant start` spawns its daemon with process.execPath and stdio ignore (src/assistant/process.ts:391), so run_cli's capped pipe reads do not hang on it.\n- keryx side does not assume numeric client request ids (search over src/acp for numeric id checks: none).\n\nOut of this lens, noted for other reviewers (not filed): a send_to_project that switches the owner's window hides the owner view, and close_over_cap (projects.rs:680, called from activate_project) may then evict it if idle and over MAX_BACKGROUND=6, dropping the chat client mid-request; this is new-feature logic, not a change against base.",
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": null,
+      "quote": "if (!text.trim()) return { opened: false, reason: \"invalid: the text is empty\" };",
+      "problem": "The dev bridge's answer to send_to_project is described as mirroring src-tauri/src/assistant_chat.rs (AC12: each new command has its dev/bridge.ts mirror), but it has no text size cap. The native check_send refuses a text over MAX_SEND_TEXT_BYTES (256 KiB) with `invalid: the text is larger than 256 KiB`; the bridge queues and delivers it.",
+      "impact": "Browser dev mode accepts a send that the shipped app refuses, so a live run in dev (AC15 is verified there) can pass a path the native app answers differently. Neither keryx (src/acp/assistant-tools.ts has no length check) nor the client (sendToProject.ts) caps the text, so the difference is reachable. Dev-only: no shipped user gets a wrong result.",
+      "suggested_fix": "Add the same check after the empty-text check in assistantSendToProject: `if (new TextEncoder().encode(text).length > 256 * 1024) return { opened: false, reason: \"invalid: the text is larger than 256 KiB\" };` (bytes, like Rust's `text.len()`).",
+      "evidence": "Read both implementations at head: assistant_chat.rs:68 `pub const MAX_SEND_TEXT_BYTES: usize = 256 * 1024;` and :210-211 refuse in check_send; dev/bridge.ts:707-712 (assistantSendToProject) checks only isAbsolute and empty text. Searched src/acp/assistant-tools.ts and apps/desktop/src/assistant/sendToProject.ts for any length cap: none. Refute: no upstream guard found.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "diff-vs-description",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": null,
+      "quote": "return join(home, \".keryx\", \"assistant\");",
+      "problem": "assistantWorkspace() re-derives keryx's assistant workspace rule (KERYX_HOME else home, then .keryx/assistant) by hand, a second copy of src/lib/keryx-home.ts assistantWorkspaceDir, although the bridge already imports from ../../../src (src/lib/safe-exec, src/commands/review-desk-publish, src/integrations/metaproject-explorer-contract).",
+      "impact": "The next change to where keryx places the assistant workspace has to be made in two TypeScript places (plus the Rust launcher, which cannot import it); if only keryx-home.ts changes, the dev bridge starts the chat in a folder that is not the profile's root.",
+      "suggested_fix": "Import assistantWorkspaceDir from \"../../../src/lib/keryx-home\" and call it instead of the local helper.",
+      "evidence": "Read dev/bridge.ts:585-588 at head and src/lib/keryx-home.ts:18-19,40 (assistantWorkspaceDir); bridge.ts:38-43 already imports from ../../../src/lib and ../../../src/commands. Refute: the rules agree today (KERYX_HOME non-empty, else homedir), so this is cost to the next editor, not a wrong path now.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "debt",
+      "evidence_kind": "consumer-trace"
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "file": "apps/desktop/dev/bridge.ts",
+      "line": null,
+      "quote": "// flows://changed, assistant://message|exit|error|detached|delivery. One",
+      "problem": "The bridge's header lists assistant://error among the events it sends, but the bridge's assistant chat never emits it (the native host sends it for a dropped oversized line). The client listens for it (src/platform/assistant.ts:73).",
+      "impact": "A reader of the bridge expects an error path that does not exist in dev mode.",
+      "suggested_fix": "Drop `error` from the header's list, or note that the bridge has no oversized-line path.",
+      "evidence": "Searched dev/ and src/platform/assistant.ts for \"assistant://error\": only the client listener matches; bridge.ts emits assistant://message, assistant://exit, assistant://detached and assistant://delivery only.",
+      "confidence": "high",
+      "reviewer": "review-degradation",
+      "location_class": "in-diff",
+      "publication": "finding",
+      "degradation_class": "diff-vs-description"
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 1 }
+}
+```
+
+Routing audit: graph_used: yes (degradation brief consumer list from `keryx review blast-radius`); wiki_used: not-relevant (behaviour was settled by reading code); ctx_used: yes (keryx ctx rg / read); raw_rg_used: no. Raw `git show` was used once, with the keryx:raw marker, to quote the base AssistantView.tsx for the base-diff trace.

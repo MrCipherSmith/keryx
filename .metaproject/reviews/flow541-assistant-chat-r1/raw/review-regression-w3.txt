@@ -1,0 +1,71 @@
+STATUS: DONE
+
+review-regression, flow 541, round 1, wave 3 of 6 (scope B). Slice read in full: slice-04 (2757 lines).
+
+## Summary
+
+Slice-04 holds the Desktop client side of the assistant chat:
+- AssistantView.tsx (rewritten as chat + status), assistantChatModel.ts, sendToProject.ts, useAssistantChat.ts, useAssistantDeliveries.ts
+- assistant/settings/* (AssistantSettings, ModelTimingSection, RightsEditor, SettingsField, TelegramSection, api.ts, rightsDraft.ts)
+- platform/assistant.ts (additive: chat channel, delivery and settings verbs; `assistantStatus` and the status shapes unchanged)
+- session/useAcpSession.ts (additive: `queuePrompt`)
+- shell/AppShell.tsx, CommandPalette.tsx, SettingsView.tsx, Welcome.tsx, paletteNav.ts, main.tsx, styles.css, styles/assistant.css
+
+No regression found. Findings: 0.
+
+### What the computed set reached for this slice, and what it did not
+
+The set's edges into slice-04 files are:
+- apps/desktop/src/session/Transcript.tsx -> AssistantView.tsx
+- apps/desktop/src/session/Approvals.tsx -> useAcpSession.ts
+
+Wave 2 also listed edges into AssistantChat.tsx and AssistantStatus.tsx; those files are in slice-03.
+
+- Transcript.tsx: not a real import. `keryx ctx rg` for "apps/desktop|assistant/AssistantChat|AssistantSettings" over Transcript.tsx, GitHubSettings.tsx, src/tui/{modal-host,shell-chrome,ask-user-bridge,composer-choice}.ts, src/harness/tool/builtin/ask-user-tool.ts and src/remote/bot-api-http.ts returned 0 matches. The shared token is the `agent-mark` class on `BrandMark`: Transcript.tsx:675 at base, and now AssistantView's title.
+- Approvals.tsx: a real import, types only. `import type { Fatal, PendingAsk, PendingPermission } from "./useAcpSession"`. useAcpSession.ts changed only by adding `queuePrompt` to the hook's return. Those three types did not move, so there is no break.
+
+### Real consumers, walked with `keryx ctx rg`
+
+The graph did not reach the real consumers of this slice's exports, so I walked them with `keryx ctx rg` across apps/desktop/src. The names searched were: AssistantView, PaletteItem, SettingsTab, `<SettingsView`, `<Welcome `, `<CommandPalette`, navigationPaletteItems, useAssistantDeliveries, queuePrompt, `settings-view`, the mark classes, and the platform/assistant imports.
+
+- AssistantView. Callers: App.tsx:165 (welcome) and App.tsx:1065, mounted inside `RetainedView` only after the first visit. Old props `load` and `pollMs` are still accepted and passed to AssistantStatus. The root lost the `settings-view` class. Only SettingsView.tsx:232 and styles.css:738/742 reference that class, and assistant.css repeats the grid and the `.standalone` padding. Nothing queries the class at runtime.
+- useAssistantDeliveries(s). Caller: App.tsx:275, which runs in every ProjectWindow. Checked against the existing `useAcpSession` return:
+  - `state` (reducer.ts SessionState) has phase (Phase = "starting"|"ready"|"exited"), sessionId, held, replaying and opening.
+  - `sendPrompt(text, target?)` returns boolean (useAcpSession.ts:522).
+  - `newSession` returns `Promise<string|null>` (useAcpSession.ts:1149, exposed at :1663).
+  - The new effect only calls `assistant_take_delivery`. A failure is caught. It does not change how existing sessions send, queue or start.
+- PaletteItem.icon widened to `IconName | "keryx"`. CommandPalette.tsx is the only component that renders `icon`. App.tsx:645-648 and paletteNav.ts only build items.
+- SettingsTab gains "assistant". Checked callers:
+  - App.tsx: `openSettings("routing"|"integrations"|"projects")`.
+  - Unchanged telegram-serve-settings.fixture.tsx: finds tabs by name.
+  - app-navigation and ssh-project fixtures: assert the selected tab by name.
+
+  No caller depends on the tab count or on Desktop's index. The only test that pins the order is settings-view.fixture.tsx:96-97, which was changed with this diff. Unchanged SettingsView callers that pass no `assistant` prop show a plain fallback line.
+- Welcome. `onAssistant` is optional. The unchanged path, welcome.fixture.tsx:25, still renders without it.
+- CSS. The new classes (rail-mark, inline-mark, assistant-*, welcome-foot-actions) collide with nothing that existed at base. I checked with `git grep` at 2fb767a16 and `keryx ctx rg`.
+
+### Test evidence
+
+research-evidence/verify-tests-to-run-1.txt: the chained command exited 0. That exit code belongs to its last part, the apps/desktop run (App.dom, Welcome.dom, Composer.dom and the others). Its per-test output is clipped from the log, so the pass rests on the exit code alone. The root-package failures in the log come from the local git author/template hook refusing test emails. They are environmental and touch no slice-04 file.
+
+### Limits of this answer
+
+- The cap dropped files: 120 of 427 candidates were not checked (blast_radius_max_files=40). This sweep does not cover them.
+- 34 changed files are not in the code graph, so their radius is unknown, not empty.
+- Runtime edges the graph cannot see are out of reach here:
+  - the string-keyed Tauri commands and events `assistant_*` / `assistant://*`
+  - the new localStorage key `keryx.assistant.chatSessionId`
+
+  These are counterpart questions for scope A and the counterpart checks, not dependents of this slice.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-regression",
+  "summary": "Scope B over slice-04 (Desktop assistant chat client, settings tab, shell wiring): no regression found. The set's edges into this slice are Transcript.tsx -> AssistantView.tsx, which is a name collision (shared agent-mark/BrandMark, no import), and Approvals.tsx -> useAcpSession.ts, a type-only import of Fatal/PendingAsk/PendingPermission, which are unchanged (useAcpSession only gained queuePrompt). Real consumers were walked with keryx ctx rg: App.tsx (AssistantView, useAssistantDeliveries, SettingsView with the new assistant tab, PaletteItem), the unchanged settings/telegram/welcome/navigation fixtures and CommandPalette. None depends on a moved contract: AssistantView props are a superset, PaletteItem.icon is rendered only by CommandPalette, SettingsTab gained a member with no exhaustive consumer, Welcome.onAssistant is optional, and the new CSS classes collide with nothing at base. Desktop tests-to-run exited 0; their per-test output is clipped from the log. The cap dropped 120 of 427 candidates; 34 changed files are absent from the graph (radius unknown); Tauri string-keyed commands, events and localStorage keys are runtime edges the graph cannot see.",
+  "findings": [],
+  "slices": ["slice-04"],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 }
+}
+```

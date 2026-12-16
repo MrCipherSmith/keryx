@@ -1,0 +1,86 @@
+STATUS: DONE
+
+## Security Review — flow 541, round 1, wave 1, slice-01
+
+### Scope
+- Branch: feat/assistant-chat-agent (worktree /Users/Goodea/goodea/keryx-wt/assistant-chat-agent)
+- Merge-base: 2fb767a16c6c571836fd94727429693900f66730, head 170188e4238fa16bfd3d4846eac451d056da0d2f
+- Scope mode: diff (supplied slice text, not rebuilt)
+- Slice slice-01 read in full: six new flow documents under .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/ (acceptance-criteria.md, context.md, description.md, journal.md, plan.md, tasks.md). No executable code in this slice.
+- Context opened at head: src/acp/assistant-tools.ts header (lines 1-30), to check a claim plan.md makes; `git check-ignore` / `git status` on the flow's untracked screenshots/ directory.
+- Test evidence: research-evidence/verify-tests-to-run-1.txt was not present when looked for ("tests-to-run output not yet available"); not needed for a docs-only slice.
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 1
+- Info: 1
+
+### Findings
+
+### [F-001] Screenshots with the operator's real session titles and home paths sit untracked and un-ignored in a public repository's flow directory
+- Severity: minor
+- File: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md
+- Trigger: any staging of the flow directory (`git add .metaproject/flows/541-…`, a flow-closing docs commit such as the "record flow NNN merge and closure" commits in this repo's history, or a blanket `git add -A`) picks up screenshots/*.jpg, because nothing ignores them. `git check-ignore -v …/screenshots/t14-1-chat-connected.jpg` exits 1; `git status` lists `?? …/screenshots/`.
+- Problem: the journal records the decision that the screenshots stay local because they show personal data, but the decision rests only on every later committer remembering it. The flow tooling does not stage the directory itself (searched src/flow and src/commands/flow*.ts for `git add`: only tests do), so the code behaves correctly today; the risk is a manual or agent commit.
+- Why it matters: the repository is public; a committed screenshot publishes the operator's session titles and home paths (agent-conduct rule 4, security-baseline intent).
+- Fix: add an ignore rule for flow screenshots (e.g. `.metaproject/flows/*/screenshots/` in .gitignore), or move them outside the worktree and keep only the path in the journal.
+
+### [F-002] plan.md states every send to a project is approval-gated; under `trust`/`auto` a send runs without asking
+- Severity: info
+- File: .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md
+- Observation: the Risks line says prompt injection is "mitigated because every send to a project and every mutating tool is approval-gated". The code at head (src/acp/assistant-tools.ts:9-16) says `project_session_send` is gated by the session's permission mode: "`trust` and `auto` let it run unless the turn holds untrusted content", and the `projects_list` / `sessions_list` results are deliberately not marked untrusted (journal T7 concern (d), which asked review to look at it). So in trust/auto, content reaching the chat through those rows (session titles, directory names) does not trip the untrusted-content gate, and a send can go out with no approval.
+- Why info: this slice holds only the plan's wording; the reachability of the chain (can an attacker control a session title or a registered directory name that reaches the model, and does that turn then send unasked?) depends on code in other slices and is not shown here. What would settle it: the reviewer of the slice holding src/acp/assistant-tools.ts and the untrusted-content gate confirms whether a sessions_list row (title text from another session) can carry instructions into a trust/auto turn that then calls project_session_send without approval. If yes, that is the finding there; either way the plan's mitigation sentence should say "approval-gated in `ask` mode; in trust/auto only turns holding untrusted content ask".
+- Fix: correct the Risks line to match the permission-mode behaviour, and record the T7(d) decision (rows not marked untrusted) with its reason next to it.
+
+### Clean Areas (checked, nothing found)
+- Credentials / secrets in the committed docs: none. The only identifiers are the obvious test values chat id -1001234567890 and user 111111 in journal T14 (placeholders, not a finding under security-baseline Review severities).
+- Personal data in the committed text: home paths appear only in generic form (`~/.keryx/assistant`, `~/.local/share/keryx/assistant`); no real usernames, tokens or project names.
+- Token handling as specified (AC7, plan item 3/4, context hard point 7): token on stdin only, never argv or output; `telegram set-token` refusing argv without echo (journal T9 (d)) is a tightening, consistent with security-baseline rule 4.
+- Rights floor (AC8, AC5): spec requires refusing `answer` on floor classes and escalating, never answering, assistant-chat approvals; the docs are consistent with R8.
+- Injection, auth, IDOR, crypto, CSRF, path traversal, open redirect, React/NestJS patterns: not applicable to a docs-only slice.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "slice-01 is docs only (flow 541 acceptance criteria, context, description, journal, plan, tasks). No secrets or committed personal data. One minor: the T14 screenshots holding real session titles and home paths are untracked but not gitignored in a public repo. One info: plan.md's prompt-injection mitigation claims every send is approval-gated, while the code lets trust/auto sends run unasked and does not mark projects_list/sessions_list rows untrusted; reachability belongs to the assistant-tools slice.",
+  "slices": ["slice-01"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/journal.md",
+      "line": null,
+      "quote": "  - The screenshots stay local and are not committed: they show the operator's real session titles and home paths. Their location is `screenshots/` in this flow directory, untracked.",
+      "problem": "Screenshots that the journal itself says contain the operator's real session titles and home paths sit in the flow directory untracked and not ignored (git check-ignore exits 1; git status shows ?? .../screenshots/). Keeping them out of the public repository depends on every later committer remembering the journal line.",
+      "impact": "A staging of the flow directory (flow-closing docs commit, git add of the flow path, or git add -A) commits personal data to a public repository. Today nothing has been committed and flow tooling does not stage the directory, so this is hardening.",
+      "suggested_fix": "Add `.metaproject/flows/*/screenshots/` to .gitignore, or keep the screenshots outside the worktree and record only their path in the journal.",
+      "evidence": "git check-ignore -v .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/screenshots/t14-1-chat-connected.jpg -> exit 1; git status --short on the flow dir -> '?? .../screenshots/'. keryx ctx rg for \"add\" in src/flow and src/commands/flow*.ts: only test files run git add, so no tooling stages it automatically.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "location_class": "in-diff"
+    },
+    {
+      "id": "F-002",
+      "severity": "info",
+      "file": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/plan.md",
+      "line": null,
+      "quote": "- Prompt injection from project content into the chat agent: mitigated because every send to a project and every mutating tool is approval-gated, and the decider never sees the chat. Not eliminated.",
+      "problem": "The plan's mitigation claim is broader than the implemented behaviour. src/acp/assistant-tools.ts:9-16 gates project_session_send by permission mode ('trust' and 'auto' let it run unless the turn holds untrusted content) and deliberately does not mark projects_list/sessions_list rows untrusted (journal T7 concern (d)). In trust/auto a send can go out without an approval.",
+      "impact": "Readers of the plan and the threat model believe sends are always approved. Whether an attacker can exploit the gap (instructions carried in a session title or registered directory name, reaching a trust/auto turn that sends unasked) is not shown in this slice; what would settle it is the reviewer of the slice holding src/acp/assistant-tools.ts and the untrusted-content gate tracing a sessions_list title into such a turn.",
+      "suggested_fix": "Reword the Risks line: sends are approval-gated in `ask`; in trust/auto only turns holding untrusted content ask, and projects_list/sessions_list rows are not marked untrusted (T7 decision, with its reason).",
+      "evidence": "plan.md Risks section (slice-01 line 427); src/acp/assistant-tools.ts lines 9-16 at head; journal.md T7 concern (d) asking review to look at the untrusted marking.",
+      "confidence": "high",
+      "reviewer": "review-security-code",
+      "location_class": "in-diff",
+      "publication": "finding"
+    }
+  ],
+  "inputs_unreadable": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 1 }
+}
+```
+
+Routing audit: graph_used: no (not-relevant: docs-only slice), wiki_used: no (not-relevant), ctx_used: yes (keryx ctx read/rg), raw_rg_used: no.

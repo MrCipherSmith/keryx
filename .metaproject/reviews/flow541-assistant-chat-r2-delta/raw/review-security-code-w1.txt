@@ -1,0 +1,44 @@
+STATUS: DONE
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE",
+  "reviewer": "review-security-code",
+  "summary": "Wave 1, slice-01 (Desktop host, dev bridge, Desktop chat and Settings fixes; HEAD 77c422b46). No new code-level vulnerability in the fix code. Round-1 security majors F-008 and F-009 (takeover replay of an in-flight send_to_project) are closed at head: the host claims each send by JSON-RPC id (assistant_chat.rs claim_send / bridge.ts assistantSendToProject), leaves claimed ids out of the handover (ChatInner::handover / pendingRequests filter), refuses a replay of an in-flight or settled id (Ok(false) -> NO_REPLY), answers keryx itself under the claiming process generation (finish_send / answer_keryx), and a detached view's late call or reply is still refused by the owner check (assistant_send_to_project, assistant_acp_send, bridge assistantChatSend). The related F-006/F-007 are closed by the same mechanism. Checked and clean: argv building of the new empty chat.* config value (bridge.ts settingsCall and assistant.rs SettingsAction::ConfigSet keep argv arrays, the key is still validated, only an exactly empty value for a chat.* key skips the word check, and the CLI validates the value); the new assistant_attention command and ATTENTION_EVENT broadcast carry only counts; projects.rs show_project_for_assistant short-circuit compares the canonical identity against the owner view's own cwd; the Telegram allowed-users fallback in TelegramSection uses the re-read, conflict-checked baseline (fails closed on a concurrent change); the RightsEditor re-reads and compares the revision before rights set. No XSS sink (React text only), no secret logged, no new file or path built from webview input beyond check_send.",
+  "findings": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 0, "info": 0 },
+  "slices": [
+    { "id": "slice-01", "status": "DONE", "coverage": "read in full (2531 lines); head files opened: apps/desktop/dev/bridge.ts 735-763" }
+  ],
+  "prior_dispositions": [
+    { "id": "F-008", "disposition": "closed" },
+    { "id": "F-009", "disposition": "closed" },
+    { "id": "F-006", "disposition": "closed" },
+    { "id": "F-007", "disposition": "closed" }
+  ],
+  "inputs_unreadable": [],
+  "needs_context": [],
+  "follow_ups": []
+}
+```
+
+## Security Review — wave 1 (slice-01)
+
+### Scope
+- Branch: `feat/assistant-chat-agent`, fix delta 170188e4238f..77c422b46 (worktree at 77c422b46)
+- Scope mode: explicit-hash-range (supplied slice)
+- Changed files reviewed: 22 (slice-01)
+
+### Summary
+- Blockers: 0
+- Major: 0
+- Minor: 0
+- Info: 0
+
+### Round-1 closures checked
+- F-008 / F-009 (security, takeover replay of `send_to_project`): closed. Traced both race orders: (a) the old owner claims first -> the id is excluded from `handover()` and a replay returns `false`; (b) a new view attaches before the old owner's call -> the old owner's `assistant_send_to_project` fails the owner check before `claim_send`, its fallback `{opened:false}` reply cannot reach keryx because `assistant_acp_send` / `assistantChatSend` refuse a non-owner, and the new owner claims and runs the send once. A line seen both in the snapshot and live is refused by the claim.
+- F-006 / F-007: closed by the same claim.
+
+### Clean areas
+Injection (argv arrays, no shell), authz (owner checks unchanged on every new path; `assistant_attention` exposes counts only), path handling (`check_send`, canonical identity), XSS (React text), secrets (none logged), CSRF/redirect (not applicable).

@@ -1,0 +1,86 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "13 Desktop majors at head 170188e42: 12 executed (TS hook/DOM scratch tests, scratch cargo test on a clone of src-tauri, bun scripts against the real rights/rightsDraft/rights-write modules), 1 site-checked. 12 confirmed, 0 refuted, 1 unverifiable. Worktree untouched; all scratch under /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/.",
+  "verifications": [
+    {
+      "finding": "flow541-assistant-chat-r1#F-003",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun run /private/tmp/claude-502/s/906515792823/scratchpad/verifier-b/ts/f003.ts (real rightsDraft.withLevel/rightsDocument as RightsEditor.addProject builds the key, then real src/assistant/rights.ts parseRights + effectiveRight for request project /Users/me/work/api, class project-shell set to never) -> typed '/Users/me/work/api/': storedKeys ['/Users/me/work/api/'], effective 'suggest-only'; typed '~/work/api': storedKeys ['~/work/api'], effective 'suggest-only'; control typed '/Users/me/work/api': effective 'never'. The key is stored verbatim and matched exactly; nothing in RightsEditor.tsx:105-111 checks or normalizes it (site read at head), and keryx ctx rg 'projects|normalize|realpath|resolve(' src/assistant/rights-write.ts -> 0 matches."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-005",
+      "verdict": "unverifiable",
+      "method": "site-check",
+      "evidence": "All named sites exist at head: projects.rs:1021-1031 show_project_for_assistant -> switch_project_view(app, &owner, ...); projects.rs:1067-1087 None => add_view / Some((view,false,_)) => move_view then activate_project -> bring_to_front; projects.rs:613-616 hides `previous`; AssistantChat.tsx:70 `const permission = visible && status.kind === \"ready\" ? chat.permissions[0] : undefined;`; App.tsx:1064-1065 `visible={view === \"assistant\"}`; AppShell.tsx:362-366 rail Assistant button has no activity/attention output (ACTIVITY_LABEL used at :300 for project items only). Whether the owner webview is actually hidden with the card stranded needs a native Tauri run with two webviews; execution unavailable here, so the consequence is not established."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-006",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch copy of AssistantChat.dom.test.tsx's FakeAssistant (pending kept until a client response, non-owner send refused, as assistant_chat.rs) driving the real AssistantView/useAssistantChat: cd scratchpad/verifier-b/ts && bun test ./verify.dom.test.tsx -> 5 pass 0 fail. (1) In-flight replay: forwards = [{project-1,/dev/beta,'run the tests'},{project-2,/dev/beta,'run the tests'}], keryx answers = 1 (id 100). (2) Attach window (line arrives after attach, before snapshot, as assistant_chat.rs:364-378): forwards = [{project-2,'once'},{project-2,'once'}] - handled live and again from the snapshot. Host half: scratch cargo test on an APFS clone of src-tauri (cargo test --offline --lib verify_b -> 5 passed) verify_b_replayed_send_queues_a_second_delivery: snapshot handed to new owner holds the send line, delivery ids 1 and 2, second take = {id:2,text:'run the tests'}; verify_b_line_between_attach_and_snapshot_is_in_snapshot: owner at emit Some(project-2) and snapshot contains the line. dev/bridge.ts:613 hands over pending the same way (site)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-007",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test ./verify.dom.test.tsx (scratch, real useAssistantChat over the copied FakeAssistant), test 'an in-flight send_to_project is forwarded again by the view that takes the chat': A forwards send_to_project (held), B mounts -> start returns the unanswered line, useAssistantChat.ts:308 replays it, :228 routes it to answerSendToProject -> host.sendToProject called a second time by project-2 with the same text; keryx received exactly 1 answer. Rust scratch test verify_b_replayed_send_queues_a_second_delivery: queue_delivery has no request-id key, a second call for the same text yields delivery id 2 and the target takes it after the first is finished. 5 passed / 5 pass respectively."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-008",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Same executions as F-006/F-007: TS replay test -> two host.sendToProject calls ('run the tests' from project-1, then from project-2), one keryx answer; scratch cargo test verify_b_replayed_send_queues_a_second_delivery -> 'VERIFY-REPLAY delivery ids = 1, 2', 'second take = DeliveryRequest { id: 2, text: \"run the tests\", new_session: false }' (queue_delivery at assistant_chat.rs:236-248 mints next_delivery+1 with no dedupe). dev/bridge.ts:613 and :727 (`const id = ++nextDelivery;`) exist as named (site)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-009",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "TS scratch test 'VERIFY F-006/F-007/F-008/F-009' (bun test ./verify.dom.test.tsx, 5 pass 0 fail): replay of start.pendingRequests by the attaching view calls host.sendToProject again with no dialog step -> forwards from project-1 and project-2, same text; keryx got 1 answer. Rust scratch test confirms queue_delivery queues delivery 2 with the same text (no request-id key). Other replayed requests (permission) raise a card only, per the existing AC9 handoff test."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-010",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch copy of AssistantSettings.dom.test.tsx's fakeCli + real AssistantSettings: bun test ./verify-settings.dom.test.tsx -> 4 pass 0 fail. Topic 'Ops' cleared: Save disabled with only that change (saveDisabledTopicOnly=true); with a chat id change saved: calls = [['setChat',-100222,[11,12]]], no setTopic, stored topicName 'Ops', field value '', placeholder 'Default', described-by help 'The forum topic the assistant writes in. Blank: the default, <hostname> assistant.' Deadline saved 600 then cleared: help 'How long a session waits for the assistant. Default: 120, at most 3600.', no 'Saved: 600'."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-011",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test ./verify-settings.dom.test.tsx: tab loaded at revision 4, another editor then wrote revision 5 (publish=never, breaker 9/99); this tab saved project-shell=never -> rightsSet document had no 'revision' key and carried the loaded breaker {3,20}; after save publish was gone and breaker back to {3,20}. Telegram: users [11,12] loaded, user 12 removed elsewhere, chat id changed -> setChat(-100222,[11,12]), stored users [11,12]. Real writer: bun run scratchpad/verifier-b/ts/f011-writer.ts (src/assistant/rights-write.ts replaceRightsFile in a temp dir) -> writes ok at revisions 1,2,3; final file has project-shell=never and no publish=never: the stale write was accepted."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-012",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test ./verify.dom.test.tsx (scratch). Request emitted to the new owner after start() and before the initialize reply: answers = [{id:'100',result:{outcome:{outcome:'cancelled'}}}], pending left 0, permission overlay false - refused without a card. Control (same request after ready): overlay shown, 0 answers. Variant with the line arriving between attach and snapshot: also answered 'cancelled' (keryx gets the refusal), though there the snapshot copy later raises a card (overlay true) - recorded in the summary, not a different verdict."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-018",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch cargo test verify_b_f018_taken_delivery_reported_as_nothing_sent (cargo test --offline --lib verify_b -> 5 passed): after take_delivery returned the delivery to the view, the waiter timeout path (drop_delivery as assistant_chat.rs:441-443) answers keryx {\"opened\":false,\"reason\":\"timeout: the project's session did not take the text within 45 s; nothing was sent\"}; the view's late finish_delivery -> false; view_closed after take -> 'closed: ... nothing was sent'. View side (site): useAssistantDeliveries.ts:57-66 takes, awaits deliverToSession (newSession awaits surface.newSession, sendToProject.ts:98-107), then reports. dev/bridge.ts:729-731 timer leaveLine + same reason (site)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-019",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch cargo test projects::verify_b::verify_b_f019_owner_showing_target_is_not_found -> 'label_of(/dev/alpha, except owner project-1) = None' when the owner view project-1 is the only view of /dev/alpha, ok. switch_project_view (projects.rs:1058-1085) passes webview.label() as `except` and maps None => add_view(app, &window, Some(cwd)); add_view (projects.rs:525-555) has no duplicate-cwd check (site read at head)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-020",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch cargo test verify_b_f020_cancel_request_leaves_delivery_queued: after $/cancel_request for the send_to_project id, pending snapshot = [] but take_delivery still returns Some(DeliveryRequest { text: \"stopped prompt\" }). Site: lib.rs:154-159 registers only assistant_acp_start/send/stop, assistant_send_to_project, assistant_take_delivery, assistant_delivery_result (no withdraw); useAssistantChat.ts:215-218 $/cancel_request -> dialogs.dropRequestId only; src/acp/server.ts:1047-1058 withdraws on signal abort; dev/bridge.ts has no withdraw entry (keryx ctx rg 'withdraw' dev/bridge.ts -> 0)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r1#F-021",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Scratch fixture built from test/terminal-run-delivery.fixture.tsx (real useAcpSession over Tauri IPC mocks): bun ./f021.fixture.tsx refusals -> exit 0; with /compact's _keryx/command unanswered, deliverToSession on the shown session returned {\"sessionId\":\"s1\"} and 1 session/prompt went to keryx while /compact was still in flight; after the fake keryx answered session-busy the project showed 'This session is already running a turn. Edit your message to retry once it finishes.' The keryx-side busy refusal during /compact is the fixture's scripted answer (as the existing FE-W1-003 scenario assumes), not a live keryx."
+    }
+  ],
+  "stats": { "confirmed": 12, "refuted": 0, "unverifiable": 1, "not_checked": 0 }
+}

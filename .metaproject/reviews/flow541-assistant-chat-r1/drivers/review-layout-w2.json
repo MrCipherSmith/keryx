@@ -1,0 +1,21 @@
+{
+  "reviewer": "review-layout",
+  "wave": 2,
+  "waves": 2,
+  "slices": [
+    "slice-04"
+  ],
+  "slicePaths": [
+    {
+      "id": "slice-04",
+      "path": "/Users/Goodea/goodea/keryx-wt/assistant-chat-agent/.metaproject/reviews/flow541-assistant-chat-r1/slices/slice-04.diff",
+      "bytes": 130457
+    }
+  ],
+  "result": "raw/review-layout-w2.txt",
+  "tier": "strong",
+  "tierReason": "Assigned slice has high recorded risk.",
+  "modelClass": "expert",
+  "declaredTier": "standard",
+  "definition": ".metaproject/skills/gdskills/review/review-layout/SKILL.md"
+}

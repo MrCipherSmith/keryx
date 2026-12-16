@@ -1,0 +1,172 @@
+STATUS: DONE_WITH_CONCERNS
+
+Reviewer: review-testing-practices, flow 541 round 1, wave 1 of 4. Slice read in full: slice-05 (the Desktop TypeScript tests and fixtures). Head 170188e42. Read-only run: allowed_tools read-only, exec_budget_s 0.
+
+## Mutation pass
+
+Not run. The payload allows no execution, so no mutant was executed and the table below is empty on purpose. Nothing here is a predicted result. 38 candidates are listed in `mutant_candidates` for the main session to write to `research-evidence/mutants.json` and run with `keryx review mutate --test "cd apps/desktop && bun test src/assistant src/shell src/acp/client.test.ts"`. Reached by me: 0 of 38. Previous-round gates: none, since this is round 1.
+
+| mutation | result |
+|---|---|
+| all 38 candidates | not run (exec_budget_s 0) |
+
+## Checklist outcome (read-only)
+
+- Boundary mocking: the chat tests fake the host channel (`AssistantChatHost`) and the CLI verbs (`AssistantSettingsApi`), which are the boundaries. No internal collaborator is mocked. The platform calls are faked at Tauri `invoke` in a subprocess fixture (the same pattern the repo already uses).
+- Fixture shape against the producer: `FakeAssistant` was compared with the keryx server. The refusal `data.condition: "session-busy"` is at `src/acp/server.ts` ~1479 and ~3840, and the `Unknown ACP session: <id>` message is at ~2240. They match. I did not check the numeric JSON-RPC codes line by line, and the Rust host is out of this slice.
+- Negative-only assertions: "a hidden view raises no card", "a stored session keryx no longer knows opens a new chat quietly" and "answers length 0 before the new owner answers" each have a positive artifact in the same test (the overlay appears afterwards, `loads` and `storedId` are asserted, `answers` reaches 1). The `.session-banners [class*="tone-warn"]` selector is reachable: `Banner` renders `tone-warn`, and `AssistantChat.tsx` renders `.session-banners`. They are not trivially green.
+- AC coverage in this slice: AC9 (one session and one process, rail Keryx mark), AC10, AC11 (all four refusal kinds, retry saves once) and AC16 (usage error, Restart starts exactly one process) each have an assertion. AC12 is `cargo test assistant`, outside this slice.
+- Waits: the polling `waitFor` helpers wait on a state with a deadline. The fixed delays are in F-002.
+
+## Findings
+
+### F-001 (minor) The send-to-project delivery glue and the production `queuePrompt` are not under any test; the queue tests run a copy written in the test
+
+- `sendToProject.test.ts` drives `deliverToSession` with a hand-built `projectWindow()` surface. That surface defines its own `sendPrompt`, `queuePrompt` and `drain`, and its `queuePrompt` gates on `w.convs[sessionId]?.held`.
+- Production wires `queuePrompt` in `useAcpSession.ts` and gates on `live.current.reg.held.has(sessionId)`, `!text.trim()` and `winRef.current.convs[sessionId]`.
+- Every App-level fixture stubs `assistant_take_delivery` to `null`, so `useAssistantDeliveries` never delivers anything in a test: the `readiness.kind === "failed"` report, the one-at-a-time `running`/`missed` re-take, and the swallow-on-host-error `catch` have no assertion.
+- `rg` over `apps/desktop/src` for `queuePrompt` and `useAssistantDeliveries` finds only the interface, the hook, the production wiring, the test's own surface and the null stubs.
+- Rule 3: the diff adds branches and error paths with no test hunk. AC12 names `cargo test assistant`, which covers the Rust half only.
+
+### F-002 (minor) Fixed 20 ms and 80 ms delays bound the "nothing happens" checks
+
+- `settle()` in `AssistantChat.dom.test.tsx` waits a fixed 20 ms. It is used at lines 459, 492, 510 and 516, and inline at line 327 before an overlay-absent assertion. The new test in `AssistantStatus.dom.test.tsx` calls `pause(80)` at line 187.
+- Rule 6 lists a fixed delay for async work at default `major`. I rated it `minor` for two reasons. The delays gate no positive assertion, so they cannot produce a flaky red, only a false green. Each case also has a positive artifact later in the same test.
+- The cost is that a drain or poll slower than 20 ms or 80 ms (the chat's flush timer is 250 ms) would leave the absence check green. The adjudicator may apply the table default instead.
+- Fix: end each absence check on a signal. Await a barrier the code under test controls, or advance fake timers by a known amount, then assert.
+
+### F-003 (info) Gates in the model and draft tests that no fixture separates (reading only, mutation not run)
+
+- `isProfileUsageError`: every positive fixture's stderr also matches the regex (`assistantChatModel.test.ts` "unknown value 'assistant' for --profile"; the DOM test's "--profile" line). No fixture has exit code 2 with an unrecognised stderr, so nothing pins the `exit.code === 2 ||` clause apart from the regex. Candidates m01, m02.
+- `draftOf` maps `default === "never"` to `"never"`. No test loads a file whose default is `never`. Candidate m18.
+- `rightsDocument` drops the `version` key from `base`. The `loaded` fixture has no `version` key, so nothing shows that a stored `version` is overridden by `version: 1`. Candidate m20.
+- `classOrder` `.sort()`: the extras in the test (`floor-only`, `future-class`) are already in sorted insertion order. Candidate m23.
+- `parseSendToProject`: the `text` and `project` whitespace cases pass only `" "` for `project`. A whitespace-only `text` is not tried, and a provided `sessionId` is never asserted on the parsed result. Candidates m06, m07, m08.
+
+### F-004 (info) Branches of `useAssistantChat` with no assertion in this slice (reading only, mutation not run)
+
+- The stop-reason notices (`max_tokens`, `max_turn_requests`, `refusal`, `cancelled` → "Stopped.") are never asserted.
+- The `attach` guard `if (restarting.current) return;` has no test (the `restart` guard is pinned by the double-press test).
+- `queueKept = stored === priorId` is pinned for the same session. No test carries a queue onto a replaced session. Candidates m30, m32, m33.
+
+## REVIEW_RESULT
+
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-testing-practices",
+  "summary": "Slice 05 tests behave well at the boundaries: the host channel and CLI verbs are faked, absence checks carry a positive artifact, and AC9/AC10/AC11/AC16 each have an assertion. Two minor findings: the delivery hook and the production queuePrompt are untested (the tests run a copy of the surface), and fixed 20/80 ms delays bound the absence checks. Two info notes list gates no fixture separates. The mutation pass was not run (exec_budget_s 0); 38 candidates are listed.",
+  "slices": ["slice-05"],
+  "findings": [
+    {
+      "id": "F-001",
+      "severity": "minor",
+      "repo": null,
+      "file": "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+      "line": null,
+      "quote": "const report = readiness.kind === \"failed\" ? { error: readiness.reason } : await deliverToSession(delivery, surface);",
+      "problem": "The delivery hook and the production queuePrompt have no test. sendToProject.test.ts builds its own projectWindow surface with its own sendPrompt/queuePrompt/drain (queuePrompt gated on conv.held), and every App fixture stubs assistant_take_delivery to null. Production queuePrompt (useAcpSession.ts) gates on reg.held.has, !text.trim() and convs[sessionId]. The failed-readiness report, the one-at-a-time running/missed re-take and the catch have no assertion.",
+      "impact": "A break in the hook (a delivery never reported, two taken at once, the wrong held predicate) leaves the suite green while the assistant's send_to_project times out in the host after 45 s.",
+      "suggested_fix": "Render useAssistantDeliveries with a fake host and a fake take/result pair: assert that a failed readiness reports its reason, that two waiting deliveries are reported in order, and that a rejected assistantTakeDelivery does not wedge the next. Exercise the production queuePrompt through useAcpSession or extract its predicate and test it.",
+      "evidence": "keryx ctx rg for queuePrompt and useAssistantDeliveries over apps/desktop/src finds only the interface, the hook, the wiring in useAcpSession.ts, the test-local surface and the null stubs in six fixtures. AC12's verify command is cargo test assistant (Rust only).",
+      "confidence": "high",
+      "evidence_kind": null,
+      "location_class": "in-diff",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-002",
+      "severity": "minor",
+      "repo": null,
+      "file": "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+      "line": null,
+      "quote": "const settle = () => React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });",
+      "problem": "Absence checks wait a fixed real 20 ms (settle, used after Stop, after losing the chat and after Use here; also inline before the hidden-card assertion) and 80 ms (pause(80) in the new AssistantStatus hidden-view test). tdd-workflow Rule 6 forbids a fixed delay and its table defaults to major.",
+      "impact": "Lowered to minor because these delays gate no positive assertion: they cannot cause a flaky red, only a false green when the code under test acts later than the delay. The adjudicator may apply the table default.",
+      "suggested_fix": "End each absence check on a signal the test controls: await a barrier the fake resolves after the point where the send would happen, or advance fake timers by a stated amount, then assert nothing went out.",
+      "evidence": "Lines: AssistantChat.dom.test.tsx 327 and 435 (definition), uses at 459, 492, 510, 516; AssistantStatus.dom.test.tsx 187. Each of those tests also has a positive artifact later (the Resume queue send, the overlay, the read after showing).",
+      "confidence": "medium",
+      "evidence_kind": null,
+      "location_class": "in-diff",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-003",
+      "severity": "info",
+      "repo": null,
+      "file": "apps/desktop/src/assistant/assistantChatModel.ts",
+      "line": null,
+      "quote": "return exit.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(exit.stderrTail);",
+      "problem": "No fixture separates the exit.code === 2 clause from the regex clause: every positive stderr also matches the regex. Same shape in rightsDraft (default \"never\" never loaded; stored version key absent from the fixture; classOrder sort hidden by insertion order) and sendToProject.parseSendToProject (whitespace-only text, provided sessionId).",
+      "impact": "Reading only, mutation not run: the next edit to these gates is unprotected.",
+      "suggested_fix": "Run candidates m01, m02, m06-m08, m18, m20, m23 and add a fixture for each survivor: code 2 with an unrelated stderr, a loaded default of never, a base carrying version, an extra class that sorts before insertion order.",
+      "evidence": "assistantChatModel.test.ts and AssistantChat.dom.test.tsx stderr fixtures both contain --profile; rightsDraft.test.ts loaded has no version key and default suggest-only.",
+      "confidence": "medium",
+      "evidence_kind": null,
+      "location_class": "in-diff",
+      "blocking_merge": false
+    },
+    {
+      "id": "F-004",
+      "severity": "info",
+      "repo": null,
+      "file": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "line": null,
+      "quote": "queueKept = stored === priorId;",
+      "problem": "Branches with no assertion in slice 05: the stop-reason notices (max_tokens, max_turn_requests, refusal, cancelled), the attach restarting guard, and queueKept for a session that replaced the prior one (the queue-carry test covers only the same session).",
+      "impact": "Reading only, mutation not run: a broken branch would not turn the suite red.",
+      "suggested_fix": "Run m30-m34 and add a test per survivor: a prompt answered with each stopReason, a Use here pressed during a Restart, a queue kept across a replaced session.",
+      "evidence": "AssistantChat.dom.test.tsx has no assertion on token limit, too many model requests, refused, or Stopped. text.",
+      "confidence": "medium",
+      "evidence_kind": null,
+      "location_class": "in-diff",
+      "blocking_merge": false
+    }
+  ],
+  "stats": { "blocker": 0, "major": 0, "minor": 2, "info": 2 },
+  "mutant_candidates": [
+    { "id": "m01", "file": "apps/desktop/src/assistant/assistantChatModel.ts", "anchor": "exit.code === 2 || ", "replacement": "" },
+    { "id": "m02", "file": "apps/desktop/src/assistant/assistantChatModel.ts", "anchor": "exit.code === 2 || /usage|unknown (value|option|profile)|unrecognized|invalid (value|profile)|--profile/i.test(exit.stderrTail)", "replacement": "exit.code === 2" },
+    { "id": "m03", "file": "apps/desktop/src/assistant/assistantChatModel.ts", "anchor": "!initialized && isProfileUsageError(exit)", "replacement": "isProfileUsageError(exit)" },
+    { "id": "m04", "file": "apps/desktop/src/assistant/assistantChatModel.ts", "anchor": "new Set([\"assistant\", \"shell\"])", "replacement": "new Set([\"shell\"])" },
+    { "id": "m05", "file": "apps/desktop/src/assistant/assistantChatModel.ts", "anchor": "return sessionId ? null : \"The assistant chat has no session yet.\";", "replacement": "return null;" },
+    { "id": "m06", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "!p.text.trim()", "replacement": "!p.text" },
+    { "id": "m07", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "!p.project.trim()", "replacement": "!p.project" },
+    { "id": "m08", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "sessionId: typeof p.sessionId === \"string\" ? p.sessionId : \"\"", "replacement": "sessionId: \"\"" },
+    { "id": "m09", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (p.newSession !== undefined && typeof p.newSession !== \"boolean\") return { invalid: \"`newSession` is not a boolean\" };", "replacement": "" },
+    { "id": "m10", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (fatal) return { kind: \"failed\"", "replacement": "if (false) return { kind: \"failed\"" },
+    { "id": "m11", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (state.phase === \"exited\")", "replacement": "if (false)" },
+    { "id": "m12", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "state.opening || state.replaying || !state.sessionId || !state.held", "replacement": "state.opening || !state.sessionId || !state.held" },
+    { "id": "m13", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "state.opening || state.replaying || !state.sessionId || !state.held", "replacement": "state.opening || state.replaying || !state.sessionId" },
+    { "id": "m14", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };", "replacement": "" },
+    { "id": "m15", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (!surface.sendPrompt(delivery.text, sessionId)) return { error: \"not-ready: the new session did not take the text; nothing was sent\" };", "replacement": "" },
+    { "id": "m16", "file": "apps/desktop/src/assistant/sendToProject.ts", "anchor": "if (!sessionId) return { error: \"not-ready: the project has no open session; nothing was sent\" };", "replacement": "" },
+    { "id": "m17", "file": "apps/desktop/src/session/useAcpSession.ts", "anchor": "!live.current.reg.held.has(sessionId) || ", "replacement": "", "kind": "behavior" },
+    { "id": "m18", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "default: rights.default === \"never\" ? \"never\" : \"suggest-only\"", "replacement": "default: \"suggest-only\"" },
+    { "id": "m19", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "=> isLevel(entry[1])", "replacement": "=> true" },
+    { "id": "m20", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "[\"version\", \"revision\", \"default\", \"classes\", \"projects\"]", "replacement": "[\"revision\", \"default\", \"classes\", \"projects\"]" },
+    { "id": "m21", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "[\"version\", \"revision\", \"default\", \"classes\", \"projects\"]", "replacement": "[\"version\", \"default\", \"classes\", \"projects\"]" },
+    { "id": "m22", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": ".filter(([, levels]) => Object.keys(levels).length > 0)", "replacement": ".filter(() => true)" },
+    { "id": "m23", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "[...new Set(named.filter((cls) => !known.includes(cls)))].sort()", "replacement": "[...new Set(named.filter((cls) => !known.includes(cls)))]" },
+    { "id": "m24", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "[...new Set(named.filter((cls) => !known.includes(cls)))].sort()", "replacement": "named.filter((cls) => !known.includes(cls)).sort()" },
+    { "id": "m25", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "floor.includes(cls) ? [\"never\", \"suggest-only\"] : [...LEVELS]", "replacement": "[...LEVELS]" },
+    { "id": "m26", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "(?![A-Za-z0-9_-])", "replacement": "" },
+    { "id": "m27", "file": "apps/desktop/src/assistant/settings/rightsDraft.ts", "anchor": "return level === \"\" ? rest : { ...rest, [cls]: level };", "replacement": "return { ...rest, [cls]: level };" },
+    { "id": "m28", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (!(e instanceof RpcError && e.code === UNKNOWN_SESSION)) {", "replacement": "if (true) {" },
+    { "id": "m29", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (isBusyRefusal(e)) return \"busy\";", "replacement": "" },
+    { "id": "m30", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "queueKept = stored === priorId;", "replacement": "queueKept = true;" },
+    { "id": "m31", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "dispatch({ t: \"queuePause\", sessionId, paused: true });", "replacement": "" },
+    { "id": "m32", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (restarting.current) return;\n    restarting.current = true;", "replacement": "restarting.current = true;" },
+    { "id": "m33", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (restarting.current) return;\n    void connect();", "replacement": "void connect();" },
+    { "id": "m34", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (winRef.current.convs[sessionId]?.busy) return false;", "replacement": "" },
+    { "id": "m35", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (r?.stopReason === \"max_tokens\") notice(\"warn\", \"Stopped: the model hit its token limit.\");", "replacement": "if (false) notice(\"warn\", \"Stopped: the model hit its token limit.\");" },
+    { "id": "m36", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "return typeof sid === \"string\" && sid === l.sessionId ? sid : null;", "replacement": "return typeof sid === \"string\" ? sid : null;" },
+    { "id": "m37", "file": "apps/desktop/src/assistant/useAssistantChat.ts", "anchor": "if (l.turn || winRef.current.convs[sessionId]?.busy) {", "replacement": "if (false) {" },
+    { "id": "m38", "file": "apps/desktop/src/acp/client.ts", "anchor": "this.idPrefix === undefined ? n : `${this.idPrefix}${n}`", "replacement": "n" }
+  ],
+  "follow_ups": [
+    "Main session: write mutant_candidates to research-evidence/mutants.json and run them with keryx review mutate against the nearest suite (cd apps/desktop && bun test src/assistant src/shell src/acp/client.test.ts). Any survivor among m01, m06-m08, m14-m16, m18, m20, m23, m28-m37 is a unpinned gate to report as a separate minor finding. m17 is expected to survive (no test reaches the production queuePrompt).",
+    "Mutation not run by this reviewer (exec_budget_s 0): 0 of 38 candidates reached."
+  ]
+}
+```

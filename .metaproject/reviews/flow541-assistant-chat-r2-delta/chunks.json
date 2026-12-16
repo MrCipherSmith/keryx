@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "reviewer": "review-regression",
+  "tier": "middle",
+  "source": "blast-radius.json",
+  "maxFiles": 40,
+  "maxBytes": 150000,
+  "dropped": 14,
+  "droppedKey": "47c2dad60f9fbcae",
+  "fileBytes": {
+    "apps/desktop/src/test/app-work-row.fixture.tsx": 23136,
+    "apps/desktop/src/test/hub-share.fixture.tsx": 30337,
+    "apps/desktop/src/test/issue-permission-resume.fixture.tsx": 7411,
+    "apps/desktop/src/test/issue-question-resume.fixture.tsx": 3936,
+    "apps/desktop/src/test/reviews-account-error.fixture.tsx": 6885,
+    "apps/desktop/src/test/settings-view.fixture.tsx": 17174,
+    "apps/desktop/src/test/ssh-project.fixture.tsx": 28951,
+    "apps/desktop/src/test/window-title.fixture.tsx": 11551,
+    "scripts/verify-native-coverage.ts": 78005,
+    "src/acp/shell-command-runners.ts": 28952,
+    "src/cli.ts": 10793,
+    "src/commands/help.ts": 2179,
+    "src/commands/shell.ts": 258590,
+    "src/tui/tui-shell.ts": 578472
+  },
+  "chunks": [
+    {
+      "id": "chunk-001",
+      "files": [
+        "apps/desktop/src/test/app-work-row.fixture.tsx",
+        "apps/desktop/src/test/hub-share.fixture.tsx",
+        "apps/desktop/src/test/issue-permission-resume.fixture.tsx",
+        "apps/desktop/src/test/issue-question-resume.fixture.tsx",
+        "apps/desktop/src/test/reviews-account-error.fixture.tsx",
+        "apps/desktop/src/test/settings-view.fixture.tsx",
+        "apps/desktop/src/test/ssh-project.fixture.tsx",
+        "apps/desktop/src/test/window-title.fixture.tsx"
+      ],
+      "bytes": 129381
+    },
+    {
+      "id": "chunk-002",
+      "files": [
+        "src/commands/shell.ts"
+      ],
+      "bytes": 258590
+    },
+    {
+      "id": "chunk-003",
+      "files": [
+        "src/tui/tui-shell.ts"
+      ],
+      "bytes": 578472
+    },
+    {
+      "id": "chunk-004",
+      "files": [
+        "src/cli.ts",
+        "src/acp/shell-command-runners.ts",
+        "scripts/verify-native-coverage.ts",
+        "src/commands/help.ts"
+      ],
+      "bytes": 119929
+    }
+  ]
+}

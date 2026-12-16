@@ -1,0 +1,102 @@
+STATUS: DONE_WITH_CONCERNS
+
+Concern: this lens files measured claims only, and this run could take no measurement (allowed_tools read-only, exec_budget_s 0). `apps/desktop/package.json` has no real-CSS tier (scripts: `dev:browser`, `test` = `bun test src` on happy-dom), so the settle path for every finding below is `bun run dev:browser` plus a browser probe that reads `getBoundingClientRect()` at the named viewport. The only rendered evidence is the flow's screenshots (t14-1, t14-8; real WebKit, but downscaled by an unknown factor), so only ratios read off them are used. LY-001 rests on such a ratio plus declared CSS. Every other finding is `info`, marked unverified. tests-to-run output not yet available (research-evidence/ holds only ingest-screened.json). It is not needed by this lens.
+
+Supported widths used: 320px (layout-rendering.mdc Rule 2); the shipped host floor is the Tauri window `minWidth: 720`, `minHeight: 480` (apps/desktop/src-tauri/tauri.conf.json). DESIGN.md names no other widths. apps/desktop has no translation catalog (strings are inline English), so Rule 3 (locale geometry) has nothing to measure. The new CSS uses logical properties only (`border-inline-start`) and no physical gradient, shadow or transform, so there is nothing to file under Rule 4.
+
+REVIEW_RESULT
+```json
+{
+  "status": "DONE_WITH_CONCERNS",
+  "reviewer": "review-layout",
+  "summary": "Slice 04 (Assistant view layout, Settings → Assistant forms, rail/palette/welcome Keryx mark, assistant.css) read in full. One minor: SettingsField renders the hint and the error outside the `.field` grid. In t14-8 the hint therefore sits as far from its own input as from the next field's label. In the refusal state the hint and the error render as two inline spans with no space between them. Four info observations, unmeasured because no engine run was possible: the 180px `select-compact` cap clips the rights scope path and the inherited-level label; `.field-row` (input + two non-shrinking buttons, no wrap) is at or past the panel width at the 720px window floor; the stacked Assistant layout at 720x480 leaves roughly 100px of transcript; every badge row in the 320px status column wraps its badge onto its own line. No blocker or major: nothing here is measured at a supported width.",
+  "slices": ["slice-04"],
+  "needs_context": [],
+  "findings": [
+    {
+      "id": "LY-001",
+      "severity": "minor",
+      "file": "apps/desktop/src/assistant/settings/SettingsField.tsx",
+      "line": null,
+      "quote": "      {hint ? <span className=\"field-hint\" id={hintId}>{hint}</span> : null}\n      {error ? <span className=\"field-error\" role=\"alert\" id={errorId}>{error}</span> : null}",
+      "problem": "SettingsField puts the hint and the error after the `<label className=\"field\">`, inside a classless `<div>`. In the sibling pattern (ProvidersDialog.tsx:486-495) they sit inside the label, so `.field`'s grid (`gap: 6px`) stacks them 6px under the control. Here they fall out of that grid, which has two effects. (1) Spacing: the hint starts after the label's `margin: 0 0 var(--sp-3)` (12px), and the next field starts after `.settings-group`'s `gap: var(--sp-3)` (12px). The hint is therefore as close to the next field's label as to its own input. (2) Flow: `.field-hint` and `.field-error` set no `display` (components.css:78-80), so both are inline spans in one line box, with no whitespace between them in the JSX.",
+      "impact": "Every field of Settings → Assistant (Bot token, Chat id, Allowed user ids, Topic name, Triage tier, Judgement tier, Deadline) shows help text that reads as belonging equally to the field below it. In the refusal state of ModelTimingSection and TelegramSection, a refused field keeps its edit, so `changed(key)` stays true. The hint then reads `Saved: …` and renders on the same line as the error, glued together, e.g. `Saved: not setChat id: …` (muted and danger colours, no separator).",
+      "suggested_fix": "Keep the hint and the error outside the label (that keeps them out of the accessible name) but give them a grid. For example, make the wrapper `<div className=\"settings-field\">` with `.settings-field { display: grid; gap: 6px; }` and set `.settings-field > .field { margin: 0; }`, the same move `.field-row .field { margin: 0; }` makes. Hint and error then each take a 6px-spaced row under the control.",
+      "evidence": "CSS arithmetic from the declared rules: components.css:76 `.field { display: grid; gap: 6px; margin: 0 0 var(--sp-3); }`, styles.css:773 `.settings-group { display: grid; gap: var(--sp-3); }`, tokens.css:21 `--sp-3: 12px`. That gives input bottom → hint 12px and hint → next label 12px. In the sibling pattern it is 6px and 12px. Rendered check: screenshot t14-8-settings-telegram-saved.jpg (Desktop dev:browser, WebKit, downscaled). In image pixels, Chat id input bottom → hint text top ≈13px and hint text bottom → \"Allowed user ids\" label top ≈13px. The 1:1 ratio does not depend on the unknown scale. The inline run-together in the refusal state follows from the markup and the missing `display` rule. No screenshot of the error state exists, so that half is unverified. Settle with `bun run dev:browser` at 800x600, Settings → Assistant, enter chat id `0x`, Save Telegram, then read the rects of `.field-hint` and `.field-error` in that field: same `top` means one line.",
+      "confidence": "medium",
+      "reviewer": "review-layout",
+      "dedupe_key": "settings-field-hint-error-outside-field-grid"
+    },
+    {
+      "id": "LY-002",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "<select className=\"select-compact\" aria-label=\"Rights scope\" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>",
+      "problem": "Unverified. `.select-compact` caps the control at `max-width: 180px` with `padding: 0 24px 0 8px` (components.css:90-93). That leaves about 146px for the selected value at `--fs-md` 13px. In the Rights editor that value is what carries the information. The scope select shows an absolute project path, which the cap cuts to its common prefix (e.g. `/Users/<name>/…`), so two projects under one root look identical when closed. The class-row selects in a project scope show `All projects (suggest-only)` (27 characters, an estimated 160-175px at 13px), which loses the inherited level, the part that matters.",
+      "impact": "In the closed control, the operator cannot tell which project's overrides are on screen, or what a row inherits, without opening each select. Rule 2 rates content clipped at a supported width as major when measured. Here it is an estimate.",
+      "suggested_fix": "For the scope select, show the project's basename in the option text and keep the path in `title`, or drop `select-compact` for a full-width select in its own row. For the inherited option, shorten it to `Inherit (suggest-only)`, or lift the cap on these selects (`max-width: none` under `.settings-row`), then measure.",
+      "evidence": "Estimated from components.css:90-93 and the option text built in RightsEditor.tsx (`inherited(cls)`, `Object.keys(draft.projects)`). No engine measurement. Settle with `bun run dev:browser`, Settings → Assistant → Rights: add project `/Users/example/work/some-project`, select it, then compare `scrollWidth` and `clientWidth` of the scope select and of the `publish right` select.",
+      "confidence": "low",
+      "reviewer": "review-layout",
+      "publication": "finding",
+      "dedupe_key": "rights-select-compact-clips-value"
+    },
+    {
+      "id": "LY-003",
+      "severity": "info",
+      "file": "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+      "line": null,
+      "quote": "      <div className=\"field-row\">",
+      "problem": "Unverified. `.field-row` is `display: flex` with no `flex-wrap` (styles.css:787). Its children cannot shrink: the bare `<input className=\"mono\">` sits outside `.field`, so it gets no `width: 100%` and its automatic minimum is its intrinsic ~20ch width, and `.btn` is `flex: none; white-space: nowrap` (components.css:14-19). With a project scope selected, the row holds input (~165px) + `Add project` (~96px) + `Remove project overrides` (~186px) + 2×8px gap, an estimated ~460px. At the 720px window floor of a project window, the panel's content box is 720 − 60 (rail) − 164 (settings tabs) − 2×24 (panel padding) = 448px.",
+      "impact": "If the estimate holds, at the minimum window the row overflows the Rights section by about 10px, and `.settings-content`'s `overflow-y: auto` turns that into a sideways scroll of the whole Settings panel. At 320px it overflows by about 170px, but no shipped host reaches 320 (Tauri minWidth 720), so that is info under iron law 3.",
+      "suggested_fix": "Add `flex-wrap: wrap` to this row (or a modifier class), and give the input `flex: 1 1 200px; min-width: 0`, or use `.text-input` so it takes the theme input box. Then measure at 720px.",
+      "evidence": "Arithmetic from styles.css:767/775/787, components.css:14-19, tokens.css:37 (`--rail-w: 60px`), styles.css settings-layout `164px` column, tauri.conf.json `minWidth: 720`. Button and input widths are estimates; the margin (~12px) is inside their error. Settle with `bun run dev:browser` at 720x480 in a project window: open Settings → Assistant, add a project, then compare `.settings-content` `scrollWidth` and `clientWidth`.",
+      "confidence": "low",
+      "reviewer": "review-layout",
+      "publication": "finding",
+      "dedupe_key": "rights-field-row-no-wrap"
+    },
+    {
+      "id": "LY-004",
+      "severity": "info",
+      "file": "apps/desktop/src/styles/assistant.css",
+      "line": null,
+      "quote": "  .assistant-side { max-height: 40vh; border-inline-start: 0; border-top: 1px solid var(--border); }",
+      "problem": "Unverified. Below 900px the status column stacks under the chat and takes up to 40vh. Every window width the app allows from 720px to 899px lands here. At the 720x480 window floor, inside a project window: 480 − ~38 (project top bar, t14-8) − 52 (`.settings-head` min-height) − 192 (40vh) leaves ~198px for `.assistant-chat`. The composer dock (~87px box in t14-1 at its scale, plus `padding-bottom: 8px`) and `.session-banners` top padding (12px) leave the transcript about 90-100px, roughly four lines.",
+      "impact": "At the smallest window the app permits, the chat (the view's main surface) shows about four lines of transcript, while the status list keeps 192px. Nothing is clipped (both regions scroll), so the layout-rendering table rates this as no defect. It is reported for review-ui-ux and for the author's choice of 40vh.",
+      "suggested_fix": "If it measures as cramped, cap the stacked status at a smaller share (`max-height: min(40vh, 160px)`), or make the status section collapsible in the stacked layout.",
+      "evidence": "assistant.css:9 and :23-26, styles.css:452 (`.composer-dock`), styles.css:305 (`.session-banners`), tauri.conf.json `minWidth 720 / minHeight 480`. Heights of the top bar and composer are read off downscaled screenshots, so they are estimates. Settle with `bun run dev:browser` at 720x480: read the `.assistant-chat` rect and the rect of the transcript scroller inside it.",
+      "confidence": "low",
+      "reviewer": "review-layout",
+      "publication": "finding",
+      "dedupe_key": "assistant-stacked-layout-min-window"
+    },
+    {
+      "id": "LY-005",
+      "severity": "info",
+      "file": "apps/desktop/src/styles/assistant.css",
+      "line": null,
+      "quote": ".assistant-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; min-height: 0; }",
+      "problem": "The 320px status column reuses `.settings-row`, which was designed for the 780px settings panel. Inside the column, a row's content box is 320 − 1 (inline-start border) − 2×12 (`.assistant-side-body` padding) − 2×16 − 2 (row padding and border) = 261px. `.settings-row-text` has `flex: 1 1 220px`, so 220 + 16 (gap) + any badge wider than 25px exceeds 261. Every row with a badge (Process, each session's `N pending`, each pending request's status) wraps the badge onto a line of its own.",
+      "impact": "Each status card is one line taller than its content needs, so the column fits fewer sessions on screen. t14-1 shows this for `stopped` and each `0 pending`. It is a flex-wrap fallback working as written, not a clip, so it is no defect under the table. Reported for review-ui-ux.",
+      "suggested_fix": "Under `.assistant-side`, give `.settings-row-text` a smaller basis (`flex: 1 1 0`) so the badge stays on the title's line, or place the badge in the title row.",
+      "evidence": "Arithmetic from assistant.css:9/12-14/21 and styles.css:775-776. Confirmed visually in t14-1-chat-connected.jpg, where every badge sits on its own line under the row's text. No rects were read.",
+      "confidence": "medium",
+      "reviewer": "review-layout",
+      "publication": "finding",
+      "dedupe_key": "assistant-side-settings-row-badge-wrap"
+    }
+  ],
+  "follow_ups": [],
+  "stats": { "blocker": 0, "major": 0, "minor": 1, "info": 4 }
+}
+```
+
+Summary
+- LY-001 (minor): in SettingsField the hint and the error fall outside the `.field` grid. The hint ends up equidistant between its own input and the next field (12px/12px from the CSS; 1:1 ratio in t14-8). In the refusal state the hint and the error render on one line with nothing between them.
+- LY-002 (info, unverified): the 180px `select-compact` cap clips the rights scope path and the `All projects (…)` inherited label.
+- LY-003 (info, unverified): `.field-row` in the Rights editor does not wrap, and its input does not shrink. The estimated ~460px row is at or past the 448px panel width at the 720px window floor.
+- LY-004 (info, unverified): the stacked Assistant layout at 720x480 leaves about 4 lines of transcript.
+- LY-005 (info): `.settings-row` badges always wrap inside the 320px status column (visible in t14-1).
+Checked and clean: assistant-view and grid row sizing (`minmax(0,1fr)` rows with `min-height: 0` children; the side body scrolls), `.agent-mark`/`.rail-mark`/`.inline-mark` have explicit sizes (18/18/15px), the rail and palette mark placement, the welcome footer actions, the Settings tab addition, logical properties (no physical transforms or gradients), and Rule 3 (no catalog).

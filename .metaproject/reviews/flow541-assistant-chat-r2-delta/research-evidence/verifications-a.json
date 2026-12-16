@@ -1,0 +1,38 @@
+{
+  "status": "DONE",
+  "verifier": "review-verifier",
+  "summary": "5 findings, 5 executed, 5 confirmed, 0 refuted, 0 unverifiable. All repro files under /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/, run with `bun test <abs>` from the worktree at 77c422b46 (bun 1.4.2); temp dirs only (XDG_DATA_HOME / mkdtemp), no worktree file touched, no network.",
+  "verifications": [
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-006",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f006.test.ts -> 1 pass 0 fail. XDG_DATA_HOME pointed at a temp dir; setAssistantConfigValue chat.provider=test chat.model=x; readAssistantChatSelection() at 'startup' (as acp.ts:561) -> {test,x}; runAcpServer in-process via server-harness with profile 'assistant', rememberModel=rememberModelFor('assistant'). Printed: 'session 1 model: test/x'; after setAssistantConfigValue chat.model=y (the writer behind Settings/`config set`) 'config now says: {\"provider\":\"test\",\"model\":\"y\"}' yet 'session 2 (New chat after save) model: test/x'. Control: an in-chat pick (session/set_config_option test/z) does carry: 'session 3 after in-chat pick z: test/z'; a second Settings save of y afterwards is still ignored: 'session 4 ...: test/z'. Site lines confirmed at head: ChatModelSection.tsx:95 'Saving takes effect on the chat's next session.', assistant.ts:280 'The assistant chat reads it when it starts a chat session.', useAssistantChat.ts:388 newChat sends session/new on the same client; the only production reader of the chat selection is acp.ts:561 (grep over src)."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-020",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f020.test.ts -> 2 pass 0 fail. askViaAssistant(request raisedAt=now, deadlineMs=300 standing for the value read at ask, pollMs 10) -> 'session outcome: {\"kind\":\"fall-back-to-human\",\"reason\":\"deadline\"} row: {\"ok\":true,\"status\":\"pending\"}'; request on disk has no deadline field ('[]'). Then escalatePending({deadlineMs: 600000}) (process.ts:285 passes liveDeadlineMs()) -> 'posted: [\"r1\"] expired: [] record.deadlineMs: 600000'; createCallbackHandler(deadlineMs: () => 600000) press allow -> 'press answer: Allowed. row: {status:answered, decidedBy:operator}', journal '[{r1 escalated assistant},{r1 answered operator}]' for a request whose session had already fallen back. Control: same row with escalatePending deadlineMs=300 (no raise) -> 'control posted: [] expired: [\"r2\"] row: dropped deadline-passed-before-send, sent msgs: 0'. Note: the ACP approval leg (assistant-leg.ts approvalLeg) closes the row only on its abort signal, not on the deadline fall-back, so the row does stay pending in the real path."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-021",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "Part A: bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f021.test.ts -> 1 pass 0 fail: 3 registered projects, `initialized` seam never settles for 2; 5 calls of listProjectsBounded(timeoutMs 20) -> rows '[[\"a\",true],[\"b\",true],[\"c\",false]]' and 'checks started for the 2 hung paths over 5 calls: 10 still in flight: 10' (no in-flight memo; a memo would give 2). Part B (the pool premise, confidence medium in the finding): bun run /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f021-pool.ts, abandoned fs.promises.open on FIFOs with no writer (blocking syscall in a worker, standing in for a stat on a dead hard mount), then an unrelated fs.promises.stat raced against 1.5 s: 'blocked opens in flight=8: ok in 0 ms', '=9: ok in 1 ms', '=10: TIMEOUT in 1501 ms' (hw.ncpu = 10). So on this machine Bun's async fs pool is about 10 threads and abandoned blocked ops starve every later fs.promises call. Caveat: the stand-in is open(FIFO), not stat on an unresponsive NFS mount; no hung mount was available."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-028",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f028.test.ts -> 1 pass 0 fail. Desktop reducer state: conv s1 held, busy, queue ['operator's earlier message'], queuePaused true; deliverToSession with canStartTurn false and queuePrompt dispatching queueAdd -> 'Desktop answer: {\"sessionId\":\"s1\",\"queued\":true}'; 'after queueAdd: queuePaused = true'; turn ends (busy false) -> 'pendingQueueSend: null'. Control: same state not paused -> pendingQueueSend returns the front item. keryx side, assistantTools project_session_send with that answer -> note 'queued behind the running turn in /work/alpha; it is sent when that turn ends, and is lost if the session closes first'. Pause writers enumerated (grep queuePaused/queuePause in apps/desktop/src, non-test): set on Stop with a queue (useAcpSession.ts:1121), cleared only by resume (useAcpSession.ts:1672), queueFront, or emptying via queueRemove; nothing clears it at turn start or end."
+    },
+    {
+      "finding": "flow541-assistant-chat-r2-delta#F-037",
+      "verdict": "confirmed",
+      "method": "execution",
+      "evidence": "bun test /private/tmp/claude-502/s/906515792823/scratchpad/r2-verifier-a/f037.test.ts -> 3 pass 0 fail. auth.json {provider ollama, baseUrls:{deepseek:'https://deepseek.internal.example'}}; rememberModelFor('assistant')(acpModelChoice('deepseek','deepseek-chat', that URL)) -> assistant config written as '{\"chat\":{\"provider\":\"deepseek\",\"model\":\"deepseek-chat\"}}' (no endpoint); restart via resolveAcpProvider({}, {assistantChat: readAssistantChatSelection(dir)}) -> 'make calls: [{\"name\":\"deepseek\",\"model\":\"deepseek-chat\"}]' (baseUrl undefined). Also with auth.json provider deepseek + saved baseUrl and chat.provider deepseek: 'make calls: [{\"name\":\"deepseek\",\"model\":\"deepseek-reasoner\"}]' (saved baseUrl ignored by the flag branch). Control: rememberModelFor('shell') with the same choice, then resolveAcpProvider({}) -> 'make calls: [{...\"baseUrl\":\"https://deepseek.internal.example\"}]'."
+    }
+  ],
+  "stats": { "confirmed": 5, "refuted": 0, "unverifiable": 0, "not_checked": 0, "execution": 5, "site_check": 0, "reasoning": 0 }
+}

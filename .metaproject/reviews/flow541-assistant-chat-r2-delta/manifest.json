@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "reviewId": "flow541-assistant-chat-r2-delta",
+  "mode": "ingest",
+  "status": "draft",
+  "target": {
+    "kind": "report",
+    "ref": "170188e4238fa16bfd3d4846eac451d056da0d2f",
+    "head": "887118989"
+  },
+  "artifacts": {
+    "scope": ".metaproject/reviews/flow541-assistant-chat-r2-delta/scope.md",
+    "coverage": ".metaproject/reviews/flow541-assistant-chat-r2-delta/coverage.md",
+    "report": ".metaproject/reviews/flow541-assistant-chat-r2-delta/report.md",
+    "findings": ".metaproject/reviews/flow541-assistant-chat-r2-delta/findings.json",
+    "learning": ".metaproject/reviews/flow541-assistant-chat-r2-delta/learning.md",
+    "decisions": ".metaproject/reviews/flow541-assistant-chat-r2-delta/decisions.md",
+    "research": "research.json",
+    "reviewerDispatch": "research.json"
+  },
+  "coverage": [
+    {
+      "reviewer": "review-orchestrator",
+      "status": "run",
+      "reason": "selected for managed review package"
+    }
+  ],
+  "filter_stats": {
+    "schema_version": 1,
+    "total": 47,
+    "dropped_prefilter": 1,
+    "dropped_low_confidence": null,
+    "dropped_refuted": 0,
+    "dropped_scope_b": 0,
+    "dropped_findings_cap": 0,
+    "merged_duplicates": 0,
+    "retained": 47,
+    "dismissed_by_round": null,
+    "by_reason": {
+      "prefilter:comment-only": 1
+    },
+    "not_measured": [
+      {
+        "stage": "low_confidence",
+        "reason": "this pipeline has no confidence threshold: `confidence` is recorded on every finding and no stage filters on it. The field is declared because the roadmap names it, and reports `null` so that a threshold added later cannot be mistaken for one that had always dropped nothing."
+      },
+      {
+        "stage": "round_dismissed",
+        "reason": "the round recorded no dismissals channel (`--refuted` was not supplied). This is NOT `dismissed 0`: what survives to findings.json is then the survivors of an unlogged triage, which is why measuring such a corpus returns 100% precision by construction."
+      }
+    ]
+  },
+  "report_fields": [
+    "evidence-level"
+  ],
+  "createdAt": "2026-12-16T06:49:28.292Z",
+  "updatedAt": "2026-12-16T06:49:28.292Z",
+  "flow": {
+    "id": "541",
+    "path": ".metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr"
+  }
+}
