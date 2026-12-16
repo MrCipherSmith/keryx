@@ -1,7 +1,8 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
+import { Dialog } from "../components/ui";
 import { AssistantChat } from "./AssistantChat";
 import { AssistantStatus, type AssistantStatusProps } from "./AssistantStatus";
 import { platformChatHost, useAssistantChat, type AssistantChatHost, type AssistantChatOptions } from "./useAssistantChat";
@@ -22,10 +23,16 @@ interface Props extends Omit<AssistantStatusProps, "visible"> {
  * assistant: the view that opens last drives it, and a view that comes back finds the same session. Opening the view
  * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
  */
-export function AssistantView({ load, pollMs, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
+export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
   const chat = useAssistantChat(chatHost, chatOptions);
   const shown = useRef(visible);
   const { attach, status } = chat;
+  // New chat on a chat that has messages asks first (review r2 F-044); an empty chat starts without asking.
+  const [confirming, setConfirming] = useState(false);
+  const startNewChat = () => {
+    if (chat.state.items.length > 0) setConfirming(true);
+    else void chat.newChat();
+  };
   useEffect(() => {
     const was = shown.current;
     shown.current = visible;
@@ -35,16 +42,35 @@ export function AssistantView({ load, pollMs, chatHost = platformChatHost, chatO
     <div className="assistant-view">
       <div className="settings-head">
         <h1 className="assistant-title"><BrandMark className="agent-mark" /> Assistant</h1>
-        <Button size="sm" onClick={() => void chat.newChat()} disabled={!chat.canStartNewChat}
-          title="Start a new conversation with the assistant. The current one is kept by keryx but no longer opened.">
+        <Button size="sm" onClick={startNewChat} disabled={!chat.canStartNewChat}
+          title="Start a new conversation with the assistant. The current one is kept by keryx but no longer opened here.">
           <Icon name="plus" size={13} /> New chat
         </Button>
         {actions}
       </div>
       <div className="assistant-layout">
         <AssistantChat chat={chat} visible={visible} />
-        <AssistantStatus load={load} pollMs={pollMs} visible={visible} />
+        <AssistantStatus load={load} pollMs={pollMs} visible={visible} onOpenSettings={onOpenSettings} />
       </div>
+      {confirming ? (
+        <Dialog
+          title="Start a new chat?"
+          icon="alert"
+          tone="warn"
+          onClose={() => setConfirming(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+              <Button variant="primary" data-autofocus onClick={() => { setConfirming(false); void chat.newChat(); }}>Start new chat</Button>
+            </>
+          }
+        >
+          <p>
+            The current conversation is kept by keryx but is no longer opened here. Messages still waiting in its queue move
+            to the new chat, paused.
+          </p>
+        </Dialog>
+      ) : null}
     </div>
   );
 }

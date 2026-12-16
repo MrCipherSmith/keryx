@@ -1066,7 +1066,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {issueWork.chooser}
       {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. */}
       <RetainedView active={view === "assistant"} visible={view === "assistant"}>
-        <AssistantView visible={view === "assistant"} />
+        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} />
       </RetainedView>
       {view === "settings" ? (
         <div className="view">

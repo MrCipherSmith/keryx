@@ -19,7 +19,7 @@
 // in another window meanwhile, so the operator resumes it (or sends one now) rather than it going out by itself.
 
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { AcpClient, RpcError, type Transport } from "../acp/client";
+import { AcpClient, NO_REPLY, RpcError, type Transport } from "../acp/client";
 import { CANCEL_REQUEST, type AskUserResult, type ConfigOption, type InitializeResult, type LoadSessionResult, type NewSessionResult, type PermissionOutcome, type SessionUpdate } from "../acp/types";
 import { errMessage } from "../lib/format";
 import type { Unlisten } from "../platform/backend";
@@ -110,7 +110,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
   const sendSequence = useRef(0);
   /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
-  const connectRef = useRef<(() => Promise<void>) | null>(null);
+  const connectRef = useRef<((banner?: string) => Promise<void>) | null>(null);
 
   // session/update notifications are applied once per animation frame (a timer covers a hidden view), so a replay
   // or a fast stream is not one render per update; every other action applies the queued ones first.
@@ -192,7 +192,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }, busyRetryMs);
   }, [busyRetryMs, loadSession]);
 
-  const connect = useCallback(async () => {
+  /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
+  const connect = useCallback(async (banner?: string) => {
     const l = live.current;
     const gen = ++l.gen;
     // The queue this view kept from its last connection: it comes back paused (see the header).
@@ -202,6 +203,11 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     l.unlisten = null;
     drop(l.client);
     dispatch({ t: "clearBanners" });
+    if (banner) dispatch({ t: "banner", level: "warn", text: banner });
+    // The session this chat will load is known before keryx answers, so a request for it that lands while the chat
+    // initializes is admitted instead of cancelled (review r1 F-012).
+    const stored = host.sessions.read();
+    l.sessionId = stored;
     setStatus({ kind: "connecting" });
     // Ids of its own: the host forwards keryx's replies to whichever view owns the chat now, and a reply to a request
     // an earlier owner sent (its prompt, still running) must not resolve one of this client's.
@@ -229,9 +235,17 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     };
     // A send to a project goes to the host with its id: the host runs each request once and answers keryx itself, so
     // one handed over from a view that took the chat (or seen twice around an attach) is never delivered again.
-    client.onRequest = (method, params, id) => method === SEND_TO_PROJECT_METHOD
-      ? answerSendToProject(params, id, host.sendToProject)
-      : answerAgentRequest(method, params, admit, dialogs, undefined, id);
+    // A request can reach this client twice: live, and again in the start answer's snapshot (the host attaches before
+    // it snapshots). The first one is the one answered (review r1 F-067).
+    const seenRequests = new Set<string>();
+    client.onRequest = (method, params, id) => {
+      const key = String(id);
+      if (seenRequests.has(key)) return Promise.resolve(NO_REPLY);
+      seenRequests.add(key);
+      return method === SEND_TO_PROJECT_METHOD
+        ? answerSendToProject(params, id, host.sendToProject)
+        : answerAgentRequest(method, params, admit, dialogs, undefined, id);
+    };
     client.onReplyFailed = (method, error) => {
       if (current()) dispatch({ t: "banner", level: "error", text: `Could not send keryx the answer to ${method}: ${error}` });
     };
@@ -277,9 +291,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       let sessionId: string | null = null;
       // The reducer's load keeps the queue of the session it reloads; any other way in starts with an empty one.
       let queueKept = false;
-      const stored = host.sessions.read();
       if (stored) {
-        l.sessionId = stored;
         const outcome = await loadSession(client, gen, stored);
         if (!current()) return;
         if (outcome === "loaded") {
@@ -363,13 +375,12 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       // process is held and no listener is left for a view that is gone (review F-176).
       if (l.gen !== gen) return;
       // Starting again still attaches to whatever runs; the stop failure is said, not hidden.
-      if (stopFailure !== null) dispatch({ t: "banner", level: "warn", text: `The assistant chat could not be stopped first: ${errMessage(stopFailure.cause)}` });
-      await connect();
+      await connect(stopFailure !== null ? `The assistant chat could not be stopped first: ${errMessage(stopFailure.cause)}` : undefined);
     } finally {
       restarting.current = false;
       setRestartBusy(false);
     }
-  }, [host, connect, dispatch, drop]);
+  }, [host, connect, drop]);
 
   /** Take the chat back from the view that holds it (Use here). */
   const attach = useCallback(() => {
@@ -380,7 +391,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   /**
    * New chat: a fresh keryx session for the assistant, stored for every view, so a later attach (another window, the
    * next launch) loads only it instead of replaying the whole history. The old session stays in keryx, no longer
-   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs; while keryx
+   * attached; a queue left in it moves into the new chat, paused. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs; while keryx
    * answers `session/new` nothing is sent (the composer is held and says so, the queue waits), so no message runs in
    * the session about to be left.
    */
@@ -398,6 +409,10 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (l.client !== client) return false;
       if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
       dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+      // What Stop left in the queue goes with the operator into the new chat, paused: they send it or delete it.
+      const carried = previous && previous !== r.sessionId ? (winRef.current.convs[previous]?.queue ?? []).map((q) => q.text) : [];
+      for (const t of carried) dispatch({ t: "queueAdd", sessionId: r.sessionId, text: t });
+      if (carried.length > 0) dispatch({ t: "queuePause", sessionId: r.sessionId, paused: true });
       if (previous && previous !== r.sessionId) {
         dialogs.dropSession(previous);
         dispatch({ t: "removed", sessionId: previous });

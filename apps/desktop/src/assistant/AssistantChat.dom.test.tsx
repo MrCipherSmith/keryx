@@ -75,6 +75,11 @@ class FakeAssistant {
   /** stop waits for `releaseStop` (a keryx that is slow to stop). */
   holdStop = false;
   private heldStops: Array<() => void> = [];
+  /** stop fails with this message. */
+  stopError: string | null = null;
+  /** Runs while keryx handles `initialize` / right after it answers `session/load` (a line landing in that window). */
+  afterInitialize: (() => void) | null = null;
+  afterLoad: (() => void) | null = null;
   /** The session of every prompt keryx received, in order. */
   promptSessions: string[] = [];
   private held: Array<(stopReason: string) => void> = [];
@@ -86,6 +91,7 @@ class FakeAssistant {
       stop: async () => {
         this.stops += 1;
         if (this.holdStop) await new Promise<void>((resolve) => this.heldStops.push(resolve));
+        if (this.stopError) throw new Error(this.stopError);
         this.running = false;
       },
       transport: { send: async (line) => this.receive(label, line) },
@@ -111,6 +117,11 @@ class FakeAssistant {
       },
       sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
     };
+  }
+
+  /** The line of a request keryx has not had answered yet. */
+  pendingLine(id: string): string {
+    return this.pending.get(id)!;
   }
 
   private emit(line: Json) {
@@ -200,6 +211,7 @@ class FakeAssistant {
     const p = msg.params ?? {};
     switch (msg.method) {
       case "initialize":
+        this.afterInitialize?.();
         return this.reply(msg.id, { protocolVersion: 1, agentInfo: { version: "0.6.0" }, _meta: { keryx: { profile: "assistant" } } });
       case "session/new": {
         this.news += 1;
@@ -218,7 +230,9 @@ class FakeAssistant {
         const history = this.sessions.get(sessionId);
         if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
         for (const u of history) this.update(sessionId, u);
-        return this.reply(msg.id, {});
+        this.reply(msg.id, {});
+        this.afterLoad?.();
+        return;
       }
       case "session/prompt": {
         const sessionId = String(p.sessionId);
@@ -310,6 +324,12 @@ async function type(el: Element, value: string) {
   await React.act(async () => {
     area.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   });
+}
+
+/** New chat on a chat that has messages asks first; this answers the question with Start new chat. */
+async function newChatConfirmed(el: Element) {
+  await React.act(async () => button(el, "New chat")!.click());
+  await React.act(async () => button(document.body, "Start new chat")!.click());
 }
 
 const ready = (m: Mounted) => () => !composer(m.el).disabled && !text(m.el).includes("Starting the assistant chat");
@@ -437,7 +457,7 @@ test("F-079: New chat starts a fresh session; the history is not replayed, and t
   await waitFor(ready(a));
   await type(a.el, "old topic");
   await waitFor(() => text(a.el).includes("You said: old topic"));
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.storedId === "chat-2" && !text(a.el).includes("old topic"));
   expect(fake.news).toBe(2);
   await type(a.el, "new topic");
@@ -649,7 +669,7 @@ test("R2 F-027: while New chat waits for session/new the composer is held and sa
   await type(a.el, "old topic");
   await waitFor(() => text(a.el).includes("You said: old topic"));
   fake.holdNew = true;
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.newsWaiting === 1);
   expect(composer(a.el).disabled).toBe(true);
   expect(composer(a.el).placeholder).toContain("Starting a new chat");
@@ -671,7 +691,7 @@ test("R2 F-027: a queue resumed while New chat waits for session/new sends nothi
   await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
   await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined && !button(a.el, "New chat")!.disabled);
   fake.holdNew = true;
-  await React.act(async () => button(a.el, "New chat")!.click());
+  await newChatConfirmed(a.el);
   await waitFor(() => fake.newsWaiting === 1);
   await React.act(async () => button(a.el, "Resume queue")!.click());
   await settle();
@@ -680,4 +700,102 @@ test("R2 F-027: a queue resumed while New chat waits for session/new sends nothi
   await waitFor(() => fake.storedId === "chat-2" && ready(a)());
   await settle();
   expect(fake.promptSessions).toEqual(["chat-1"]);
+});
+
+// ---- flow 542 T13: the chat hook's deferred findings and New chat's two owner decisions ----
+
+const permissionParams = (sessionId: string) => ({
+  sessionId,
+  toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
+  options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
+});
+const allowOnce = () => Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+
+test("r1 F-012: a request for the stored session that lands while the chat initializes raises its card, not a cancel", async () => {
+  const fake = new FakeAssistant();
+  fake.storedId = "chat-1";
+  fake.sessions.set("chat-1", []);
+  fake.afterInitialize = () => { fake.request("session/request_permission", permissionParams("chat-1")); };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  expect(fake.answers).toEqual([]);
+});
+
+test("r1 F-067: a request seen live and again in the start answer raises one card and is answered once", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  // Another window takes the chat; the request is both in the start answer and delivered live while it loads.
+  fake.afterLoad = () => { fake.views.get("project-2")?.onMessage(fake.pendingLine(id)); };
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await React.act(async () => allowOnce().click());
+  await settle();
+  await waitFor(() => fake.answers.length >= 1);
+  expect(fake.answers).toHaveLength(1);
+  expect(document.body.querySelector(".permission-overlay")).toBeNull();
+});
+
+test("r1 F-072: the warning that Restart could not stop keryx first survives the reconnect", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await React.act(async () => fake.exit(1, "panic"));
+  await waitFor(() => text(a.el).includes("The assistant chat stopped"));
+  fake.stopError = "stop timed out";
+  await React.act(async () => button(a.el, "Restart")!.click());
+  await waitFor(ready(a));
+  expect(text(a.el)).toContain("could not be stopped first: stop timed out");
+});
+
+test("r2 F-048: New chat carries a queue that is not empty into the new chat, paused; nothing goes until the operator resumes it", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "after stop");
+  await waitFor(() => queueRows(a.el).length === 1);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
+  await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined && !button(a.el, "New chat")!.disabled);
+  await newChatConfirmed(a.el);
+  await waitFor(() => fake.storedId === "chat-2" && ready(a)());
+  await settle();
+  expect(queueRows(a.el)).toEqual(["after stop"]);
+  expect(button(a.el, "Resume queue")).not.toBeUndefined();
+  expect(fake.prompts).toEqual(["first"]);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => fake.prompts.length === 2);
+  expect(fake.promptSessions).toEqual(["chat-1", "chat-2"]);
+  expect(fake.prompts[1]).toBe("after stop");
+});
+
+test("r2 F-044: New chat asks first when the chat has messages; Cancel changes nothing, Start new chat opens it", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "keep me");
+  await waitFor(() => text(a.el).includes("You said: keep me"));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
+  expect(fake.news).toBe(1);
+  await React.act(async () => button(document.body, "Cancel")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  await settle();
+  expect(fake.news).toBe(1);
+  expect(text(a.el)).toContain("keep me");
+  await newChatConfirmed(a.el);
+  await waitFor(() => fake.storedId === "chat-2");
+  expect(fake.news).toBe(2);
+});
+
+test("r2 F-044: New chat on an empty chat starts without asking", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await React.act(async () => button(a.el, "New chat")!.click());
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  await waitFor(() => fake.storedId === "chat-2");
+  expect(fake.news).toBe(2);
 });

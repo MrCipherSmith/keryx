@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
@@ -192,4 +193,29 @@ test("a hidden (retained) view does not poll, and showing it again reads once", 
   const hidden = calls;
   await mount(load, LONG, true);
   await waitFor(() => calls === hidden + 1);
+});
+
+test("r1 F-039: the section names the background daemon and points to Settings -> Assistant", async () => {
+  await mount(async () => ({ ...status, running: false, pid: null }));
+  const heading = host.querySelector("#assistant-state")!;
+  expect(heading.textContent).toBe("Background assistant");
+  expect(host.textContent).toContain("Daemon (Telegram, inbox)");
+  expect(host.textContent).toContain("Settings → Assistant");
+  expect(button("Open Assistant settings")).toBeUndefined();
+});
+
+test("r1 F-039: with a way to Settings, the section offers it and the button opens it", async () => {
+  let opened = 0;
+  await React.act(async () => { root.render(<AssistantStatus load={async () => status} pollMs={LONG} onOpenSettings={() => { opened += 1; }} />); });
+  await React.act(async () => { await Promise.resolve(); });
+  await React.act(async () => { button("Open Assistant settings")!.click(); });
+  expect(opened).toBe(1);
+});
+
+test("r1 F-040: the 320px column keeps a row's badge beside its text", () => {
+  const css = readFileSync(new URL("../styles/assistant.css", import.meta.url), "utf8");
+  const row = /\.assistant-side \.settings-row\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(row).toMatch(/flex-wrap:\s*nowrap/);
+  const text = /\.assistant-side \.settings-row-text\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+  expect(text).toMatch(/flex:\s*1 1 0/);
 });
