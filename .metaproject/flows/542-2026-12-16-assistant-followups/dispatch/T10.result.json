@@ -1,0 +1,164 @@
+{
+  "task_id": "task-10",
+  "task_name": "Assistant tools, approval kind and provenance",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1 F-033: resolveProject (src/acp/assistant-tools.ts) also matches a registered path or display name in the form projects_list shows it (sanitizeForDisplay), keeping the ambiguity check; the client is still sent the registry's own path. r1 F-082 (owner decision): sessions_list returns untrusted: true, so a project_session_send later in that turn asks even in trust/auto; projects_list stays trusted; the file header and the sessions_list description say so. r1 F-085/F-086/F-087/F-088 (test-only): a wire test that session/cancel mid-send withdraws the request with $/cancel_request naming its id (and a late answer is dropped quietly); a unit test that an aborted turn signal aborts the send's signal and the error names the ended request, not the wait; a unit test that a project removed or missing after the approval is refused at invoke with nothing sent; a unit test that sessions_list strips control characters from session names and project paths. Ledger fu review-ui-ux-w1:fu1: toolKindFor('project_session_send') is now 'other' and the tool is the one listed exception in ACP_TOOL_KIND_OTHER_EXCEPTIONS; Desktop's ToolPermissionDialog words it by tool name (TOOL_COPY: 'Allow keryx to send a message to a project?', chat icon, tag 'send', no $ prompt sign) for kind other and for an older keryx's execute, never for a managed child's request. r1 F-024 (owner decision): Desktop sends an assistant delivery with session/prompt _meta.keryx.source: 'assistant' (useAcpSession sendAssistantPrompt/queueAssistantPrompt, assistantDeliveryHost wrapper used by App.tsx for useAssistantDeliveries); the user row and a queued prompt carry source 'assistant' (reducer), shown as the existing source mark 'From the assistant' (remoteTurn SOURCE_MARK); an operator rewording a queued assistant text drops the mark. keryx (shell profile, client prompts only, only the value 'assistant') stores source: 'assistant' with the user message (NormalizedMessage.source widened, context.jsonl keeps it), replays it as _meta.keryx.source, does not name the session from that prompt (nameSessionFromPrompt skipped) and persistHistory never derives a title from it (firstOperatorMessage skips it); the operator's first own message still names the session.",
+  "files_modified": [
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts",
+    "src/acp/agent-io.ts",
+    "src/acp/agent-io.test.ts",
+    "apps/desktop/src/session/Approvals.tsx",
+    "apps/desktop/src/App.tsx",
+    "apps/desktop/src/session/useAcpSession.ts",
+    "apps/desktop/src/session/reducer.ts",
+    "apps/desktop/src/session/reducer.test.ts",
+    "src/acp/server.ts",
+    "src/session/store.ts",
+    "src/harness/provider/types.ts",
+    "src/commands/agent.ts",
+    "apps/desktop/src/session/remoteTurn.ts",
+    "apps/desktop/src/session/remoteTurn.test.ts",
+    "apps/desktop/src/test/terminal-run-delivery.fixture.tsx"
+  ],
+  "files_created": [
+    "apps/desktop/src/session/Approvals.dom.test.tsx",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T10.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: bun run check:static (eslint . + tsc --noEmit + tsc scripts) exit 0",
+  "type_check_result": "root pass (check:static). apps/desktop tsc --noEmit fails only on another lane's untracked apps/desktop/src/flows/FlowDetailMockRelease.dom.test.tsx(12,22) TS2339 (re-run once, same); none in T10 files; vite build alone exit 0.",
+  "test_result": "Root: bun test src/assistant src/acp src/session src/commands/assistant.test.ts src/commands/acp.test.ts: 2773 pass, 67 fail; all 67 in child-channel*.test.ts with 'git commit ... refusing: author email operator@example.test' (the local git template hook, environmental; re-run of child-channel.test.ts + child-channel-review.test.ts gave the same). src/acp/assistant-tools.test.ts 35 pass; src/acp/agent-io.test.ts + roster.test.ts + assistant-leg.test.ts 72 pass. apps/desktop: bun test src 2227 pass, 50 fail, all in another lane's AssistantSettings.dom.test.tsx (44) and RightsEditor.dom.test.tsx (6); re-run once: 50 pass, 0 fail. src/session + useAssistantDeliveries.dom.test.tsx 782 pass. Fixture scenario assistant-delivery exit 0. RED at 765bf4236 (tests written first, run before the fix): 'F-033: a project whose name and path hold a control character is addressed by the form projects_list shows' and 'F-033: two names that read the same once stripped stay ambiguous' (refused: not in the registry); 'F-082: sessions_list results are marked untrusted; projects_list results are not' (untrusted undefined); 'F-082: trust mode asks for project_session_send after sessions_list, and not after projects_list alone' (0 asks); 'createAcpAgentIo — project_session_send is not a command > its kind is `other` ...' (execute); Approvals.dom.test.tsx 'project_session_send (kind other|execute) asks to send a message to a project' (got 'use a tool' / 'run a command'); 'the relayed text is stored and replayed with source: assistant, and the session stays unnamed until the operator writes' (session titled from the relayed text); reducer.test.ts 'a text the assistant sent carries its mark' x3 and remoteTurn.test.ts 'each known source has its own wording' (no mark). Test-only findings, controls (mutation run, then restored): F-086 ctx.signal dropped from AbortSignal.any -> fails; F-087 invoke using a registry snapshot taken at build -> fails; F-088 sanitize removed from sessions_list -> fails; F-085 in a scratch copy of src with the withdraw call in sendToProjectFor removed -> the wire test times out (fails). Desktop wiring controls: sendAssistantPrompt without the source meta, and queueAssistantPrompt without the mark -> the assistant-delivery fixture fails with an AssertionError each. The guard test 'a client cannot claim another source' passed before and after (a guard, not a fix).",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "noticed_not_touched": [
+    {
+      "what": "A text the assistant queued shows its mark in the transcript once sent, but the queue row (QueuePanel) shows no mark while it waits; QueuedPrompt.source is there for it.",
+      "where": "apps/desktop/src/session/QueuePanel.tsx"
+    },
+    {
+      "what": "Hub session sync keeps only source 'telegram' on upload/restore, so an assistant mark is dropped from a session synced through the Hub.",
+      "where": "src/session/sync/upload-serializer.ts:109, src/session/sync/restore-lines.ts:94"
+    },
+    {
+      "what": "The F-085 timeout path has no wire test: the server has no seam for the assistant send wait (F-034 is changing how that wait is derived); covered by the unit timeout test and the cancel wire test.",
+      "where": "src/acp/server.ts sendToProjectFor / assistantToolsFor"
+    },
+    {
+      "what": "Another lane's App.tsx change (AssistantView onOpenSettings) sits in the same file; left as is.",
+      "where": "apps/desktop/src/App.tsx"
+    }
+  ],
+  "assumptions": [
+    "fu1: mapped to ACP kind 'other' (listed as a deliberate exception) rather than keeping 'execute' with a title override, so no consumer keyed on 'execute' (Transcript command rendering, the shell-prompt sign) treats a relay as a command; Desktop words it by tool name, which also covers an older keryx that still sends 'execute'.",
+    "F-024: the mark is the existing transcript source mark, worded 'From the assistant'. keryx accepts only the value 'assistant' from a client's session/prompt _meta.keryx.source, only in the shell profile and only on a plain client prompt (not a wake, Run results, Telegram or Hub turn); 'telegram' stays keryx's own host-verified label.",
+    "F-024: a queued assistant text that the operator rewords and saves loses the mark (it is no longer the assistant's text); saved unchanged it keeps it.",
+    "F-033: a requested value matches an entry's stored path or its stripped form; two entries that both match stay ambiguous and are refused with both paths."
+  ],
+  "behavior_changes": [
+    {
+      "description": "sessions_list results are untrusted: in trust/auto a project_session_send after sessions_list in the same turn asks the operator.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "A text the assistant chat sends to a project session shows 'From the assistant' on its user row (live, queued-then-sent, and after a reload), and never names that session; keryx stores source 'assistant' in context.jsonl.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "The approval for project_session_send reads 'Allow keryx to send a message to a project?' (chat icon, tag 'send') instead of 'run a command'; the ACP tool kind is now 'other'.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "project_session_send accepts a project path or name in the control-character-stripped form projects_list shows.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+      "reason": "unchanged; App.tsx hands it assistantDeliveryHost(s) instead"
+    },
+    {
+      "path": "apps/desktop/src/session/UserMessage.tsx",
+      "reason": "already renders sourceMark(source); only the mark table changed"
+    },
+    {
+      "path": "docs/docs/cli-reference.md",
+      "reason": "owned by another task; text in docs_needed"
+    },
+    {
+      "path": "docs/requirements/**",
+      "reason": "owned by another task; text in docs_needed"
+    }
+  ],
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "followed"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "notes": "Files outside the owned list, each the smallest change the owner decision needed: src/acp/server.ts (read _meta.keryx.source === 'assistant' in handleSessionPrompt, skip nameSessionFromPrompt, pass source to runAgentTurn: 3 hunks), src/session/store.ts (keep 'assistant' in serialize/parse; firstOperatorMessage skips it), src/harness/provider/types.ts and src/commands/agent.ts (source union widened), apps/desktop/src/session/remoteTurn.ts (+test: MessageSource with 'assistant', mark 'From the assistant', isRemoteSource renamed isMessageSource; only reducer.ts used it), apps/desktop/src/test/terminal-run-delivery.fixture.tsx (assistant-delivery scenario asserts the mark and _meta). F-085 control ran on a scratch copy of src (/private/tmp/claude-502/s/906515792823/scratchpad/f085), never on the shared server.ts. No commit, stash or git add. docs_needed: (1) docs/docs/cli-reference.md, in the `keryx acp --profile assistant` tools section (projects_list / sessions_list / project_session_send rows): sessions_list - append 'The result is untrusted: session names are other processes\\' text, so a project_session_send later in the same turn asks the operator in every permission mode (trust and auto included).' project_session_send - append 'project may also be given as projects_list shows it (control characters stripped). Its approval is a tool call of ACP kind other.' (2) docs/docs/cli-reference.md, in the shell-profile session/prompt _meta.keryx section: add a row '`source: \"assistant\"` | Keryx Desktop marks a text the assistant chat sent to this session. keryx stores it with the message (context.jsonl `source`), replays it as `_meta.keryx.source` on the user_message_chunk, and never names the session from it. Any other value is ignored.' (3) docs/requirements/keryx-operator-assistant/specification.md section 6.2 (assistant tools): sessions_list results are marked untrusted (owner decision 2026-12-16, r1 F-082); project_session_send relays are marked 'From the assistant' in the project session's transcript and never set its title (owner decision 2026-12-16, r1 F-024); prd.md R21 the same two sentences."
+}

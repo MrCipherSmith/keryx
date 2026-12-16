@@ -1,0 +1,877 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "542",
+  "slug": "assistant-followups",
+  "title": "Assistant follow-ups: fix the deferred review findings of flow 541",
+  "status": "in-progress",
+  "createdAt": "2026-12-16T10:41:11.743Z",
+  "updatedAt": "2026-12-16T15:00:10.120Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:222aa0d8346b8ec2a9b55ab1826e44282fe1e04f7bb51d978b2254b77056b380",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:08.165Z",
+            "outcome": "started",
+            "detail": "542-T1"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "Context collected: triage of the 110 deferred items at 765bf4236 (triage/*.json) and the owner's 8 decisions (AC2)"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:09.097Z",
+            "outcome": "started",
+            "detail": "542-T2"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Replaced by the per-area implement tasks T5-T19; the attempt logged on it was a numbering mix-up"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "Each implement task T5-T19 carries its own red-then-green tests"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:10.047Z",
+            "outcome": "started",
+            "detail": "542-T4"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Rights and config writers (core)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:34.308Z",
+            "outcome": "started",
+            "detail": "542-T5"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC5"
+      ],
+      "evidenceRefs": [
+        "7514beaab"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Assistant workspace, project root and server wiring (core)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:35.238Z",
+            "outcome": "started",
+            "detail": "542-T6"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC5"
+      ],
+      "evidenceRefs": [
+        "16fd4ea72"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Callbacks sweep, relay probe and Telegram runtime state (core)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:36.133Z",
+            "outcome": "started",
+            "detail": "542-T7"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC3"
+      ],
+      "evidenceRefs": [
+        "bde57594c"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Rust chat host: attach, line parsing, delivery and generation (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:37.035Z",
+            "outcome": "started",
+            "detail": "542-T8"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC4"
+      ],
+      "evidenceRefs": [
+        "721ee9407"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Rights editor (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:43:37.893Z",
+            "outcome": "started",
+            "detail": "542-T9"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2"
+      ],
+      "evidenceRefs": [
+        "2243fb683"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Assistant tools, approval kind and provenance",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:41.536Z",
+            "outcome": "started",
+            "detail": "542-T10"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2"
+      ],
+      "evidenceRefs": [
+        "3cb766ebb"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "ACP command wiring (core)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:42.416Z",
+            "outcome": "started",
+            "detail": "542-T11"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC3"
+      ],
+      "evidenceRefs": [
+        "e34664e67"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Project registry refresh, roadmap and gitignore",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:43.346Z",
+            "outcome": "started",
+            "detail": "542-T12"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1"
+      ],
+      "evidenceRefs": [
+        "937516e28"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Chat hook, New chat behaviour and status view (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:44.330Z",
+            "outcome": "started",
+            "detail": "542-T13"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2"
+      ],
+      "evidenceRefs": [
+        "c508c85b6"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T14",
+      "title": "Settings and Telegram section UI (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:45.205Z",
+            "outcome": "started",
+            "detail": "542-T14"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1"
+      ],
+      "evidenceRefs": [
+        "937516e28"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T15",
+      "title": "Dev bridge (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:45:46.083Z",
+            "outcome": "started",
+            "detail": "542-T15"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2"
+      ],
+      "evidenceRefs": [
+        "b96056f83"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T16",
+      "title": "Contract mirrors and shared session rules (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:27:34.014Z",
+            "outcome": "started",
+            "detail": "542-T16"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC4"
+      ],
+      "evidenceRefs": [
+        "e8551cacf"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Rust: redacting Debug, chat owner view, bridge cycle (Desktop)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:18:07.723Z",
+            "outcome": "started",
+            "detail": "542-T17"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC4"
+      ],
+      "evidenceRefs": [
+        "5a250a613"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Delivery readiness and the late send_to_project answer",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:35:28.165Z",
+            "outcome": "started",
+            "detail": "542-T18"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1",
+        "AC2",
+        "AC5"
+      ],
+      "evidenceRefs": [
+        "e62f7e68a"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Missing Desktop tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:07:07.914Z",
+            "outcome": "started",
+            "detail": "542-T19"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC1"
+      ],
+      "evidenceRefs": [
+        "7457fd21f"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Rights editor tests break after src/flows tests in the full Desktop run (T9 regression)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:18:08.303Z",
+            "outcome": "started",
+            "detail": "542-T20"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC4"
+      ],
+      "evidenceRefs": [
+        "cab03fe1a"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T21",
+      "title": "Docs: assistant provenance, untrusted sessions_list, New chat confirm and queue carry",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T14:27:57.302Z",
+            "outcome": "started",
+            "detail": "542-T21"
+          }
+        ]
+      },
+      "acRefs": [
+        "AC5"
+      ],
+      "evidenceRefs": [
+        "365710ccb"
+      ],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-16T10:41:11.743Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-16T10:42:39.039Z",
+      "event": "frozen",
+      "detail": "5 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-16T10:42:39.351Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-16T10:43:02.169Z",
+      "event": "task-added",
+      "detail": "T5: Rights and config writers (core)"
+    },
+    {
+      "at": "2026-12-16T10:43:02.513Z",
+      "event": "task-added",
+      "detail": "T6: Assistant workspace, project root and server wiring (core)"
+    },
+    {
+      "at": "2026-12-16T10:43:02.854Z",
+      "event": "task-added",
+      "detail": "T7: Callbacks sweep, relay probe and Telegram runtime state (core)"
+    },
+    {
+      "at": "2026-12-16T10:43:03.201Z",
+      "event": "task-added",
+      "detail": "T8: Rust chat host: attach, line parsing, delivery and generation (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:03.536Z",
+      "event": "task-added",
+      "detail": "T9: Rights editor (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:03.869Z",
+      "event": "task-added",
+      "detail": "T10: Assistant tools, approval kind and provenance"
+    },
+    {
+      "at": "2026-12-16T10:43:04.213Z",
+      "event": "task-added",
+      "detail": "T11: ACP command wiring (core)"
+    },
+    {
+      "at": "2026-12-16T10:43:04.548Z",
+      "event": "task-added",
+      "detail": "T12: Project registry refresh, roadmap and gitignore"
+    },
+    {
+      "at": "2026-12-16T10:43:05.256Z",
+      "event": "task-added",
+      "detail": "T13: Chat hook, New chat behaviour and status view (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:05.687Z",
+      "event": "task-added",
+      "detail": "T14: Settings and Telegram section UI (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:06.070Z",
+      "event": "task-added",
+      "detail": "T15: Dev bridge (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:06.438Z",
+      "event": "task-added",
+      "detail": "T16: Contract mirrors and shared session rules (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:06.806Z",
+      "event": "task-added",
+      "detail": "T17: Rust: redacting Debug, chat owner view, bridge cycle (Desktop)"
+    },
+    {
+      "at": "2026-12-16T10:43:07.145Z",
+      "event": "task-added",
+      "detail": "T18: Delivery readiness and the late send_to_project answer"
+    },
+    {
+      "at": "2026-12-16T10:43:07.513Z",
+      "event": "task-added",
+      "detail": "T19: Missing Desktop tests"
+    },
+    {
+      "at": "2026-12-16T10:43:08.166Z",
+      "event": "task-attempt",
+      "detail": "T1: started (attempt 1) — 542-T1"
+    },
+    {
+      "at": "2026-12-16T10:43:09.098Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — 542-T2"
+    },
+    {
+      "at": "2026-12-16T10:43:10.047Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 1) — 542-T4"
+    },
+    {
+      "at": "2026-12-16T10:43:28.310Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-16T10:43:28.638Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-16T10:43:28.956Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-16T10:43:34.308Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 542-T5"
+    },
+    {
+      "at": "2026-12-16T10:43:35.238Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 542-T6"
+    },
+    {
+      "at": "2026-12-16T10:43:36.133Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 542-T7"
+    },
+    {
+      "at": "2026-12-16T10:43:37.035Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 542-T8"
+    },
+    {
+      "at": "2026-12-16T10:43:37.893Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 542-T9"
+    },
+    {
+      "at": "2026-12-16T10:45:41.536Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 542-T10"
+    },
+    {
+      "at": "2026-12-16T10:45:42.416Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 542-T11"
+    },
+    {
+      "at": "2026-12-16T10:45:43.346Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 542-T12"
+    },
+    {
+      "at": "2026-12-16T10:45:44.330Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — 542-T13"
+    },
+    {
+      "at": "2026-12-16T10:45:45.205Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — 542-T14"
+    },
+    {
+      "at": "2026-12-16T10:45:46.083Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — 542-T15"
+    },
+    {
+      "at": "2026-12-16T14:03:30.520Z",
+      "event": "task-done",
+      "detail": "T12: Project registry refresh, roadmap and gitignore"
+    },
+    {
+      "at": "2026-12-16T14:04:14.338Z",
+      "event": "task-done",
+      "detail": "T14: Settings and Telegram section UI (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:05:20.618Z",
+      "event": "task-done",
+      "detail": "T9: Rights editor (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:05:48.143Z",
+      "event": "task-done",
+      "detail": "T13: Chat hook, New chat behaviour and status view (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:06:12.119Z",
+      "event": "task-done",
+      "detail": "T15: Dev bridge (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:06:42.018Z",
+      "event": "task-done",
+      "detail": "T11: ACP command wiring (core)"
+    },
+    {
+      "at": "2026-12-16T14:07:07.914Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — 542-T19"
+    },
+    {
+      "at": "2026-12-16T14:07:50.673Z",
+      "event": "task-done",
+      "detail": "T5: Rights and config writers (core)"
+    },
+    {
+      "at": "2026-12-16T14:11:46.967Z",
+      "event": "task-done",
+      "detail": "T6: Assistant workspace, project root and server wiring (core)"
+    },
+    {
+      "at": "2026-12-16T14:12:12.256Z",
+      "event": "task-done",
+      "detail": "T7: Callbacks sweep, relay probe and Telegram runtime state (core)"
+    },
+    {
+      "at": "2026-12-16T14:12:35.117Z",
+      "event": "task-done",
+      "detail": "T19: Missing Desktop tests"
+    },
+    {
+      "at": "2026-12-16T14:17:55.342Z",
+      "event": "task-done",
+      "detail": "T8: Rust chat host: attach, line parsing, delivery and generation (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:17:55.665Z",
+      "event": "task-added",
+      "detail": "T20: Rights editor tests break after src/flows tests in the full Desktop run (T9 regression)"
+    },
+    {
+      "at": "2026-12-16T14:18:07.723Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 542-T17"
+    },
+    {
+      "at": "2026-12-16T14:18:08.303Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — 542-T20"
+    },
+    {
+      "at": "2026-12-16T14:22:16.293Z",
+      "event": "task-done",
+      "detail": "T20: Rights editor tests break after src/flows tests in the full Desktop run (T9 regression)"
+    },
+    {
+      "at": "2026-12-16T14:27:24.055Z",
+      "event": "task-done",
+      "detail": "T10: Assistant tools, approval kind and provenance"
+    },
+    {
+      "at": "2026-12-16T14:27:34.014Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — 542-T16"
+    },
+    {
+      "at": "2026-12-16T14:27:48.378Z",
+      "event": "task-added",
+      "detail": "T21: Docs: assistant provenance, untrusted sessions_list, New chat confirm and queue carry"
+    },
+    {
+      "at": "2026-12-16T14:27:57.303Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1) — 542-T21"
+    },
+    {
+      "at": "2026-12-16T14:30:47.536Z",
+      "event": "task-done",
+      "detail": "T21: Docs: assistant provenance, untrusted sessions_list, New chat confirm and queue carry"
+    },
+    {
+      "at": "2026-12-16T14:32:31.440Z",
+      "event": "task-done",
+      "detail": "T17: Rust: redacting Debug, chat owner view, bridge cycle (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:35:19.281Z",
+      "event": "task-done",
+      "detail": "T16: Contract mirrors and shared session rules (Desktop)"
+    },
+    {
+      "at": "2026-12-16T14:35:28.165Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — 542-T18"
+    },
+    {
+      "at": "2026-12-16T15:00:10.120Z",
+      "event": "task-done",
+      "detail": "T18: Delivery readiness and the late send_to_project answer"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "judged"
+    },
+    "AC2": {
+      "kind": "judged"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun run check:static"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun run build"
+    },
+    "AC5": {
+      "kind": "judged"
+    }
+  }
+}

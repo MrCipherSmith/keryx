@@ -1,0 +1,105 @@
+{
+ "task_id": "task-9",
+ "task_name": "Rights editor (Desktop)",
+ "task_type": "fix",
+ "status": "success",
+ "description": "Fixed r1 F-003 (picker of known projects, unknown overrides marked and removable), F-028 (visible 'Project path' label + hint), F-029 (scope select named by visible 'Rights scope' label), F-073 (draftsEqual ignores key order and empty projects), F-074 (Save enabled for an unusable rights file), F-048 (test pinning Desktop's REQUEST_CLASSES/FLOOR_CLASSES to keryx's lists). The source of the picker: Desktop's recent/configured local projects plus the projects of keryx's covered sessions (status.sessions).",
+ "files_modified": [
+  "apps/desktop/src/assistant/settings/RightsEditor.tsx",
+  "apps/desktop/src/assistant/settings/rightsDraft.ts",
+  "apps/desktop/src/assistant/settings/rightsDraft.test.ts",
+  "apps/desktop/src/assistant/settings/AssistantSettings.tsx",
+  "apps/desktop/src/assistant/settings/AssistantSettings.dom.test.tsx"
+ ],
+ "files_created": [
+  "apps/desktop/src/assistant/settings/RightsEditor.dom.test.tsx",
+  ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T9.result.json"
+ ],
+ "files_deleted": [],
+ "commits": [],
+ "lint_result": "not run separately; tsc clean for all T9 files",
+ "type_check_result": "pass (bun run build in apps/desktop exit 0 on final run; an earlier run failed only on another lane's AssistantChat.dom.test.tsx, since fixed by that lane)",
+ "test_result": "cd apps/desktop && bun test src/assistant/settings: 68 pass, 0 fail (re-run after other lanes' edits). Full bun test src not clean: other lanes' mid-edit files failed in an earlier run. RED before fix: RightsEditor.dom.test.tsx F-003/F-028/F-029/F-073/F-074 tests failed, rightsDraft.test.ts failed on missing draftsEqual export. F-048 control: reordering REQUEST_CLASSES in rightsDraft.ts made 'REQUEST_CLASSES is keryx's list' fail, restored after.",
+ "story_result": "not applicable",
+ "acceptance_criteria_met": "all",
+ "skill_drift": "none",
+ "project_context_applied": [
+  {
+   "path": ".metaproject/rules/activity/implement.mdc",
+   "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+   "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+   "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+   "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+   "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/tdd-workflow.mdc",
+   "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/error-handling.mdc",
+   "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/solid-principles.mdc",
+   "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/security-baseline.mdc",
+   "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+   "how": "n/a"
+  },
+  {
+   "path": ".metaproject/rules/core/async-patterns.mdc",
+   "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+   "how": "read"
+  },
+  {
+   "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+   "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+   "how": "n/a"
+  },
+  {
+   "path": ".metaproject/rules/core/cli-interface-design.mdc",
+   "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+   "how": "n/a"
+  }
+ ],
+ "noticed_not_touched": [
+  {
+   "what": "keryx's `rights show --json` still exports only floorClasses, not requestClasses, so Desktop keeps its copy guarded by a test only",
+   "where": "src/commands/assistant.ts"
+  }
+ ],
+ "assumptions": [
+  "'Projects Desktop and keryx know' = Desktop recent + saved local project configs (minus removed) union keryx session projects; ssh projects excluded."
+ ],
+ "behavior_changes": [
+  {
+   "description": "Settings -> Assistant -> Rights: a per-project override is added by picking a known project, not typing a path; an override for an unknown path is labelled '(unknown project)' and removable; Save is on for an unusable rights file; adding an empty project or reordering keys is not a change.",
+   "user_visible": true,
+   "needs_operator": false
+  }
+ ],
+ "notes": "Edited AssistantSettings.tsx (pass keryxProjects) and AssistantSettings.dom.test.tsx (picker in two existing tests, label lookup) outside the owned list. Not run: native app, cargo, root checks (no src/ change)."
+}

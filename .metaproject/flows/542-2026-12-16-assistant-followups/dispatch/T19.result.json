@@ -1,0 +1,113 @@
+{
+  "task_id": "task-19",
+  "task_name": "Missing Desktop tests",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Test-only findings of flow 541 (T19 items). r1:F-075: the 'a turn another view started keeps running' test now proves the reload: the fake records every session/load outcome per view; the test asserts the busy retries were all refused and none loaded the chat, then that keryx answered a successful session/load for this view after finishTurn, and that the user message (only in the replay, never streamed live) is in the transcript before the answer. r1:F-076: the fake now records every send per view, rejected ones included (attempts, with whether the sender owned the chat); the approval-handover test asserts the old view attempted no response at all. r1:F-084: every fixed real delay is gone. AssistantChat: settle() and the two 20 ms waits became a flush that returns once the fake has been idle for three flushes (activity counter). AssistantStatus: the three negative poll checks (80 ms) and the polling test use a manual setInterval held by the test (tick()). r2:F-040: new useAssistantAttention.dom.test.tsx drives the hook with the host's initial query and attention events (6 tests). To make that possible useAssistantAttention() takes an optional AttentionChannel (default: the platform calls), a 9-line change in a source file outside the owned list. r1:F-040 (CSS) is another lane's; the CSS test already in AssistantStatus.dom.test.tsx came from it and passes.",
+  "files_modified": [
+    "apps/desktop/src/assistant/AssistantChat.dom.test.tsx",
+    "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx",
+    "apps/desktop/src/assistant/useAssistantAttention.ts"
+  ],
+  "files_created": [
+    "apps/desktop/src/assistant/useAssistantAttention.dom.test.tsx",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T19.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run: check:static is a root command and no src/ file at the root changed",
+  "type_check_result": "pass: apps/desktop `bun run build` (tsc --noEmit && vite build) exit 0",
+  "test_result": "apps/desktop: bun test src/assistant src/shell/ProjectNavigation.dom.test.tsx 152 pass, 0 fail. Controls (code under test broken briefly, restored byte-for-byte, cmp checked): F-076 old view made to answer 'cancelled' on drop -> the approval test fails on the new attempts assertion (the old answers-length assertion cannot see it: the fake throws before recording); F-075 reload retry disabled -> the turn test fails (waitFor timed out); AssistantStatus: inFlight guard removed -> 'poll tick is skipped' fails, visibility/shown guard removed -> hidden-view tests fail, interval handler emptied -> polling tests fail; useAssistantAttention: !heard guard removed, late-listener unlisten removed, unmount off() removed, action precedence removed, setAttention in handler removed -> each fails its own test. Not verified by execution: that the OLD F-075 assertions pass under a broken reload (argued from the code: busy retries count in loads). Full `bun test src` for Desktop not run.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: the T19 items (r1 F-075, F-076, F-084, r2 F-040) of AC1 and AC4's Desktop build; the other criteria belong to other tasks",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The dispatch lists a file apps/desktop/src/assistant/useAssistantAttention.dom.test.tsx.ts in the owned files, which looks like a typo; the real new test is useAssistantAttention.dom.test.tsx as files_to_read and the triage say.",
+      "where": "dispatch/T19.json"
+    }
+  ],
+  "assumptions": [
+    "The hook's optional channel parameter is the smallest way to test it without IPC mocks that would leak across bun test files."
+  ],
+  "behavior_changes": [
+    {
+      "description": "None in the app: the hook defaults to the platform calls it used before.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/dev/assistantSettingsLimits.ts",
+      "reason": "owned by T19 but none of its items concerns it"
+    },
+    {
+      "path": "apps/desktop/src/test/assistantSettingsBridge.test.ts",
+      "reason": "same"
+    }
+  ],
+  "notes": "No commit, stash or git add. docs_needed: none."
+}

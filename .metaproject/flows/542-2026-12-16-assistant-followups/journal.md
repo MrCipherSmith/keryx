@@ -1,0 +1,74 @@
+# Flow Journal
+
+- 2026-12-16T10:41:11.743Z - flow created
+- 2026-12-16T10:42:39.039Z - frozen: 5 criteria; checksum recorded
+- 2026-12-16T10:42:39.351Z - started
+- 2026-12-16T10:43:02.169Z - task-added: T5: Rights and config writers (core)
+- 2026-12-16T10:43:02.513Z - task-added: T6: Assistant workspace, project root and server wiring (core)
+- 2026-12-16T10:43:02.854Z - task-added: T7: Callbacks sweep, relay probe and Telegram runtime state (core)
+- 2026-12-16T10:43:03.201Z - task-added: T8: Rust chat host: attach, line parsing, delivery and generation (Desktop)
+- 2026-12-16T10:43:03.536Z - task-added: T9: Rights editor (Desktop)
+- 2026-12-16T10:43:03.869Z - task-added: T10: Assistant tools, approval kind and provenance
+- 2026-12-16T10:43:04.213Z - task-added: T11: ACP command wiring (core)
+- 2026-12-16T10:43:04.548Z - task-added: T12: Project registry refresh, roadmap and gitignore
+- 2026-12-16T10:43:05.256Z - task-added: T13: Chat hook, New chat behaviour and status view (Desktop)
+- 2026-12-16T10:43:05.687Z - task-added: T14: Settings and Telegram section UI (Desktop)
+- 2026-12-16T10:43:06.070Z - task-added: T15: Dev bridge (Desktop)
+- 2026-12-16T10:43:06.438Z - task-added: T16: Contract mirrors and shared session rules (Desktop)
+- 2026-12-16T10:43:06.806Z - task-added: T17: Rust: redacting Debug, chat owner view, bridge cycle (Desktop)
+- 2026-12-16T10:43:07.145Z - task-added: T18: Delivery readiness and the late send_to_project answer
+- 2026-12-16T10:43:07.513Z - task-added: T19: Missing Desktop tests
+- 2026-12-16T10:43:08.166Z - task-attempt: T1: started (attempt 1) — 542-T1
+- 2026-12-16T10:43:09.098Z - task-attempt: T2: started (attempt 1) — 542-T2
+- 2026-12-16T10:43:10.047Z - task-attempt: T4: started (attempt 1) — 542-T4
+- 2026-12-16T10:43:28.310Z - task-done: T1: Collect remaining context
+- 2026-12-16T10:43:28.638Z - task-done: T2: Implement per plan
+- 2026-12-16T10:43:28.956Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-16T10:43:34.308Z - task-attempt: T5: started (attempt 1) — 542-T5
+- 2026-12-16T10:43:35.238Z - task-attempt: T6: started (attempt 1) — 542-T6
+- 2026-12-16T10:43:36.133Z - task-attempt: T7: started (attempt 1) — 542-T7
+- 2026-12-16T10:43:37.035Z - task-attempt: T8: started (attempt 1) — 542-T8
+- 2026-12-16T10:43:37.893Z - task-attempt: T9: started (attempt 1) — 542-T9
+- 2026-12-16T10:45:41.536Z - task-attempt: T10: started (attempt 1) — 542-T10
+- 2026-12-16T10:45:42.416Z - task-attempt: T11: started (attempt 1) — 542-T11
+- 2026-12-16T10:45:43.346Z - task-attempt: T12: started (attempt 1) — 542-T12
+- 2026-12-16T10:45:44.330Z - task-attempt: T13: started (attempt 1) — 542-T13
+- 2026-12-16T10:45:45.205Z - task-attempt: T14: started (attempt 1) — 542-T14
+- 2026-12-16T10:45:46.083Z - task-attempt: T15: started (attempt 1) — 542-T15
+- 2026-12-16T14:03:30.520Z - task-done: T12: Project registry refresh, roadmap and gitignore
+- 2026-12-16T14:04:14.338Z - task-done: T14: Settings and Telegram section UI (Desktop)
+- 2026-12-16T14:05:20.618Z - task-done: T9: Rights editor (Desktop)
+- 2026-12-16T14:05:48.143Z - task-done: T13: Chat hook, New chat behaviour and status view (Desktop)
+- 2026-12-16T14:06:12.119Z - task-done: T15: Dev bridge (Desktop)
+- 2026-12-16T14:06:42.018Z - task-done: T11: ACP command wiring (core)
+- 2026-12-16T14:07:07.914Z - task-attempt: T19: started (attempt 1) — 542-T19
+- 2026-12-16T14:07:50.673Z - task-done: T5: Rights and config writers (core)
+- 2026-12-16T14:11:46.967Z - task-done: T6: Assistant workspace, project root and server wiring (core)
+- 2026-12-16T14:12:12.256Z - task-done: T7: Callbacks sweep, relay probe and Telegram runtime state (core)
+- 2026-12-16T14:12:35.117Z - task-done: T19: Missing Desktop tests
+- 2026-12-16T14:17:55.342Z - task-done: T8: Rust chat host: attach, line parsing, delivery and generation (Desktop)
+- 2026-12-16T14:17:55.665Z - task-added: T20: Rights editor tests break after src/flows tests in the full Desktop run (T9 regression)
+- 2026-12-16T14:18:07.723Z - task-attempt: T17: started (attempt 1) — 542-T17
+- 2026-12-16T14:18:08.303Z - task-attempt: T20: started (attempt 1) — 542-T20
+- 2026-12-16T14:22:16.293Z - task-done: T20: Rights editor tests break after src/flows tests in the full Desktop run (T9 regression)
+- 2026-12-16T14:27:24.055Z - task-done: T10: Assistant tools, approval kind and provenance
+- 2026-12-16T14:27:34.014Z - task-attempt: T16: started (attempt 1) — 542-T16
+- 2026-12-16T14:27:48.378Z - task-added: T21: Docs: assistant provenance, untrusted sessions_list, New chat confirm and queue carry
+- 2026-12-16T14:27:57.303Z - task-attempt: T21: started (attempt 1) — 542-T21
+- 2026-12-16T14:30:47.536Z - task-done: T21: Docs: assistant provenance, untrusted sessions_list, New chat confirm and queue carry
+- 2026-12-16T14:32:31.440Z - task-done: T17: Rust: redacting Debug, chat owner view, bridge cycle (Desktop)
+- 2026-12-16T14:35:19.281Z - task-done: T16: Contract mirrors and shared session rules (Desktop)
+- 2026-12-16T14:35:28.165Z - task-attempt: T18: started (attempt 1) — 542-T18
+
+## 2026-12-16 orchestrator notes (task-boundary commits)
+
+- The previous session ended mid-wave; all 11 running workers were resumed from their own partial edits. The orchestrator's scratch files were lost; the triage survives in triage/.
+- T14: the evidence recorded on the task is 937516e28 (T12's commit). The first T14 commit failed because zsh did not split a file list; T14's real commit is a44a4c15a.
+- Shared-file overlaps in the boundary commits (content is right, attribution is mixed):
+  - a44a4c15a (T14) also holds T9's edits to AssistantSettings.tsx and AssistantSettings.dom.test.tsx, and T5's R2 F-014 tests in the same test file.
+  - 7514beaab (T5) moved saveAssistantTelegramConfig; the matching import edits in chat-relay.test.ts and telegram-callbacks.test.ts landed with T7 (bde57594c), so the tree between those two commits does not load those tests.
+  - 16fd4ea72 (T6) also holds T10's three server.ts hunks for the assistant source mark (F-024).
+- T20 (added): a test-order regression found by T8's full Desktop run; the root cause was FlowDetail.dom.test.tsx leaving platform/backend mocked.
+- T21 (added): one docs task for the docs_needed notes of T10 and T13, so parallel lanes did not edit the same docs.
+- r1 F-083 moved from T19 to T18, which owns useAssistantDeliveries.
+- 2026-12-16T15:00:10.120Z - task-done: T18: Delivery readiness and the late send_to_project answer
