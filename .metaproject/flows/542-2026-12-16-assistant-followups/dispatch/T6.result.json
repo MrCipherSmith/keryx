@@ -1,0 +1,73 @@
+{
+  "task_id": "task-6",
+  "task_name": "Assistant workspace, project root and server wiring (core)",
+  "task_type": "fix",
+  "status": "partial",
+  "description": "r1 F-041: server.ts storeCwd now calls ensureAssistantWorkspace (idempotent), so session/list, organise and loadHeldSession never resolve from ~/.keryx/assistant up to a git home before the first session/new. r1 F-043: assistant-workspace.ts creates the workspace parent (~/.keryx) mode 0700 and chmods it 0700 (skipped on win32, best effort). r1 F-044: assistantWorkspaceDir path.resolves, and runAcpServer resolves options.assistantWorkspace, so the registry root and the held-session check compare one absolute path. r1 F-045 and F-056 (duplicate): PROJECT_ROOT_PIN_FILE moved to the new leaf module src/lib/project-root-pin.ts (re-exported from session/paths.ts); lib/contained-path.ts resolveProjectRoot stops at a directory holding it. r1 F-062: new exported desktopAskAnswered(outcome, request) in server.ts counts Desktop as having answered only when the result is not ASK_USER_CANCEL; used for raceWithAssistant's desktopAnswered. r1 F-090: test that loads a stored assistant session in a fresh connection on the same data dir under another cwd (with an unknown-id control). r1 F-052 (owner decision): in the assistant profile _keryx/hub_sessions, _keryx/hub_session_pull and _keryx/routing/get|set use the assistant workspace and ignore the client's cwd (hub-sessions.ts and shell-routing.ts take an optional pinnedCwd host member, which server.ts passes only for the assistant profile; the cwd shape is still validated). Docs: cli-reference.md assistant Root bullet and specification.md section on the root. profile.ts needed no change: the assistant keeps advertising the same extensions.",
+  "files_modified": [
+    "src/acp/server.ts",
+    "src/acp/assistant-workspace.ts",
+    "src/acp/hub-sessions.ts",
+    "src/acp/shell-routing.ts",
+    "src/lib/keryx-home.ts",
+    "src/lib/contained-path.ts",
+    "src/session/paths.ts",
+    "src/acp/assistant-profile.test.ts",
+    "src/acp/assistant-leg.test.ts",
+    "src/lib/contained-path.test.ts",
+    "docs/docs/cli-reference.md",
+    "docs/requirements/keryx-operator-assistant/specification.md"
+  ],
+  "files_created": [
+    "src/lib/project-root-pin.ts",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T6.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass for every file T6 changed (eslint on the 11 source and test files). bun run check:static fails on other lanes' files: eslint src/acp/assistant-tools.test.ts:705 no-control-regex, src/assistant/process.ts:34 unused assistantTelegramStatePath; tsc src/assistant/callbacks.ts(495,35) TS2379. None are T6 files.",
+  "type_check_result": "tsc --noEmit reports only the callbacks.ts error above (not a T6 file); no error in a T6 file.",
+  "test_result": "bun test assistant-profile, assistant-leg, contained-path, shell-routing, hub-sessions, hub-sessions-cancel.server: 107 pass, 0 fail. bun test src/acp src/assistant src/commands/assistant.test.ts src/commands/acp.test.ts: 1339 pass, 72 fail on the first run; second run 68 fail, 67 of them 'refusing: author email operator@example.test' (the ~/.git-templates hook, environmental, child-channel/turn-commit tests) and 1 in another lane's T10 F-024 test (assistant-tools). None touch T6 code. bun run docs:check: 67 pass. RED at 765bf4236 (the 7 owned source files restored from that commit, new tests kept): contained-path 'stops at a directory holding the root pin even inside a git work tree' failed; F-041 'session/list before any session/new ...' failed; F-043 'parent is created and kept owner-only whatever the umask' failed; F-044 'relative KERYX_HOME gives one absolute workspace path' and 'relative workspace option is resolved once ...' failed; F-052 failed for _keryx/hub_sessions, _keryx/hub_session_pull, _keryx/routing/get and _keryx/routing/set (27 pass, 10 fail in total, the F-062 test could not load: desktopAskAnswered did not exist). After the fix all pass. F-062 test: 'a Desktop decline is not counted as an answer to the leg; a real answer is' (red only as a missing export, not as a behavioural failure at the old code). F-090 is test-only: 'a stored assistant session loads in a fresh connection under a different cwd', passes at 765bf4236 by design; its control (an unknown session id is refused) shows it can fail. F-052 shell-profile controls assert the shell profile still reads the client's project.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "partial: all eight T6 items and the F-052 owner decision are done; the AC3 root checks other than my own files do not pass because of other lanes' lint and type errors and the git-identity environmental failures; the Desktop checks (AC4) were not run because T6 changed no Desktop file.",
+  "skill_drift": "none",
+  "project_context_applied": [
+    { "path": ".metaproject/rules/activity/implement.mdc", "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc", "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc", "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/security.mdc", "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82", "how": "read" },
+    { "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc", "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2", "how": "read" },
+    { "path": ".metaproject/rules/core/tdd-workflow.mdc", "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507", "how": "read" },
+    { "path": ".metaproject/rules/core/error-handling.mdc", "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6", "how": "read" },
+    { "path": ".metaproject/rules/core/solid-principles.mdc", "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796", "how": "read" },
+    { "path": ".metaproject/rules/core/security-baseline.mdc", "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee", "how": "read" },
+    { "path": ".metaproject/rules/core/async-patterns.mdc", "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa", "how": "n/a" },
+    { "path": ".metaproject/rules/core/concurrency-patterns.mdc", "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa", "how": "read" },
+    { "path": ".metaproject/rules/core/cli-interface-design.mdc", "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043", "how": "n/a" }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "Lint and type errors in other lanes' files block bun run check:static.",
+      "where": "src/acp/assistant-tools.test.ts:705, src/assistant/process.ts:34, src/assistant/callbacks.ts:495"
+    },
+    {
+      "what": "The F-062 test cannot show a behavioural red at the old code (the predicate was an inline lambda), only a missing export.",
+      "where": "src/acp/assistant-leg.test.ts"
+    }
+  ],
+  "assumptions": [
+    "A pinned hub_session_pull restores the session into the assistant workspace (its sourceCwd is the pinned workspace).",
+    "The workspace parent ~/.keryx is tightened to 0700, as ensureKeryxSubdir does for its levels.",
+    "The routing and hub pin is a host option (pinnedCwd) set only for the assistant profile, so the shell profile is unchanged."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Assistant profile: _keryx/hub_sessions, _keryx/hub_session_pull and _keryx/routing/get|set ignore the client's cwd and use ~/.keryx/assistant; session/list works before the first session/new; ~/.keryx is owner-only; a Desktop decline of an assistant-raced question is no longer reported to the leg as answered.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    { "path": "src/acp/profile.ts", "reason": "read; no change needed for F-052 because the extensions stay advertised and are pinned in the handlers" }
+  ],
+  "notes": "No commits, stash or git add. During the red run I restored seven owned source files from 765bf4236 and copied them back; server.ts was lost in that step because of a bad backup path and I re-applied its edits from the same script, then verified with the full test run. cargo, Desktop bun test and Desktop build were not run (no Desktop file changed). T6 changed no Rust or Desktop code. prd.md was not edited: the spec and CLI reference carry the change."
+}

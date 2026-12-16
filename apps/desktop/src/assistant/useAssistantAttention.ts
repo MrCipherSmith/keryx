@@ -13,14 +13,22 @@ export function railAttention(attention: AssistantAttention | null): ProjectActi
   return attention.turn ? "busy" : "idle";
 }
 
+/** The host calls the hook reads the state through; a test hands in its own. */
+export interface AttentionChannel {
+  current: () => Promise<AssistantAttention | null>;
+  listen: (handler: (attention: AssistantAttention) => void) => Promise<() => void>;
+}
+
+const hostChannel: AttentionChannel = { current: assistantAttention, listen: onAssistantAttention };
+
 /** The assistant chat's attention state as this view last heard it. */
-export function useAssistantAttention(): ProjectActivity {
+export function useAssistantAttention(channel: AttentionChannel = hostChannel): ProjectActivity {
   const [attention, setAttention] = useState<AssistantAttention | null>(null);
   useEffect(() => {
     let alive = true;
     let off: (() => void) | null = null;
     let heard = false;
-    void onAssistantAttention((next) => {
+    void channel.listen((next) => {
       heard = true;
       if (alive) setAttention(next);
     }).then((unlisten) => {
@@ -28,13 +36,13 @@ export function useAssistantAttention(): ProjectActivity {
       else unlisten();
     }, () => {});
     // The state before this view listened; a change heard meanwhile is newer and wins.
-    assistantAttention().then((now) => {
+    channel.current().then((now) => {
       if (alive && !heard && now) setAttention(now);
     }, () => {});
     return () => {
       alive = false;
       off?.();
     };
-  }, []);
+  }, [channel]);
   return railAttention(attention);
 }

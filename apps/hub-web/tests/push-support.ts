@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { cleanup } from "@testing-library/react";
 import { vi } from "vitest";
 import { pushPaths, type PushDevice } from "../src/features/push/api";
 
@@ -109,7 +110,15 @@ export function stubBrowser(options: BrowserOptions = {}) {
   });
   return { state, requestPermission, subscribe, unsubscribe, install, hold };
 }
+/**
+ * Unmounts what the test rendered, then takes the browser globals away. The order matters: Vitest runs
+ * a test file's `afterEach` before the setup file's `afterEach(cleanup)`, so without the unmount here the
+ * tree is still mounted when the globals go. Unmounting flushes React's pending passive effects, and a
+ * push page mounted by the test's last render reads `Notification.permission` in its mount effect: run
+ * after the stub is gone, that is an unhandled `ReferenceError: Notification is not defined`.
+ */
 export function unstubBrowser() {
+  cleanup();
   delete (navigator as { serviceWorker?: unknown }).serviceWorker;
   vi.unstubAllGlobals();
 }

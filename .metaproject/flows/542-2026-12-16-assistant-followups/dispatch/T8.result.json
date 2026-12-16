@@ -1,0 +1,145 @@
+{
+  "task_id": "task-8",
+  "task_name": "Rust chat host: attach, line parsing, delivery and generation (Desktop)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "Fixes r1:F-023 (+ duplicate r1:F-078), r1:F-026 (+ duplicate r1:F-069), r2:F-016 and r2:F-017 of flow 541's review, each with a test seen red at 765bf4236 behaviour and green after. (1) r1 F-023/F-078: agent lines are classified before the chat lock is taken. New `AgentLine::classify(line)` (Request{key,method} | Cancel{key} | Response{key} | Other) does the serde parse outside `chat.inner`; its precheck now matches what it means (a line with no `\"id\"` and no `$/cancel_request` is a notification, known without parsing; the old `contains(\"\\\"method\\\"\")` let every session/update through). `agent_line` classifies, then locks only to apply: `ChatInner::apply_agent_line(kind, line)` ends a turn on a Response and `PendingRequests::note(kind, line)` keeps/withdraws requests; the old line-parsing `note_agent_line` helpers remain only under #[cfg(test)] as classify+apply. (2) r1 F-026/F-069: ownership is ordered by the start epochs launches follow. `ChatInner` keeps `owner_start`; `attach(label, start)` returns `Attach::Owner{previous}` or, for a start older than the current owner's, `Attach::Superseded{owner}`: it takes nothing, its view is sent DETACHED (unless it is the owner's own older start) and the start answers `A newer start of the assistant chat took it over.` without calling start_or_attach. So when two views start at once, the newest start both launches and owns, whichever worker attaches first. (3) r2 F-016: the head-of-line stall after a lost report. Host: a delivery records the page (`taken_by`) that took it; `assistant_take_delivery` takes an optional `mount` (page id); a take from another page of the same view (it reloaded: same label, so view_closed never ran) settles the front the lost page took as Unknown (`closed: the project view reloaded after its session took the text; whether it was sent is unknown`, never 'nothing was sent'), its late report is refused, and the next text is taken. The same page still waits for its own report. View: `useAssistantDeliveries(host, options?)` names a per-page-load id (`crypto.randomUUID()` at module load) on every take, and sends a report the host could not be reached for again after 250 ms, 1 s and 4 s (`REPORT_RETRY_DELAYS_MS`) before giving up; a retried report the host already took is refused there (false), never applied twice. The hook's host calls are injectable (`DeliveryChannel`, `mount`, `retryDelaysMs` options; the platform's by default), which the new DOM tests use. platform/assistant.ts `assistantTakeDelivery(mount?)` sends `{ mount }`. (4) r2 F-017: the generation gap at restart. `launch_with(chat, launch)` is the launch closure start_or_attach runs under the channel's start lock: it calls `ChatInner::launched()` (withdraw sends, bump generation, clear) before the process exists, so by the time the process is registered nothing of the replaced process can be answered; `inner.launched()` after start_or_attach is gone. `answer_keryx` uses `ChatInner::answer_to(key, generation, running)`, which looks up the channel's process under the chat lock after `finish_send`, so a passing generation check and the process lookup can no longer straddle a launch. Lock order start lock -> chat -> sessions, as before (assistant_acp_send already takes chat then sessions).",
+  "files_modified": [
+    "apps/desktop/src-tauri/src/assistant_chat.rs",
+    "apps/desktop/src/assistant/useAssistantDeliveries.ts",
+    "apps/desktop/src/assistant/useAssistantDeliveries.dom.test.tsx",
+    "apps/desktop/src/platform/assistant.ts",
+    "apps/desktop/src/test/assistant-platform.fixture.tsx"
+  ],
+  "files_created": [
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T8.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "pass: cargo clippy --all-targets -- -D warnings in apps/desktop/src-tauri exit 0, no warnings (CARGO_TARGET_DIR=apps/desktop/src-tauri/target). Desktop has no separate lint script; bun run check:static not run (no root src/ file changed).",
+  "type_check_result": "pass: apps/desktop `bun run build` (tsc --noEmit && vite build) exit 0 on the second run. The first run failed with TS2305 in AssistantStatus.dom.test.tsx, a file another lane was editing; it passed once that lane's edit landed.",
+  "test_result": "Rust (apps/desktop/src-tauri): cargo test 428 passed, 0 failed, 1 ignored; cargo test --lib assistant 40 passed. RED first: the four new Rust tests were run with the new signatures stubbed to the 765bf4236 behaviour and failed on their assertions: assistant_agent_lines_are_classified_without_the_chat_lock (left [Other x7], classify did nothing outside the lock); assistant_ownership_follows_the_newest_start_whatever_order_the_workers_attach_in (left Owner{previous: Some(project-2)}, right Superseded{owner: project-2}: the older start took the chat); assistant_reloaded_view_settles_the_text_its_earlier_page_took_and_takes_the_next (left None, right Some(2): the line stayed stalled behind the lost take); assistant_send_of_a_replaced_process_is_never_answered_to_the_process_that_replaced_it (left Some((4, \"p2\")), right None: the old send was answered to the new process). All four pass after the fix. Existing tests were adapted to the new signatures only: attach(label, epoch) returning Attach, take_delivery(label, PAGE). Desktop DOM (src/assistant/useAssistantDeliveries.dom.test.tsx, in-process, with an injected channel): 'r2 F-016: a report the host could not be reached for is sent again, and the next text is taken after it' (red: waitFor timed out after one report); 'r2 F-016: a report is sent again only as often as the retry delays allow, then the view stops trying' (red: timed out); 'r2 F-016: every take names the view's page, so the host can tell a reloaded page from the one that took a text' (red: takes were [undefined x3]). All pass after the fix, as does the existing F-021 fixture test (4 pass). Platform fixture (src/platform/assistant.test.ts via src/test/assistant-platform.fixture.tsx): a new assertion that assistantTakeDelivery('page-1') sends {mount: 'page-1'}. Control run against the base call failed (args {}); it passes after the fix. apps/desktop `bun test src`: 2227 pass, 50 fail. All 50 failures are in src/assistant/settings/AssistantSettings.dom.test.tsx and RightsEditor.dom.test.tsx (T9's lane): TypeError 'Spread syntax requires ...iterable' at RightsEditor.tsx:23 useDesktopProjects. Both files pass alone (50 pass), and each passes after src/assistant, src/platform and every other directory except src/flows. `bun test src/flows src/assistant/settings/RightsEditor.dom.test.tsx` gives 6 fails, so it is an order interaction between src/flows tests and T9's new useProjectCatalog use. It is not in a file this task touched, and I re-ran it once and report it here without fixing it.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/concurrency-patterns.mdc",
+      "sha256": "73798f634c8f23dd0fb1d4c8c7933df9bac5633eb8abb29971de2e97bdc92eaa",
+      "how": "read"
+    },
+    {
+      "path": ".metaproject/rules/core/cli-interface-design.mdc",
+      "sha256": "e6712b9977a512488e53215f8eb7806e63f38a0437e954b4bfedca1b228a7043",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [
+    {
+      "what": "The dev browser bridge's assistant_take_delivery ignores the new optional `mount` argument. Its deliveries are keyed by the WebSocket connection, and a reloaded page opens a new connection, so the stall this task fixes does not arise there in the same way.",
+      "where": "apps/desktop/dev/bridge.ts"
+    },
+    {
+      "what": "apps/desktop `bun run build` (tsc) reported TS2305 'bun:test has no exported member afterEach' in AssistantStatus.dom.test.tsx. Another lane is editing that file in this worktree (it is modified in git status), and src/test/bun-test.d.ts does not declare afterEach. It is not a file this task touched.",
+      "where": "apps/desktop/src/assistant/AssistantStatus.dom.test.tsx"
+    }
+  ],
+  "assumptions": [
+    "r1 F-026: ownership follows the newest start (begin_start epoch), because that start is the one bridge::start_or_attach lets launch. A late older start is answered with an error, and its view is first sent DETACHED (owner = the newer start's view). useAssistantChat drops the client on DETACHED and then ignores the start's error because the client is no longer current, so that view shows 'detached'/Use here and not 'exited'. A view's own older start (two quick restarts) detaches nobody.",
+    "r2 F-016: a reload is detected by a page id made once per page load (module level), not per hook instance. The hook is mounted once per page in App.tsx, and a per-instance id would wrongly settle a delivery that an instance still had in flight when it remounted on the same page. A take without `mount` (an older frontend) acts as page \"\", which keeps the old behaviour.",
+    "r2 F-016: retry delays of 250 ms, 1 s and 4 s (5.25 s in total) are far below DELIVERY_TIMEOUT. After the last retry the hook stops trying. The host then settles the delivery on the next take from a reloaded page, or answers unknown when TAKEN_REPORT_TIMEOUT runs out, as before.",
+    "r2 F-017: the reviewer offered two fixes. I chose to bump the generation inside the launch closure, before the process is registered, and to look up the process under the chat lock. Storing the process in InFlight would still answer the wrong process if a claim landed between the new process's registration and the generation bump.",
+    "r1 F-023: proving that a parse runs outside the lock can only be done through the API split. The test classifies lines while the test itself holds the chat mutex (std Mutex is not reentrant). Its red run used `AgentLine::classify` stubbed to the base behaviour (nothing classified outside the lock)."
+  ],
+  "behavior_changes": [
+    {
+      "description": "Desktop: two views starting the assistant chat at about the same moment now leave it driven by the view whose start launched the process. Before, the process could run with the launcher detached and the other view showing 'exited: A newer keryx start ... replaced this one'.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Desktop: a project view that reloads, or whose report on a send_to_project text was lost, no longer blocks later sends to that project for up to 165 s. The reloaded page answers the lost text as unknown and takes the next one, and a report that fails to reach the host is retried three times.",
+      "user_visible": true,
+      "needs_operator": false
+    },
+    {
+      "description": "Desktop: across a chat restart, keryx's answer to a send of the replaced process is never written to the new process.",
+      "user_visible": false,
+      "needs_operator": false
+    },
+    {
+      "description": "Desktop: agent lines are parsed outside the chat mutex, and notifications without an id are not parsed at all, so sends and delivery reports no longer wait on the parse of a large streamed line.",
+      "user_visible": false,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [
+    {
+      "path": "apps/desktop/src-tauri/src/bridge.rs",
+      "reason": "read only: start_or_attach, begin_start, refusal and install are unchanged; the fixes go through its existing launch closure"
+    },
+    {
+      "path": "apps/desktop/src/assistant/useAssistantChat.ts",
+      "reason": "read only: its DETACHED handling already covers the superseded start"
+    },
+    {
+      "path": "docs/docs/cli-reference.md",
+      "reason": "no CLI change: these are Desktop host and IPC internals only"
+    },
+    {
+      "path": "apps/desktop/dev/bridge.ts",
+      "reason": "see noticed_not_touched"
+    }
+  ],
+  "notes": "Dispatch constraints kept: no flow.json or acceptance-criteria edits, no git add, stash or commit. Cargo ran only with CARGO_TARGET_DIR=apps/desktop/src-tauri/target. This task was resumed after an interrupted session. The interrupted session had left only the stub-phase edits in assistant_chat.rs, and they were verified against the diff before continuing. Files outside the owned pair, each with the smallest change it needed: platform/assistant.ts (assistantTakeDelivery takes an optional mount; the hook cannot name its page without it), src/test/assistant-platform.fixture.tsx (one assertion pinning that wire shape), and useAssistantDeliveries.dom.test.tsx (the hook's DOM tests). Not verified: the native Tauri app was not run. The two-window start race, a real webview reload mid-delivery and a restart during a send were checked only through the ChatInner unit tests and the hook DOM tests. The wiring in assistant_acp_start and answer_keryx (AppHandle-bound) is covered by compile, clippy and review, not by a test. No docs change: there is no CLI or user-facing contract change beyond Desktop behaviour."
+}

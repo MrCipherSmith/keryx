@@ -21,7 +21,8 @@ import {
 } from "../../platform/assistant";
 
 /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
-export type TimingConfigKey = "tiers.triage" | "tiers.judgement" | "deadlineSeconds";
+export const TIMING_CONFIG_KEYS = ["tiers.triage", "tiers.judgement", "deadlineSeconds"] as const;
+export type TimingConfigKey = (typeof TIMING_CONFIG_KEYS)[number];
 /** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
 export type ChatConfigKey = "chat.provider" | "chat.model";
 export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;

@@ -41,7 +41,7 @@ import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { journalDropped } from "../assistant/journal";
-import { assistantRelayAvailable } from "../assistant/process";
+import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";

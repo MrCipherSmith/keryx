@@ -616,6 +616,13 @@ assumed — and one assumption was wrong: `macos-13` retired 2025-12-04, so
 darwin-x64 uses **`macos-15-intel`** (the current and last hosted x86_64 macOS
 image). No target was dropped.
 
+*Since 2026-12-16:* the matrix runs on every push to `main` and on a pull
+request only when the PR touches the TUI, the shell command, the verifier
+scripts or the dependency set (`changes.opentui` in `ci.yml`). All four
+targets still run there, so the proof stays continuous on `main`. What a PR
+that touches none of that no longer gets is per-PR evidence: its two macOS legs
+were waiting a median 7–16 minutes in the free tier's macOS queue.
+
 | N1 target | Runner |
 |---|---|
 | linux-x64 | `ubuntu-latest` |

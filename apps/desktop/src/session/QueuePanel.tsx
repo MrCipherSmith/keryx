@@ -2,6 +2,7 @@ import { Button, IconButton } from "../components/Button";
 import { useLayoutEffect, useRef } from "react";
 import { Icon } from "../components/Icon";
 import type { QueueEdit, QueuedPrompt } from "./reducer";
+import { sourceMark } from "./remoteTurn";
 
 interface Props {
   queue: readonly QueuedPrompt[];
@@ -70,6 +71,7 @@ function QueueRow({ item, index, busy, onSide, onEdit, onForce, onRemove }: Omit
         </form>
       ) : (
         <>
+          {sourceMark(item.source) && <span className="queue-row-source sent-image-label">{sourceMark(item.source)}</span>}
           <span className="queue-row-text" title={item.text} dir="auto">{item.text}</span>
           <span className="queue-row-actions">
             <Button size="sm" onClick={() => onForce(index)} aria-label={`Send queued message ${n} now`}

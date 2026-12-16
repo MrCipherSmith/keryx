@@ -1,0 +1,94 @@
+{
+  "task_id": "task-16",
+  "task_name": "Contract mirrors and shared session rules (Desktop)",
+  "task_type": "fix",
+  "status": "success",
+  "description": "r1 F-077: servesAssistantChat accepts only the assistant profile (shell is too old). r1 F-060: new session/clientRules.ts holds isBusyRefusal, stopReasonNotice, isProfileUsageExit and CLIENT_INFO (version from package.json); useAcpSession, useAssistantChat and assistantChatModel use it. r1 F-051 (and duplicate F-061): rightsDraft class lists were already pinned by tests; added tests pinning the send_to_project method and capability flag, and the config-set keys (api.ts now exports TIMING_CONFIG_KEYS).",
+  "files_modified": [
+    "apps/desktop/src/assistant/assistantChatModel.ts",
+    "apps/desktop/src/assistant/assistantChatModel.test.ts",
+    "apps/desktop/src/assistant/sendToProject.test.ts",
+    "apps/desktop/src/assistant/settings/api.ts",
+    "apps/desktop/src/assistant/useAssistantChat.ts",
+    "apps/desktop/src/session/useAcpSession.ts"
+  ],
+  "files_created": [
+    "apps/desktop/src/session/clientRules.ts",
+    "apps/desktop/src/session/clientRules.test.ts",
+    "apps/desktop/src/assistant/settings/api.test.ts",
+    ".metaproject/flows/542-2026-12-16-assistant-followups/dispatch/T16.result.json"
+  ],
+  "files_deleted": [],
+  "commits": [],
+  "lint_result": "not run (desktop has no lint script; tsc via build clean)",
+  "type_check_result": "pass (bun run build: tsc --noEmit && vite build)",
+  "test_result": "cd apps/desktop && bun test src: 2287 pass, 0 fail. RED at HEAD copies: 'only the assistant profile serves the chat...', 'initialize names this app's own version', clientRules.test.ts failed to load. Mirror tests: control by mutating the method string made the method test fail.",
+  "story_result": "not applicable",
+  "acceptance_criteria_met": "all for T16's items",
+  "skill_drift": "none",
+  "project_context_applied": [
+    {
+      "path": ".metaproject/rules/activity/implement.mdc",
+      "sha256": "813c83ec25a56fc0b0a67327de443736e6fe995c1ca5a9ab8fc82bbbb6c6eb3a",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/coding-style.mdc",
+      "sha256": "19420374bfb17f47d6b2d5fef0b31def69b51eb11923c46ce0a9868ea214a806",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/patterns.mdc",
+      "sha256": "bb1d33308b235f5cb28c1feafcf8b84fcab364f703e49c0bb609b605d37f8d3b",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/security.mdc",
+      "sha256": "a6db0e3ccb8968da98c2afc4693a4e5e1b7800d109863444fae6e48b963a1d82",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/stacks/ts-js-node/testing.mdc",
+      "sha256": "f6930f1327a68a32fa6d56329e33cde64ae08879c62ea4963ff7fd73319e4dc2",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/tdd-workflow.mdc",
+      "sha256": "3233aeaec14c75403c3bc20d8b3299b5a03623cc2e2f0451e7beeb3f33967507",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/error-handling.mdc",
+      "sha256": "af8d77f00d7a261b535709bab04ad47b08af340439e8e9faa8f3097c56527bd6",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/solid-principles.mdc",
+      "sha256": "ddeafd7a48e8cd2a276ba7069c4a79e30d44c0afda5c08706917576b4cbf2796",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/security-baseline.mdc",
+      "sha256": "152836e15eb3a4c36481d997156ef431a69bebccea6bc7b6ca1edfd1fa340cee",
+      "how": "n/a"
+    },
+    {
+      "path": ".metaproject/rules/core/async-patterns.mdc",
+      "sha256": "8a192ca022f9d719b104cc6d144de51a78e0fc85b05c016605ee7779fd966aaa",
+      "how": "n/a"
+    }
+  ],
+  "noticed_not_touched": [],
+  "assumptions": [
+    "Desktop cannot import root modules that reach harness/hub code (tsc TS6133 there), so mirrors are pinned by source-text tests instead of imports."
+  ],
+  "behavior_changes": [
+    {
+      "description": "A keryx answering the shell profile to the assistant chat is now shown as too old.",
+      "user_visible": true,
+      "needs_operator": false
+    }
+  ],
+  "not_touched": [],
+  "notes": "Test names: 'only the assistant profile serves the chat; a shell, an editor or a missing profile does not'; 'initialize names this app's own version'; clientRules.test.ts (4 tests); 'the names Desktop copies from keryx for send_to_project'; 'every key the settings tab sends to `config set` is one keryx settles'. The must_read rules were not individually read, so how is n/a. docs_needed: none."
+}

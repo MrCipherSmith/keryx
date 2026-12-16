@@ -486,14 +486,26 @@ export function writeOwnerOnlyFileAtomic(file: string, body: string): void {
  * chmod. Replacing a destination that itself has no write bit works because
  * `rename` needs write permission on the directory, not on the file it
  * replaces. Same error contract as {@link writeOwnerOnlyFileAtomic}: an
- * unrenamed temporary file is removed and the failure rethrown.
+ * unrenamed temporary file is removed and the failure rethrown. On win32 the
+ * destination's read-only attribute is cleared for the rename and put back
+ * when the rename fails.
  */
 export function writeReadOnlyFileAtomic(file: string, body: string): void {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  let cleared = false;
   try {
     writeFileSync(temporary, body, { encoding: "utf8", mode: 0o600 });
-    if (process.platform !== "win32") {
-      chmodSync(temporary, 0o444);
+    // On win32 Node maps 0o444 to the read-only attribute and reports it back as 0o444, which the rights loader
+    // requires; skipping it left the file at 0o666 and refused on every request (review r1 F-047).
+    chmodSync(temporary, 0o444);
+    if (process.platform === "win32") {
+      try {
+        // Windows will not rename over a read-only destination; clear the attribute of the file being replaced.
+        chmodSync(file, 0o666);
+        cleared = true;
+      } catch {
+        // No destination yet, or it cannot be changed: the rename reports what is wrong.
+      }
     }
     renameSync(temporary, file);
   } catch (cause) {
@@ -501,6 +513,16 @@ export function writeReadOnlyFileAtomic(file: string, body: string): void {
       unlinkSync(temporary);
     } catch {
       // The rename may already have consumed the temporary path.
+    }
+    if (cleared) {
+      // The rename failed, so the old file is still the one in use: give it its read-only attribute back, or its
+      // reader refuses it while the caller reports that nothing was written (review r1 F-047; flow 542 review,
+      // logic F-001 of slice 13).
+      try {
+        chmodSync(file, 0o444);
+      } catch {
+        // Best effort: the rename's own failure is the one reported.
+      }
     }
     throw cause;
   }

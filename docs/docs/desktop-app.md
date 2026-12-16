@@ -556,6 +556,17 @@ shell profile lists `_keryx/session_flags` and `_keryx/session_trash` (the
 bundled one does); with an older keryx the list has no menu and no Archived
 view.
 
+### Assistant chat
+
+The assistant chat is one conversation above your projects. Open it from the
+**Assistant** item at the bottom of the sidebar, the command palette or the
+welcome screen. It runs `keryx acp --profile assistant` in its own workspace,
+`~/.keryx/assistant`. It can list projects and live sessions and, after you
+allow it, send text to a project session. Its approvals can also reach you in
+Telegram through the assistant's own bot. Settings → Assistant holds the
+bot, the chat's model and the rights editor. See
+[Use the assistant chat in Desktop](guides/assistant-chat.md).
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves

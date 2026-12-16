@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { classesNamedIn, classOrder, draftOf, levelsFor, rebaseDraft, rightsDocument, withLevel, type RightsDraft } from "./rightsDraft";
+import { FLOOR_CLASSES as CORE_FLOOR_CLASSES, REQUEST_CLASSES as CORE_REQUEST_CLASSES } from "../../../../../src/assistant/types";
+import { classesNamedIn, classOrder, draftOf, draftsEqual, FLOOR_CLASSES, levelsFor, rebaseDraft, REQUEST_CLASSES, rightsDocument, withLevel, type RightsDraft } from "./rightsDraft";
 
 const loaded = {
   default: "suggest-only",
@@ -124,5 +125,33 @@ describe("classesNamedIn", () => {
   test("does not take a plain word for a class name", () => {
     expect(classesNamedIn('classes: unknown request class "other"', classes)).toEqual([]);
     expect(classesNamedIn("classes.project-writer is wrong", classes)).toEqual([]);
+  });
+});
+
+// Review r1 F-048: Desktop keeps copies of keryx's class lists; nothing else says when they drift apart.
+describe("the class lists Desktop copies from keryx", () => {
+  test("REQUEST_CLASSES is keryx's list, in the same order", () => {
+    expect([...REQUEST_CLASSES]).toEqual([...CORE_REQUEST_CLASSES]);
+  });
+
+  test("FLOOR_CLASSES is keryx's floor", () => {
+    expect([...FLOOR_CLASSES]).toEqual([...CORE_FLOOR_CLASSES]);
+  });
+});
+
+// Review r1 F-073: a draft that only differs in key order or by an empty project is not a change.
+describe("draftsEqual", () => {
+  const base: RightsDraft = { default: "suggest-only", classes: { publish: "never", "project-write": "answer" }, projects: { "/a": { publish: "never", "project-shell": "never" } } };
+
+  test("ignores key order and a project with no overrides", () => {
+    const reordered: RightsDraft = { default: "suggest-only", classes: { "project-write": "answer", publish: "never" }, projects: { "/empty": {}, "/a": { "project-shell": "never", publish: "never" } } };
+    expect(draftsEqual(base, reordered)).toBe(true);
+  });
+
+  test("sees a changed default, level, added override or removed project", () => {
+    expect(draftsEqual(base, { ...base, default: "never" })).toBe(false);
+    expect(draftsEqual(base, withLevel(base, "", "publish", "suggest-only"))).toBe(false);
+    expect(draftsEqual(base, withLevel(base, "/b", "publish", "never"))).toBe(false);
+    expect(draftsEqual(base, { ...base, projects: {} })).toBe(false);
   });
 });
