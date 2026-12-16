@@ -132,6 +132,7 @@ import type { CrossFamilyReviewDecision } from "../lib/provider-config";
 import { githubAdapter, githubPrFiles } from "../flow/tracker/github";
 import { githubFindPublished, githubPostPullReview, githubReviewedHeadInPull } from "../review/session-publish-github";
 import { laterRoundOf, registerSessionPackageForProject, sessionProjectRoot, sessionPublication, type SessionRegistrar } from "../review/session-attempt";
+import { mirrorSessionPackageProgress } from "../review/session-progress-comment";
 import { recordRadiusAndPlan } from "../review/chunks";
 import { READINESS_ITEMS, computeReadiness, readinessDepthLines, recountRefusal, readinessLine, renderReadiness } from "../review/readiness";
 import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
@@ -890,6 +891,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "dispatch-check") {
       await runDispatchCheck(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "retry-plan") {
@@ -898,6 +900,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "next") {
       await runNext(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "ledger") {
@@ -906,10 +909,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "consolidate") {
       await runConsolidate(args.slice(1), SLICE_DEPS);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "readiness") {
       await runReadiness(args.slice(1), seams);
+      await tickSessionReviewStage(command, args.slice(1));
       return;
     }
     if (command === "publish") {
@@ -1236,6 +1241,29 @@ export function resolveTargetRef(args: readonly string[]): string | undefined {
   return optionValue(args as string[], "--ref") ?? optionValue(args as string[], "--target-ref");
 }
 
+/** KER-18: the stage a review command moves a session review to, on its PR progress comment. */
+const SESSION_REVIEW_STAGES: Readonly<Record<string, string>> = {
+  "dispatch-check": "Dispatching reviewers",
+  next: "Collecting reviewer results",
+  consolidate: "Consolidating findings",
+  readiness: "Checking readiness",
+};
+
+/**
+ * After a review command in an agent session's shell: tick the session review's PR progress comment with the stage the
+ * command reached. A session review has no desk worker to do it. Best effort and quiet: the command already succeeded.
+ */
+async function tickSessionReviewStage(command: string, args: string[]): Promise<void> {
+  const stage = SESSION_REVIEW_STAGES[command];
+  if (stage === undefined || !process.env.KERYX_REVIEW_SESSION_ID || process.env.KERYX_DESK_REVIEW_SHELL === "1") return;
+  const ref = optionValue(args, "--package") ?? args.find((argument) => !argument.startsWith("-"));
+  if (ref === undefined) return;
+  try {
+    const progress = await mirrorSessionPackageProgress(await resolveReviewPackagePath(process.cwd(), ref), stage);
+    if (progress.ok) console.error(`progress comment: ${progress.url ?? `#${progress.commentId}`} (${stage})`);
+  } catch { /* The comment is an observation of the review, never a reason to fail it. */ }
+}
+
 async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: ReviewCommandSeams = {}): Promise<void> {
   rejectReviewFlags(args, CREATE_FLAGS, mode === "ingest" ? "ingest" : mode === "review-flow" ? "start" : "attach");
   if (mode !== "review-flow" && (args.includes("--style") || flagTokens(args).some((token) => token.name === "--with-role"))) {
@@ -1334,7 +1362,8 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   // Stage ticks (in_progress) and terminal statuses land from desk-run-service / review complete.
   if (mode === "review-flow" && targetKind === "pr") {
     const progress = await ensureStartedProgressCommentForReview({
-      cwd,
+      // In an agent session the comment state lives in the session's project, where its Attempt is recorded and settled.
+      cwd: await sessionProjectRoot(cwd) ?? cwd,
       targetRef,
       reviewId: result.reviewId,
       ...(result.manifest.target.head === undefined ? {} : { headSha: result.manifest.target.head }),
@@ -1420,6 +1449,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
         await (await import("../review/session-attempt")).readSessionAttempt(result.path)) {
       try { await registerSessionPackageForProject(await sessionProjectRoot(cwd) ?? cwd, result.path); }
       catch (error) { console.error(`warning: review not registered in Desktop (${error instanceof Error ? error.message : String(error)})`); }
+      // KER-18: ingest moves a running session review on, or (with its report) ends it; the PR comment follows.
+      const progress = await mirrorSessionPackageProgress(result.path, "Recording reviewer findings");
+      if (progress.ok) console.log(`progress comment: ${progress.url ?? `#${progress.commentId}`}`);
     }
   }
   await refreshCreatedPackageLayers(result.path, result.manifest.target.head, cwd, { timeoutSeconds: graphTimeout });
@@ -5335,7 +5367,7 @@ async function runComplete(args: string[], seams?: ReviewCommandSeams): Promise<
   // KER-18: terminal progress comment → completed (PR targets only). Soft-skips; never blocks complete.
   if (manifest.target.kind === "pr") {
     const progress = await finalizeProgressCommentForReview({
-      cwd: process.cwd(),
+      cwd: await sessionProjectRoot(process.cwd()) ?? process.cwd(),
       targetRef: manifest.target.ref,
       reviewId: manifest.reviewId,
       status: "completed",

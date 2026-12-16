@@ -463,14 +463,17 @@ export class DeskRunStore {
 
   /**
    * A session turn ended before ingest: the draft remains resumable, but no longer runs. A `cancelling` session row (an
-   * earlier `desk-run cancel` set it, and nothing finishes one) settles the same way.
+   * earlier `desk-run cancel` set it, and nothing finishes one) settles the same way. Returns the attempts it settled,
+   * so the caller can finalize their PR progress comments (KER-18).
    */
-  settleSessionDrafts(cwd: string, sessionId: string, onlyId?: string, activeTokens: readonly string[] = []): void {
-    this.db.run(`UPDATE runs SET state='partial', details=json_set(details, '$.state', 'partial', '$.phase', 'Session review paused',
+  settleSessionDrafts(cwd: string, sessionId: string, onlyId?: string, activeTokens: readonly string[] = []): Attempt[] {
+    return this.db.query<Row, [string, string, string, string | null, string | null, string]>(
+      `UPDATE runs SET state='partial', details=json_set(details, '$.state', 'partial', '$.phase', 'Session review paused',
       '$.reason', 'The session turn ended before review ingest.', '$.finishedAt', ?) WHERE cwd=? AND state IN ('running','cancelling')
       AND json_extract(details,'$.source')='session' AND json_extract(details,'$.sessionId')=? AND (? IS NULL OR id=?)
-      AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=json_extract(details,'$.taskToken'))`,
-    [new Date().toISOString(), cwd, sessionId, onlyId ?? null, onlyId ?? null, JSON.stringify(activeTokens)]);
+      AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=json_extract(details,'$.taskToken'))
+      RETURNING request,details,pid,cwd,review_id,round,previous_run_id`,
+    ).all(new Date().toISOString(), cwd, sessionId, onlyId ?? null, onlyId ?? null, JSON.stringify(activeTokens)).map(decode);
   }
 
   /**
@@ -996,17 +999,20 @@ export class DeskRunStore {
     return processMayRemain(child.pid, child.identity);
   }
 
-  async reconcile(key: DeskRunKey, readFinish: (directory: string, attempt: Attempt) => DeskFinish | null | Promise<DeskFinish | null>, link?: ScheduledLink) {
+  async reconcile(key: DeskRunKey, readFinish: (directory: string, attempt: Attempt) => DeskFinish | null | Promise<DeskFinish | null>, link?: ScheduledLink,
+    onSessionSettled?: (attempts: Attempt[]) => void) {
     if (!link) {
       const rows = this.db.query<Row, [string, number, string]>(
         `SELECT * FROM runs WHERE repo=? AND pr=? AND viewer=? AND state IN ('running','cancelling') AND json_extract(details,'$.source')='session'`,
       ).all(key.repositoryId, key.number, key.viewer);
+      const settled: Attempt[] = [];
       for (const row of rows) {
         const attempt = decode(row);
         if (attempt.run.sessionId && attempt.workerIdentity && processPresence(attempt.workerIdentity) === "absent") {
-          this.settleSessionDrafts(attempt.cwd, attempt.run.sessionId, attempt.run.id);
+          settled.push(...this.settleSessionDrafts(attempt.cwd, attempt.run.sessionId, attempt.run.id));
         }
       }
+      if (settled.length) onSessionSettled?.(settled);
     }
     const orphan = this.orphan(key, link);
     if (!orphan) return;

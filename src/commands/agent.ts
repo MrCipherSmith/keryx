@@ -437,6 +437,8 @@ export interface AgentIO {
   onReasoningEnd?: (info: { text: string; redacted: boolean; durationMs?: number; tokens?: number }) => void;
   /** An unsuccessful provisional stream was discarded; reset live output/preview. */
   onAttemptInterrupted?: () => void;
+  /** A failed provider attempt will be retried after `delayMs`: the `[recovering]` line, for machine readers. */
+  onRecovering?: (info: { attempt: number; delayMs: number }) => void;
   /** Provider-reported token usage for this run (forwarded from `usage_update`). */
   onUsage?: (usage: NormalizedUsage) => void;
   /** A model tool call is about to run (raw JSON input string). */
@@ -4385,6 +4387,7 @@ async function runAgentTurnCore(
             recoveryAttempt += 1;
             const delay = recoveryDelayMs(recoveryAttempt, attemptError?.retryAfterMs, recovery.random ?? Math.random);
             system(`\n[recovering] Attempt ${recoveryAttempt} interrupted. Next probe in ${(delay / 1_000).toFixed(1)}s; cancel to stop.\n`);
+            io.onRecovering?.({ attempt: recoveryAttempt, delayMs: delay });
             try {
               await (recovery.wait ?? waitForRecovery)(delay, signal);
             } catch {
