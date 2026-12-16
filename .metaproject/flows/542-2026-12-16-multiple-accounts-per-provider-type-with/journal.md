@@ -1,0 +1,23 @@
+# Flow Journal
+
+- 2026-12-16T07:19:58.433Z - flow created
+- 2026-12-16T07:21:46.020Z - origin-set: unknown -> human-request; quote: "нужно реализовать возможность подключения нескольки провадеров на 1 тип, то есть и без шовно переключаться. Дать возможность задавать имя, по умолчанию - имя провайдера + индекс"; source: Claude Code session 2026-12-16 (operator asked for it in this session)
+- 2026-12-16T07:21:46.333Z - task-added: T5: Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)
+- 2026-12-16T07:21:46.648Z - task-added: T6: Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)
+- 2026-12-16T07:21:46.968Z - task-added: T7: Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)
+- 2026-12-16T07:21:47.308Z - task-added: T8: CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove
+- 2026-12-16T07:21:47.627Z - task-added: T9: ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker
+- 2026-12-16T07:21:47.936Z - task-added: T10: TUI: another account in /connect, account names in rows
+- 2026-12-16T07:21:48.261Z - task-added: T11: Verify: run every AC command, typecheck, lint, health
+- 2026-12-16T07:21:48.614Z - task-done: T1: Collect remaining context
+- 2026-12-16T07:21:48.927Z - task-done: T2: Implement per plan
+- 2026-12-16T07:21:49.257Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-16T07:21:49.599Z - task-done: T4: Self-review and prepare draft PR
+
+## Orchestrator notes
+
+- 2026-12-16 Phase 1: no in-flight flow matched this request (534–540 are unrelated), so a new flow. Context, the approach and the plan were settled with the operator in the same session before init (two read-only exploration passes, plan approved in plan mode); the context-collector/brainstorm dispatches of flow-init were not repeated. Operator answers: add accounts in Desktop + CLI + TUI; default name = account id (`openai-codex-2`); run as a flow; collect execution metrics (yes).
+- 2026-12-16T07:22:11.107Z - frozen: 12 criteria; checksum recorded
+- 2026-12-16T07:22:11.369Z - started
+- 2026-12-16T07:23:01.253Z - task-attempt: T5: started (attempt 1) — 542-T5
+- 2026-12-16 T5 DONE_WITH_CONCERNS (attempt 1). Verified: provider-accounts + shell-config tests 61 pass, result contract valid. Operator answers to behavior_changes: keep the refusal messages as worded; keep the accountable set (no rapid-mlx) and the reserved-name rule. Concern carried to T6/T7: provider-accounts.ts imports OPENAI_COMPAT_PROVIDERS from src/commands/providers.ts; once providers.ts/grants.ts import provider-accounts the modules form a cycle — keep registry reads inside functions, never at module top level. Concern: AC2/AC3/AC10 commands name test files of later tasks.

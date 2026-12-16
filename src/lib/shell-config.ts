@@ -163,6 +163,26 @@ export interface ShellConfig {
    * `src/lib/external-switch.ts`'s `resolveExternalSetting`.
    */
   external?: "on" | "off";
+  /**
+   * Flow 542 — further accounts of one provider type, keyed by account id. The
+   * first account of a type keeps the type id (`deepseek`) and has a record here
+   * only once renamed (then `type === id`); every further account has an id
+   * `<type>-<n>` and a record naming its type. `apiKey` is the key of a
+   * non-first account: it lives only here — never in `apiKeys`, never copied
+   * into the process env (`envWithSavedApiKeys`/`applySavedApiKeys` do not read
+   * this field). Owner-only plaintext, same file as `apiKeys`; never logged.
+   * Read and written only through `src/lib/provider-accounts.ts`. Malformed
+   * entries are dropped on load (best-effort, like every field above).
+   */
+  providerAccounts?: Record<string, ProviderAccountRecord>;
+}
+
+/** One stored provider account (see `ShellConfig.providerAccounts`). */
+export interface ProviderAccountRecord {
+  type: string;
+  name: string;
+  apiKey?: string;
+  createdAt: string;
 }
 
 /**
@@ -210,11 +230,51 @@ function withLegacyKeyMigrated(config: ShellConfig): ShellConfig {
   return { ...rest, apiKeys: { ...(rest.apiKeys ?? {}), OPENROUTER_API_KEY: legacy } };
 }
 
+/** Keys that would reach an object's prototype when assigned on a plain object. */
+const PROTOTYPE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function isProviderAccountRecord(value: unknown): value is ProviderAccountRecord {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.type === "string" &&
+    r.type.length > 0 &&
+    typeof r.name === "string" &&
+    r.name.length > 0 &&
+    typeof r.createdAt === "string" &&
+    (r.apiKey === undefined || typeof r.apiKey === "string")
+  );
+}
+
+/**
+ * Keep only well-formed `providerAccounts` records; drop the field when it is
+ * not an object. Silent, like every other best-effort read here: a hand-edited
+ * entry that cannot be an account is simply not one.
+ */
+function withProviderAccountsSanitized(config: ShellConfig): ShellConfig {
+  if (!("providerAccounts" in config)) return config;
+  const { providerAccounts: raw, ...rest } = config;
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return rest;
+  const kept: Record<string, ProviderAccountRecord> = {};
+  for (const [id, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (id.length === 0 || PROTOTYPE_KEYS.has(id) || !isProviderAccountRecord(value)) continue;
+    kept[id] = {
+      type: value.type,
+      name: value.name,
+      ...(value.apiKey !== undefined ? { apiKey: value.apiKey } : {}),
+      createdAt: value.createdAt,
+    };
+  }
+  return { ...rest, providerAccounts: kept };
+}
+
 function parseShellConfig(read: ConfigReadResult): ShellConfig {
   if (!read.ok) return {};
   try {
     const raw: unknown = JSON.parse(read.text);
-    return raw !== null && typeof raw === "object" && !Array.isArray(raw) ? withLegacyKeyMigrated(raw as ShellConfig) : {};
+    return raw !== null && typeof raw === "object" && !Array.isArray(raw)
+      ? withProviderAccountsSanitized(withLegacyKeyMigrated(raw as ShellConfig))
+      : {};
   } catch {
     return {};
   }

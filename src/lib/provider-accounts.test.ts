@@ -1,0 +1,436 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  accountCredentialEnv,
+  accountsOfType,
+  addProviderAccount,
+  isAccountableType,
+  listProviderAccounts,
+  nextAccountId,
+  ProviderAccountError,
+  providerAccountName,
+  providerTypeOf,
+  removeProviderAccount,
+  renameProviderAccount,
+  validateAccountName,
+} from "./provider-accounts";
+import { saveOAuthGrant, loadOAuthGrant } from "./oauth/grants";
+import { saveCustomCompatProvider } from "./provider-config";
+import {
+  applySavedApiKeys,
+  envWithSavedApiKeys,
+  loadShellConfig,
+  saveApiKey,
+  saveProviderBaseUrl,
+  shellConfigPath,
+} from "./shell-config";
+
+function tempDir(): string {
+  return mkdtempSync(path.join(tmpdir(), "keryx-accounts-"));
+}
+
+const SECOND_KEY = "sk-second-account-key";
+const FIRST_KEY = "sk-first-account-key";
+
+describe("account id allocation", () => {
+  test("the first further account of a type is <type>-2", () => {
+    const dir = tempDir();
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-2");
+    expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-2");
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-3");
+    expect(addProviderAccount("deepseek", {}, dir)).toBe("deepseek-3");
+  });
+
+  test("a removed index is reused: the smallest free n >= 2 wins", () => {
+    const dir = tempDir();
+    addProviderAccount("groq", {}, dir);
+    addProviderAccount("groq", {}, dir);
+    removeProviderAccount("groq-2", dir);
+    expect(nextAccountId("groq", dir)).toBe("groq-2");
+  });
+
+  test("skips a custom provider name that would collide", () => {
+    const dir = tempDir();
+    saveCustomCompatProvider({ name: "deepseek-2", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    expect(nextAccountId("deepseek", dir)).toBe("deepseek-3");
+  });
+
+  test("skips a custom provider name and an existing account together", () => {
+    const dir = tempDir();
+    saveCustomCompatProvider({ name: "zai-2", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    expect(addProviderAccount("zai", {}, dir)).toBe("zai-3");
+    expect(nextAccountId("zai", dir)).toBe("zai-4");
+  });
+
+  test("never hands out a built-in provider name", () => {
+    // No built-in is named `<type>-<n>` today, so the reservation is checked
+    // through the built-in list itself: every allocated id is outside it.
+    const dir = tempDir();
+    const builtins = ["openai", "openrouter", "deepseek", "zai", "zai-coding", "cerebras", "groq", "rapid-mlx", "moonshot", "grok", "github-copilot", "openai-codex", "anthropic", "gemini", "ollama", "fake"];
+    for (const type of ["zai", "openai", "grok"]) {
+      expect(builtins).not.toContain(nextAccountId(type, dir));
+    }
+  });
+
+  test("a new account's default name is its id and it carries a createdAt", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", {}, dir);
+    expect(providerAccountName(id, dir)).toBe(id);
+    const record = loadShellConfig(dir).providerAccounts?.[id];
+    expect(record?.type).toBe("deepseek");
+    expect(record?.name).toBe(id);
+    expect(Number.isNaN(Date.parse(record?.createdAt ?? ""))).toBe(false);
+  });
+
+  test("a name given when adding is stored trimmed", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { name: "  Work  " }, dir);
+    expect(providerAccountName(id, dir)).toBe("Work");
+  });
+});
+
+describe("type and name resolution", () => {
+  test("providerTypeOf maps an account to its type and leaves any other id alone", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("openai-codex", {}, dir);
+    expect(providerTypeOf(id, dir)).toBe("openai-codex");
+    expect(providerTypeOf("openai-codex", dir)).toBe("openai-codex");
+    // A custom provider named like an account is not mistaken for one: no record, no type.
+    expect(providerTypeOf("foo-2", dir)).toBe("foo-2");
+  });
+
+  test("providerAccountName falls back to the id", () => {
+    expect(providerAccountName("deepseek", tempDir())).toBe("deepseek");
+  });
+
+  test("listProviderAccounts never returns an apiKey and sorts by type then index", () => {
+    const dir = tempDir();
+    addProviderAccount("groq", { apiKey: SECOND_KEY }, dir);
+    addProviderAccount("deepseek", {}, dir);
+    addProviderAccount("deepseek", {}, dir);
+    renameProviderAccount("deepseek", "Personal", dir);
+    const listed = listProviderAccounts(dir);
+    expect(listed.map((a) => a.id)).toEqual(["deepseek", "deepseek-2", "deepseek-3", "groq-2"]);
+    for (const account of listed) {
+      expect(Object.keys(account).sort()).toEqual(["createdAt", "id", "name", "type"]);
+    }
+    expect(JSON.stringify(listed)).not.toContain(SECOND_KEY);
+  });
+
+  test("accountsOfType lists the type id first, then its stored accounts by index", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", {}, dir);
+    addProviderAccount("deepseek", {}, dir);
+    addProviderAccount("groq", {}, dir);
+    expect(accountsOfType("deepseek", dir)).toEqual(["deepseek", "deepseek-2", "deepseek-3"]);
+    expect(accountsOfType("moonshot", dir)).toEqual(["moonshot"]);
+  });
+});
+
+describe("accountable types", () => {
+  test("built-in key and device-code types are accountable", () => {
+    const dir = tempDir();
+    for (const type of ["deepseek", "openrouter", "grok", "github-copilot", "anthropic", "openai", "gemini", "openai-codex"]) {
+      expect(isAccountableType(type, dir)).toBe(true);
+    }
+  });
+
+  test("ollama, fake, a keyless local runner and custom providers are not", () => {
+    const dir = tempDir();
+    saveCustomCompatProvider({ name: "internal-qwen", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    for (const type of ["ollama", "fake", "rapid-mlx", "internal-qwen", "deepseek-2"]) {
+      expect(isAccountableType(type, dir)).toBe(false);
+    }
+  });
+
+  test("adding an account of ollama is refused with a message", () => {
+    const dir = tempDir();
+    expect(() => addProviderAccount("ollama", {}, dir)).toThrow(ProviderAccountError);
+    expect(() => addProviderAccount("ollama", {}, dir)).toThrow(/ollama.*cannot have more than one account/);
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
+  });
+
+  test("adding an account of a custom provider is refused with a message", () => {
+    const dir = tempDir();
+    saveCustomCompatProvider({ name: "internal-qwen", baseUrl: "http://127.0.0.1:9000", models: [] }, dir);
+    expect(() => addProviderAccount("internal-qwen", {}, dir)).toThrow(/internal-qwen.*cannot have more than one account/);
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
+  });
+});
+
+describe("name validation", () => {
+  test("accepts a trimmed name and returns it", () => {
+    expect(validateAccountName("  Work  ", tempDir())).toEqual({ ok: true, name: "Work" });
+  });
+
+  test("refuses an empty or whitespace-only name", () => {
+    const dir = tempDir();
+    expect(validateAccountName("", dir)).toEqual({ ok: false, reason: "account name is empty" });
+    expect(validateAccountName("   ", dir)).toEqual({ ok: false, reason: "account name is empty" });
+  });
+
+  test("refuses a name over 64 characters and accepts exactly 64", () => {
+    const dir = tempDir();
+    expect(validateAccountName("a".repeat(64), dir).ok).toBe(true);
+    const refused = validateAccountName("a".repeat(65), dir);
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? "" : refused.reason).toContain("64");
+  });
+
+  test("refuses control characters", () => {
+    const dir = tempDir();
+    for (const name of ["work\nhome", "tab\there", "bell\u0007", "del\u007f", "c1\u0085"]) {
+      const result = validateAccountName(name, dir);
+      expect(result.ok).toBe(false);
+      expect(result.ok ? "" : result.reason).toContain("control character");
+    }
+  });
+
+  test("refuses a duplicate name, case-insensitively", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", { name: "Work" }, dir);
+    const refused = validateAccountName("work", dir);
+    expect(refused).toEqual({ ok: false, reason: 'account name "work" is already used by deepseek-2' });
+    expect(() => addProviderAccount("groq", { name: "WORK" }, dir)).toThrow(/already used by deepseek-2/);
+  });
+
+  test("refuses another account's id as a name", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", {}, dir);
+    addProviderAccount("deepseek", {}, dir);
+    const refused = validateAccountName("deepseek-2", dir, "deepseek-3");
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? "" : refused.reason).toContain("deepseek-2");
+    // The first account's id is an account id too.
+    expect(validateAccountName("DeepSeek", dir, "deepseek-2").ok).toBe(false);
+  });
+
+  test("an account may keep or re-case its own name and id", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { name: "Work" }, dir);
+    expect(validateAccountName("work", dir, id)).toEqual({ ok: true, name: "work" });
+    expect(validateAccountName(id, dir, id)).toEqual({ ok: true, name: id });
+  });
+
+  test("an invalid name given when adding is refused and nothing is saved", () => {
+    const dir = tempDir();
+    expect(() => addProviderAccount("deepseek", { name: "bad\nname" }, dir)).toThrow(ProviderAccountError);
+    expect(loadShellConfig(dir).providerAccounts).toBeUndefined();
+  });
+});
+
+describe("rename", () => {
+  test("renaming the first account creates a record whose type is its id", () => {
+    const dir = tempDir();
+    renameProviderAccount("deepseek", "Personal", dir);
+    const record = loadShellConfig(dir).providerAccounts?.deepseek;
+    expect(record?.type).toBe("deepseek");
+    expect(record?.name).toBe("Personal");
+    expect(providerAccountName("deepseek", dir)).toBe("Personal");
+    expect(providerTypeOf("deepseek", dir)).toBe("deepseek");
+  });
+
+  test("renaming a second account keeps its id, type and key", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    renameProviderAccount(id, "  Work  ", dir);
+    const record = loadShellConfig(dir).providerAccounts?.[id];
+    expect(record).toMatchObject({ type: "deepseek", name: "Work", apiKey: SECOND_KEY });
+  });
+
+  test("renaming to a taken name is refused with a message", () => {
+    const dir = tempDir();
+    addProviderAccount("deepseek", { name: "Work" }, dir);
+    const other = addProviderAccount("deepseek", {}, dir);
+    expect(() => renameProviderAccount(other, "work", dir)).toThrow(/already used by deepseek-2/);
+    expect(providerAccountName(other, dir)).toBe(other);
+  });
+
+  test("renaming an id that is not an account is refused", () => {
+    const dir = tempDir();
+    expect(() => renameProviderAccount("deepseek-7", "x", dir)).toThrow(/not a provider account/);
+    expect(() => renameProviderAccount("ollama", "x", dir)).toThrow(/not a provider account/);
+  });
+});
+
+describe("remove", () => {
+  test("removing a second account drops its record, grant and endpoint only", () => {
+    const dir = tempDir();
+    saveApiKey("XAI_API_KEY", FIRST_KEY, dir);
+    saveOAuthGrant("grok", { method: "device-code", access: "first-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    saveProviderBaseUrl("grok", "https://first.example", dir);
+    const second = addProviderAccount("grok", {}, dir);
+    const third = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(second, { method: "device-code", access: "second-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    saveOAuthGrant(third, { method: "device-code", access: "third-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    saveProviderBaseUrl(second, "https://second.example", dir);
+    saveProviderBaseUrl(third, "https://third.example", dir);
+
+    removeProviderAccount(second, dir);
+
+    const cfg = loadShellConfig(dir);
+    expect(cfg.providerAccounts?.[second]).toBeUndefined();
+    expect(cfg.oauthGrants?.[second]).toBeUndefined();
+    expect(cfg.baseUrls?.[second]).toBeUndefined();
+    // Sibling untouched.
+    expect(cfg.providerAccounts?.[third]?.type).toBe("grok");
+    expect(loadOAuthGrant(third, dir)?.access).toBe("third-access");
+    expect(cfg.baseUrls?.[third]).toBe("https://third.example");
+    // First account's credentials untouched.
+    expect(cfg.apiKeys?.XAI_API_KEY).toBe(FIRST_KEY);
+    expect(loadOAuthGrant("grok", dir)?.access).toBe("first-access");
+    expect(cfg.baseUrls?.grok).toBe("https://first.example");
+  });
+
+  test("removing the first account only drops its name record", () => {
+    const dir = tempDir();
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, dir);
+    saveProviderBaseUrl("deepseek", "https://first.example", dir);
+    renameProviderAccount("deepseek", "Personal", dir);
+    const second = addProviderAccount("deepseek", {}, dir);
+
+    removeProviderAccount("deepseek", dir);
+
+    const cfg = loadShellConfig(dir);
+    expect(cfg.providerAccounts?.deepseek).toBeUndefined();
+    expect(cfg.apiKeys?.DEEPSEEK_API_KEY).toBe(FIRST_KEY);
+    expect(cfg.baseUrls?.deepseek).toBe("https://first.example");
+    expect(cfg.providerAccounts?.[second]?.type).toBe("deepseek");
+  });
+
+  test("removing an id that is not an account is a no-op", () => {
+    const dir = tempDir();
+    saveOAuthGrant("foo-2", { method: "device-code", access: "custom", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    removeProviderAccount("foo-2", dir);
+    expect(loadOAuthGrant("foo-2", dir)?.access).toBe("custom");
+  });
+});
+
+describe("accountCredentialEnv", () => {
+  test("a second account's key replaces the type's env key", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    const env = { DEEPSEEK_API_KEY: FIRST_KEY, PATH: "/bin" };
+    const out = accountCredentialEnv(id, env, dir);
+    expect(out.DEEPSEEK_API_KEY).toBe(SECOND_KEY);
+    expect(out.PATH).toBe("/bin");
+    // The input is not mutated.
+    expect(env.DEEPSEEK_API_KEY).toBe(FIRST_KEY);
+  });
+
+  test("a second account without a credential never falls back to the first account's key", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", {}, dir);
+    const out = accountCredentialEnv(id, { DEEPSEEK_API_KEY: FIRST_KEY }, dir);
+    expect("DEEPSEEK_API_KEY" in out).toBe(false);
+    expect(Object.values(out)).not.toContain(FIRST_KEY);
+  });
+
+  test("native types use their own env key", () => {
+    const dir = tempDir();
+    const anthropic = addProviderAccount("anthropic", { apiKey: SECOND_KEY }, dir);
+    expect(accountCredentialEnv(anthropic, { ANTHROPIC_API_KEY: FIRST_KEY }, dir).ANTHROPIC_API_KEY).toBe(SECOND_KEY);
+    const openai = addProviderAccount("openai", { apiKey: SECOND_KEY }, dir);
+    expect(accountCredentialEnv(openai, { OPENAI_API_KEY: FIRST_KEY }, dir).OPENAI_API_KEY).toBe(SECOND_KEY);
+  });
+
+  test("a gemini account cannot fall back to the first account's GOOGLE_API_KEY", () => {
+    const dir = tempDir();
+    const withKey = addProviderAccount("gemini", { apiKey: SECOND_KEY }, dir);
+    const keyed = accountCredentialEnv(withKey, { GEMINI_API_KEY: FIRST_KEY, GOOGLE_API_KEY: FIRST_KEY }, dir);
+    expect(keyed.GEMINI_API_KEY).toBe(SECOND_KEY);
+    expect("GOOGLE_API_KEY" in keyed).toBe(false);
+    const withoutKey = addProviderAccount("gemini", {}, dir);
+    const keyless = accountCredentialEnv(withoutKey, { GOOGLE_API_KEY: FIRST_KEY }, dir);
+    expect("GEMINI_API_KEY" in keyless).toBe(false);
+    expect("GOOGLE_API_KEY" in keyless).toBe(false);
+  });
+
+  test("grok and github-copilot accounts use that account's OAuth access token", () => {
+    const dir = tempDir();
+    saveOAuthGrant("grok", { method: "device-code", access: "first-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    const grok = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(grok, { method: "device-code", access: "grok-second-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    expect(accountCredentialEnv(grok, { XAI_API_KEY: "first-access" }, dir).XAI_API_KEY).toBe("grok-second-access");
+
+    const copilot = addProviderAccount("github-copilot", {}, dir);
+    saveOAuthGrant(copilot, { method: "device-code", access: "copilot-second-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+    expect(accountCredentialEnv(copilot, { GITHUB_COPILOT_TOKEN: "first" }, dir).GITHUB_COPILOT_TOKEN).toBe("copilot-second-access");
+
+    const unlogged = addProviderAccount("github-copilot", {}, dir);
+    expect("GITHUB_COPILOT_TOKEN" in accountCredentialEnv(unlogged, { GITHUB_COPILOT_TOKEN: "first" }, dir)).toBe(false);
+  });
+
+  test("the first account and an unknown id get the env unchanged", () => {
+    const dir = tempDir();
+    renameProviderAccount("deepseek", "Personal", dir);
+    const env = { DEEPSEEK_API_KEY: FIRST_KEY };
+    expect(accountCredentialEnv("deepseek", env, dir)).toEqual(env);
+    expect(accountCredentialEnv("groq", { GROQ_API_KEY: FIRST_KEY }, dir)).toEqual({ GROQ_API_KEY: FIRST_KEY });
+    expect(accountCredentialEnv("foo-2", { X: "y" }, dir)).toEqual({ X: "y" });
+  });
+});
+
+describe("a second account's key stays out of the shared env", () => {
+  const touched: string[] = [];
+  afterEach(() => {
+    for (const key of touched.splice(0)) delete process.env[key];
+  });
+
+  test("never in apiKeys, never in envWithSavedApiKeys({}), never applied to process.env", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", { apiKey: SECOND_KEY }, dir);
+    const grok = addProviderAccount("grok", {}, dir);
+    saveOAuthGrant(grok, { method: "device-code", access: "grok-second-access", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);
+
+    expect(loadShellConfig(dir).apiKeys).toBeUndefined();
+    const merged = envWithSavedApiKeys({}, dir);
+    expect(Object.values(merged)).not.toContain(SECOND_KEY);
+    expect(Object.values(merged)).not.toContain("grok-second-access");
+
+    const applied = applySavedApiKeys(dir);
+    touched.push(...applied);
+    expect(Object.values(process.env)).not.toContain(SECOND_KEY);
+    expect(Object.values(process.env)).not.toContain("grok-second-access");
+    expect(loadShellConfig(dir).providerAccounts?.[id]?.apiKey).toBe(SECOND_KEY);
+  });
+});
+
+describe("loadShellConfig keeps providerAccounts and drops malformed entries", () => {
+  test("well-formed records survive a load; malformed ones are dropped silently", () => {
+    const dir = tempDir();
+    writeFileSync(
+      shellConfigPath(dir),
+      JSON.stringify({
+        provider: "deepseek",
+        providerAccounts: {
+          "deepseek-2": { type: "deepseek", name: "Work", apiKey: SECOND_KEY, createdAt: "2026-12-16T00:00:00.000Z" },
+          "deepseek-3": { type: "deepseek", name: "", createdAt: "2026-12-16T00:00:00.000Z" },
+          "deepseek-4": { type: 7, name: "x", createdAt: "2026-12-16T00:00:00.000Z" },
+          "deepseek-5": { type: "deepseek", name: "x" },
+          "deepseek-6": { type: "deepseek", name: "x", apiKey: 5, createdAt: "2026-12-16T00:00:00.000Z" },
+          "deepseek-7": "not an object",
+          ["__proto__"]: { type: "deepseek", name: "x", createdAt: "2026-12-16T00:00:00.000Z" },
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const cfg = loadShellConfig(dir);
+    expect(cfg.provider).toBe("deepseek");
+    expect(Object.keys(cfg.providerAccounts ?? {})).toEqual(["deepseek-2"]);
+    expect(cfg.providerAccounts?.["deepseek-2"]).toEqual({
+      type: "deepseek",
+      name: "Work",
+      apiKey: SECOND_KEY,
+      createdAt: "2026-12-16T00:00:00.000Z",
+    });
+  });
+
+  test("a non-object providerAccounts is dropped", () => {
+    const dir = tempDir();
+    writeFileSync(shellConfigPath(dir), JSON.stringify({ model: "m", providerAccounts: ["x"] }), { mode: 0o600 });
+    expect(loadShellConfig(dir)).toEqual({ model: "m" });
+  });
+});

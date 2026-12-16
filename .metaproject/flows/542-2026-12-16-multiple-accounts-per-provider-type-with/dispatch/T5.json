@@ -1,0 +1,44 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "542",
+  "dispatch_id": "542-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "T5 Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)",
+    "description": "Create the account layer every later task builds on. An account is a provider id: the first account of a type keeps the type id (e.g. `openai-codex`) and needs no record; each further account has id `<type>-<n>` (smallest free n >= 2 that is not an account id, a built-in provider name from `OPENAI_COMPAT_PROVIDERS`/`openai-codex`/`anthropic`/`openai`/`gemini`/`ollama`/`fake`, nor a custom provider name) and a stored record. 1) Add to `ShellConfig` in `src/lib/shell-config.ts` the optional field `providerAccounts?: Record<string, { type: string; name: string; apiKey?: string; createdAt: string }>` with a doc comment in the file's style; `loadShellConfig` must keep it (and drop malformed entries silently, best-effort like the rest of the file). 2) New module `src/lib/provider-accounts.ts` exporting: `providerTypeOf(id, dir?)` (the record's type, else the id itself); `providerAccountName(id, dir?)` (record name, else id); `listProviderAccounts(dir?)` (records as `{ id, type, name, createdAt }` WITHOUT apiKey, sorted by type then index); `accountsOfType(type, dir?)` (first account id included when it has any credential is NOT required here — just the stored ids plus the type id); `nextAccountId(type, dir?)`; `isAccountableType(type, dir?)` (true for built-in types with an API key or device-code login: the OpenAI-compatible registry entries, `anthropic`, `openai`, `gemini`, `openai-codex`; false for `ollama`, `fake` and custom providers from `llm-providers.json`); `addProviderAccount(type, { name?, apiKey? }, dir?)` returning the new id (refuses a non-accountable type, validates the name), `renameProviderAccount(id, name, dir?)` (works for the first account too: creates a record with `type === id`), `removeProviderAccount(id, dir?)` (removes the record AND `oauthGrants[id]` AND `baseUrls[id]` for that id only; for the first account it only removes the name record, never the type's credentials — those are removed by the existing disconnect path); `validateAccountName(name, dir?, exceptId?)` (trimmed, 1–64 chars, no control characters, unique among account names case-insensitively, and not equal to another account's id); `accountCredentialEnv(id, env, dir?)`: for a non-first account returns a copy of `env` where the type's env key (from the registry entry's `envKey`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY` for those natives) is replaced by the account's `apiKey`, or — for `grok`/`github-copilot` accounts — by that account's OAuth access token (`loadOAuthGrant(id, dir)`), and where that env key is DELETED when the account has no credential (so it can never fall back to the first account's key); for the first account (or an unknown id) it returns `env` unchanged. Every write goes through `updateShellConfig` (read-modify-write at write time), like `saveOAuthGrant`. The key of a non-first account is stored only in its record: never in `apiKeys`, never copied into `process.env` by `envWithSavedApiKeys`/`applySavedApiKeys` (add a test that proves it). 3) Tests in `src/lib/provider-accounts.test.ts` against a temp config dir (pattern: other `src/lib/*.test.ts` that pass `dir`): id allocation (skips taken ids and built-in/custom names), default name = id, name validation refusals, rename of first and second account, remove leaves siblings and the first account's credentials intact, `accountCredentialEnv` overrides and deletes the env key correctly and never returns the first account's key for a second account without one, the second account's key never appears in `envWithSavedApiKeys({})`, refusals for `ollama` and a custom provider. Do NOT change any other module in this task (later tasks wire the resolver into makeProvider, OAuth, registry and the surfaces).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC2: Two DeepSeek accounts with different API keys: a request built for each carries its own key in the Authorization header; the second account's key is never written to `apiKeys`, `process.env` or the environment handed to child processes. [verify: exec `bun test src/harness/provider/make-provider.accounts.test.ts src/lib/provider-accounts.test.ts`]",
+    "AC3: A new account's default name is its id (`<type>-<n>`, smallest free `n ≥ 2`); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]",
+    "AC10: Adding an account of `ollama` or of a custom provider is refused with a message, and a custom provider cannot be created under an id an account holds or could be given. [verify: exec `bun test src/lib/provider-accounts.test.ts src/acp/shell-providers.test.ts`]"
+  ],
+  "context_refs": [
+    { "path": ".metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/context.md", "kind": "context", "exists": true },
+    { "path": ".metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/plan.md", "kind": "plan", "exists": true },
+    { "path": ".metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/acceptance-criteria.md", "kind": "custom", "exists": true },
+    { "path": ".metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/resolved/T5.implement.json", "kind": "custom", "exists": true }
+  ],
+  "files_to_read": [
+    "src/lib/shell-config.ts",
+    "src/lib/oauth/grants.ts",
+    "src/lib/provider-config.ts",
+    "src/commands/providers.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/resolved/T5.implement.json — read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with …\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/providers-multi-account. Before the first write run `cd /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/providers-multi-account && pwd && git branch --show-current`; run every git command as `git -C /Users/tsaitler.aleksandr/work/sandbox/keryx/.claude/worktrees/providers-multi-account`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Tests: run only the test files this task touches (bun test <file>) plus `bun run typecheck`; never the full suite (the operator's rule: CI is the test signal). Code search only through `keryx ctx rg` (a hook refuses bare rg/grep)."
+  ],
+  "allowed_actions": ["read", "write", "run-command", "git"],
+  "output_contract": { "schema": "subagent-result", "artifact_path": ".metaproject/flows/542-2026-12-16-multiple-accounts-per-provider-type-with/journal.md" },
+  "budget": { "max_output_tokens": null },
+  "provenance": { "created_at": "2026-12-16T07:25:00.000Z", "created_by": "flow-orchestrator" }
+}
