@@ -47,6 +47,7 @@ import {
   customCompatProviders,
   disconnectProvider,
   modelsFailureLine,
+  modelsForCandidateKey,
   providerByName,
   resolveModelsForPicker,
   resolveProviderBaseUrl,
@@ -535,10 +536,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
    * and no stored account credential can stand in for the key under test.
    */
   async function modelsWithKey(provider: DetectedProvider, apiKey: string): Promise<ModelsResolveResult> {
-    const envKey = provider.envKey;
-    const probe = { ...provider, name: typeOf(provider.name) };
-    const probeEnv = envKey === undefined ? { ...env } : { ...env, [envKey]: apiKey };
-    return resolveModelsForPicker(fetchImpl, probe, probeEnv, { ...(dir !== undefined ? { configDir: dir } : {}) });
+    return modelsForCandidateKey(fetchImpl, { ...provider, name: typeOf(provider.name) }, apiKey, env, {
+      ...(dir !== undefined ? { configDir: dir } : {}),
+    });
   }
 
   /**
