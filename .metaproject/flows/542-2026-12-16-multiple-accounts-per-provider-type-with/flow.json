@@ -11,7 +11,7 @@
   "title": "Multiple accounts per provider type with names and seamless switching",
   "status": "in-progress",
   "createdAt": "2026-12-16T07:19:58.433Z",
-  "updatedAt": "2026-12-16T07:23:01.253Z",
+  "updatedAt": "2026-12-16T08:56:56.193Z",
   "source": {
     "type": "description",
     "ref": null
@@ -96,7 +96,7 @@
       "id": "T5",
       "title": "Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -110,108 +110,151 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:34:40.376Z",
+            "outcome": "started",
+            "detail": "542-T6"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:34:40.922Z",
+            "outcome": "started",
+            "detail": "542-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
       "title": "CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T7"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:52.492Z",
+            "outcome": "started",
+            "detail": "542-T8"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T9",
       "title": "ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T7"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:52.943Z",
+            "outcome": "started",
+            "detail": "542-T9"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
       "title": "TUI: another account in /connect, account names in rows",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T6",
         "T7"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:53.401Z",
+            "outcome": "started",
+            "detail": "542-T10"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T11",
       "title": "Verify: run every AC command, typecheck, lint, health",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T8",
         "T9",
         "T10"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:50:29.496Z",
+            "outcome": "started",
+            "detail": "542-T11 verify"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -292,6 +335,71 @@
       "at": "2026-12-16T07:23:01.253Z",
       "event": "task-attempt",
       "detail": "T5: started (attempt 1) — 542-T5"
+    },
+    {
+      "at": "2026-12-16T07:33:17.200Z",
+      "event": "task-done",
+      "detail": "T5: Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)"
+    },
+    {
+      "at": "2026-12-16T07:34:40.376Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 542-T6"
+    },
+    {
+      "at": "2026-12-16T07:34:40.922Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 542-T7"
+    },
+    {
+      "at": "2026-12-16T07:48:49.893Z",
+      "event": "task-done",
+      "detail": "T6: Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)"
+    },
+    {
+      "at": "2026-12-16T07:59:00.618Z",
+      "event": "task-done",
+      "detail": "T7: Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)"
+    },
+    {
+      "at": "2026-12-16T08:00:52.492Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 542-T8"
+    },
+    {
+      "at": "2026-12-16T08:00:52.943Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 542-T9"
+    },
+    {
+      "at": "2026-12-16T08:00:53.401Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 542-T10"
+    },
+    {
+      "at": "2026-12-16T08:18:35.154Z",
+      "event": "task-done",
+      "detail": "T8: CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove"
+    },
+    {
+      "at": "2026-12-16T08:43:34.836Z",
+      "event": "task-done",
+      "detail": "T10: TUI: another account in /connect, account names in rows"
+    },
+    {
+      "at": "2026-12-16T08:50:22.417Z",
+      "event": "task-done",
+      "detail": "T9: ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker"
+    },
+    {
+      "at": "2026-12-16T08:50:29.496Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 542-T11 verify"
+    },
+    {
+      "at": "2026-12-16T08:56:56.193Z",
+      "event": "task-done",
+      "detail": "T11: Verify: run every AC command, typecheck, lint, health"
     }
   ],
   "origin": {
