@@ -61,6 +61,15 @@ export function useProvidersDialog() {
   return { request, openProviders, close };
 }
 
+/** A row as the wire sends it; `typeLabel` (the provider type's own name) is optional, as an older keryx omits it. */
+type Row = ProviderInfo & { typeLabel?: string };
+/** The provider type's name: the row's own `typeLabel`, else the type row's label (an account's `label` is its name). */
+const typeLabelOf = (providers: readonly ProviderInfo[], p: Row): string =>
+  p.typeLabel ?? (p.accountOf !== undefined ? providers.find((x) => x.id === p.accountOf)?.label : undefined) ?? p.label;
+
+/** Abandoned new-account logins: their accounts' challenges are stale and no later login may adopt them. */
+const staleAccounts = new Set<string>();
+
 const errText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 type Tab = "connected" | "add" | "search";
@@ -216,7 +225,8 @@ function ConnectedTab({
   const [confirm, setConfirm] = useState<ProviderInfo | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
 
-  const connected = providers.filter((p) => p.connected);
+  // A further account whose credential is gone stays listed, so it can be signed in again or removed.
+  const connected = providers.filter((p) => p.connected || p.accountOf !== undefined);
   const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
   // An account (a further one, or a type that can have more) can be named; an older keryx cannot rename.
   const canRename = (p: ProviderInfo) => supportsRename(api.extensions) && (p.accountOf !== undefined || p.nextAccountId !== undefined);
@@ -267,9 +277,8 @@ function ConnectedTab({
           <li key={p.id} className="providers-row" data-provider={p.id}>
             <div className="providers-row-main">
               <span className="providers-row-label">{p.label}</span>
-              {p.accountOf !== undefined && labelOf(p.accountOf) !== p.label ? (
-                <span className="providers-row-detail">{labelOf(p.accountOf)}</span>
-              ) : null}
+              {typeLabelOf(providers, p) !== p.label ? <span className="providers-row-detail">{typeLabelOf(providers, p)}</span> : null}
+              {!p.connected ? <span className="field-hint">Not signed in</span> : null}
               {p.baseUrl ? <span className="providers-row-detail mono truncate">{p.baseUrl}</span> : null}
               {tests[p.id] ? <span className={`providers-test ${tests[p.id]!.ok ? "is-ok" : "is-bad"}`}>{tests[p.id]!.text}</span> : null}
               {p.refusal ? <span className="field-hint">{p.refusal}</span> : null}
@@ -296,9 +305,11 @@ function ConnectedTab({
                 Rename
               </Button>
             ) : null}
-            <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => void test(p)}>
-              {busy[p.id] === "test" ? "Testing…" : "Test"}
-            </Button>
+            {p.connected ? (
+              <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => void test(p)}>
+                {busy[p.id] === "test" ? "Testing…" : "Test"}
+              </Button>
+            ) : null}
             <Button size="sm" disabled={busy[p.id] !== undefined} onClick={() => setConfirm(p)}>
               Disconnect
             </Button>
@@ -423,6 +434,7 @@ function AddTab({ providers, api, presel, onConnected }: { providers: ProviderIn
         <li key={x.id} className="providers-row" data-provider={x.id}>
           <div className="providers-row-main">
             <span className="providers-row-label">{x.label}</span>
+            {typeLabelOf(providers, x) !== x.label ? <span className="providers-row-detail">{typeLabelOf(providers, x)}</span> : null}
             {x.refusal ? (
               <span className="providers-refusal">{x.refusal}</span>
             ) : x.connected ? (
@@ -542,7 +554,7 @@ function ConnectForm({
         void submit();
       }}
     >
-      <h3 className="providers-form-title">{newAccount ? `Another ${provider.label} account` : provider.label}</h3>
+      <h3 className="providers-form-title">{newAccount ? `Another ${(provider as Row).typeLabel ?? provider.label} account` : provider.label}</h3>
       {newAccount ? (
         <label className="field">
           <span className="field-label">Name</span>
@@ -675,13 +687,15 @@ function DeviceLogin({
   const addsAccount = newAccount !== undefined;
   const pending = useRef(false);
   const accountId = useRef<string | null>(null);
+  // Set while an unmounted login still awaits its first challenge, so that login can be cancelled.
+  const orphanOff = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     live.current = true;
     const ours = (c: LoginChallenge): boolean => {
       if (!addsAccount) return c.providerId === provider.id;
       if (accountId.current !== null) return c.providerId === accountId.current;
-      if (!pending.current || c.accountOf !== provider.id) return false;
+      if (!pending.current || c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return false;
       accountId.current = c.providerId;
       return true;
     };
@@ -695,6 +709,17 @@ function DeviceLogin({
       off();
       // Closing the dialog mid-login ends the login on keryx's side too.
       if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current }).catch(() => {});
+      else if (addsAccount && pending.current && accountId.current === null) {
+        // No challenge yet: its loginId is unknown. Cancel it when it arrives, and keep a later login from adopting it.
+        const stop = api.onChallenge((c) => {
+          if (c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return;
+          staleAccounts.add(c.providerId);
+          stop();
+          orphanOff.current = null;
+          void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: c.loginId }).catch(() => {}).finally(() => staleAccounts.delete(c.providerId));
+        });
+        orphanOff.current = stop;
+      }
     };
   }, [api, provider.id, addsAccount]);
 
@@ -719,6 +744,8 @@ function DeviceLogin({
     } finally {
       pending.current = false;
       accountId.current = null;
+      orphanOff.current?.();
+      orphanOff.current = null;
       if (live.current) {
         setWaiting(false);
         setChallenge(null);
