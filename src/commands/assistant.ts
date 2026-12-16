@@ -25,7 +25,7 @@
 
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
-import { expectSettings, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { revokeDecision } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
@@ -33,7 +33,7 @@ import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
-import { saveAssistantBotToken, saveAssistantTelegramConfig } from "../assistant/telegram-config";
+import { saveAssistantBotToken } from "../assistant/telegram-config";
 
 const HIDDEN_DIR_FLAG = "--dir";
 const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
@@ -50,6 +50,8 @@ export interface AssistantCommandDeps {
   readSecret?: () => Promise<string>;
   /** Reads a whole piped document from stdin (`rights set`). */
   readInput?: () => Promise<string>;
+  /** The rights writer of `rights set`. Default: `replaceRightsFile`; tests inject a result the real one cannot reach. */
+  replaceRights?: typeof replaceRightsFile;
   run?: (options: RunAssistantOptions) => Promise<RunAssistantResult>;
   /** The process that receives SIGTERM and SIGINT for `run`. Default: the real process. */
   signalTarget?: SignalTarget;
@@ -425,10 +427,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
   const path = assistantConfigPath(dir);
   const loaded = loadAssistantConfig(dir);
   if (!loaded.ok) {
-    // loadAssistantConfig (config.ts) words a file it could not read as "config.json cannot be read (...)";
-    // every other reason is content it refused.
-    const outcome = loaded.reason.startsWith("config.json cannot be read") ? "unreadable" : "invalid";
-    return { schemaVersion: 1, outcome, path, detail: loaded.reason };
+    return { schemaVersion: 1, outcome: loaded.kind, path, detail: loaded.reason };
   }
   const { config } = loaded;
   return {
@@ -618,9 +617,16 @@ async function runRightsSet(args: string[], deps: AssistantCommandDeps): Promise
     process.exitCode = 2;
     return;
   }
-  const result = replaceRightsFile(text, dirOf(args), expectedRevision === undefined ? {} : { expectedRevision });
+  const result = (deps.replaceRights ?? replaceRightsFile)(text, dirOf(args), expectedRevision === undefined ? {} : { expectedRevision });
   if (result.ok) {
     console.log(`Rights saved to ${result.path} at revision ${result.revision} (read-only, mode 0444). The assistant uses them from its next request.`);
+    // An assistant process started from a build before `revision` existed refuses the new key on every load (review r1 F-063).
+    console.log("If the assistant was started before keryx was upgraded to this version, restart it (keryx assistant stop, then start): its loader refuses the `revision` key.");
+    return;
+  }
+  if ("written" in result) {
+    // The file is on disk and fails the read-back, so it must be checked and fixed, not retried as if nothing happened (review r1 F-031).
+    fail(`Rights written but not verified: ${result.detail}. The file was written; run keryx assistant rights show to see what the assistant loads.`);
     return;
   }
   // "(stale)" is the word a program matches: the file moved past the revision it read (review r1 F-011).
@@ -728,8 +734,8 @@ and the file is left as it was. A running assistant uses a new value from its ne
 or poll. With --expected (config set), --expected-chat and --expected-users (set-chat, both
 together), --expected-users (set-users) or --expected-topic (set-topic), given the value you read
 with config show (an empty value, --flag=, for not set; user ids as a comma list), the write
-refuses with "(stale)" and writes nothing when that value changed since. chat.provider and chat.model choose the assistant chat's own model (an empty value: not
-chosen); they never change the model of keryx shell or of project sessions. config set-chat-model
+refuses with "(stale)" and writes nothing when that value changed since. chat.provider and chat.model choose the assistant chat's own model; they never
+change the model of keryx shell or of project sessions, and config set refuses either one alone. config set-chat-model
 writes both as one choice in one locked edit ("" for not chosen; a model needs its provider), so a
 new chat session never starts on half of it. With --expected-provider and --expected-model (the pair
 you read) it refuses with "(stale)" and writes nothing when the pair changed since. config show prints

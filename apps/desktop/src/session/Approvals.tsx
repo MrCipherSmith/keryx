@@ -31,6 +31,15 @@ const KIND_COPY: Partial<Record<ToolKind, { icon: IconName; verb: string }>> = {
   search: { icon: "search", verb: "search" },
 };
 
+/**
+ * keryx tools whose approval is worded by name, because no ACP kind says what they do (flow 542, ledger follow-up
+ * review-ui-ux-w1:fu1). `project_session_send` relays text to another project's session; keryx sent it as `execute`
+ * before flow 542, which read as "run a command". Never applied to a managed child's request: its title is the child's.
+ */
+const TOOL_COPY: Readonly<Record<string, { icon: IconName; verb: string; tag: string }>> = {
+  project_session_send: { icon: "chat", verb: "send a message to a project", tag: "send" },
+};
+
 /** Only when keryx did not say why it asks. */
 function whyGated(modeId: string | null): string {
   if (modeId === "trust") return "Trust mode still asks for destructive, credential-touching and other escalated calls.";
@@ -261,9 +270,12 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
 
   const tc = req.toolCall;
   const kind = (tc.kind ?? "other") as ToolKind;
-  const copy = KIND_COPY[kind] ?? { icon: "shield" as IconName, verb: "use a tool" };
   // A managed child's request (child channel §7.2): `rawInput` holds `child`, `agent` and the request itself.
   const child = useMemo(() => childPermission(req), [req]);
+  const named = !child && tc.title ? (Object.hasOwn(TOOL_COPY, tc.title) ? TOOL_COPY[tc.title] : undefined) : undefined;
+  const copy = named ?? KIND_COPY[kind] ?? { icon: "shield" as IconName, verb: "use a tool" };
+  // Only a call of kind `execute` that no name rewords is shown as a shell command.
+  const command = kind === "execute" && !named;
   const input = child ? child.request : tc.rawInput;
   const primary = primaryInput(input);
   const diffs = (tc.content ?? []).filter((c) => c.type === "diff");
@@ -332,7 +344,7 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
     >
       <div ref={contentRef} className="approval-content">
         <div className="approval-tool">
-          <span className="tag">{kind}</span>
+          <span className="tag">{named?.tag ?? kind}</span>
           <span className="approval-title">{visibleText(tc.title ?? tc.toolCallId)}</span>
         </div>
         {child ? (
@@ -356,8 +368,8 @@ function ToolPermissionDialog({ pending, modeId, queued, onAnswer }: PermissionD
             <ReviewPre
               id="primary"
               text={primary.value}
-              className={`out-pre mono-strong is-strict${kind === "execute" ? " is-command" : ""}`}
-              prefix={kind === "execute" ? <span className="prompt-sign">$ </span> : null}
+              className={`out-pre mono-strong is-strict${command ? " is-command" : ""}`}
+              prefix={command ? <span className="prompt-sign">$ </span> : null}
               reportUnread={reportUnread}
             />
           </div>

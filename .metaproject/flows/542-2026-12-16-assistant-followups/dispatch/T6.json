@@ -1,0 +1,80 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "542",
+  "dispatch_id": "542-T6",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Assistant workspace, project root and server wiring (core)",
+    "description": "Fix these deferred review findings of flow 541: r1:F-041, r1:F-043, r1:F-044, r1:F-045, r1:F-056, r1:F-090, r1:F-062, r1:F-052. r1 = review package .metaproject/reviews/flow541-assistant-chat-r1, r2 = flow541-assistant-chat-r2-delta (each finding's problem and suggested fix are in that package's findings.json); fu = a ledger follow-up. The triage at main 765bf4236 of every item (status, evidence at file:line, fix sketch, files) is in .metaproject/flows/542-2026-12-16-assistant-followups/triage/triage-ui.json, triage-core.json and triage-fu.json; look each id up there (pkg plus id is the key). Items marked duplicate ride along with the one they duplicate.  Owner decisions to implement exactly as stated: r1 F-052: in the assistant profile, hub_sessions, hub_session_pull and routing get/set are pinned to the assistant workspace (~/.keryx/assistant), like the profile's other tools. You own these files: src/acp/server.ts, src/acp/assistant-workspace.ts, src/lib/keryx-home.ts, src/lib/contained-path.ts, src/session/paths.ts, src/acp/hub-sessions.ts, src/acp/shell-routing.ts, src/acp/profile.ts, their tests (assistant-profile.test.ts, assistant-leg.test.ts, contained-path.test.ts). Other workers are changing other files in this worktree at the same time, so do not edit files outside that list. If a fix truly needs another file, make the smallest change it needs and name it in the result. A test failure in a file you did not touch may be another lane mid-edit: re-run it once and report it, never fix it. Every code fix needs a regression test that you saw fail at 765bf4236 (check out nothing: prove it by running the test before your fix) and pass after it. Findings that only ask for a test get that test, and it must be able to fail (show the control). Run the tests for the files you touched: root `bun test <paths>` for src/, `cd apps/desktop && bun test <paths>` for Desktop, `cargo test <filter>` plus `cargo clippy --all-targets -- -D warnings` in apps/desktop/src-tauri for Rust, and `bun run check:static` at the root if you changed src/. If you change user-visible CLI behaviour, update docs/docs/cli-reference.md and docs/requirements/keryx-operator-assistant (specification.md / prd.md) and run `bun run docs:check`.",
+    "intent": "Fix the deferred findings assigned to T6, each with a red-then-green test"
+  },
+  "acceptance_criteria": [
+    "AC1: Every finding triaged still-valid in scratch triage of flow 541's deferred minors (33 Desktop, 38 core, 1 ledger follow-up) is fixed, and each fix carries a regression test that fails at 765bf4236 and passes at the branch head; findings that only asked for a test get that test. [verify: judged]",
+    "AC2: The eight owner decisions of 2026-12-16 are implemented as decided: New chat carries a non-empty queue into the new chat paused (r2 F-048); New chat asks for confirmation when the chat has messages (r2 F-044); a lone chat.provider or chat.model write is refused (r2 F-014/F-032); sessions_list results are marked untrusted (r1 F-082); per-project rights overrides are picked from known projects (r1 F-003); text the assistant sends to a project session is marked as from the assistant and never sets the session title (r1 F-024); Desktop bounds the open of send_to_project, keryx derives its wait from that bound and a late delivery is reported in the chat (r1 F-034); hub_sessions, hub_session_pull and routing get/set are pinned to the assistant workspace in the assistant profile (r1 F-052). [verify: judged]",
+    "AC3: Root checks pass: bun test src/assistant src/acp src/commands/assistant.test.ts src/commands/acp.test.ts, bun run check:static and bun run docs:check. [verify: exec `bun run check:static`]",
+    "AC4: Desktop checks pass in apps/desktop: bun test src, bun run build, cargo test and cargo clippy --all-targets -- -D warnings in src-tauri. [verify: exec `cd apps/desktop && bun run build`]",
+    "AC5: User-visible CLI or behaviour changes (refused half pair, untrusted sessions_list, provenance marking, workspace-pinned tools) are documented in docs/docs/cli-reference.md and the keryx-operator-assistant requirements package. [verify: judged]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/542-2026-12-16-assistant-followups/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/542-2026-12-16-assistant-followups/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/542-2026-12-16-assistant-followups/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/542-2026-12-16-assistant-followups/resolved/T6.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/acp/server.ts",
+    "src/acp/assistant-workspace.ts",
+    "src/lib/keryx-home.ts",
+    "src/lib/contained-path.ts",
+    "src/session/paths.ts",
+    "src/acp/hub-sessions.ts",
+    "src/acp/shell-routing.ts",
+    "src/acp/profile.ts",
+    "their tests (assistant-profile.test.ts, assistant-leg.test.ts, contained-path.test.ts)"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/542-2026-12-16-assistant-followups/resolved/T6.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A. Other workers edit other files in this same worktree at the same time: touch only files your task needs, never revert or reformat files you did not change.",
+    "Root: ~/goodea/keryx-wt/assistant-chat-agent. Before the first write run `cd ~/goodea/keryx-wt/assistant-chat-agent && pwd && git branch --show-current` (expect fix/assistant-followups); run every git command as `git -C ~/goodea/keryx-wt/assistant-chat-agent`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep; long command output through `keryx ctx run -- <cmd>`."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/542-2026-12-16-assistant-followups/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-16T10:43:35Z",
+    "created_by": "flow-orchestrator"
+  }
+}

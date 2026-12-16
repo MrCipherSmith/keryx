@@ -1,0 +1,552 @@
+{
+ "items": [
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-030",
+   "status": "still-valid",
+   "evidence": "src/assistant/rights-write.ts:116 runs parseRights(raw) on the operator's raw document before withRevision (line 88) strips `revision`, and rights.ts:90-92 refuses a revision that is not 1..MAX_SAFE_INTEGER; the header contract at line 13 still says any input revision is replaced.",
+   "fix_sketch": "In replaceRightsFile, drop the `revision` key from the parsed object before the first parseRights check (the locked writeLocked already validates the final doc with the new revision); add a test for revision 0, -1, \"x\", 1.5 in the input.",
+   "size": "S",
+   "files": [
+    "src/assistant/rights-write.ts",
+    "src/assistant/rights-write.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-031",
+   "status": "still-valid",
+   "evidence": "src/commands/assistant.ts:627 prints 'Rights not saved ...: <detail>. Nothing was written.' for every failure, but rights-write.ts:97-101 returns reason write-failed after writeReadOnlyFileAtomic already renamed the file (loader refuses it / reads back at another revision).",
+   "fix_sketch": "Add a flag on the result for the after-rename failures (for example `written: true`) and have runRightsSet say the file was written but does not verify, instead of 'Nothing was written'; keep the plain wording for pre-write failures.",
+   "size": "S",
+   "files": [
+    "src/assistant/rights-write.ts",
+    "src/commands/assistant.ts",
+    "src/assistant/rights-write.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-033",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-tools.ts:209-210 returns sanitizeForDisplay(displayName/path) while resolveProject (lines 108-112) compares the raw entry.path / displayName, so a name or path with a control character shown to the model cannot be matched (projectId still works).",
+   "fix_sketch": "In resolveProject also compare the request against sanitizeForDisplay(entry.path) and sanitizeForDisplay(entry.displayName) (and map a match back to the entry), with a test using a control character in a registered name.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-034",
+   "status": "needs-owner-decision",
+   "evidence": "src/acp/assistant-tools.ts:31 fixes the wait at 60 s independent of Desktop's 45 s DELIVERY_TIMEOUT (apps/desktop/src-tauri/src/assistant_chat.rs:84) plus an unbounded open; src/acp/client-requests.ts:162-163 resolve() returns true and drops a late answer to a withdrawn request with no log, session update or tool record.",
+   "fix_sketch": "Owner picks: derive the keryx wait from Desktop's bound and/or surface a late opened:true answer (log plus a session notice) versus accepting the documented 'delivery unknown' result.",
+   "size": "M",
+   "files": [
+    "src/acp/client-requests.ts",
+    "src/acp/assistant-tools.ts",
+    "src/acp/server.ts",
+    "apps/desktop/src-tauri/src/assistant_chat.rs"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-041",
+   "status": "still-valid",
+   "evidence": "src/acp/server.ts:497-499 storeCwd returns the raw workspace path, used by session/list (3760) and organiseTarget (3793) without ensureAssistantWorkspace (only the registry's pinnedRoot at 493 creates the dir and .keryx-root pin), so before the first session/new resolveProjectRoot walks up from ~/.keryx/assistant to a git home.",
+   "fix_sketch": "Make storeCwd (or handleSessionList/organiseTarget/loadHeldSession) call ensureAssistantWorkspace(assistantWorkspace) first; it is idempotent. Add a test: session/list on a fresh git home lists nothing from ~.",
+   "size": "S",
+   "files": [
+    "src/acp/server.ts",
+    "src/acp/assistant-profile.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-042",
+   "status": "still-valid",
+   "evidence": "src/assistant/process.ts:290-299 awaits sweep() but copies only swept.expired into tick.telegram; SweepReport.settledInChat (callbacks.ts:120, filled at 468) is read only by chat-relay.test.ts.",
+   "fix_sketch": "Either surface settledInChat in TelegramTick (next to expired) or remove it from SweepReport and move the test assertions to the edit counts.",
+   "size": "S",
+   "files": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/process.ts",
+    "src/assistant/chat-relay.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-043",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-workspace.ts:24 mkdirSync(path.dirname(dir), {recursive:true}) uses the umask default mode and an existing parent (or a symlink to a directory) is accepted unchecked; only the workspace dir itself is chmodded 0700 (lines 26-28). ensureKeryxSubdir in lib/config-dir.ts:311 is the helper that does the walk.",
+   "fix_sketch": "Create and tighten the parent through the shared helper (ensureKeryxSubdir style: mkdir mode 0700 plus chmod 0700 on each level, skipped on win32) instead of the bare recursive mkdir; test with umask 002.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-workspace.ts",
+    "src/acp/assistant-profile.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-044",
+   "status": "still-valid",
+   "evidence": "src/lib/keryx-home.ts:40-41 assistantWorkspaceDir path.joins an unresolved KERYX_HOME (relative stays relative), ensureAssistantWorkspace returns dir as given (assistant-workspace.ts:41) and registry stores it as resolvedRoot, while server.ts:4154 compares it to the always-absolute resolveProjectRoot(storeCwd(cwd)).",
+   "fix_sketch": "path.resolve the workspace in assistantWorkspaceDir (or in runAcpServer at server.ts:486) so every consumer sees one absolute path; add a test with a relative KERYX_HOME.",
+   "size": "S",
+   "files": [
+    "src/lib/keryx-home.ts",
+    "src/acp/server.ts",
+    "src/acp/assistant-profile.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-045",
+   "status": "still-valid",
+   "evidence": "src/lib/contained-path.ts:39-51 resolveProjectRoot stops only at .metaproject or .git and ignores .keryx-root (PROJECT_ROOT_PIN_FILE, honoured only in src/session/paths.ts:33), so contained-path consumers still resolve the assistant workspace to a git home.",
+   "fix_sketch": "Move PROJECT_ROOT_PIN_FILE to a lib module both resolvers import and have contained-path's resolveProjectRoot stop at a directory holding it; test with a git-home fixture. Keep scope to the TS resolvers (git rev-parse callers stay as they are).",
+   "size": "M",
+   "files": [
+    "src/lib/contained-path.ts",
+    "src/session/paths.ts",
+    "src/lib/contained-path.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-047",
+   "status": "still-valid",
+   "evidence": "src/lib/config-dir.ts:495-497 skips chmod 0444 on win32, so the rights file is written without the read-only attribute, Node reports 0o666, and loadRights refuses it (rights.ts:154) on every request; the read-back in rights-write.ts:97-98 then fails every `rights set`.",
+   "fix_sketch": "Apply chmodSync(temporary, 0o444) on win32 too (Node maps it to the read-only attribute) and clear the attribute on the destination before rename (rename over a read-only file fails on Windows); or make loadRights ignore the write bit on win32. Not testable here without a Windows runner.",
+   "size": "M",
+   "files": [
+    "src/lib/config-dir.ts",
+    "src/assistant/rights.ts",
+    "src/assistant/rights-write.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-052",
+   "status": "needs-owner-decision",
+   "evidence": "src/acp/server.ts:3760/3793/4154 pin only session/list, organise requests and loadHeldSession through storeCwd; hub-sessions.ts:168-172,258,295,319 and shell-routing.ts:42-47 still take the client's cwd, and profile.ts:40-41 gives the assistant every shell extension.",
+   "fix_sketch": "Owner picks: pin _keryx/hub_sessions, hub_session_pull and routing get/set to the workspace for the assistant profile, leave them on the client's project cwd on purpose, or stop advertising them in the assistant profile.",
+   "size": "M",
+   "files": [
+    "src/acp/server.ts",
+    "src/acp/hub-sessions.ts",
+    "src/acp/shell-routing.ts",
+    "src/acp/profile.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-053",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-leg.ts:44 imports assistantRelayAvailable from ../assistant/process (the daemon runner with spawn, lock files, poller and escalation imports); the probe at process.ts:395-405 needs only the pid file and telegram-state.json readers.",
+   "fix_sketch": "Move assistantRelayAvailable, readTelegramRuntime/writeTelegramRuntime and TELEGRAM_TICK_STATES into a small assistant/telegram-runtime.ts that process.ts and assistant-leg.ts both import (re-export from process.ts if tests import it there).",
+   "size": "S",
+   "files": [
+    "src/assistant/process.ts",
+    "src/acp/assistant-leg.ts",
+    "src/assistant/telegram-runtime.ts",
+    "src/assistant/chat-relay.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-054",
+   "status": "still-valid",
+   "evidence": "src/assistant/display.ts:108 calls loadAssistantBotToken(dir).ok directly from the view builder (import at line 14), while telegram-config.ts:149-155 telegramStatus already loads the token inside the status model.",
+   "fix_sketch": "Add a tokenSet field to TelegramStatus (computed in telegramStatus, including the not-configured branch) and have buildStatusView read status.telegram.tokenSet; drop the display.ts import of loadAssistantBotToken.",
+   "size": "S",
+   "files": [
+    "src/assistant/telegram-config.ts",
+    "src/assistant/display.ts",
+    "src/assistant/display.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-055",
+   "status": "still-valid",
+   "evidence": "src/assistant/telegram-config.ts:25,196 imports editAssistantConfigFile (telegram-config is in the daemon graph via process.ts, callbacks.ts, display.ts), the telegram writers are split between config-write.ts:237 and telegram-config.ts:195, and no test pins config-write's importers (it now has three: telegram-config, commands/acp.ts:18, commands/assistant.ts:28) the way rights-write.test.ts:316-326 does.",
+   "fix_sketch": "Move saveAssistantTelegramConfig (and SaveResult) into config-write.ts so telegram-config stops importing the writer, update the header to name the chat model switch as the only non-operator caller, and add an importer-pinning test like rights-write's.",
+   "size": "M",
+   "files": [
+    "src/assistant/config-write.ts",
+    "src/assistant/telegram-config.ts",
+    "src/commands/assistant.ts",
+    "src/assistant/config-write.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-056",
+   "status": "duplicate",
+   "evidence": "Same defect as F-045 (src/lib/contained-path.ts:42 ignores the .keryx-root pin that src/session/paths.ts:33 honours); the git rev-parse callers it adds are not fixable in the TS resolver.",
+   "size": "S",
+   "files": [
+    "src/lib/contained-path.ts"
+   ],
+   "dup_of": "F-045"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-057",
+   "status": "still-valid",
+   "evidence": "src/commands/assistant.ts:430 derives unreadable vs invalid by loaded.reason.startsWith(\"config.json cannot be read\"); LoadConfigResult (config.ts:58-60) has an untyped reason string, and the same wording is built in config.ts:170 and config-write.ts:64.",
+   "fix_sketch": "Give the ok:false arm of LoadConfigResult a typed kind (\"unreadable\" | \"invalid\") plus detail, like LoadRightsResult, set it in loadAssistantConfig, and switch the CLI on it.",
+   "size": "S",
+   "files": [
+    "src/assistant/config.ts",
+    "src/assistant/config-write.ts",
+    "src/commands/assistant.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-062",
+   "status": "still-valid",
+   "evidence": "src/acp/server.ts:993 passes desktopAnswered: outcome.kind === \"result\", so Desktop's decline ({outcome:\"cancelled\"} as a JSON-RPC result, read as ASK_USER_CANCEL by ask-user.ts:66-71) is reported to the assistant leg as 'answered'; the leg's contract at assistant-leg.ts:289-290 says a cancel is not an answer.",
+   "fix_sketch": "Count it as answered only when outcome.kind === \"result\" and askUserAnswerFromResult(outcome.result, request) is not ASK_USER_CANCEL; add a test with a cancelled result.",
+   "size": "S",
+   "files": [
+    "src/acp/server.ts",
+    "src/acp/assistant-leg.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-063",
+   "status": "still-valid",
+   "evidence": "src/assistant/rights.ts:85 only knows `revision` since this change, and the success message at src/commands/assistant.ts:623 says 'The assistant uses them from its next request' with no word about a running process started from an older build refusing the new key.",
+   "fix_sketch": "Add a note to the `rights set` success output (and the rights docs) that a running assistant started before the upgrade must be restarted, because its loader refuses the `revision` key.",
+   "size": "S",
+   "files": [
+    "src/commands/assistant.ts",
+    "docs/requirements/keryx-operator-assistant/README.md"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-065",
+   "status": "still-valid",
+   "evidence": "src/assistant/config-write.ts:96 and src/assistant/rights-write.ts:124 pass timeoutMs 5000 with the default staleMs LOCK_STALE_MS=10000 (file-lock.ts:23); file-lock.ts:25-32 records that timeout shorter than stale makes every write fail for the window after a crashed holder.",
+   "fix_sketch": "Pass a staleMs below the timeout (for example 3_000) beside timeoutMs in both withFileLock calls; the critical sections are a few file operations.",
+   "size": "S",
+   "files": [
+    "src/assistant/config-write.ts",
+    "src/assistant/rights-write.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-080",
+   "status": "still-valid",
+   "evidence": "src/assistant/callbacks.ts:225-238 closeSettledInChat calls listEscalatedIds (readdir plus unused .sort(), escalation.ts:295-299) every tick and re-reads request and status of each pending chat row (pending rows are never added to settledChecked), so the first sweep after a restart reads files for every escalation ever posted.",
+   "fix_sketch": "Drop the sort, keep a per-id memo for pending chat rows (or reuse the rows recoverPending already read in the tick), and skip ids whose escalation record is already closed without re-reading the request.",
+   "size": "S",
+   "files": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/escalation.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-082",
+   "status": "needs-owner-decision",
+   "evidence": "src/acp/assistant-tools.ts:234-237 returns sessions_list rows (names from bus-presence, remote registry, model-writable titles) with only control characters stripped and no `untrusted: true` on the result, though interactive-tools.ts:26 supports it and the header (line 16) says the rows are the operator's own data.",
+   "fix_sketch": "Owner picks: mark sessions_list results untrusted (a later project_session_send in trust/auto mode then asks) or keep them trusted and correct the header.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.ts",
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-085",
+   "status": "still-valid",
+   "evidence": "src/acp/server.ts:1057-1075 sendToProjectFor withdraws the request (notifying $/cancel_request) on an aborted signal, but no test drives it: assistant-tools.test.ts:451 only resolves a stub on abort and client-requests.test.ts:91 covers withdraw without the assistant send.",
+   "fix_sketch": "Add a wire test in assistant-tools.test.ts: a send left unanswered times out (small sendTimeoutMs) and a session/cancel mid-send; assert the $/cancel_request notification with the request id and the tool result.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-086",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-tools.ts:282 chains ctx.signal with the timeout through AbortSignal.any, but no test passes a ctx.signal and aborts it (assistant-tools.test.ts:440-465 cover the timeout only).",
+   "fix_sketch": "Add a unit test that invokes project_session_send with an InteractiveToolContext signal, aborts it, and asserts the SendToProjectFn's signal aborts and the result is the closed/unknown one.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-087",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-tools.ts:276-279 looks the project up again after approval (refreshProjects, prepareSend), but no test changes the registry between refuseBeforeApproval and invoke.",
+   "fix_sketch": "Add a test: approve a send, remove or mark the project missing before invoke, and assert the refusal and that sendToProject was never called.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-088",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-tools.ts:236 sanitizes session name and project in sessions_list, but the only control-character test (assistant-tools.test.ts:402-412) covers projects_list.",
+   "fix_sketch": "Add a sessions_list test with an ESC sequence in a session name and project and assert the output holds none.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-tools.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-089",
+   "status": "not-a-defect",
+   "evidence": "src/acp/assistant-tools.ts:236-237 spreads the feed unchanged (only name and project rows are sanitized); partial-source status is produced and pinned in src/assistant/session-feed.ts:172 and session-feed.test.ts:120, and the tool test (line 206-209) pins sourcesCovered and an unavailable source.",
+   "size": "S",
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-090",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-profile.test.ts:153-156 reloads a session the same connection holds (loadHeldSession); no test loads a stored assistant session in a fresh connection, the path through registry.load with pinnedRoot (session.ts:177-181) after a restart.",
+   "fix_sketch": "Add a test that ends the first harness, starts a new one on the same data dir with the same workspace, and session/load's the stored id under a different cwd.",
+   "size": "S",
+   "files": [
+    "src/acp/assistant-profile.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-091",
+   "status": "not-a-defect",
+   "evidence": "The finding text is only 'Low.' with no stated defect; assistant-profile.test.ts covers CLI profile, workspace location, create/owner-only/pin, file-in-the-way, session binding and the unchanged shell profile (lines 81-190), and no missing case can be derived from it.",
+   "size": "S",
+   "files": []
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-092",
+   "status": "still-valid",
+   "evidence": "src/assistant/callbacks.ts:241 and 348 are the two guards (record.closedAt, status !== \"answered\"/closedBySession) that decide whether a settled chat row's message is edited; chat-relay.test.ts:276-318 pins the chat-answered case but nothing fails if the press-path guard at 348 or the sweep guard at 241 is weakened for an operator-answered row.",
+   "fix_sketch": "Add tests: an operator-answered row, then sweep, makes no second edit and keeps the answered text; a press on a row the chat closed edits once and marks it closed (mutants M1/M3 of the review).",
+   "size": "S",
+   "files": [
+    "src/assistant/chat-relay.test.ts",
+    "src/assistant/telegram-callbacks.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-093",
+   "status": "still-valid",
+   "evidence": "Same two guards as F-092 (callbacks.ts:241 and 348): no test makes an expired or operator-answered chat row, or an ordinary session row (not an assistant-chat request, line 229), go through sweep and assert zero extra editMessageText calls.",
+   "fix_sketch": "Add tests with api.edits counts for: operator-answered, expired, and non-chat rows across a sweep and a press; fold into the F-092 change.",
+   "size": "S",
+   "files": [
+    "src/assistant/chat-relay.test.ts",
+    "src/assistant/telegram-callbacks.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-094",
+   "status": "still-valid",
+   "evidence": "src/assistant/rights.ts:90-94 validates `revision` with positiveInt, but rights-file.test.ts has no revision case (only rights-write.test.ts exercises valid revisions), so loosening it (0, negative, string, fraction) would load and `rights show` would print it.",
+   "fix_sketch": "Add loader tests: revision 0, -1, 1.5, \"2\" and MAX_SAFE_INTEGER+1 are invalid; revision 3 loads and is returned.",
+   "size": "S",
+   "files": [
+    "src/assistant/rights-file.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-095",
+   "status": "still-valid",
+   "evidence": "src/assistant/rights-write.ts:53-67 revisionOnDisk has branches (absent, unreadable, not JSON, non-record, revision 0/negative/non-integer, valid) and only absent, valid and writable-file are tested (rights-write.test.ts:122-160).",
+   "fix_sketch": "Add tests: previous file not JSON and with a bad revision starts at 1; an unreadable file (directory in the way) gives reason unreadable and writes nothing; a revision never goes backwards.",
+   "size": "S",
+   "files": [
+    "src/assistant/rights-write.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-096",
+   "status": "still-valid",
+   "evidence": "src/commands/acp.ts:544 serveWithSessionSync gates on isShellBehaviourProfile, but acp.test.ts:532-560 drives only the shell and editor profiles, not assistant.",
+   "fix_sketch": "Add an acp.test.ts case with profile assistant asserting the sender starts and is flushed and stopped like the shell's.",
+   "size": "S",
+   "files": [
+    "src/commands/acp.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-097",
+   "status": "still-valid",
+   "evidence": "src/commands/acp.ts:640-643 passes routingProviders for any shell-behaviour profile inside acpCommand, and no test in src/commands covers that gate (only server tests supply the option directly).",
+   "fix_sketch": "Extract the option builder into an exported function (profile, resolution, parsed) and test it for assistant, shell, editor and fixture sources.",
+   "size": "S",
+   "files": [
+    "src/commands/acp.ts",
+    "src/commands/acp.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-004",
+   "status": "still-valid",
+   "evidence": "src/acp/assistant-project-refresh.ts:32-38 restates the registry's initialized-project rule (.metaproject is a directory) and derives active/missing at line 91, while src/lib/project-registry.ts:581-583 keeps isInitializedProject private and synchronous.",
+   "fix_sketch": "Export an async, bounded-friendly isInitializedProjectAsync (or a rule constant) from project-registry.ts and have assistant-project-refresh use it; the rows keep the registry's state words.",
+   "size": "S",
+   "files": [
+    "src/lib/project-registry.ts",
+    "src/acp/assistant-project-refresh.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-007",
+   "status": "still-valid",
+   "evidence": "src/commands/acp.ts:156-161 rememberAssistantChatModel hand-builds the `chat` section inside an editAssistantConfigFile callback, duplicating what setAssistantChatModel (config-write.ts:212-230) already does with the same lock and schema.",
+   "fix_sketch": "Call setAssistantChatModel({provider: choice.providerId, model: choice.modelId}, assistantDir) and throw on !ok; drop the editAssistantConfigFile import from acp.ts.",
+   "size": "S",
+   "files": [
+    "src/commands/acp.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-014",
+   "status": "needs-owner-decision",
+   "evidence": "src/commands/acp.ts:120-127 readAssistantChatSelection returns undefined with no warning when only one of chat.provider/chat.model is set, config.ts:153-157 accepts a half pair, and apps/desktop/src/assistant/settings/ChatModelSection.tsx still lets Settings save a provider with the model 'Not chosen'; only the flag form is refused loudly (acp.ts:266-273).",
+   "fix_sketch": "Owner picks: refuse a half pair at config set / Settings save, warn and fall back on startup, or treat a lone provider as that provider's default model.",
+   "size": "M",
+   "files": [
+    "src/commands/acp.ts",
+    "src/assistant/config.ts",
+    "src/assistant/config-write.ts",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-022",
+   "status": "still-valid",
+   "evidence": "src/assistant/process.ts:306 writes telegram-state.json once per tick after escalatePending (a model call of up to 30 s per non-chat row) and the sweep, and connectTelegram (229-238) passes no onStatus, so a poller that ended on a 409 stays published as active until the tick ends; assistantRelayAvailable (395-405) trusts it.",
+   "fix_sketch": "Pass onStatus to startTelegramPoller in connectTelegram and call reportTelegramState there, so a conflict is written when it happens; keep the per-tick write as the fallback.",
+   "size": "S",
+   "files": [
+    "src/assistant/process.ts",
+    "src/assistant/chat-relay.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-030",
+   "status": "still-valid",
+   "evidence": "src/assistant/callbacks.ts:248 computes attempts as (record.closeAttempts ?? 0) + 1 from the record read in the same sweep; when writeEscalation fails (252-256) the count never advances on disk, and the comment 'The count stays in memory' is not true since no map holds it, so the edit is retried with the first backoff for as long as the process runs.",
+   "fix_sketch": "Keep an in-memory attempts Map<string, number> and use max(memory, record.closeAttempts) + 1; add a test with a writeEscalation that always fails.",
+   "size": "S",
+   "files": [
+    "src/assistant/callbacks.ts",
+    "src/assistant/chat-relay.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-032",
+   "status": "duplicate",
+   "evidence": "Same defect as F-014 (r2): src/commands/acp.ts:127 ignores a lone chat.provider silently and the Settings hint says the chat starts on keryx's default model, while the code falls back to keryx shell's saved selection (acp.ts:288-293).",
+   "size": "M",
+   "files": [
+    "src/commands/acp.ts",
+    "apps/desktop/src/assistant/settings/ChatModelSection.tsx"
+   ],
+   "dup_of": "F-014"
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-034",
+   "status": "still-valid",
+   "evidence": "src/assistant/callbacks.ts:461-466 sweep calls readEscalation (sync read and JSON parse, escalation.ts:265) for every pending row before isExpired, every tick, because isExpired (178-181) needs record.deadlineMs.",
+   "fix_sketch": "Cache each row's recorded deadlineMs in memory after the first read (the record is immutable for deadlineMs) or pre-check with the live deadline and read the record only for rows the live deadline already expired or that are not cached yet.",
+   "size": "S",
+   "files": [
+    "src/assistant/callbacks.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-038",
+   "status": "still-valid",
+   "evidence": "src/commands/acp.ts:632 wires rememberModel: rememberModelFor(profile) inside acpCommand; acp.test.ts:427-505 tests rememberModelFor directly, but nothing pins that the serve wiring passes the real profile, so the wiring could revert to rememberAcpModel with the suite green.",
+   "fix_sketch": "Extract the serve option assembly (rememberModel, newSessionModel, routingProviders) into an exported builder and test it per profile; fold into the F-097 change.",
+   "size": "S",
+   "files": [
+    "src/commands/acp.ts",
+    "src/commands/acp.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r2-delta",
+   "id": "F-039",
+   "status": "still-valid",
+   "evidence": "src/assistant/process.ts:399-400 requires runtime.pid === pid and state active; chat-relay.test.ts:264-273 and 504-547 never write a telegram-state.json from a dead daemon next to another daemon's pid file, so dropping the pid comparison stays green.",
+   "fix_sketch": "Add a test: write telegram-state.json {pid: 111, state: active} beside assistant.pid with pid 222 and assert assistantRelayAvailable is false.",
+   "size": "S",
+   "files": [
+    "src/assistant/chat-relay.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-032",
+   "status": "still-valid",
+   "evidence": "docs/requirements/roadmap.md:16 and :816 still say 'A3 planned (flow 541)' (and the 0.29.47 line says nothing of A3 is built), while docs/requirements/keryx-operator-assistant/README.md:4 says A3 implemented (flow 541).",
+   "fix_sketch": "Update both roadmap lines (changelog entry and the table row) to 'A3 implemented (flow 541)' and remove the 'not built yet' sentence.",
+   "size": "S",
+   "files": [
+    "docs/requirements/roadmap.md"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-048",
+   "status": "still-valid",
+   "evidence": "apps/desktop/src/assistant/settings/rightsDraft.ts:22 and :37 still copy REQUEST_CLASSES and FLOOR_CLASSES from src/assistant/types.ts:10,27; `rights show --json` exports floorClasses only (src/commands/assistant.ts:581), and no test compares the copies.",
+   "fix_sketch": "Export requestClasses from the `rights show --json` view and have Desktop prefer it, and add a root test that imports both lists and asserts equality.",
+   "size": "S",
+   "files": [
+    "src/commands/assistant.ts",
+    "apps/desktop/src/assistant/settings/rightsDraft.ts",
+    "apps/desktop/src/assistant/settings/rightsDraft.test.ts"
+   ]
+  },
+  {
+   "pkg": "flow541-assistant-chat-r1",
+   "id": "F-081",
+   "status": "still-valid",
+   "evidence": "git status shows ?? .metaproject/flows/541-2026-12-15-assistant-chat-agent-full-agent-above-pr/screenshots/ and git check-ignore exits 1; the journal (line 151) only says they stay local, and .gitignore has no screenshots rule.",
+   "fix_sketch": "Add `.metaproject/flows/*/screenshots/` to .gitignore (or .git/info/exclude if the owner wants it local only).",
+   "size": "S",
+   "files": [
+    ".gitignore"
+   ]
+  }
+ ]
+}

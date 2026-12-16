@@ -20,6 +20,11 @@ export interface AcpRoutingHost {
   readonly requireInitialized: (method: string) => void;
   /** The user's keryx config directory; omitted: the default one. */
   readonly configDir?: string;
+  /**
+   * The assistant profile's workspace (flow 542, r1 F-052): when given, the project layer is the workspace's whatever
+   * `cwd` the client sends. Not given (shell profile): the client's `cwd`.
+   */
+  readonly pinnedCwd?: () => string;
 }
 
 /** What both requests answer: the `/route` opt-in and the tiers as `/routing tiers` describes them. */
@@ -44,7 +49,7 @@ export function createRoutingHandlers(host: AcpRoutingHost): { readonly requests
     return {
       obj,
       location: {
-        cwd: typeof cwd === "string" && cwd.length > 0 ? resolve(cwd) : process.cwd(),
+        cwd: host.pinnedCwd?.() ?? (typeof cwd === "string" && cwd.length > 0 ? resolve(cwd) : process.cwd()),
         ...(host.configDir === undefined ? {} : { configDir: host.configDir }),
       },
     };

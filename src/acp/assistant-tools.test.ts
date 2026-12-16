@@ -18,9 +18,15 @@ import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/s
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { registerProject, type ProjectEntry } from "../lib/project-registry";
 import {
+  ASSISTANT_SEND_TO_PROJECT_ANSWER_MS,
   ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
+  SEND_TO_PROJECT_ANSWER_GRACE_MS,
+  SEND_TO_PROJECT_DEFAULT_WAIT_MS,
+  SEND_TO_PROJECT_MAX_ANSWER_MS,
   assistantTools,
   clientSendsToProject,
+  lateSendToProjectNote,
+  sendToProjectWaitMs,
   type AcpAssistantToolsInput,
   type SendToProjectRequest,
 } from "./assistant-tools";
@@ -28,9 +34,9 @@ import { listProjectsBounded, type ProjectRefreshSeams } from "./assistant-proje
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
-import { ACP_CLIENT_METHODS } from "./protocol";
+import { ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS } from "./protocol";
 import type { Frame } from "./server-harness.test-helpers";
-import { callsOf, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+import { callsOf, driveTurn, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
@@ -411,6 +417,44 @@ describe("the assistant tools over injected seams", () => {
     expect(listed.warnings).toEqual(["project registry: the file could not be read; treating it as empty"]);
   });
 
+  // r1 F-034 (owner decision 2026-12-16): Desktop states how long it may take to answer a send; keryx's wait is that
+  // bound plus the way back, never a fixed figure of its own. A client that states none keeps the old wait.
+  test("F-034: the send's wait is the client's stated answer bound plus a grace, held to a ceiling", () => {
+    const stating = (answerMs: unknown) => ({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TO_PROJECT_ANSWER_MS]: answerMs } } });
+    expect(sendToProjectWaitMs(stating(75_000))).toBe(75_000 + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    expect(sendToProjectWaitMs(stating(1))).toBe(1 + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    expect(sendToProjectWaitMs(stating(Number.MAX_SAFE_INTEGER))).toBe(SEND_TO_PROJECT_MAX_ANSWER_MS + SEND_TO_PROJECT_ANSWER_GRACE_MS);
+    for (const unstated of [undefined, 0, -5, Number.NaN, Number.POSITIVE_INFINITY, "75000"]) {
+      expect(sendToProjectWaitMs(stating(unstated))).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+    }
+    expect(sendToProjectWaitMs(CAPABLE)).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+    expect(sendToProjectWaitMs(undefined)).toBe(SEND_TO_PROJECT_DEFAULT_WAIT_MS);
+  });
+
+  test("F-034 / UX-105: a late answer is put in words for the operator: the project and session as a person names them, a failure in the warning tag", () => {
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } })).toBe(
+      "Your message to alpha was delivered after all, in its current session. It was not sent twice.",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1" } }, true)).toContain("in a new session");
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true } })).toBe(
+      "Your message to alpha reached its current session after all and waits in the queue until that session is free.",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "p-1", queued: true, paused: true } })).toContain(
+      "waits in its paused queue until you resume it",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: false, reason: "timeout: no session took it; nothing was sent" } })).toBe(
+      "[warning] Your message to alpha was not delivered: timeout: no session took it; nothing was sent",
+    );
+    expect(lateSendToProjectNote("/work/al\u001bpha", { kind: "error", error: { code: -32000, message: "closed: whether it was sent is unknown" } })).toBe(
+      "[warning] Your message to alpha may not have been delivered: closed: whether it was sent is unknown",
+    );
+    expect(lateSendToProjectNote("/work/alpha", { kind: "result", result: { ok: true } })).toMatch(/^\[warning\] .*did not understand/);
+    // No raw session id and no instruction to the model reaches the operator.
+    const delivered = lateSendToProjectNote("/work/alpha", { kind: "result", result: { opened: true, sessionId: "3c0e-raw-id" } });
+    expect(delivered).not.toContain("3c0e-raw-id");
+    expect(delivered).not.toContain("do not send it again");
+  });
+
   test("a client capability is read from initialize _meta.keryx only when it is exactly true", () => {
     expect(clientSendsToProject(CAPABLE)).toBe(true);
     expect(clientSendsToProject({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: "yes" } } })).toBe(false);
@@ -435,6 +479,22 @@ describe("the assistant tools over injected seams", () => {
     expect(refuse({ project: "/work/alpha", text: "hi" })).toBeUndefined();
     expect(refuse({ project: "id-alpha-11", text: "hi" })).toBeUndefined();
     expect(sent).toEqual([]);
+  });
+
+  test("F-033: a stored path wins over a path that only reads the same once control characters are stripped; two stripped matches stay ambiguous", () => {
+    const plain = entry("plain", "/work/alpha");
+    const control = entry("control", "/work/al\u0007pha");
+    const both = tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects: [plain, control] });
+    const refuse = (project: string): string | undefined => both["project_session_send"]!.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+    // The exact stored path is one address, though the other path reads the same.
+    expect(refuse("/work/alpha")).toBeUndefined();
+    expect(refuse("/work/al\u0007pha")).toBeUndefined();
+
+    // Only the stripped form is asked for, and two paths read that way: ambiguous, each named by its projectId.
+    const twins = tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects: [entry("a", "/work/al\u0007pha"), entry("b", "/work/alp\u0007ha")] });
+    const refused = twins["project_session_send"]!.refuseBeforeApproval?.({ project: "/work/alpha", text: "hi" })?.output;
+    expect(refused).toContain("names 2 registered projects");
+    expect(refused).toContain("projectId");
   });
 
   test("a JSON-RPC error from the client is a tool error naming it", async () => {
@@ -629,6 +689,341 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
       expect(listed.warnings.join(" ")).toContain("did not answer");
       expect(asks).toHaveLength(1);
       expect(sends).toHaveLength(1);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+// ---------------------------------------------------------------------------
+// Flow 542 T10: review r1 follow-ups (F-033, F-082, F-085, F-086, F-087, F-088)
+// ---------------------------------------------------------------------------
+
+describe("flow 542 T10 — the assistant tools over injected seams", () => {
+  const entry = (name: string, projectPath: string, state: ProjectEntry["state"] = "active"): ProjectEntry => ({
+    projectId: `id-${projectPath}`,
+    path: projectPath,
+    displayName: name,
+    state,
+    registeredAt: "2026-12-15T00:00:00.000Z",
+  });
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  const byName = (deps: AcpAssistantToolsInput): Record<string, InteractiveTool> =>
+    Object.fromEntries(assistantTools(deps).map((tool) => [tool.definition.name, tool]));
+
+  // r1 F-033: projects_list shows names and paths with control characters stripped; the send must accept that form.
+  test("F-033: a project whose name and path hold a control character is addressed by the form projects_list shows", async () => {
+    const raw = entry("al\u001b[31mpha", "/work/al\u001b[31mpha");
+    const sent: SendToProjectRequest[] = [];
+    const tools = byName({
+      listProjects: () => [raw],
+      listSessions: noSessions,
+      sendToProject: async (request) => {
+        sent.push(request);
+        return { kind: "result", result: { opened: true } };
+      },
+    });
+    const listed = JSON.parse((await tools["projects_list"]!.invoke({})).output) as { projects: { name: string; path: string }[] };
+    const shown = listed.projects[0];
+    expect(shown).toMatchObject({ name: "al[31mpha", path: "/work/al[31mpha" });
+    const refuse = (project: string): string | undefined => tools["project_session_send"]!.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+    expect(refuse(shown!.path)).toBeUndefined();
+    expect(refuse(shown!.name)).toBeUndefined();
+    const result = await tools["project_session_send"]!.invoke({ project: shown!.path, text: "hi" });
+    expect(result.isError).toBe(false);
+    // The client is sent the registry's own path, not the form shown to the model.
+    expect(sent).toEqual([{ project: raw.path, text: "hi", newSession: false }]);
+  });
+
+  test("F-033: two names that read the same once stripped stay ambiguous", () => {
+    const tools = byName({
+      listProjects: () => [entry("tw\u001bin", "/work/twin-a"), entry("tw\u0007in", "/work/twin-b")],
+      listSessions: noSessions,
+      sendToProject: async () => ({ kind: "result", result: { opened: true } }),
+    });
+    expect(tools["project_session_send"]!.refuseBeforeApproval?.({ project: "twin", text: "hi" })?.output).toContain("names 2 registered projects");
+  });
+
+  // r1 F-082 (owner decision 2026-12-16): sessions_list rows carry names other processes and models wrote.
+  test("F-082: sessions_list results are marked untrusted; projects_list results are not", async () => {
+    const tools = byName({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: noSessions });
+    expect((await tools["sessions_list"]!.invoke({})).untrusted).toBe(true);
+    expect((await tools["projects_list"]!.invoke({})).untrusted).toBeUndefined();
+  });
+
+  // r1 F-088: names and project paths in sessions_list come from other processes.
+  test("F-088: sessions_list strips control characters from session names and project paths", async () => {
+    const tools = byName({
+      listProjects: () => [],
+      listSessions: async () => ({
+        sessions: [{ sessionId: "s1", name: "fix \u001b]0;pwned\u0007the parser", project: "/work/al\npha", source: "session-lease", seenBy: ["session-lease"], pendingCount: 0 }],
+        sources: [],
+        sourcesCovered: ["session-lease"],
+      } as unknown as SessionFeed),
+    });
+    const output = (await tools["sessions_list"]!.invoke({})).output;
+    const control = [...output].filter((char) => {
+      const code = char.codePointAt(0) ?? 0;
+      return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    });
+    expect(control).toEqual([]);
+    const listed = JSON.parse(output) as { sessions: { name: string; project: string }[] };
+    expect(listed.sessions[0]).toMatchObject({ name: "fix ]0;pwnedthe parser", project: "/work/alpha" });
+  });
+
+  // r1 F-086: the operator's stop reaches the pending request, and the result names an ended request, not the timeout.
+  test("F-086: an aborted turn signal aborts the send's signal; the error names the ended request, not the wait", async () => {
+    const turn = new AbortController();
+    let seen: AbortSignal | undefined;
+    const tools = byName({
+      listProjects: () => [entry("alpha", "/work/alpha")],
+      listSessions: noSessions,
+      sendTimeoutMs: 60_000,
+      sendToProject: (_request, signal) => {
+        seen = signal;
+        return new Promise((resolve) => signal.addEventListener("abort", () => resolve({ kind: "closed", reason: "the turn was cancelled" }), { once: true }));
+      },
+    });
+    const pending = tools["project_session_send"]!.invoke({ project: "alpha", text: "hi" }, { signal: turn.signal });
+    // Wait for the request to be on its way before the stop.
+    const deadline = Date.now() + 2_000;
+    while (seen === undefined) {
+      if (Date.now() > deadline) throw new Error("the send was not issued within 2 s of the invoke");
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(seen.aborted).toBe(false);
+    turn.abort();
+    const result = await pending;
+    expect(seen.aborted).toBe(true);
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("ended without an answer (the turn was cancelled)");
+    expect(result.output).not.toContain("no answer from the client within");
+  });
+
+  // r1 F-087: the registry is looked up again once the operator allowed the send.
+  test("F-087: a project removed from the registry while the operator decided is refused at invoke, and nothing is sent", async () => {
+    let projects: ProjectEntry[] = [entry("alpha", "/work/alpha")];
+    let sends = 0;
+    const tools = byName({
+      listProjects: () => projects,
+      listSessions: noSessions,
+      sendToProject: async () => {
+        sends += 1;
+        return { kind: "result", result: { opened: true } };
+      },
+    });
+    const send = tools["project_session_send"]!;
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi" })).toBeUndefined();
+    projects = [];
+    const gone = await send.invoke({ project: "alpha", text: "hi" });
+    expect(gone.isError).toBe(true);
+    expect(gone.output).toContain('"alpha" is not in the project registry');
+    projects = [entry("alpha", "/work/alpha", "missing")];
+    const missing = await send.invoke({ project: "alpha", text: "hi" });
+    expect(missing.isError).toBe(true);
+    expect(missing.output).toContain("registered but missing");
+    expect(sends).toBe(0);
+  });
+});
+
+describe("flow 542 T10 — wire", () => {
+  // r1 F-082: once the turn read sessions_list, trust mode no longer lets project_session_send run unasked.
+  test("F-082: trust mode asks for project_session_send after sessions_list, and not after projects_list alone", async () => {
+    const { configDir, alpha } = machine();
+    for (const lister of ["sessions_list", "projects_list"] as const) {
+      const h = assistantHarness({
+        configDir,
+        rounds: [toolRound("c1", lister, {}), toolRound("c2", "project_session_send", { project: alpha, text: "status?" }), textRound("sent")],
+      });
+      try {
+        await h.initialize();
+        const { sessionId } = await h.newSession();
+        const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
+        await h.waitFor((f) => f.id === setMode);
+        const { asks, sends } = await drive(h, sessionId, "ask alpha", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true } }));
+        expect(asks).toHaveLength(lister === "sessions_list" ? 1 : 0);
+        expect(sends).toHaveLength(1);
+      } finally {
+        await h.end();
+      }
+    }
+  }, TIMEOUT_MS);
+
+  // r1 F-085: a send the client never answers is withdrawn when the turn is cancelled, and the client is told.
+  test("F-085: session/cancel mid-send withdraws the request with $/cancel_request naming its id", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("never")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const promptId = h.prompt(sessionId, "tell alpha");
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } } });
+      const send = await h.waitFor((f) => f.method === SEND);
+      // The client never answers the send; the operator stops the turn.
+      h.notify("session/cancel", { sessionId });
+      const withdrawn = await h.waitFor((f) => f.method === ACP_CANCEL_REQUEST_METHOD);
+      expect((withdrawn.params as { requestId?: unknown } | undefined)?.requestId).toBe(send.id);
+      const reply = await h.waitFor((f) => f.id === promptId && f.method === undefined);
+      expect(reply.result?.["stopReason"]).toBe("cancelled");
+      // A late answer to the withdrawn request is dropped, not reported as unsolicited.
+      h.respond(send.id, { result: { opened: true } });
+      const status = h.request("session/set_mode", { sessionId, modeId: "ask" });
+      await h.waitFor((f) => f.id === status);
+      expect(h.stderr.join("\n")).not.toContain("unexpected");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+/** The system note keryx wrote into `sessionId`'s thread whose text contains `needle`. */
+function systemNote(h: ShellHarness, sessionId: string, needle: string): Promise<Frame> {
+  return h.waitFor((f) => {
+    const params = f.params as { sessionId?: unknown; update?: { sessionUpdate?: unknown; content?: { text?: unknown } } } | undefined;
+    return (
+      f.method === ACP_CLIENT_METHODS.sessionUpdate &&
+      params?.sessionId === sessionId &&
+      params.update?.sessionUpdate === "agent_message_chunk" &&
+      String(params.update.content?.text ?? "").includes(needle)
+    );
+  });
+}
+
+// r1 F-034 (owner decision 2026-12-16): Desktop bounds its answer to a send, keryx waits for that bound, and an answer
+// that lands after keryx stopped waiting is reported in the assistant chat (and the agent log), never dropped silently.
+describe("flow 542 T18 — F-034: the send's wait comes from Desktop's bound; a late answer is reported in the chat", () => {
+  test("a send withdrawn by Stop that a project session took after all is reported in the chat and the log", async () => {
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("never")],
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const promptId = h.prompt(sessionId, "tell alpha");
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } } });
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.notify("session/cancel", { sessionId });
+      await h.waitFor((f) => f.id === promptId && f.method === undefined);
+      // The view had already taken the text: Desktop's answer comes after the withdrawal.
+      h.respond(send.id, { result: { opened: true, sessionId: "p-7" } });
+      const note = await systemNote(h, sessionId, "was delivered after all, in its current session");
+      const update = (note.params as { update: { content: { text: string }; _meta?: unknown } }).update;
+      expect(update._meta).toEqual({ keryx: { system: true } });
+      expect(update.content.text).toContain(`Your message to ${path.basename(alpha)}`);
+      expect(update.content.text).not.toContain("p-7");
+      expect(h.stderr.join("\n")).toContain("was delivered after all, in its current session");
+      expect(h.stderr.join("\n")).not.toContain("unexpected");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the wait is Desktop's stated bound plus the grace; the answer that comes after it is reported in the chat", async () => {
+    const { configDir, alpha } = machine();
+    const h = shellHarness({
+      rounds: [toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("done")],
+      clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TO_PROJECT_ANSWER_MS]: 1 } } },
+      serverOptions: {
+        profile: "assistant",
+        assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
+        shellConfigDir: configDir,
+        assistantSessionFeed: feedSeams(),
+      },
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
+      await h.waitFor((f) => f.id === setMode);
+      const promptId = h.prompt(sessionId, "tell alpha");
+      const send = await h.waitFor((f) => f.method === SEND);
+      const withdrawn = await h.waitFor((f) => f.method === ACP_CANCEL_REQUEST_METHOD);
+      expect((withdrawn.params as { requestId?: unknown } | undefined)?.requestId).toBe(send.id);
+      await h.waitFor((f) => f.id === promptId && f.method === undefined);
+      const waited = Math.round((1 + SEND_TO_PROJECT_ANSWER_GRACE_MS) / 1000);
+      const output = resultOf(h, "project_session_send").output;
+      expect(output).toContain(`no answer from the client within ${waited} s for ${alpha}`);
+      expect(output).toContain("a late answer is reported in this chat; check sessions_list before sending it again");
+      h.respond(send.id, { result: { opened: false, reason: "timeout: the project's session did not take the text within 45 s; nothing was sent" } });
+      await systemNote(h, sessionId, "[warning] Your message to " + path.basename(alpha) + " was not delivered: timeout: the project's session did not take the text within 45 s; nothing was sent");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+// r1 F-024 (owner decision 2026-12-16): Keryx Desktop submits a text the assistant sent with `_meta.keryx.source:
+// "assistant"`. The project session stores that mark with the message and replays it, and the text never names the session.
+describe("flow 542 T10 — F-024: a text the assistant sends is marked as from the assistant and never names the session", () => {
+  const RELAYED = "Reply with the single word ok. Do not run any tools.";
+
+  async function promptFrom(h: ShellHarness, sessionId: string, text: string, source: unknown): Promise<void> {
+    const id = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text }], _meta: { keryx: { source } } });
+    const reply = await h.waitFor((f) => f.id === id && f.method === undefined);
+    expect(reply.error).toBeUndefined();
+  }
+
+  async function listedTitle(h: ShellHarness, sessionId: string): Promise<unknown> {
+    const id = h.request("session/list", { cwd: h.projectDir });
+    const reply = await h.waitFor((f) => f.id === id && f.method === undefined);
+    return (reply.result?.["sessions"] as { sessionId: string; title?: unknown }[] | undefined)?.find((row) => row.sessionId === sessionId)?.title;
+  }
+
+  /** The `_meta.keryx` of each user message `session/load` replays. */
+  async function replayedUserMeta(h: ShellHarness, sessionId: string): Promise<{ text: string | undefined; source: unknown }[]> {
+    const start = h.frames.length;
+    const id = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+    await h.waitFor((f) => f.id === id && f.method === undefined);
+    return updates(h.frames.slice(start), "user_message_chunk").map((u) => ({ text: u.content?.text, source: u._meta?.keryx?.["source"] }));
+  }
+
+  test("the relayed text is stored and replayed with source: assistant, and the session stays unnamed until the operator writes", async () => {
+    const h = shellHarness({ rounds: [textRound("ok"), textRound("fixed")] });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await promptFrom(h, sessionId, RELAYED, "assistant");
+      const titles = updates(h.frames, "session_info_update").map((u) => String(u["title"]));
+      expect(titles.some((title) => title.startsWith("Reply with the single word"))).toBe(false);
+      expect(await listedTitle(h, sessionId)).toBe("New session");
+      expect(await replayedUserMeta(h, sessionId)).toEqual([{ text: RELAYED, source: "assistant" }]);
+
+      // The operator's own first message names it.
+      await driveTurn(h, sessionId, "Fix the flaky login test");
+      expect(await listedTitle(h, sessionId)).toBe("Fix the flaky login test");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a client cannot claim another source: only `assistant` is taken from the prompt", async () => {
+    const h = shellHarness({ rounds: [textRound("ok")] });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await promptFrom(h, sessionId, "Fix the flaky login test", "telegram");
+      expect(await replayedUserMeta(h, sessionId)).toEqual([{ text: "Fix the flaky login test", source: undefined }]);
+      expect(await listedTitle(h, sessionId)).toBe("Fix the flaky login test");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the editor profile does not take the mark: the text is stored unmarked and names the session", async () => {
+    const h = shellHarness({ profile: "editor", rounds: [textRound("ok")] });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await promptFrom(h, sessionId, RELAYED, "assistant");
+      expect(await replayedUserMeta(h, sessionId)).toEqual([{ text: RELAYED, source: undefined }]);
+      expect(await listedTitle(h, sessionId)).toStartWith("Reply with the single word");
     } finally {
       await h.end();
     }

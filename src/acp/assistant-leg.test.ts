@@ -16,6 +16,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
+import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
 let dir: string;
@@ -273,6 +274,15 @@ describe("the question leg", () => {
       else expect(outcome).toEqual({ from: "assistant", answer: expected as never });
     });
   }
+
+  // Flow 542 (r1 F-062): Desktop's decline arrives as a JSON-RPC result, read as the question's cancel.
+  test("a Desktop decline is not counted as an answer to the leg; a real answer is", () => {
+    const declined: AcpClientRequestOutcome = { kind: "result", result: { outcome: "cancelled" } };
+    expect(desktopAskAnswered(declined, ask)).toBe(false);
+    expect(desktopAskAnswered({ kind: "result", result: { outcome: "answered", answers: ["Concise"] } } as AcpClientRequestOutcome, ask)).toBe(true);
+    expect(desktopAskAnswered({ kind: "error", error: { code: -1, message: "x" } } as AcpClientRequestOutcome, ask)).toBe(false);
+    expect(desktopAskAnswered({ kind: "closed", reason: "x" } as unknown as AcpClientRequestOutcome, ask)).toBe(false);
+  });
 
   test("the desktop answering first wins and the leg stops waiting", async () => {
     const desktop = pendingDesktop();

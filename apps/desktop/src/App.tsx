@@ -24,7 +24,7 @@ import { AssistantView } from "./assistant/AssistantView";
 import { useAssistantDeliveries } from "./assistant/useAssistantDeliveries";
 import { useAssistantAttention } from "./assistant/useAssistantAttention";
 import { ProjectsSettings } from "./shell/ProjectsSettings";
-import { prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
+import { desktopProjectsOf, prepareProjectSettings, restoreProject, useProjectCatalog, watchProjectSettings } from "./shell/projectCatalog";
 import { Welcome } from "./shell/Welcome";
 import { AddProject } from "./shell/AddProject";
 import { projectConfigs, projectTarget, rememberProject, showRecentProject, watchProjectConfigs, type ProjectConfig } from "./shell/projectConfig";
@@ -64,7 +64,7 @@ import { AskUserDialog, FatalDialog, PermissionDialog } from "./session/Approval
 import type { ComposerHandle } from "./session/Composer";
 import { ProvidersDialog, useProvidersDialog, type ProvidersApi } from "./session/ProvidersDialog";
 import { SessionView } from "./session/SessionView";
-import { modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
+import { assistantDeliveryHost, modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
 import { DesktopImagePreviews } from "./components/Markdown";
 import { ProjectLocationProvider } from "./project/ProjectLocation";
 import { showTerminalTab } from "./panels/panelBus";
@@ -93,6 +93,8 @@ export function App() {
   const [saved, setSaved] = useState(projectConfigs);
   const catalog = useProjectCatalog();
   useEffect(() => watchProjectConfigs(() => setSaved(projectConfigs())), []);
+  // One catalog read for the whole app: the assistant's rights editor gets this list, it does not read the catalog again.
+  const desktopProjects = useMemo(() => desktopProjectsOf(catalog, saved), [catalog, saved]);
   const [addProject, setAddProject] = useState(false);
   const showAddProject = useCallback(() => setAddProject(true), []);
   const [welcomeSettings, setWelcomeSettings] = useState(false);
@@ -153,13 +155,13 @@ export function App() {
         // Keyed by folder so switching folders gets a fresh keryx process.
         <ProjectLocationProvider key={cwd} cwd={config?.path ?? cwd} host={config?.host} identity={cwd}>
           <DesktopImagePreviews.Provider value={!config?.host}>
-            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} recentProjects={catalog.recent} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
+            <ProjectWindow identity={cwd} cwd={config?.path ?? cwd} config={config} removedProjects={catalog.ready ? catalog.removed : undefined} recentProjects={catalog.recent} desktopProjects={desktopProjects} projectNames={names} projectsSettings={manager} onAddProject={showAddProject} onOpenProject={setCwd} onCloseProject={() => setCwd(null)} />
           </DesktopImagePreviews.Provider>
         </ProjectLocationProvider>
       ) : welcomeSettings ? (
         <div className="standalone">
           <div className="welcome-drag" data-tauri-drag-region />
-        <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
+        <SettingsView onBack={() => setWelcomeSettings(false)} assistant={<AssistantSettings desktopProjects={desktopProjects} />} projects={manager()} integrations={<GitHubIntegrations />} telegramIntegration={<TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
       ) : welcomeAssistant ? (
         // The assistant chat without a project (flow 541): the same chat any project window shows.
@@ -266,16 +268,17 @@ function useNarrow(px: number): boolean {
 
 type Status = { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
 
-function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
+function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects, desktopProjects, projectNames, projectsSettings, onAddProject, onOpenProject, onCloseProject }: {
   identity: string; cwd: string; config?: ProjectConfig; onAddProject: () => void; onOpenProject: (cwd: string) => void; onCloseProject: () => void;
-  removedProjects?: string[]; recentProjects: string[]; projectNames: ReadonlyMap<string, string>;
+  removedProjects?: string[]; recentProjects: string[]; desktopProjects: readonly string[] | "loading" | "failed"; projectNames: ReadonlyMap<string, string>;
   projectsSettings: (props: { current: string; onCurrentSettings: () => void }) => ReactNode;
 }) {
   const projectName = config?.name ?? basename(cwd);
   const host = config?.host;
   const s = useAcpSession(cwd, host, config?.references, identity);
   // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
-  useAssistantDeliveries(s);
+  // What the assistant chat sends is marked as from the assistant and never names the session (review r1 F-024).
+  useAssistantDeliveries(assistantDeliveryHost(s));
   // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
   const assistantAttention = useAssistantAttention();
   const [confirmClose, setConfirmClose] = useState(false);
@@ -1120,11 +1123,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       {issueWork.chooser}
       {/* Kept mounted after its first visit: the chat's turn, cards and transcript survive a switch to another view. */}
       <RetainedView active={view === "assistant"} visible={view === "assistant"}>
-        <AssistantView visible={view === "assistant"} />
+        <AssistantView visible={view === "assistant"} onOpenSettings={() => openSettings("assistant")} />
       </RetainedView>
       {view === "settings" ? (
         <div className="view">
-          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings models={reviewModels} />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
+          <SettingsView agentVersion={state.agentVersion} onBack={closeSettings} initialTab={settingsTab} assistant={<AssistantSettings models={reviewModels} desktopProjects={desktopProjects} />} routing={routingSettings} projects={projectsSettings({ current: identity, onCurrentSettings: openProjectSettings })} integrations={<GitHubIntegrations onRemoteLogin={localIntegrations ? undefined : remoteLogin} ssh={localIntegrations ? undefined : sshGitHub} />} telegramIntegration={host
             ? <p className="settings-row-help">Manage the Telegram bot and serve settings on {host} with the remote Keryx CLI.</p>
             : <TelegramServeSettings>{(refreshKey) => <TelegramBotSettings refreshKey={refreshKey} />}</TelegramServeSettings>} />
         </div>
