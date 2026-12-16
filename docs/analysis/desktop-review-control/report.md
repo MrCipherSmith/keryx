@@ -7,7 +7,7 @@
 ## Статус
 
 Обновлено после этапов 1–4. Отчёт ниже описывает состояние на 16 декабря, до починки; эта таблица говорит, что из плана
-уже в коде. Описание команд и кнопок: [справочник CLI](../../docs/cli-reference.md#review-desktop-state) и
+уже в коде. Описание команд и кнопок: [справочник CLI](../../docs/cli-reference.md#desktop-review-state-release-and-doctor) и
 [руководство](../../docs/guides/review-with-a-record.md#stopping-continuing-and-restarting-a-review).
 
 | Этап | PR | Пункты плана |
