@@ -259,11 +259,14 @@ export const KNOWN_ROUTING_GAPS: readonly RoutingGap[] = [
  *
  * Flow 514 adds three first-place OpenSpec reader prompts: 286/288 -> 289/291.
  *
+ * `ux-guidelines` adds five positives, all ranking first, and moves no existing
+ * case: 289/291 -> 294/296.
+ *
  * Raise `RANK1_FIRST` (and `RANK1_TOTAL` if the corpus grew) when routing
  * improves; never lower either without saying which cases regressed.
  */
-export const RANK1_FIRST = 289;
-export const RANK1_TOTAL = 291;
+export const RANK1_FIRST = 294;
+export const RANK1_TOTAL = 296;
 
 /**
  * Human-readable form of the ratchet above, derived rather than pinned
@@ -697,6 +700,21 @@ export const ROUTING_CORPUS: readonly RoutingCase[] = [
     negatives: [
       { prompt: "review my code", owner: "review-orchestrator" },
       { prompt: "frontend review of these components", owner: "review-frontend" },
+    ],
+  },
+  {
+    skill: "ux-guidelines",
+    positives: [
+      "what is the best practice for inline validation timing",
+      "research-backed rules for designing an ai chat assistant",
+      "which ux guidelines apply to a checkout form",
+      "nngroup advice on hamburger menus",
+      "как правильно сделать пагинацию или бесконечную прокрутку",
+    ],
+    negatives: [
+      { prompt: "проверь юзабилити формы регистрации", owner: "review-ui-ux" },
+      { prompt: "pick a design direction for the pricing page", owner: "ui-direction" },
+      { prompt: "build this page from DESIGN.md with every state and real content", owner: "ui-craft" },
     ],
   },
   {

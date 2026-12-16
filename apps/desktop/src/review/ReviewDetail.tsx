@@ -14,7 +14,7 @@ import { sameRange, useReviewRuns, type RunObserver } from "./useReviewRuns";
 import { fetchReviewDetail } from "../platform/review";
 import type { ReviewDetailSnapshot, ReviewMessage } from "./ReviewDetailTypes";
 import type { ReviewCard } from "./types";
-import type { ReviewAttemptSummary } from "../../../../src/review/review-entity";
+import { attemptRoundLabel, type ReviewAttemptSummary } from "../../../../src/review/review-entity";
 import { SavedReviewFacts } from "./ReviewOutcome";
 import { markRepliesRead, readReplies, subscribeReviewReads } from "./reviewReadState";
 import { DiscussionMarkdown } from "./DiscussionMarkdown";
@@ -285,7 +285,7 @@ function ReviewDetailSheet({ cwd, repo, repositoryId, viewer, card, viewOnly, in
         : associatedFlowId && <span className="review-associated-flow">Flow #{associatedFlowId}</span>}
     </header>
     {savedAttempt && <details className="review-flow-context">
-      <summary>Local review · Round {savedAttempt.savedRound ?? savedAttempt.round}</summary>
+      <summary>Local review · Round {attemptRoundLabel(savedAttempt)}</summary>
       <SavedReviewFacts key={savedAttempt.id} attempt={savedAttempt} currentRange={revisionChanged ? null : card} onOpenOriginSession={onOpenReviewSession} />
     </details>}
     {data?.projectContext && <details className="review-flow-context">

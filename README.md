@@ -645,6 +645,10 @@ Grouped by what you are trying to do, not by internal module layout.
   as-of validity queries, so a lesson learned once stays learned.
 - **gdskills** — bundled and project-generated agent skills with routing,
   verification, learning from reviews, and export to different agent runtimes.
+  UI work has its own set: `ui-direction`, `ui-craft`, `review-ui-ux`, and
+  `ux-guidelines` — 250 research-backed UX guidelines with evidence and a
+  confidence level each. See
+  [Build and review interfaces](https://github.com/MrCipherSmith/keryx/blob/main/docs/docs/guides/build-and-review-ui.md).
 
 **Change with confidence**
 

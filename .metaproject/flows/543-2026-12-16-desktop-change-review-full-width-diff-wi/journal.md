@@ -75,8 +75,57 @@
   - `not_viewed_list` read surface;
   - `settings_set_changes_review`, with the Settings form keeping the stored value;
   - lenient `layout` parsing.
+- Owner merges into `main` in parallel and asked to keep the feature branch close to it. The feature branch is synced by **merging** `origin/main` into it, not by rebasing: a rebase would force-push a shared branch (agent-conduct rule 3) and orphan the open lane PRs. It is synced on every orchestrator wake-up.
+  - First sync: 37 commits from main, merged cleanly at 958d5a861. No overlap with lane hotspot files.
+- Wave 1 started early (owner asked about idle time): lanes are cut from the T6 head (1fc45d8ac) before #1566 merged; A2–A5 are cut from T8. Tasks are closed with `flow task done` at the boundary commit (accepted result); a plan checkbox is ticked when the PR merges.
+- PRs so far: #1567 T18, #1568 T15, #1569 T20, #1570 T16, #1571 T8, #1572 T21, #1573 T12, #1574 T11, #1575 T10, #1576 T22.
+- CI runner saturation: 12 PRs each ran the full `ci.yml`, and #1564/#1566 sat queued. 30 runs on the stacked lane branches were cancelled on purpose; their results would be stale anyway.
+  - After #1566 merges, each lane branch gets the integration branch merged in and pushed, which re-runs CI.
+  - Auto-fix events about cancelled checks on those PRs are expected and are not failures.
+- T9 behavior_changes (needs_operator) — owner answered on a question card, 2026-12-16:
+  1. local/branch always selectable, even with 0 changes or 0 ahead — keep;
+  2. PR head missing locally → available with Fetch; origin/<base> missing → unavailable with reason — keep;
+  3. only OPEN PRs count as a PR base — changed in T9 fix round (gh `state`, merged/closed → unavailable with a quiet reason);
+  4. quiet "no pull request is linked" reason — keep.
+- #1568 (T15) CI caught `toBeDefined` (not in Desktop's Matchers type; Desktop tsc checks tests). Fixed (d5e097ac6). Later briefs list allowed matchers.
+- T14 follow-up for I1: the PR base `fromRev` must be `pr.mergeBase` (added by T9), not `baseRef`.
+- #1564 (T7) merged into the integration branch at 768918201.
 - Per-PR review policy:
   - each lane PR gets one focused reviewer pass (or an orchestrator read for small refactors);
   - the full `review-orchestrator` fan-out runs at the wave reviews (T25, T29) and on the final PR to main (T33), to keep spend proportional.
 - 2026-12-16T12:23:50.224Z - task-done: T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)
 - 2026-12-16T12:34:31.740Z - task-attempt: T6: started (attempt 2) — fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)
+- 2026-12-16T12:44:52.404Z - task-attempt: T8: started (attempt 1) — 543-T8 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:52.870Z - task-attempt: T15: started (attempt 1) — 543-T15 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:53.344Z - task-attempt: T16: started (attempt 1) — 543-T16 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:53.833Z - task-attempt: T18: started (attempt 1) — 543-T18 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:54.293Z - task-attempt: T20: started (attempt 1) — 543-T20 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:54.773Z - task-attempt: T21: started (attempt 1) — 543-T21 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:55.266Z - task-attempt: T22: started (attempt 1) — 543-T22 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:49:57.532Z - task-attempt: T9: started (attempt 1) — 543-T9 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:06.854Z - task-attempt: T10: started (attempt 1) — 543-T10 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:16.089Z - task-attempt: T11: started (attempt 1) — 543-T11 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:25.264Z - task-attempt: T12: started (attempt 1) — 543-T12 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:25.501Z - task-done: T8: A1 Git test fixtures for gitcompare (Middle)
+- 2026-12-16T12:51:36.097Z - task-done: T6: T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)
+- 2026-12-16T12:51:36.387Z - task-done: T7: T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)
+- 2026-12-16T12:51:36.667Z - task-done: T15: B2 Changed-files tree (Light)
+- 2026-12-16T12:51:36.927Z - task-done: T16: B3 Hunk navigation model and keys (Middle)
+- 2026-12-16T12:51:37.215Z - task-done: T18: B5 LineComment rev formatting (Light)
+- 2026-12-16T12:51:37.484Z - task-done: T20: C1 Ask-about-change builder and routing (Middle)
+- 2026-12-16T12:51:37.760Z - task-done: T21: C2 Affected panel from catalog and neighbors (Middle)
+- 2026-12-16T12:53:21.573Z - task-done: T12: A5 git_fetch_pr_head (Light)
+- 2026-12-16T12:53:36.136Z - task-done: T11: A4 git_blame with WORKTREE rules and timeout (Middle)
+- 2026-12-16T12:54:08.781Z - task-done: T10: A3 git_compare_changes and git_compare_file_diff (Middle)
+- 2026-12-16T12:55:29.776Z - task-done: T22: N1 Not-viewed state and attention_next in Rust (Strong)
+- 2026-12-16T12:55:40.363Z - task-attempt: T23: started (attempt 1) — 543-T23 stacked on cr/T22
+- 2026-12-16T13:00:50.186Z - task-done: T23: N2 Not-viewed mark, Cmd-J and palette in UI (Middle)
+- 2026-12-16T13:01:21.705Z - task-attempt: T14: started (attempt 1) — 543-T14 on cr/T6 + cr/T7
+- 2026-12-16T13:01:31.904Z - task-attempt: T17: started (attempt 1) — 543-T17 on cr/T6 + cr/T7
+- 2026-12-16T13:01:42.705Z - task-attempt: T19: started (attempt 1) — 543-T19 on cr/T6 + cr/T7
+- 2026-12-16T13:15:19.558Z - task-done: T14: B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)
+- 2026-12-16T13:15:19.819Z - task-done: T17: B4 Side-by-side rows, layout and wrap toggles (Middle)
+- 2026-12-16T13:15:20.071Z - task-done: T19: B6 Blame gutter UI (Light)
+- 2026-12-16T13:16:30.317Z - task-done: T9: A2 git_compare_bases with PR head/base re-read (Strong)
+- 2026-12-16T13:16:41.949Z - task-attempt: T13: started (attempt 1) — 543-T13 on T9+T10+T11+T12
+- 2026-12-16T13:24:51.020Z - task-done: T13: A6 SSH match arms for the five commands (Middle)

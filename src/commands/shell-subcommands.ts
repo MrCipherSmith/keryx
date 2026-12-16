@@ -39,6 +39,7 @@ import { QUICK_MODES } from "../hub/work/quick-modes";
 import { describeFire } from "../trigger/describe";
 import { loadProjectContextStatus } from "../gdskills/project-context-status";
 import { formatRunDetailText, formatRunsText, listScheduleRuns, readScheduleRun } from "./schedule-runs";
+import { reviewDoctorForShell } from "./review-doctor";
 
 // What the view builders in `src/acp/` read from owners they may not import directly (the import
 // policy keeps `src/acp` to facades and the shells' own command modules).
@@ -175,6 +176,21 @@ export async function reviewDecide(cwd: string, verb: string, args: string): Pro
       ? `Declined ${proposalId}.`
       : `Accepted ${proposalId}${verb === "accept-ack" ? " (security findings acknowledged)" : ""}.`,
   );
+}
+
+// ---------------------------------------------------------------------------
+// /review doctor
+// ---------------------------------------------------------------------------
+
+export { DOCTOR_SHELL_USAGE as REVIEW_DOCTOR_USAGE } from "./review-doctor";
+
+/**
+ * `/review doctor [<pull request url> | <number>] [--repair] [--viewer <login>] [--json]`: `keryx review doctor` for
+ * the shell's project. Findings are an answer, not a failure: `ok` is false only when the doctor could not run.
+ */
+export async function reviewDoctor(cwd: string, args: string): Promise<ActionResult> {
+  const result = await reviewDoctorForShell(cwd, args);
+  return result.ok ? done(result.text, result.changed) : fail(result.text);
 }
 
 // ---------------------------------------------------------------------------
