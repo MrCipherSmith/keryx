@@ -10,6 +10,7 @@ import { BOARD_USAGE, runReviewBoard } from "./review-board";
 import { REVIEWS_USAGE, runReviewReviews } from "./review-reviews";
 import { ADVANCE_USAGE, runReviewAdvance } from "./review-advance";
 import { runReviewState, STATE_USAGE } from "./review-state";
+import { DOCTOR_USAGE, runReviewDoctor } from "./review-doctor";
 import { reviewCompletionHostAnswer } from "./review-operator";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -863,6 +864,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "state") {
       await runReviewState(args.slice(1));
+      return;
+    }
+    if (command === "doctor") {
+      await runReviewDoctor(args.slice(1));
       return;
     }
     if (command === "attach") {
@@ -5898,6 +5903,8 @@ Usage:
                         Lists this account's local Reviews of a connected repository with state, freshness and rounds.
   ${ADVANCE_USAGE}
                         Opens the update round of a pull request's Review on its current head (Desktop and sessions).
+  ${DOCTOR_USAGE}
+                        Shows a pull request's review state across review.json, Desktop, packages and bindings, and what disagrees.
   keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
                         Keeps a pull request review's review.json and journal.md (Desktop review state; see \`keryx review state --help\`).
   ${WATCH_USAGE}
