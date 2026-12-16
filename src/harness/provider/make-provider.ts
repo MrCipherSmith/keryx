@@ -48,6 +48,23 @@ const OLLAMA_COMPAT_IDENTITY = {
   defaultModel: { modelId: "llama3.1:latest", revision: "latest" },
 } as const;
 
+const NATIVE_ADAPTER_NAMES: ReadonlySet<string> = new Set(["openai-codex", "anthropic", "openai", "gemini", "ollama"]);
+
+/**
+ * The provider id the adapter `makeProvider(name, …)` builds reports in `describe().descriptor`: the provider's own
+ * name for a native adapter, and Ollama's for every registered OpenAI-compatible provider, which runs on that engine
+ * under its identity. `undefined` for a name no adapter serves. A caller that checks a description against the
+ * provider it asked for compares with this, not with the name: the name matches only for the native adapters.
+ * An account id maps through its type (`openai-codex-2` -> `openai-codex`, `deepseek-2` -> `ollama`). Pure lookup:
+ * constructs nothing, reads no credential — so a credential-less account, which builds the fake provider, still
+ * gets its type's id here and fails a caller's identity check.
+ */
+export function providerDescriptorId(name: string, configDir?: string): string | undefined {
+  const type = providerTypeOf(name, configDir);
+  if (NATIVE_ADAPTER_NAMES.has(type)) return type;
+  return providerByName(type, configDir) === undefined ? undefined : OLLAMA_COMPAT_IDENTITY.providerId;
+}
+
 /** Injected construction inputs (fetch is passed through to the network providers). */
 export interface MakeProviderOpts {
   fetch: typeof fetch;
@@ -132,22 +149,6 @@ function credentialSource(name: string, opts: MakeProviderOpts): Record<string, 
   }
   return resolved;
 }
-
-/**
- * The descriptor `providerId` a provider built by {@link makeProvider} for
- * `name` reports when it has its credential: an account id maps through its
- * type (`openai-codex-2` -> `openai-codex`, `deepseek-2` -> `ollama`, the pinned
- * compat identity). A name that is neither a provider nor an account is the
- * fake provider. Pure lookup: constructs nothing, reads no credential.
- */
-export function providerDescriptorId(name: string, configDir?: string): string {
-  const type = providerTypeOf(name, configDir);
-  if (type === "openai-codex" || type === "anthropic" || type === "openai" || type === "gemini") return type;
-  if (type === "ollama" || providerByName(type, configDir) !== undefined) return OLLAMA_COMPAT_IDENTITY.providerId;
-  return FAKE_PROVIDER_ID;
-}
-
-const FAKE_PROVIDER_ID = "fake-provider";
 
 /** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
 function makeKeyedProvider(name: string, type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {

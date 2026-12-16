@@ -392,7 +392,7 @@ import { catalogAllows, catalogMethods, deviceCodeMethodLabel } from "../lib/oau
 import { applyOAuthAccessToEnv, oauthAccessToken } from "../lib/oauth/grants";
 import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
-import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, routedProviderBaseUrl, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
 import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey } from "../lib/provider-accounts";
 import {
@@ -11734,9 +11734,10 @@ export async function launchTuiAgentShell(opts: {
                 if (!allowed.ok) return allowed;
                 if (signal.aborted) return { ok: false, reason: "cancelled" };
                 try {
+                  const routedBaseUrl = routedProviderBaseUrl({ providerId: currentSel.provider, baseUrl: currentSel.baseUrl }, target.providerId);
                   const value = target.providerId === sessionDeps.providerId && target.modelId === sessionDeps.modelId
                     ? sessionDeps
-                    : await opts.makeAgentDeps({ provider: target.providerId, model: target.modelId }, liveSlateSession, busClientRef);
+                    : await opts.makeAgentDeps({ provider: target.providerId, model: target.modelId, ...(routedBaseUrl === undefined ? {} : { baseUrl: routedBaseUrl }) }, liveSlateSession, busClientRef);
                   if (value.providerId !== target.providerId || value.modelId !== target.modelId) {
                     return { ok: false, reason: "config-invalid" };
                   }

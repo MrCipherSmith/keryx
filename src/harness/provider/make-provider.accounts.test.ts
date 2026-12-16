@@ -307,9 +307,16 @@ describe("providerDescriptorId", () => {
     expect(providerDescriptorId("openai-codex", dir)).toBe("openai-codex");
   });
 
-  test("a name that is neither a provider nor an account is the fake provider", () => {
+  test("a name no adapter serves has no descriptor id, so an identity check against the fake provider fails", () => {
     const dir = configDir();
-    expect(providerDescriptorId("deepseek-7", dir)).toBe("fake-provider");
-    expect(providerDescriptorId("fake", dir)).toBe("fake-provider");
+    expect(providerDescriptorId("deepseek-7", dir)).toBeUndefined();
+    expect(providerDescriptorId("fake", dir)).toBeUndefined();
+  });
+
+  test("ollama and a gemini account resolve to their native adapter ids", () => {
+    const dir = configDir();
+    const gemini = addProviderAccount("gemini", {}, dir);
+    expect(providerDescriptorId("ollama", dir)).toBe("ollama");
+    expect(providerDescriptorId(gemini, dir)).toBe("gemini");
   });
 });

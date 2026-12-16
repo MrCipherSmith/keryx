@@ -539,6 +539,28 @@ export function applySavedApiKeys(dir?: string): string[] {
 }
 
 /**
+ * The endpoint saved for one provider (`baseUrls` in `auth.json`), or `undefined` when none is. For a caller that
+ * builds a provider it did not detect: a child or a turn routed to a provider other than the session's own.
+ */
+export function savedProviderBaseUrl(provider: string, dir?: string): string | undefined {
+  const saved = loadShellConfig(dir).baseUrls?.[provider];
+  return typeof saved === "string" && saved.length > 0 ? saved : undefined;
+}
+
+/**
+ * The endpoint work routed away from a session's own model is built with. Another model of the session's provider runs
+ * where the session runs. Another provider runs where a manual switch to it would: the endpoint saved for it (a
+ * plan-specific host from a login, a server on another machine), not the registry default that endpoint replaced.
+ */
+export function routedProviderBaseUrl(
+  session: { readonly providerId: string; readonly baseUrl?: string | undefined },
+  providerId: string,
+  dir?: string,
+): string | undefined {
+  return providerId === session.providerId ? session.baseUrl : savedProviderBaseUrl(providerId, dir);
+}
+
+/**
  * Overlay the per-provider endpoints `keryx shell` saved (`baseUrls` in
  * `auth.json` — written by the TUI endpoint picker and by logins that carry a
  * plan-specific endpoint, e.g. github-copilot's `apiBaseUrl`) onto detected

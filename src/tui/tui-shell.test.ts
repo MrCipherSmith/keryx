@@ -2961,7 +2961,7 @@ describe("SLATE-3a — tui-shell.ts getSessionDir threading (source-text audit)"
   test("both routing engines and the three session rebuilds share the live slate and bus", () => {
     const occurrences = fnBody.match(/, liveSlateSession, busClientRef[),]/g)?.length;
     expect(occurrences).toBe(5);
-    expect(fnBody).toContain("opts.makeAgentDeps({ provider: target.providerId, model: target.modelId }, liveSlateSession, busClientRef)");
+    expect(fnBody).toContain("opts.makeAgentDeps({ provider: target.providerId, model: target.modelId, ...(routedBaseUrl === undefined ? {} : { baseUrl: routedBaseUrl }) }, liveSlateSession, busClientRef)");
     expect(fnBody).not.toContain("() => slateSession)");
   });
 });

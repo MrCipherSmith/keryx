@@ -90,6 +90,26 @@ test("loadModelProfiles: a stored entry (however it got there) always wins over 
   expect(profiles[profileKey("anthropic", "claude-sonnet-5")]!.priority).toEqual({ value: 999, source: "operator" });
 });
 
+test("a live listing that reports no price or context keeps what the curated seed knows about that model", async () => {
+  const dir = await tempDir("keryx-model-profile-seed-refresh-");
+  const key = profileKey("openai", "gpt-5.6");
+  const curated = curatedSeedProfiles("2026-09-25T00:00:00.000Z")[key]!;
+  // First sighting: the model is not stored yet. A gateway's `/models` names the id and nothing else.
+  await refreshModelProfiles("openai", ["gpt-5.6"], { "gpt-5.6": {} }, { dir, now: () => 1000 });
+  const first = loadModelProfiles(dir)[key]!;
+  expect(first.contextLength).toEqual(curated.contextLength);
+  expect(first.priceInputPerMillion).toEqual(curated.priceInputPerMillion);
+  expect(first.priceOutputPerMillion).toEqual(curated.priceOutputPerMillion);
+  expect(first.strengthTier).toEqual(curated.strengthTier);
+  expect(first.availabilityUnverified).toBeUndefined();
+  // Later sightings do not erase it either.
+  await refreshModelProfiles("openai", ["gpt-5.6"], {}, { dir, now: () => 2000 });
+  expect(loadModelProfiles(dir)[key]!.contextLength).toEqual(curated.contextLength);
+  // What the gateway does report still wins over the seed.
+  await refreshModelProfiles("openai", ["gpt-5.6"], { "gpt-5.6": { contextLength: 123_000 } }, { dir, now: () => 3000 });
+  expect(loadModelProfiles(dir)[key]!.contextLength).toEqual({ value: 123_000, source: "reported" });
+});
+
 // ---------------------------------------------------------------------------
 // AC2 — generic pricing/context parsing off ANY gateway's `/models` body.
 // ---------------------------------------------------------------------------

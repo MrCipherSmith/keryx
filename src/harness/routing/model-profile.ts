@@ -714,16 +714,21 @@ function buildField(reported: number | undefined, curatedFallback: NumericProfil
   return { value: "unknown", source: "unknown" };
 }
 
-function freshProfile(providerId: string, modelId: string, parsed: ParsedModelProfileFields | undefined, nowIso: string): ModelProfile {
-  const tier = guessStrengthTier(modelId);
-  const priceInputPerMillion = buildField(parsed?.priceInputPerMillion, undefined);
+/**
+ * A model's first live sighting. What the gateway reports wins; a field it leaves out keeps the curated seed's value
+ * for that model (`seed`), when there is one. A stored profile replaces the seed for its id on every later read, so
+ * a field written here as unknown would hide what the seed knows about it.
+ */
+function freshProfile(providerId: string, modelId: string, parsed: ParsedModelProfileFields | undefined, nowIso: string, seed: ModelProfile | undefined): ModelProfile {
+  const tier = seed?.strengthTier ?? guessStrengthTier(modelId);
+  const priceInputPerMillion = buildField(parsed?.priceInputPerMillion, seed?.priceInputPerMillion);
   return {
     providerId,
     modelId,
     strengthTier: tier,
     priceInputPerMillion,
-    priceOutputPerMillion: buildField(parsed?.priceOutputPerMillion, undefined),
-    contextLength: buildField(parsed?.contextLength, undefined),
+    priceOutputPerMillion: buildField(parsed?.priceOutputPerMillion, seed?.priceOutputPerMillion),
+    contextLength: buildField(parsed?.contextLength, seed?.contextLength),
     priority: { value: computeAutoPriority(priceInputPerMillion), source: "auto" },
     available: true,
     chatCapable: resolveChatCapable(modelId, parsed?.chatCapable),
@@ -733,13 +738,13 @@ function freshProfile(providerId: string, modelId: string, parsed: ParsedModelPr
 }
 
 /** Update an EXISTING profile's non-`operator` fields from a fresh live sighting (AC7, AC9, AC18). `chatCapable` is always recomputed — it is not an operator-correctable field (`ModelProfileFieldName`). */
-function updateProfile(existing: ModelProfile, parsed: ParsedModelProfileFields | undefined, nowIso: string): ModelProfile {
-  const tier = existing.strengthTier.source === "operator" ? existing.strengthTier : guessStrengthTier(existing.modelId);
+function updateProfile(existing: ModelProfile, parsed: ParsedModelProfileFields | undefined, nowIso: string, seed: ModelProfile | undefined): ModelProfile {
+  const tier = existing.strengthTier.source === "operator" ? existing.strengthTier : seed?.strengthTier ?? guessStrengthTier(existing.modelId);
   const priceInputPerMillion =
-    existing.priceInputPerMillion.source === "operator" ? existing.priceInputPerMillion : buildField(parsed?.priceInputPerMillion, undefined);
+    existing.priceInputPerMillion.source === "operator" ? existing.priceInputPerMillion : buildField(parsed?.priceInputPerMillion, seed?.priceInputPerMillion);
   const priceOutputPerMillion =
-    existing.priceOutputPerMillion.source === "operator" ? existing.priceOutputPerMillion : buildField(parsed?.priceOutputPerMillion, undefined);
-  const contextLength = existing.contextLength.source === "operator" ? existing.contextLength : buildField(parsed?.contextLength, undefined);
+    existing.priceOutputPerMillion.source === "operator" ? existing.priceOutputPerMillion : buildField(parsed?.priceOutputPerMillion, seed?.priceOutputPerMillion);
+  const contextLength = existing.contextLength.source === "operator" ? existing.contextLength : buildField(parsed?.contextLength, seed?.contextLength);
   const priority = existing.priority.source === "operator" ? existing.priority : { value: computeAutoPriority(priceInputPerMillion), source: "auto" as const };
   const { availabilityUnverified: _unverified, ...observed } = existing;
   return {
@@ -795,16 +800,17 @@ export async function refreshModelProfiles(
       let changed = 0;
       let unavailable = 0;
       const next: Record<string, ModelProfile> = { ...store };
+      const seeds = curatedSeedProfiles(nowIso);
 
       for (const modelId of liveSet) {
         const key = profileKey(providerId, modelId);
         const existing = store[key];
         if (existing === undefined) {
-          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso);
+          next[key] = freshProfile(providerId, modelId, parsedFields[modelId], nowIso, seeds[key]);
           added += 1;
           continue;
         }
-        const updated = updateProfile(existing, parsedFields[modelId], nowIso);
+        const updated = updateProfile(existing, parsedFields[modelId], nowIso, seeds[key]);
         if (!profilesEqualIgnoringTimestamps(existing, updated) || existing.available !== true) {
           changed += 1;
         }
