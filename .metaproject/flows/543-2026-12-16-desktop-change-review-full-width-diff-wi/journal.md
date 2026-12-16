@@ -1,0 +1,38 @@
+# Flow Journal
+
+- 2026-12-16T12:17:01.550Z - flow created
+- 2026-12-16T12:18:37.113Z - task-done: T1: Collect remaining context
+- 2026-12-16T12:18:37.455Z - task-done: T2: Implement per plan
+- 2026-12-16T12:18:37.793Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-16T12:18:38.211Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-16T12:18:38.555Z - task-added: T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)
+- 2026-12-16T12:18:38.874Z - task-added: T6: T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)
+- 2026-12-16T12:18:39.223Z - task-added: T7: T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)
+- 2026-12-16T12:18:39.541Z - task-added: T8: A1 Git test fixtures for gitcompare (Middle)
+- 2026-12-16T12:18:39.863Z - task-added: T9: A2 git_compare_bases with PR head/base re-read (Strong)
+- 2026-12-16T12:18:40.193Z - task-added: T10: A3 git_compare_changes and git_compare_file_diff (Middle)
+- 2026-12-16T12:18:40.544Z - task-added: T11: A4 git_blame with WORKTREE rules and timeout (Middle)
+- 2026-12-16T12:18:40.902Z - task-added: T12: A5 git_fetch_pr_head (Light)
+- 2026-12-16T12:18:41.233Z - task-added: T13: A6 SSH match arms for the five commands (Middle)
+- 2026-12-16T12:18:41.694Z - task-added: T14: B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)
+- 2026-12-16T12:18:42.086Z - task-added: T15: B2 Changed-files tree (Light)
+- 2026-12-16T12:18:42.461Z - task-added: T16: B3 Hunk navigation model and keys (Middle)
+- 2026-12-16T12:18:42.799Z - task-added: T17: B4 Side-by-side rows, layout and wrap toggles (Middle)
+- 2026-12-16T12:18:43.089Z - task-added: T18: B5 LineComment rev formatting (Light)
+- 2026-12-16T12:18:43.383Z - task-added: T19: B6 Blame gutter UI (Light)
+- 2026-12-16T12:18:43.659Z - task-added: T20: C1 Ask-about-change builder and routing (Middle)
+- 2026-12-16T12:18:44.104Z - task-added: T21: C2 Affected panel from catalog and neighbors (Middle)
+- 2026-12-16T12:18:44.382Z - task-added: T22: N1 Not-viewed state and attention_next in Rust (Strong)
+- 2026-12-16T12:18:44.691Z - task-added: T23: N2 Not-viewed mark, Cmd-J and palette in UI (Middle)
+- 2026-12-16T12:18:45.022Z - task-added: T24: I1 Wire review view to real commands (Middle)
+- 2026-12-16T12:18:45.309Z - task-added: T25: I2 Wave review R1-R5 (Strong)
+- 2026-12-16T12:18:45.649Z - task-added: T26: I3 Owner acceptance R1-R5 in built app
+- 2026-12-16T12:18:45.987Z - task-added: T27: I4 Wire Ask and Affected into the view (Middle)
+- 2026-12-16T12:18:46.343Z - task-added: T28: E1 Detached review window (Strong)
+- 2026-12-16T12:18:46.657Z - task-added: T29: I5 Wave review R6-R9 (Strong)
+- 2026-12-16T12:18:47.027Z - task-added: T30: I6 Owner acceptance R6-R9 in built app
+- 2026-12-16T12:18:47.408Z - task-added: T31: Z1 User docs in docs/docs/desktop-app.md (Light)
+- 2026-12-16T12:18:47.743Z - task-added: T32: Z2 Package status and roadmap update (Light)
+- 2026-12-16T12:18:48.089Z - task-added: T33: Final PR integration branch to main: review loop, merge on owner command
+- 2026-12-16T12:19:22.873Z - frozen: 18 criteria; checksum recorded
+- 2026-12-16T12:19:23.326Z - started
