@@ -10,14 +10,17 @@ import { platformAssistantSettingsApi, type AssistantConfigValues, type Assistan
 import type { ReviewLaunchModel } from "../../review/ReviewLaunchDialog";
 import { ChatModelSection } from "./ChatModelSection";
 import { ModelTimingSection } from "./ModelTimingSection";
-import { RightsEditor } from "./RightsEditor";
+import { RightsEditor, type KnownProjects } from "./RightsEditor";
 import { fieldErrorText } from "./SettingsField";
 import { TelegramSection } from "./TelegramSection";
 
-function ProcessSection({ api, status, statusError, onChanged }: {
+function ProcessSection({ api, status, statusError, statusReading, onChanged }: {
   api: AssistantSettingsApi;
   status: AssistantSettingsStatus | null;
+  /** Why the last status read failed, or "". The tab's only banner for it (review 2026-12-16 UX-102). */
   statusError: string;
+  /** A status read runs: Retry says so. */
+  statusReading: boolean;
   onChanged: () => Promise<void>;
 }) {
   const heading = useId();
@@ -42,7 +45,10 @@ function ProcessSection({ api, status, statusError, onChanged }: {
       <h2 id={heading}>Process</h2>
       {statusError ? (
         <Banner tone="danger" role="alert">
-          The assistant status could not be read: {statusError} <Button size="sm" type="button" onClick={() => void onChanged()}>Retry</Button>
+          The assistant status could not be read: {statusError}{" "}
+          <Button size="sm" type="button" disabled={statusReading} aria-busy={statusReading || undefined} onClick={() => void onChanged()}>
+            {statusReading ? "Retrying…" : "Retry"}
+          </Button>
         </Banner>
       ) : null}
       {!status && !statusError ? (
@@ -68,24 +74,40 @@ function ProcessSection({ api, status, statusError, onChanged }: {
 
 const NO_MODELS: readonly ReviewLaunchModel[] = [];
 
+/**
+ * The projects keryx knows, as the rights keys: `status --json` `projects` (raw, not the display copy in
+ * `sessions[].project`, review 2026-12-16 security-code-w3 F-001). `failed` when the status, or the registry behind it,
+ * could not be read, or keryx is too old to list them: no project is then called unknown (UX-101).
+ */
+function keryxProjectsOf(status: AssistantSettingsStatus | null, statusError: string): KnownProjects {
+  if (status) return status.projects ?? "failed";
+  return statusError ? "failed" : "loading";
+}
+
 /** The Assistant tab's content. `api` defaults to the bundled CLI; tests pass a fake. */
-export function AssistantSettings({ api = platformAssistantSettingsApi, models = NO_MODELS }: {
+export function AssistantSettings({ api = platformAssistantSettingsApi, models = NO_MODELS, desktopProjects }: {
   api?: AssistantSettingsApi;
   /** The model choices the app's model picker offers (a project session's model list); empty on the welcome screen. */
   models?: readonly ReviewLaunchModel[];
+  /** The projects Desktop knows, for the rights picker; the editor reads the app's own when absent. */
+  desktopProjects?: KnownProjects;
 }) {
   const [status, setStatus] = useState<AssistantSettingsStatus | null>(null);
   const [statusError, setStatusError] = useState("");
+  const [statusReading, setStatusReading] = useState(false);
   const [config, setConfig] = useState<AssistantConfigValues | null>(null);
   const [configLoaded, setConfigLoaded] = useState(false);
   const [configProblem, setConfigProblem] = useState("");
 
   const readStatus = useCallback(async () => {
+    setStatusReading(true);
     try {
       setStatus(await api.status());
       setStatusError("");
     } catch (cause) {
       setStatusError(errMessage(cause));
+    } finally {
+      setStatusReading(false);
     }
   }, [api]);
 
@@ -122,11 +144,11 @@ export function AssistantSettings({ api = platformAssistantSettingsApi, models =
           {configProblem} <Button size="sm" type="button" onClick={() => void readConfig()}>Retry</Button>
         </Banner>
       ) : null}
-      <ProcessSection api={api} status={status} statusError={statusError} onChanged={readStatus} />
+      <ProcessSection api={api} status={status} statusError={statusError} statusReading={statusReading} onChanged={readStatus} />
       <TelegramSection api={api} status={status} statusError={statusError} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
       <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
       <ChatModelSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} models={models} />
-      <RightsEditor api={api} keryxProjects={status?.sessions.map((session) => session.project)} />
+      <RightsEditor api={api} desktopProjects={desktopProjects} keryxProjects={keryxProjectsOf(status, statusError)} />
     </>
   );
 }

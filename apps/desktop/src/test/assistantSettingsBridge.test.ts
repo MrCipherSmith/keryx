@@ -2,8 +2,8 @@
 // back by `rights show --json`, and an answer cut at the read limit is refused instead of reaching JSON.parse.
 import { expect, test } from "bun:test";
 import {
-  MAX_RIGHTS_BYTES, MAX_SEND_TEXT_BYTES, MAX_SETTINGS_OUTPUT_BYTES, PendingLines, hasControlChar, loneChatPairKeyProblem,
-  rightsTooLarge, sendTextProblem, settingsOutput, settingsToken, settingsWord,
+  MAX_RIGHTS_BYTES, MAX_SEND_TEXT_BYTES, MAX_SETTINGS_OUTPUT_BYTES, PendingLines, assistantSettingsCall, hasControlChar,
+  loneChatPairKeyProblem, rightsTooLarge, sendTextProblem, settingsOutput, settingsToken, settingsWord,
 } from "../../dev/assistantSettingsLimits";
 
 /** The largest pretty-printed rights document (as rightsDocument writes it) of project overrides within `maxBytes`. */
@@ -109,4 +109,61 @@ test("r2 F-033: the approvals waiting are counted from the stored method, with n
   expect(pending.approvals).toBe(1);
   pending.clear();
   expect([pending.size, pending.approvals]).toEqual([0, 0]);
+});
+
+// ---- review 2026-12-16 (architecture-w2 F-001, degradation-w1 DEG-W1-01, frontend-w1 F-001, logic-w6 F-001) -------
+// The bridge's settings argv table is the native host's `settings_call` (src-tauri/src/assistant.rs): the cases below are
+// the ones its tests `assistant_settings_actions_build_fixed_argv`, `assistant_settings_refuse_flags_and_bad_ids_before_running`
+// and `assistant_settings_refuse_a_lone_chat_provider_or_model_write_as_keryx_does` assert.
+
+const argv = (action: Record<string, unknown>) => assistantSettingsCall(action).argv;
+const refusal = (action: Record<string, unknown>): string => {
+  try {
+    assistantSettingsCall(action);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error(`not refused: ${JSON.stringify(action)}`);
+};
+
+test("the bridge builds the host's fixed argv for every settings verb", () => {
+  expect(argv({ type: "start" })).toEqual(["assistant", "start"]);
+  expect(argv({ type: "stop" })).toEqual(["assistant", "stop"]);
+  expect(argv({ type: "configSet", key: "tiers.triage", value: "small" })).toEqual(["assistant", "config", "set", "tiers.triage", "small"]);
+  expect(argv({ type: "configSet", key: "tiers.triage", value: "small", expected: "large" }))
+    .toEqual(["assistant", "config", "set", "tiers.triage", "small", "--expected=large"]);
+  expect(argv({ type: "telegramSetChat", chatId: -1001234, userIds: [11, 22], expectedChatId: null, expectedUserIds: [] }))
+    .toEqual(["assistant", "telegram", "set-chat", "-1001234", "11,22", "--expected-chat=", "--expected-users="]);
+  expect(argv({ type: "telegramSetUsers", userIds: [5], expectedUserIds: [4] })).toEqual(["assistant", "telegram", "set-users", "5", "--expected-users=4"]);
+  expect(argv({ type: "telegramSetTopic", name: "Keryx desk", expectedTopic: "" }))
+    .toEqual(["assistant", "telegram", "set-topic", "Keryx desk", "--expected-topic="]);
+  expect(argv({ type: "rightsShow" })).toEqual(["assistant", "rights", "show", "--json"]);
+  expect(argv({ type: "configShow" })).toEqual(["assistant", "config", "show", "--json"]);
+  expect(assistantSettingsCall({ type: "configShow" }).stdin).toBeUndefined();
+});
+
+test("the bridge refuses what the host refuses before anything runs", () => {
+  expect(refusal({ type: "configSet", key: "--dir", value: "x" })).toContain("--");
+  expect(refusal({ type: "configSet", key: "deadlineSeconds", value: "" })).toContain("empty");
+  expect(refusal({ type: "telegramSetTopic", name: "a\nb", expectedTopic: "" })).toContain("control");
+  expect(refusal({ type: "telegramSetChat", chatId: 0, userIds: [1], expectedChatId: null, expectedUserIds: [] })).toContain("chat id");
+  expect(refusal({ type: "telegramSetUsers", userIds: [], expectedUserIds: [] })).toContain("at least one");
+  expect(refusal({ type: "telegramSetUsers", userIds: [3, -1], expectedUserIds: [] })).toContain("positive");
+  expect(refusal({ type: "telegramSetToken", token: "  " })).toContain("empty");
+  expect(refusal({ type: "rightsSet", rights: "" })).toContain("empty");
+  expect(refusal({ type: "revoke" })).toContain("not allowed");
+});
+
+test("configSet: a lone chat key is refused for any value, and no chat.* key takes an empty value or expected value", () => {
+  for (const key of ["chat.provider", "chat.model"]) {
+    const wording = loneChatPairKeyProblem(key);
+    expect(refusal({ type: "configSet", key, value: "ollama" })).toBe(wording!);
+    expect(refusal({ type: "configSet", key, value: "" })).toBe(wording!);
+    expect(refusal({ type: "configSet", key, value: "ollama", expected: "anthropic" })).toBe(wording!);
+    expect(refusal({ type: "configSet", key, value: "  " })).toBe(wording!);
+  }
+  // As the host's `word`: an empty value or expected value is refused for every key, chat.* included.
+  expect(refusal({ type: "configSet", key: "chat.other", value: "" })).toBe("The value is empty.");
+  expect(refusal({ type: "configSet", key: "chat.other", value: "x", expected: "" })).toBe("The expected value is empty.");
+  expect(refusal({ type: "configSet", key: "tiers.triage", value: "x", expected: "" })).toBe("The expected value is empty.");
 });

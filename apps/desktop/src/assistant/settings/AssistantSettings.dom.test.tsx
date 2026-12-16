@@ -55,7 +55,7 @@ function defaultConfig(): AssistantConfigValues {
 
 function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: AssistantRightsView; config?: AssistantConfigValues; configView?: AssistantConfigView } = {}) {
   const state = {
-    status: { running: false, pid: null, telegram: "not-configured", tokenSet: false, sourcesCovered: [], sessions: [], pending: [], ...initial.status } as AssistantSettingsStatus,
+    status: { running: false, pid: null, telegram: "not-configured", tokenSet: false, sourcesCovered: [], sessions: [], projects: [], pending: [], ...initial.status } as AssistantSettingsStatus,
     rights: initial.rights ?? rightsOk(4, { classes: { "project-write": "never" } }),
     config: initial.config ?? defaultConfig(),
   };
@@ -384,8 +384,8 @@ test("a floor class set to answer is refused, naming the class; the revision sta
 });
 
 test("a per-project override is saved under the project and shown when that project is chosen", async () => {
-  // A project keryx covers (a session it watches) is one the picker offers.
-  const cli = fakeCli({ rights: rightsOk(1, {}), status: { sessions: [{ sessionId: "s1", name: "app", project: "/work/app", source: "claude", pendingCount: 0 }] } });
+  // A project keryx knows (`status --json` `projects`) is one the picker offers.
+  const cli = fakeCli({ rights: rightsOk(1, {}), status: { projects: ["/work/app"], sessions: [{ sessionId: "s1", name: "app", project: "/work/app", source: "claude", pendingCount: 0 }] } });
   await mount(cli);
   await setValue("Project path", "/work/app");
   await click("Add project");
@@ -970,7 +970,7 @@ test("R2 F-049: a chat model conflict, and a re-read after it that fails, are se
 // ---- review F-177: a rights reload never leaves the editor scoped to a project the list does not show ----
 
 test("F-177: after a rights conflict the operator's new project stays in the draft, the list and the scope", async () => {
-  const cli = fakeCli({ rights: rightsOk(4, {}), status: { sessions: [{ sessionId: "s1", name: "p", project: "/tmp/p", source: "claude", pendingCount: 0 }] } });
+  const cli = fakeCli({ rights: rightsOk(4, {}), status: { projects: ["/tmp/p"], sessions: [{ sessionId: "s1", name: "p", project: "/tmp/p", source: "claude", pendingCount: 0 }] } });
   await mount(cli);
   await setValue("Project path", "/tmp/p");
   await click("Add project");
@@ -1007,7 +1007,7 @@ const telegramSection = () => {
   return section;
 };
 
-test("F-038: a failed status read ends the Telegram section's spinner and offers a retry that reads it again", async () => {
+test("F-038: a failed status read ends the Telegram section's spinner, and the tab's one Retry reads it again", async () => {
   const cli = fakeCli({ status: { tokenSet: true, telegram: "configured" } });
   cli.refuse("status", "spawn failed: keryx not found");
   await mount(cli);
@@ -1015,16 +1015,94 @@ test("F-038: a failed status read ends the Telegram section's spinner and offers
   const section = telegramSection();
   expect(section.querySelector('[aria-busy="true"]')).toBeNull();
   expect(section.textContent).not.toContain("Checking the Telegram status");
-  expect(section.textContent).toContain("The Telegram status could not be read");
-  expect(section.textContent).toContain("spawn failed: keryx not found");
+  expect(section.textContent).toContain("Status unavailable");
 
-  const retry = Array.from(section.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Retry");
-  expect(retry).not.toBeUndefined();
-  await React.act(async () => { retry!.click(); });
-  await settle();
+  await click("Retry");
   expect(cli.count("status")).toBe(2);
-  expect(telegramSection().textContent).not.toContain("could not be read");
+  expect(telegramSection().textContent).not.toContain("Status unavailable");
   expect(telegramSection().textContent).toContain("Configured");
+});
+
+// ---- review 2026-12-16 UX-102: one failed status read, one banner, one Retry that shows it runs ----
+
+test("UX-102: a failed status read shows one alert and one Retry, and Retry is busy while it reads", async () => {
+  const cli = fakeCli({ status: { tokenSet: true, telegram: "configured" } });
+  cli.refuse("status", "spawn failed: keryx not found");
+  await mount(cli);
+
+  const alerts = Array.from(host.querySelectorAll('[role="alert"]')).filter((el) => el.textContent?.includes("spawn failed"));
+  expect(alerts).toHaveLength(1);
+  const retries = Array.from(host.querySelectorAll("button")).filter((b) => b.textContent?.trim() === "Retry");
+  expect(retries).toHaveLength(1);
+
+  cli.refuse("status", "spawn failed: keryx not found");
+  const release = cli.hold("status");
+  await React.act(async () => { retries[0]!.click(); });
+  const busy = alerts[0]!.querySelector("button")!;
+  expect(busy.textContent?.trim()).toBe("Retrying…");
+  expect(busy.disabled).toBe(true);
+  expect(busy.getAttribute("aria-busy")).toBe("true");
+  release();
+  await settle();
+  // It failed again: the one banner stays, and Retry is offered again.
+  expect(Array.from(host.querySelectorAll('[role="alert"]')).filter((el) => el.textContent?.includes("spawn failed"))).toHaveLength(1);
+  expect(button("Retry").disabled).toBe(false);
+});
+
+// ---- review 2026-12-16 security-code-w3 F-001, degradation-w2 DEG-W2-002, UX-101: the rights picker's known projects ----
+
+const scopeLabels = () => Array.from((field("Rights scope") as HTMLSelectElement).options).map((o) => o.textContent);
+async function mountWith(cli: ReturnType<typeof fakeCli>, desktopProjects: import("./RightsEditor").KnownProjects) {
+  await React.act(async () => { root.render(<AssistantSettings api={cli.api} desktopProjects={desktopProjects} />); });
+  await settle();
+}
+
+test("F-001: the picker offers keryx's raw project keys, never the masked or clipped display copy of a session's project", async () => {
+  const raw = `/Users/me/Library/CloudStorage/GoogleDrive-me@example.com/${"p".repeat(200)}`;
+  const shown = `/Users/me/Library/CloudStorage/GoogleDrive-[REDACTED:email]/${"p".repeat(120)}…`;
+  const cli = fakeCli({ rights: rightsOk(1, {}), status: { projects: [raw], sessions: [{ sessionId: "s1", name: "app", project: shown, source: "claude", pendingCount: 0 }] } });
+  await mountWith(cli, []);
+  const offered = Array.from((field("Project path") as HTMLSelectElement).options).map((o) => o.value);
+  expect(offered).toEqual(["", raw]);
+  await setValue("Project path", raw);
+  await click("Add project");
+  await setValue("read-only-tool right", "never");
+  await click("Save rights");
+  const sent = JSON.parse(cli.calls.find(([verb]) => verb === "rightsSet")![1] as string) as { projects: Record<string, unknown> };
+  expect(Object.keys(sent.projects)).toEqual([raw]);
+});
+
+test("UX-101: a project keryx has registered, with no live session, is not called unknown", async () => {
+  const cli = fakeCli({ rights: rightsOk(1, { projects: { "/work/registered": { publish: "never" } } }), status: { projects: ["/work/registered"], sessions: [] } });
+  await mountWith(cli, []);
+  expect(scopeLabels()).toContain("/work/registered");
+  expect(scopeLabels().join()).not.toContain("unknown project");
+});
+
+test("UX-101: while the status is read, or after its read failed, no project is called unknown", async () => {
+  const rights = rightsOk(1, { projects: { "/work/registered": { publish: "never" } } });
+  const pending = fakeCli({ rights, status: { projects: ["/work/registered"] } });
+  const release = pending.hold("status");
+  await mountWith(pending, []);
+  expect(scopeLabels().join()).not.toContain("unknown project");
+  expect(Array.from((field("Project path") as HTMLSelectElement).options).map((o) => o.textContent)).toEqual(["Loading projects…"]);
+  release();
+  await settle();
+  await React.act(() => root.render(null));
+
+  const failed = fakeCli({ rights, status: { projects: ["/work/registered"] } });
+  failed.refuse("status", "spawn failed: keryx not found");
+  await mountWith(failed, []);
+  expect(scopeLabels().join()).not.toContain("unknown project");
+  await setValue("Rights scope", "/work/registered");
+  expect(text()).not.toContain("Neither Desktop nor keryx knows this project");
+  expect(text()).toContain("could not be checked: keryx's project list could not be read");
+});
+
+test("UX-101: once both lists are read, a project neither has is still called unknown", async () => {
+  const cli = fakeCli({ rights: rightsOk(1, { projects: { "/gone/project": { publish: "never" } } }), status: { projects: ["/work/registered"] } });
+  await mountWith(cli, ["/work/app"]);
+  expect(scopeLabels()).toContain("/gone/project (unknown project)");
 });
 
 test("F-046: a field's hint and its error sit inside the .field label, so the grid spacing applies", async () => {

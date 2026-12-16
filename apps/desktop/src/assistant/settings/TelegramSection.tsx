@@ -70,7 +70,10 @@ const CHANGED_ELSEWHERE = "The Telegram settings changed elsewhere (another wind
 export function TelegramSection({ api, status, statusError = "", config, loaded, readConfig, readStatus }: {
   api: AssistantSettingsApi;
   status: AssistantSettingsStatus | null;
-  /** Why the last status read failed, or "": a failed read shows this with a Retry, not the checking spinner (review r1 F-038). */
+  /**
+   * Why the last status read failed, or "": a failed read ends the checking spinner (review r1 F-038). The failure and
+   * its Retry are the Process section's one banner; this section only says the state is unknown (review 2026-12-16 UX-102).
+   */
   statusError?: string;
   /** The saved settings; null while loading, or when config.json cannot be used. */
   config: AssistantConfigValues | null;
@@ -224,9 +227,12 @@ export function TelegramSection({ api, status, statusError = "", config, loaded,
         The bot the assistant asks you through. It is not the bot of Integrations → Telegram, which the <code>keryx serve</code> service uses.
       </p>
       {!status && statusError ? (
-        <Banner tone="danger" role="alert">
-          The Telegram status could not be read: {statusError} <Button size="sm" type="button" onClick={() => void readStatus()}>Retry</Button>
-        </Banner>
+        <div className="settings-row">
+          <div className="settings-row-text">
+            <div className="settings-row-title">Status unavailable</div>
+            <div className="settings-row-help">The assistant status could not be read; retry it under Process.</div>
+          </div>
+        </div>
       ) : !status ? (
         <div className="loading-row" role="status" aria-busy="true"><Spinner /> Checking the Telegram status…</div>
       ) : (

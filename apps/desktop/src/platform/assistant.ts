@@ -28,7 +28,14 @@ export interface AssistantStatusView {
   /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
   chatId?: number | null;
   sourcesCovered: string[];
+  /** The live sessions, for display: `project` is redacted and clipped, so it is never a rights key. */
   sessions: AssistantSessionView[];
+  /**
+   * The projects keryx knows, raw: the exact keys a rights override matches (every registered project and every live
+   * session's project). Null when keryx could not read its project registry; absent from a keryx older than review
+   * 2026-12-16 (security-code-w3 F-001).
+   */
+  projects?: string[] | null;
   pending: PendingView[];
 }
 

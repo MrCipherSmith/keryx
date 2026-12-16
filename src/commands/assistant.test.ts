@@ -14,6 +14,7 @@ import { loadAssistantConfig } from "../assistant/config";
 import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "../assistant/paths";
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
+import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -64,7 +65,7 @@ function printed(): string {
   return out.join("\n");
 }
 
-const STATUS_KEYS = ["chatId", "pending", "pid", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
+const STATUS_KEYS = ["chatId", "pending", "pid", "projects", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
 const PENDING_KEYS = ["class", "id", "kind", "project", "raisedAt", "sessionId", "status", "tool"];
 
 describe("help and usage errors", () => {
@@ -174,6 +175,27 @@ describe("status", () => {
     writeFileSync(assistantConfigPath(dir), "{ not json\n", { mode: 0o600 });
     await assistantCommand(["status", "--json", "--dir", dir]);
     expect((JSON.parse(printed()) as AssistantStatusView).chatId).toBeNull();
+  });
+
+  // Review 2026-12-16 security-code-w3 F-001 / degradation-w2 DEG-W2-002: Settings picks rights overrides from the
+  // projects keryx knows, and rights.ts matches an override by the exact project key. `projects` carries the registered
+  // paths raw, never through the display redaction and clip that `sessions[].project` goes through.
+  test("--json lists the registered projects raw, even a path the display view would mask or clip", async () => {
+    const root = path.join(dir, "GoogleDrive-someone@example.com", "p".repeat(220));
+    mkdirSync(path.join(root, ".metaproject"), { recursive: true });
+    expect(registerProject(root, { dir }).ok).toBe(true);
+    await assistantCommand(["status", "--json", "--dir", dir]);
+    const view = JSON.parse(printed()) as AssistantStatusView;
+    const key = projectIdentity(root);
+    expect(key.length).toBeGreaterThan(200);
+    expect(view.projects).toEqual([key]);
+  });
+
+  test("--json reports projects as null when the project registry cannot be read, so no project is called unknown", async () => {
+    mkdirSync(path.dirname(projectRegistryPath(dir)), { recursive: true });
+    writeFileSync(projectRegistryPath(dir), "{ not json\n");
+    await assistantCommand(["status", "--json", "--dir", dir]);
+    expect((JSON.parse(printed()) as AssistantStatusView).projects).toBeNull();
   });
 });
 

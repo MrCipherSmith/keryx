@@ -5,8 +5,10 @@
 // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
 // surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments; the
 // saved chat id is shown (flow 541 AC15), as the operator's own setting. The free
-// text fields that do come from a session (name, project, tool, kind) are redacted and clipped.
+// text fields that do come from a session (name, project, tool, kind) are redacted and clipped. The one exception is
+// `projects`: the raw project paths the rights file is keyed by, which the operator's own Settings needs exact.
 
+import { listProjects } from "../lib/project-registry";
 import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
 import { loadAssistantConfig } from "./config";
@@ -56,6 +58,14 @@ export interface AssistantStatusView {
   chatId: number | null;
   sourcesCovered: string[];
   sessions: SessionView[];
+  /**
+   * The projects keryx knows, as the exact keys a rights override matches (src/assistant/rights.ts): every registered
+   * project and every live session's project, raw and sorted. Not redacted or clipped, unlike `sessions[].project`: an
+   * override picked from a display copy would match no project (review 2026-12-16 security-code-w3 F-001). They are the
+   * operator's own paths, shown back to the operator. Null when the project registry could not be read, so a reader
+   * cannot tell a project keryx does not know from one it failed to list.
+   */
+  projects: string[] | null;
   pending: PendingView[];
 }
 
@@ -98,6 +108,16 @@ function savedChatId(dir: string | undefined): number | null {
   return config.ok ? (config.config.telegram.chatId ?? null) : null;
 }
 
+/** Every registered project's path and every live session's project, raw; null when the registry could not be read. */
+function knownProjects(dir: string | undefined, sessionProjects: readonly string[]): string[] | null {
+  let unreadable = false;
+  const registered = listProjects(dir, () => {
+    unreadable = true;
+  }).map((entry) => entry.path);
+  if (unreadable) return null;
+  return [...new Set([...registered, ...sessionProjects])].sort();
+}
+
 /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
 export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
@@ -115,6 +135,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
       source: row.source,
       pendingCount: row.pendingCount,
     })),
+    projects: knownProjects(dir, status.sessions.map((row) => row.project)),
     pending: status.pending.map(pendingViewOf),
   };
 }

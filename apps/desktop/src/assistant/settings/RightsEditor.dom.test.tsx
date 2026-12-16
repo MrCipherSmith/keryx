@@ -51,7 +51,7 @@ function fake(view: AssistantRightsView) {
 async function settle() {
   for (let i = 0; i < 10; i += 1) await React.act(async () => { await Promise.resolve(); });
 }
-async function mount(api: AssistantSettingsApi, props: { desktopProjects?: readonly string[]; keryxProjects?: readonly string[] } = {}) {
+async function mount(api: AssistantSettingsApi, props: { desktopProjects?: import("./RightsEditor").KnownProjects; keryxProjects?: import("./RightsEditor").KnownProjects } = {}) {
   await React.act(async () => { root.render(<RightsEditor api={api} desktopProjects={[]} keryxProjects={[]} {...props} />); });
   await settle();
 }
@@ -164,4 +164,22 @@ test("F-074: an unusable rights file leaves Save on, so the defaults can replace
   expect(cli.sets).toHaveLength(1);
   expect(cli.sets[0]!.expected).toBeUndefined();
   expect(JSON.parse(cli.sets[0]!.document)).toMatchObject({ version: 1, default: "suggest-only", classes: {}, projects: {} });
+});
+
+// ---- review 2026-12-16 UX-101: "unknown" only from lists that were read ----
+
+test("UX-101: while Desktop's list loads no project is called unknown, and the empty picker says it is loading", async () => {
+  await mount(fake(rightsOk(1, { projects: { "/work/app": { publish: "never" } } })).api, { desktopProjects: "loading", keryxProjects: [] });
+  const labels = Array.from((field("Rights scope") as HTMLSelectElement).options).map((o) => o.textContent);
+  expect(labels).toEqual(["All projects", "/work/app"]);
+  expect(Array.from((field("Project path") as HTMLSelectElement).options).map((o) => o.textContent)).toEqual(["Loading projects…"]);
+});
+
+test("UX-101: a list that failed to read is named instead of calling the project unknown", async () => {
+  await mount(fake(rightsOk(1, { projects: { "/work/app": { publish: "never" } } })).api, { desktopProjects: [], keryxProjects: "failed" });
+  await choose("Rights scope", "/work/app");
+  expect(host.textContent).not.toContain("Neither Desktop nor keryx knows this project");
+  expect(host.textContent).toContain("could not be checked: keryx's project list could not be read");
+  // A list that was read and is empty leaves nothing to add, and says so by cause.
+  expect(Array.from((field("Project path") as HTMLSelectElement).options).map((o) => o.textContent)).toEqual(["No project left to add"]);
 });

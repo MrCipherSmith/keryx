@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { renderStatusText, telegramViewOf, TELEGRAM_HOST, type AssistantStatusView } from "./display";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { buildStatusView, renderStatusText, telegramViewOf, TELEGRAM_HOST, VIEW_TEXT_MAX, type AssistantStatusView } from "./display";
 import type { TelegramStatus } from "./telegram-config";
 
 const AT = "2026-12-14T10:00:00.000Z";
@@ -34,7 +36,7 @@ describe("telegramViewOf", () => {
 });
 
 describe("renderStatusText", () => {
-  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], pending: [] };
+  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], projects: [], pending: [] };
 
   test("a configured status with a classified failure names the failure and the host", () => {
     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
@@ -62,5 +64,24 @@ describe("buildStatusView", () => {
     const source = readFileSync(path.join(import.meta.dir, "display.ts"), "utf8");
     expect(source).not.toContain("loadAssistantBotToken");
     expect(source).toContain("status.telegram.tokenSet");
+  });
+});
+
+// Review 2026-12-16 security-code-w3 F-001: the rights keys Settings offers are the raw project paths, while the
+// session rows keep their redacted and clipped display copy.
+describe("buildStatusView projects", () => {
+  test("a live session's project is listed raw in projects and clipped in its session row", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-display-"));
+    try {
+      const project = `/work/${"x".repeat(VIEW_TEXT_MAX + 40)}`;
+      const view = await buildStatusView(dir, {
+        feed: { projects: () => [], remote: () => [{ sessionId: "s1", name: "demo", project }] },
+      });
+      expect(view.sessions[0]?.project).not.toBe(project);
+      expect(view.sessions[0]?.project.endsWith("…")).toBe(true);
+      expect(view.projects).toEqual([project]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

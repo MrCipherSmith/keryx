@@ -1,28 +1,42 @@
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Button } from "../../components/Button";
 import { Badge, Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
 import { errMessage } from "../../lib/format";
 import { isStaleRefusal, type AssistantRightsView } from "../../platform/assistant";
-import { absolutePath, projectConfigs } from "../../shell/projectConfig";
+import { absolutePath, projectConfigs, watchProjectConfigs } from "../../shell/projectConfig";
 import { useProjectCatalog } from "../../shell/projectCatalog";
 import type { AssistantSettingsApi } from "./api";
 import { SettingsField } from "./SettingsField";
 import { classesNamedIn, classOrder, draftOf, draftsEqual, FLOOR_CLASSES, levelsFor, rebaseDraft, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
 
 const ALL_PROJECTS = "";
-const NO_PROJECTS: readonly string[] = [];
+
+/**
+ * A list of known projects, or why there is none yet: `loading` while it is read, `failed` when it could not be read.
+ * Only a list that was read can say a project is unknown (review 2026-12-16 UX-101).
+ */
+export type KnownProjects = readonly string[] | "loading" | "failed";
 
 /**
  * The local projects Desktop knows: the ones it opened lately and the ones it saved a configuration for, minus the ones
- * the operator removed. A remote (`ssh:`) project is not here: keryx matches an override by the project's own path.
+ * the operator removed; `loading` until the catalog is read. A remote (`ssh:`) project is not here: keryx matches an
+ * override by the project's own path. The saved configurations are read once and again on each change, not on every
+ * render (review 2026-12-16 architecture-w3 F-001).
  */
-function useDesktopProjects(): string[] {
+function useDesktopProjects(): KnownProjects {
   const catalog = useProjectCatalog();
-  const removed = new Set(catalog.removed);
-  return [...catalog.recent, ...projectConfigs().filter((project) => project.host === undefined).map((project) => project.path)]
-    .filter((path) => absolutePath(path) && !removed.has(path));
+  const [configs, setConfigs] = useState(projectConfigs);
+  useEffect(() => watchProjectConfigs(() => setConfigs(projectConfigs())), []);
+  return useMemo(() => {
+    if (!catalog.ready) return "loading";
+    const removed = new Set(catalog.removed);
+    return [...catalog.recent, ...configs.filter((project) => project.host === undefined).map((project) => project.path)]
+      .filter((path) => absolutePath(path) && !removed.has(path));
+  }, [catalog, configs]);
 }
+
+const listed = (projects: KnownProjects): readonly string[] => (typeof projects === "string" ? [] : projects);
 
 function revisionText(view: AssistantRightsView): string {
   if (view.outcome !== "ok") return `The rights file cannot be used (${view.outcome}): ${view.detail}. Saving here replaces it.`;
@@ -49,12 +63,15 @@ function expectedRevisionOf(view: AssistantRightsView): number | undefined {
  * when another editor saved since, and the editor then keeps the operator's edits on top of the newly read file, with
  * the levels saved elsewhere beside them (review r2 F-049).
  */
-export function RightsEditor({ api, desktopProjects, keryxProjects = NO_PROJECTS }: {
+export function RightsEditor({ api, desktopProjects, keryxProjects = "loading" }: {
   api: AssistantSettingsApi;
   /** The projects Desktop knows; the app's own list when absent (tests pass theirs). */
-  desktopProjects?: readonly string[];
-  /** The projects keryx knows (the sessions the assistant covers). */
-  keryxProjects?: readonly string[];
+  desktopProjects?: KnownProjects;
+  /**
+   * The projects keryx knows, as the exact keys an override matches: `status --json` `projects`, the registered
+   * projects and the live sessions' projects, raw (review 2026-12-16 security-code-w3 F-001).
+   */
+  keryxProjects?: KnownProjects;
 }) {
   const heading = useId();
   const scopeId = useId();
@@ -124,9 +141,16 @@ export function RightsEditor({ api, desktopProjects, keryxProjects = NO_PROJECTS
   const savedLabel = (movedElsewhere: boolean) => (movedElsewhere ? "Saved elsewhere" : "Saved");
   // An unusable file reads as the defaults on both sides, yet the banner offers to replace it: Save stays on (review r1 F-074).
   const dirty = view.outcome !== "ok" || !draftsEqual(draft, saved);
-  const known = [...new Set([...(desktopProjects ?? catalogProjects), ...keryxProjects])].sort();
+  const desktop = desktopProjects ?? catalogProjects;
+  const known = [...new Set([...listed(desktop), ...listed(keryxProjects)])].sort();
   const addable = known.filter((project) => !(project in draft.projects));
-  const scopeUnknown = scope !== ALL_PROJECTS && !known.includes(scope);
+  // A project is called unknown only when both lists were read and neither has it (review 2026-12-16 UX-101).
+  const checked = typeof desktop !== "string" && typeof keryxProjects !== "string";
+  const unknown = (project: string) => checked && !known.includes(project);
+  const listsLoading = desktop === "loading" || keryxProjects === "loading";
+  const unchecked = [desktop === "failed" ? "Desktop's" : null, keryxProjects === "failed" ? "keryx's" : null].filter((name) => name !== null);
+  const scopeUnknown = scope !== ALL_PROJECTS && unknown(scope);
+  const scopeUnchecked = scope !== ALL_PROJECTS && !known.includes(scope) && unchecked.length > 0;
   const inherited = (cls: string) => scope === ALL_PROJECTS ? `Default (${draft.default})` : `All projects (${draft.classes[cls] ?? draft.default})`;
 
   /**
@@ -207,17 +231,18 @@ export function RightsEditor({ api, desktopProjects, keryxProjects = NO_PROJECTS
         <div className="settings-row-text">
           <label className="settings-row-title" htmlFor={scopeId}>Rights scope</label>
           {scopeUnknown ? <div className="settings-row-help">Neither Desktop nor keryx knows this project. Its overrides stay until you remove them.</div> : null}
+          {scopeUnchecked ? <div className="settings-row-help">Whether this project is known could not be checked: {unchecked.join(" and ")} project {unchecked.length > 1 ? "lists" : "list"} could not be read.</div> : null}
         </div>
         <select id={scopeId} className="select-compact" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>
           <option value={ALL_PROJECTS}>All projects</option>
-          {Object.keys(draft.projects).sort().map((project) => <option key={project} value={project}>{known.includes(project) ? project : `${project} (unknown project)`}</option>)}
+          {Object.keys(draft.projects).sort().map((project) => <option key={project} value={project}>{unknown(project) ? `${project} (unknown project)` : project}</option>)}
         </select>
       </div>
       <div className="field-row">
         <SettingsField label="Project path" hint="Pick a project Desktop or keryx knows; open a project in Desktop to see it here.">
           {(control) => (
             <select className="select-compact mono" value={pick} disabled={saving || addable.length === 0} onChange={(event) => setPick(event.currentTarget.value)} {...control}>
-              <option value="">{addable.length === 0 ? "No project left to add" : "Choose a project"}</option>
+              <option value="">{addable.length > 0 ? "Choose a project" : listsLoading ? "Loading projects…" : "No project left to add"}</option>
               {addable.map((project) => <option key={project} value={project}>{project}</option>)}
             </select>
           )}
