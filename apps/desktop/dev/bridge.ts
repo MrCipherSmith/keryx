@@ -10,7 +10,8 @@
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
 //   assistant_status / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
-//   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_result(id, ...)
+//   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_wanted(id)
+//   assistant_delivery_result(id, ...)
 //   assistant_attention
 //
 // and receives the same events: acp://message, acp://exit, acp://error,
@@ -666,6 +667,21 @@ function withdrawSend(key: string): void {
   delivery?.finish({ opened: false, reason: SEND_CANCELLED });
 }
 
+const CHAT_ENDED_TAKEN = "closed: the assistant chat ended after the project's session took the text; it is not submitted if it was not yet";
+
+/**
+ * The chat's process ended (exit, stop, relaunch): every send it asked for goes with it (assistant_chat.rs
+ * withdraw_sends). An untaken text is dropped and answered `cancelled`; a taken one leaves the line, so the connection's
+ * `assistant_delivery_wanted` says no and it is never submitted. The generation the caller bumps keeps the answers from
+ * reaching keryx.
+ */
+function endAssistantSends(): void {
+  for (const key of [...assistantChat.inFlight.keys()]) withdrawSend(key);
+  for (const waiting of [...deliveries.values()]) {
+    for (const delivery of [...waiting]) delivery.finish({ reason: CHAT_ENDED_TAKEN }, true);
+  }
+}
+
 function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   const previous = assistantChat.owner;
   assistantChat.owner = ws;
@@ -678,6 +694,7 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   const workspace = assistantWorkspace();
   mkdirSync(workspace, { recursive: true, mode: 0o700 });
   const proc = Bun.spawn([...KERYX_CMD, "acp", "--profile", "assistant"], { cwd: workspace, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  endAssistantSends();
   const gen = ++assistantChat.gen;
   assistantChat.proc = proc;
   assistantChat.pending.clear();
@@ -716,6 +733,8 @@ function assistantChatStart(ws: ServerWebSocket<Conn>): Json {
   });
   void proc.exited.then((code) => {
     if (assistantChat.gen !== gen) return;
+    endAssistantSends();
+    assistantChat.gen++;
     assistantChat.proc = null;
     assistantChat.pending.clear();
     assistantChat.turns.clear();
@@ -753,6 +772,7 @@ function assistantChatSend(ws: ServerWebSocket<Conn>, message: string): null {
 
 function assistantChatStop(ws: ServerWebSocket<Conn>): null {
   if (assistantChat.owner && assistantChat.owner !== ws) throw new Error(NOT_ASSISTANT_OWNER);
+  endAssistantSends();
   assistantChat.gen++;
   assistantChat.proc?.kill();
   assistantChat.proc = null;
@@ -861,8 +881,10 @@ function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean
   if (!delivery || delivery.id !== args.id) return false;
   const sessionId = typeof args.sessionId === "string" && args.sessionId ? args.sessionId : null;
   const error = typeof args.error === "string" && args.error ? args.error : null;
-  // `queued`: the session was running a turn and the text waits in its queue. The answer is final.
-  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(args.queued === true ? { queued: true } : {}) }
+  // `queued`: the session was running a turn and the text waits in its queue (`paused`: until the operator resumes it).
+  // The answer is final.
+  const queued = args.queued === true;
+  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(queued ? { queued: true } : {}), ...(queued && args.paused === true ? { paused: true } : {}) }
     : { opened: false, reason: error ?? "not-ready: the project's session gave no answer; nothing was sent" });
   return true;
 }
@@ -1109,6 +1131,9 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       delivery.taken = true;
       return { id: delivery.id, text: delivery.text, newSession: delivery.newSession };
     }
+    case "assistant_delivery_wanted":
+      // A text this connection took is wanted while it waits for its report; gone once the chat that sent it ended.
+      return (deliveries.get(ws) ?? []).some((d) => d.id === args.id);
     case "assistant_delivery_result":
       return assistantDeliveryResult(ws, args);
     case "assistant_attention":

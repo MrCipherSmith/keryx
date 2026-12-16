@@ -69,6 +69,11 @@ class FakeAssistant {
   /** A send waits for `releaseSends` (the project's session has not taken the text yet). */
   holdSends = false;
   private heldSends: Array<() => void> = [];
+  /** session/new answers wait for `releaseNew` (keryx has not answered New chat yet). */
+  holdNew = false;
+  private heldNews: Array<() => void> = [];
+  /** The session of every prompt keryx received, in order. */
+  promptSessions: string[] = [];
   private held: Array<(stopReason: string) => void> = [];
   private nextRequest = 100;
 
@@ -152,6 +157,14 @@ class FakeAssistant {
     return id;
   }
 
+  releaseNew() {
+    for (const f of this.heldNews.splice(0)) f();
+  }
+
+  get newsWaiting() {
+    return this.heldNews.length;
+  }
+
   releaseSends() {
     for (const f of this.heldSends.splice(0)) f();
   }
@@ -180,6 +193,10 @@ class FakeAssistant {
         this.news += 1;
         const sessionId = `chat-${this.news}`;
         this.sessions.set(sessionId, []);
+        if (this.holdNew) {
+          this.heldNews.push(() => this.reply(msg.id, { sessionId }));
+          return;
+        }
         return this.reply(msg.id, { sessionId });
       }
       case "session/load": {
@@ -196,6 +213,7 @@ class FakeAssistant {
         const prompt = p.prompt as Array<{ text?: string }>;
         const text = prompt.map((b) => b.text ?? "").join("");
         this.prompts.push(text);
+        this.promptSessions.push(sessionId);
         const history = this.sessions.get(sessionId) ?? [];
         const answer = `You said: ${text}`;
         history.push({ sessionUpdate: "user_message_chunk", content: { type: "text", text } });
@@ -590,4 +608,46 @@ test("queue: a view that loses the chat keeps its queue unsent; Use here brings 
   await React.act(async () => button(a.el, "Resume queue")!.click());
   await waitFor(() => fake.prompts.length === 2);
   expect(fake.prompts).toEqual(["first", "waiting"]);
+});
+
+// ---- review r2 F-027: nothing runs in the old session while New chat waits for keryx ----
+
+test("R2 F-027: while New chat waits for session/new the composer is held and says so; the next message goes to the new chat", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await type(a.el, "old topic");
+  await waitFor(() => text(a.el).includes("You said: old topic"));
+  fake.holdNew = true;
+  await React.act(async () => button(a.el, "New chat")!.click());
+  await waitFor(() => fake.newsWaiting === 1);
+  expect(composer(a.el).disabled).toBe(true);
+  expect(composer(a.el).placeholder).toContain("Starting a new chat");
+  await type(a.el, "sent during new chat");
+  await settle();
+  expect(fake.prompts).toEqual(["old topic"]);
+  fake.releaseNew();
+  await waitFor(() => fake.storedId === "chat-2" && ready(a)());
+  await type(a.el, "first in the new chat");
+  await waitFor(() => text(a.el).includes("You said: first in the new chat"));
+  expect(fake.promptSessions).toEqual(["chat-1", "chat-2"]);
+});
+
+test("R2 F-027: a queue resumed while New chat waits for session/new sends nothing into the old session", async () => {
+  const fake = new FakeAssistant();
+  const a = await runningTurn(fake);
+  await type(a.el, "after stop");
+  await waitFor(() => queueRows(a.el).length === 1);
+  await React.act(async () => a.el.querySelector<HTMLButtonElement>('.assistant-chat button[aria-label="Stop"]')!.click());
+  await waitFor(() => fake.cancels === 1 && button(a.el, "Resume queue") !== undefined && !button(a.el, "New chat")!.disabled);
+  fake.holdNew = true;
+  await React.act(async () => button(a.el, "New chat")!.click());
+  await waitFor(() => fake.newsWaiting === 1);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await settle();
+  expect(fake.prompts).toEqual(["first"]);
+  fake.releaseNew();
+  await waitFor(() => fake.storedId === "chat-2" && ready(a)());
+  await settle();
+  expect(fake.promptSessions).toEqual(["chat-1"]);
 });

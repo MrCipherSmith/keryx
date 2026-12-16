@@ -509,7 +509,7 @@ test("F-064: without a model list (the welcome screen) both are typed, a saved c
 test("F-064: a refused chat model names the field and keeps the saved choice; a model without a provider is refused before anything runs", async () => {
   const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
   await mount(cli);
-  cli.refuse("configSet", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.");
+  cli.refuse("configSet", "Not saved: chat.model must be empty or a name of at most 200 characters with no spaces. config.json is unchanged.", "chat.model");
   await setValue("Chat model", "bad name");
   await click("Save chat model");
   expect(errorOf("Chat model")).toContain("chat.model");
@@ -519,5 +519,60 @@ test("F-064: a refused chat model names the field and keeps the saved choice; a 
   await setValue("Chat provider", "");
   await click("Save chat model");
   expect(errorOf("Chat model")).toContain("provider");
-  expect(cli.count("configSet")).toBe(1);
+  // The pair is written as one (review r2 F-001): the unchanged provider went first, nothing ran for the second save.
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "ollama"], ["configSet", "chat.model", "bad name"]]);
+});
+
+// ---- review r2 F-001 / F-018: provider and model are one pair ----
+
+test("R2 F-001: a chat model switched elsewhere since the tab loaded is not overwritten half; the conflict is shown and the pair reloads", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  // The assistant chat's own model switch writes the pair after the tab loaded.
+  cli.state.config.chat = { provider: "ollama", model: "qwen" };
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.count("configSet")).toBe(0);
+  expect(errorOf("Chat provider")).toContain("changed elsewhere");
+  expect(errorOf("Chat provider")).toContain("Nothing was overwritten");
+  expect(field("Chat provider").value).toBe("ollama");
+  expect(field("Chat model").value).toBe("qwen");
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+
+  // Chosen again on the reloaded pair, it saves both keys.
+  await setValue("Chat provider", "anthropic");
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
+  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
+  expect(errorOf("Chat provider")).toBe("");
+});
+
+test("R2 F-001: changing only the model writes the provider with it", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "anthropic", model: "opus" } } });
+  await mount(cli, MODELS);
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([["configSet", "chat.provider", "anthropic"], ["configSet", "chat.model", "sonnet"]]);
+  expect(cli.state.config.chat).toEqual({ provider: "anthropic", model: "sonnet" });
+});
+
+test("R2 F-018: a model refused after a new provider was saved puts the saved provider back, so no mixed pair stays", async () => {
+  const cli = fakeCli({ config: { ...defaultConfig(), chat: { provider: "ollama", model: "qwen" } } });
+  await mount(cli, MODELS);
+  cli.refuse("configSet", "Not saved: chat.model is not known to anthropic. config.json is unchanged.", "chat.model");
+  await setValue("Chat provider", "anthropic");
+  await setValue("Chat model", "sonnet");
+  await click("Save chat model");
+  expect(cli.calls.filter(([verb]) => verb === "configSet")).toEqual([
+    ["configSet", "chat.provider", "anthropic"],
+    ["configSet", "chat.model", "sonnet"],
+    ["configSet", "chat.provider", "ollama"],
+  ]);
+  expect(cli.state.config.chat).toEqual({ provider: "ollama", model: "qwen" });
+  expect(errorOf("Chat model")).toContain("chat.model");
+  expect(errorOf("Chat model")).toContain("ollama");
+  // The refused choice stays for correction, beside what is saved.
+  expect(field("Chat provider").value).toBe("anthropic");
+  expect(text()).toContain("Saved: ollama");
 });

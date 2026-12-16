@@ -80,6 +80,10 @@ export interface DeliverySurface {
   sendPrompt(text: string, sessionId: string): boolean;
   /** Puts the text in the session's queue (the composer's): sent once when its turn ends. False when not held. */
   queuePrompt(text: string, sessionId: string): boolean;
+  /** The session's queue is paused: a text put in it waits until the operator resumes the queue, not the turn's end. */
+  queuePaused(sessionId: string): boolean;
+  /** Delivery `id` is still wanted: false once the assistant chat that sent it ended (exited, stopped, restarted). */
+  stillWanted(id: number): Promise<boolean>;
 }
 
 /** The parts of the session state that say whether it can take a delivery. */
@@ -104,13 +108,18 @@ export function deliveryReadiness(state: DeliveryState, fatal: unknown): Deliver
 /**
  * Submit `delivery` to the shown session, or to a new one when it asks for that. A session whose turn slot is taken (a
  * turn running, a keryx command such as /compact in flight, a load holding it) takes the text into its queue, as a
- * message typed during a turn does: it goes out once the slot is free, and the answer says `queued`. A prompt is sent
- * only when the slot is free, so "sent" is never said of a turn keryx then refuses. The answer is final: a queued text
+ * message typed during a turn does: it goes out once the slot is free, and the answer says `queued` (and `paused` when
+ * that queue is paused: then it waits until the operator resumes it). A prompt is sent only when the slot is free, so
+ * "sent" is never said of a turn keryx then refuses. Just before the text goes anywhere the host is asked whether it is
+ * still wanted, so a text whose assistant chat ended meanwhile is not submitted. The answer is final: a queued text
  * dropped later (the view or session closed first) is not reported again.
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
+  const ended = { error: "cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent" };
   let sessionId: string | null;
   if (delivery.newSession) {
+    // Asked before a session is opened for it too, so a chat that already ended leaves no empty session behind.
+    if (!(await surface.stillWanted(delivery.id))) return ended;
     try {
       sessionId = await surface.newSession();
     } catch (error) {
@@ -121,9 +130,12 @@ export async function deliverToSession(delivery: AssistantDelivery, surface: Del
     sessionId = surface.shownSessionId();
     if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
   }
+  if (!(await surface.stillWanted(delivery.id))) return ended;
   if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
   // A new session that refused the prompt with its slot free will not take it later either.
-  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) return { sessionId, queued: true };
+  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) {
+    return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true } : { sessionId, queued: true };
+  }
   return { error: delivery.newSession
     ? "not-ready: the new session did not take the text; nothing was sent"
     : "not-ready: the project's session cannot take or queue the text; nothing was sent" };

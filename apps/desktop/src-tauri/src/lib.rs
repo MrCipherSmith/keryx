@@ -157,6 +157,7 @@ pub fn run() {
             assistant_chat::assistant_send_to_project,
             assistant_chat::assistant_take_delivery,
             assistant_chat::assistant_delivery_result,
+            assistant_chat::assistant_delivery_wanted,
             assistant_chat::assistant_attention,
                 telegram_serve::telegram_serve_status,
             telegram_serve::telegram_serve_start,

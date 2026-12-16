@@ -19,6 +19,7 @@ mockIPC((command, args) => {
     case "assistant_acp_start":
     case "assistant_send_to_project":
     case "assistant_take_delivery":
+    case "assistant_delivery_wanted":
     case "assistant_attention":
       return next;
     case "assistant_acp_send":
@@ -89,6 +90,13 @@ await platform.assistantDeliveryResult(5, { error: "not-ready: no session" });
 assert.deepEqual(calls.at(-1)?.args, { id: 5, error: "not-ready: no session" });
 await platform.assistantDeliveryResult(6, { sessionId: "s-2", queued: true });
 assert.deepEqual(calls.at(-1)?.args, { id: 6, sessionId: "s-2", queued: true });
+// Review r2 F-028: a text queued into a paused queue says so.
+await platform.assistantDeliveryResult(7, { sessionId: "s-2", queued: true, paused: true });
+assert.deepEqual(calls.at(-1)?.args, { id: 7, sessionId: "s-2", queued: true, paused: true });
+// Review r2 F-015: the view asks whether a delivery it took is still wanted before it submits it.
+next = false;
+assert.equal(await platform.assistantDeliveryWanted(8), false);
+assert.deepEqual(calls.at(-1), { command: "assistant_delivery_wanted", args: { id: 8 } });
 
 clearMocks();
 unregisterDom();

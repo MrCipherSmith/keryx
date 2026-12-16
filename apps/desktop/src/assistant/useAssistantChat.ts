@@ -77,6 +77,8 @@ export interface AssistantChatOptions {
 const BUSY_RETRY_MS = 2000;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
+/** The composer's hold while New chat waits for keryx's new session. */
+const NEW_CHAT_STARTING = "Starting a new chat… Send once it opens.";
 
 function isBusyRefusal(e: unknown): boolean {
   return e instanceof RpcError && (e.data as { condition?: unknown } | undefined)?.condition === "session-busy";
@@ -373,7 +375,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   /**
    * New chat: a fresh keryx session for the assistant, stored for every view, so a later attach (another window, the
    * next launch) loads only it instead of replaying the whole history. The old session stays in keryx, no longer
-   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs.
+   * attached. The process, its single owner and the takeover rules are unchanged. Refused while a turn runs; while keryx
+   * answers `session/new` nothing is sent (the composer is held and says so, the queue waits), so no message runs in
+   * the session about to be left.
    */
   const startingChat = useRef(false);
   const [newChatBusy, setNewChatBusy] = useState(false);
@@ -410,7 +414,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const l = live.current;
     const client = l.client;
     const sessionId = l.sessionId;
-    if (!client || !l.initialized || !sessionId || l.turn || !text.trim()) return false;
+    if (startingChat.current || !client || !l.initialized || !sessionId || l.turn || !text.trim()) return false;
     if (winRef.current.convs[sessionId]?.busy) return false;
     const sendId = ++sendSequence.current;
     l.turn = true;
@@ -449,7 +453,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const submit = useCallback((text: string): boolean => {
     const l = live.current;
     const sessionId = l.sessionId;
-    if (!l.client || !l.initialized || !sessionId || !text.trim()) return false;
+    // New chat is switching sessions: the message is neither sent nor queued into the session it leaves.
+    if (startingChat.current || !l.client || !l.initialized || !sessionId || !text.trim()) return false;
     if (l.turn || winRef.current.convs[sessionId]?.busy) {
       dispatch({ t: "queueAdd", sessionId, text });
       return true;
@@ -544,7 +549,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   return {
     status,
     state,
-    disabledReason: composerBlock(status, state.sessionId),
+    disabledReason: newChatBusy && status.kind === "ready" ? NEW_CHAT_STARTING : composerBlock(status, state.sessionId),
     permissions: shownDialogs.permissions,
     asks: shownDialogs.asks,
     restarting: restartBusy,

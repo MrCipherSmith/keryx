@@ -80,10 +80,11 @@ export async function listenAssistantChat(l: AssistantChatListeners): Promise<Un
 
 /**
  * keryx's answer to `_keryx/assistant/send_to_project`. `queued`: the session was running a turn and the text waits in
- * its queue, sent once that turn ends. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`,
- * `queue-full`, `not-ready`, `cancelled`, `closed` or `timeout`.
+ * its queue, sent once that turn ends; `paused` beside it: that queue is paused, and the text waits until the operator
+ * resumes it. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
+ * `cancelled`, `closed` or `timeout`.
  */
-export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true } | { opened: false; reason: string };
+export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true; paused?: true } | { opened: false; reason: string };
 
 /** The JSON-RPC id of an agent → client request, as keryx sent it. */
 export type RequestId = string | number;
@@ -116,14 +117,22 @@ export interface AssistantDelivery {
   newSession: boolean;
 }
 
-/** The session took the text (`queued`: into its queue, behind the running turn), or why nothing was sent. */
-export type AssistantDeliveryReport = { sessionId: string; queued?: true } | { error: string };
+/**
+ * The session took the text (`queued`: into its queue, behind the running turn; `paused`: that queue is paused, so it
+ * waits until the operator resumes it), or why nothing was sent.
+ */
+export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true } | { error: string };
 
 /** The oldest delivery waiting for this view, if any. It stays until `assistantDeliveryResult` reports on it. */
 export const assistantTakeDelivery = () => invoke<AssistantDelivery | null>("assistant_take_delivery");
+/**
+ * Whether delivery `id`, which this view took, is still wanted: false once the assistant chat that sent it ended (its
+ * process exited, was stopped or restarted). Asked just before the text is submitted.
+ */
+export const assistantDeliveryWanted = (id: number) => invoke<boolean>("assistant_delivery_wanted", { id });
 export const assistantDeliveryResult = (id: number, report: AssistantDeliveryReport) =>
   invoke<boolean>("assistant_delivery_result", "sessionId" in report
-    ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}) }
+    ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}), ...(report.paused ? { paused: true } : {}) }
     : { id, error: report.error });
 /** A delivery is waiting for this view. */
 export const onAssistantDelivery = (handler: () => void) => listen<unknown>("assistant://delivery", () => handler());

@@ -151,12 +151,15 @@ impl AppState {
     }
 
     /// `proc` exited on its own: forget it, when it is still the one
-    /// installed for `key`, so the next start launches a new one.
-    pub(crate) fn forget_exited(&self, key: &str, proc: &Arc<AcpProcess>) {
+    /// installed for `key`, so the next start launches a new one. True when
+    /// it was: false for a process a stop or a newer start already replaced.
+    pub(crate) fn forget_exited(&self, key: &str, proc: &Arc<AcpProcess>) -> bool {
         let mut sessions = self.sessions.lock().unwrap();
         if sessions.live.get(key).is_some_and(|i| Arc::ptr_eq(&i.proc, proc)) {
             sessions.live.remove(key);
+            return true;
         }
+        false
     }
 
     /// Start session `start` (from `begin_start`) for `label`: stop the process
@@ -887,9 +890,9 @@ mod tests {
         let first = sleeper();
         state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((first.clone(), ()))).unwrap();
         // A process from another start is never forgotten in its place.
-        state.forget_exited("assistant", &sleeper());
+        assert!(!state.forget_exited("assistant", &sleeper()));
         assert!(state.session("assistant").is_some_and(|p| Arc::ptr_eq(&p, &first)));
-        state.forget_exited("assistant", &first);
+        assert!(state.forget_exited("assistant", &first), "the installed process is the one that ended");
         assert!(state.session("assistant").is_none());
         let second = sleeper();
         let launched = state.start_or_attach("assistant", state.begin_start("assistant"), || Ok((second.clone(), ()))).unwrap();

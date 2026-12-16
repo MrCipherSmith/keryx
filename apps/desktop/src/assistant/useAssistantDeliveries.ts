@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   assistantDeliveryResult,
+  assistantDeliveryWanted,
   assistantTakeDelivery,
   onAssistantDelivery,
 } from "../platform/assistant";
@@ -14,16 +15,27 @@ export interface DeliveryHost {
   canStartTurn(sessionId: string): boolean;
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
+  queuePaused(sessionId: string): boolean;
 }
 
-/** What `deliverToSession` uses of the view's session, read from `host()` at each call. */
-export function deliverySurface(host: () => DeliveryHost): DeliverySurface {
+/** Only the host's own `false` withdraws a delivery: a host that gives no answer leaves it as it was. */
+async function wantedByHost(id: number): Promise<boolean> {
+  return (await assistantDeliveryWanted(id)) !== false;
+}
+
+/**
+ * What `deliverToSession` uses of the view's session, read from `host()` at each call; whether a delivery is still
+ * wanted comes from the host (`wanted`, the platform by default).
+ */
+export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) => Promise<boolean> = wantedByHost): DeliverySurface {
   return {
     shownSessionId: () => host().state.sessionId,
     newSession: () => host().newSession(),
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
     sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
     queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
+    queuePaused: (sessionId) => host().queuePaused(sessionId),
+    stillWanted: wanted,
   };
 }
 

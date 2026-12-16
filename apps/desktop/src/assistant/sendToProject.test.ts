@@ -98,6 +98,8 @@ function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { 
     queuePrompt: () => {
       throw new Error("an idle session is not queued to");
     },
+    queuePaused: () => false,
+    stillWanted: async () => true,
     ...overrides,
   };
 }
@@ -160,6 +162,8 @@ function projectWindow() {
       apply({ t: "queueAdd", sessionId, text });
       return true;
     },
+    queuePaused: (sessionId) => Boolean(w.convs[sessionId]?.queuePaused),
+    stillWanted: async () => true,
   };
   const drain = () => {
     const conv = w.convs.s1;
@@ -237,5 +241,56 @@ describe("a text for a session whose turn slot is held", () => {
     const failed = await deliverToSession({ id: 14, text: "x", newSession: false }, none);
     expect("error" in failed && failed.error.startsWith("not-ready:")).toBe(true);
     expect(none.sent).toEqual([]);
+  });
+});
+
+// Review r2 F-028 (Desktop half): a paused queue is not drained when the turn ends (`pendingQueueSend` returns null
+// while `queuePaused`), so the answer says the text waits there until the operator resumes the queue.
+describe("a text for a session whose queue is paused", () => {
+  test("is answered queued and paused, and is not sent when the turn ends", async () => {
+    const p = projectWindow();
+    p.apply({ t: "busy", sessionId: "s1", busy: true });
+    p.apply({ t: "queueAdd", sessionId: "s1", text: "the operator's earlier message" });
+    p.apply({ t: "queuePause", sessionId: "s1", paused: true });
+    expect(await deliverToSession({ id: 15, text: "from the assistant", newSession: false }, p.surface)).toEqual({ sessionId: "s1", queued: true, paused: true });
+    expect(p.queue()).toEqual(["the operator's earlier message", "from the assistant"]);
+    p.apply({ t: "busy", sessionId: "s1", busy: false });
+    p.drain();
+    expect(p.sent).toEqual([]);
+    // Resumed by the operator, it goes in order.
+    p.apply({ t: "queuePause", sessionId: "s1", paused: false });
+    p.drain();
+    expect(p.sent).toEqual(["the operator's earlier message"]);
+  });
+});
+
+// Review r2 F-015: the view asks the host just before it submits a text it took; once the assistant chat that sent it
+// ended (exited, stopped, restarted) the text is not submitted, queued or sent into a new session.
+describe("a text whose assistant chat ended after the view took it", () => {
+  test("is not submitted, and the report says nothing was sent", async () => {
+    const asked: number[] = [];
+    const gone = surface({ stillWanted: async (id) => (asked.push(id), false), canStartTurn: () => true });
+    const report = await deliverToSession({ id: 16, text: "run the tests", newSession: false }, gone);
+    expect("error" in report && report.error.startsWith("cancelled:")).toBe(true);
+    expect("error" in report && report.error.endsWith("nothing was sent")).toBe(true);
+    expect(gone.sent).toEqual([]);
+    expect(asked).toEqual([16]);
+
+    let queued = false;
+    const busy = surface({ stillWanted: async () => false, canStartTurn: () => false, queuePrompt: () => (queued = true) });
+    expect("error" in await deliverToSession({ id: 17, text: "later", newSession: false }, busy)).toBe(true);
+    expect(queued).toBe(false);
+
+    // A chat that already ended opens no new session for the text.
+    let opened = 0;
+    const fresh = surface({ stillWanted: async () => false, newSession: async () => (opened++, "fresh") });
+    expect("error" in await deliverToSession({ id: 18, text: "fresh", newSession: true }, fresh)).toBe(true);
+    expect(fresh.sent).toEqual([]);
+    expect(opened).toBe(0);
+    // One that ends while the new session opens: the text does not go into it.
+    const answers = [true, false];
+    const during = surface({ stillWanted: async () => answers.shift() ?? false });
+    expect("error" in await deliverToSession({ id: 19, text: "fresh", newSession: true }, during)).toBe(true);
+    expect(during.sent).toEqual([]);
   });
 });

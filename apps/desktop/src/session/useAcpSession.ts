@@ -1595,6 +1595,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       dispatch({ t: "queueAdd", sessionId, text });
       return true;
     },
+    /** `sessionId`'s queue is paused: it is not sent when the turn slot frees, only once the operator resumes it. */
+    queuePaused: (sessionId: string): boolean => Boolean(winRef.current.convs[sessionId]?.queuePaused),
     // `options`: the launch settings, sent beside the review they belong to. keryx routes reviewers by this copy and by
     // no other, so the model pools the operator chose do not depend on what the agent does with the turn's text.
     sendManagedReviewPrompt: (text: string, id: string, managedReview: ManagedReviewTarget, deadline?: number, options?: DeskReviewOptions) => {
