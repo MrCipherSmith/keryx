@@ -24,6 +24,8 @@ import {
   type ProviderConnectResult,
   type ProviderDisconnectResult,
   type ProviderInfo,
+  type ProviderLoginCancelParams,
+  type ProviderLoginParams,
   type ProviderLoginResult,
   type ProviderRenameResult,
   type ProviderTestResult,
@@ -65,8 +67,11 @@ export function useProvidersDialog() {
 const typeLabelOf = (providers: readonly ProviderInfo[], p: ProviderInfo): string =>
   p.typeLabel ?? (p.accountOf !== undefined ? providers.find((x) => x.id === p.accountOf)?.label : undefined) ?? p.label;
 
-/** Abandoned new-account logins: their accounts' challenges are stale and no later login may adopt them. */
-const staleAccounts = new Set<string>();
+/**
+ * What the Connected tab lists, and so what its badge counts: connected providers, and every further
+ * account even while it is signed out, so it can be signed in again or removed.
+ */
+const onConnectedTab = (p: ProviderInfo): boolean => p.connected || p.accountOf !== undefined;
 
 const newRequestId = (): string => globalThis.crypto?.randomUUID?.() ?? `login-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
@@ -161,7 +166,7 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
           {tabs.map((t) => (
             <button key={t} className="tab" role="tab" aria-selected={active === t} onClick={() => setTab(t)}>
               {t === "connected" ? "Connected" : t === "add" ? "Add" : "Search"}
-              {t === "connected" && providers ? <span className="tab-count">{providers.filter((p) => p.connected).length}</span> : null}
+              {t === "connected" && providers ? <span className="tab-count">{providers.filter(onConnectedTab).length}</span> : null}
             </button>
           ))}
         </div>
@@ -191,8 +196,12 @@ export function ProvidersDialog({ request, api, onClose }: { request: ProvidersR
           providers={providers}
           api={api}
           presel={presel}
-          onConnected={(label) => {
-            setNote(`${label} is connected. Pick one of its models in the model menu to use it.`);
+          onConnected={(label, unchecked) => {
+            setNote(
+              unchecked
+                ? `${label} is saved, but its key was not checked: keryx has no live model list for this provider. A wrong key shows on the first turn.`
+                : `${label} is connected. Pick one of its models in the model menu to use it.`,
+            );
             setPresel(null);
             setTab("connected");
             void refresh();
@@ -225,8 +234,7 @@ function ConnectedTab({
   const [confirm, setConfirm] = useState<ProviderInfo | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
 
-  // A further account whose credential is gone stays listed, so it can be signed in again or removed.
-  const connected = providers.filter((p) => p.connected || p.accountOf !== undefined);
+  const connected = providers.filter(onConnectedTab);
   const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
   // An account (a further one, or a type that can have more) can be named; an older keryx cannot rename.
   const canRename = (p: ProviderInfo) => supportsRename(api.extensions) && (p.accountOf !== undefined || p.nextAccountId !== undefined);
@@ -397,7 +405,18 @@ function RenameForm({ provider, api, onCancel, onRenamed }: { provider: Provider
 
 const CUSTOM = "__custom__";
 
-function AddTab({ providers, api, presel, onConnected }: { providers: ProviderInfo[]; api: ProvidersApi; presel: string | null; onConnected: (label: string) => void }) {
+function AddTab({
+  providers,
+  api,
+  presel,
+  onConnected,
+}: {
+  providers: ProviderInfo[];
+  api: ProvidersApi;
+  presel: string | null;
+  /** `unchecked`: keryx saved the key without a live check (it has no live model list for the type). */
+  onConnected: (label: string, unchecked?: boolean) => void;
+}) {
   const [picked, setPicked] = useState<string | null>(presel);
   // "Add another account" of the picked provider, rather than connecting (or reconnecting) it.
   const [another, setAnother] = useState(false);
@@ -495,8 +514,8 @@ function ConnectForm({
   api: ProvidersApi;
   /** Add another account of this provider: `suggested` prefills its Name (the id keryx would give it). */
   newAccount?: { suggested: string };
-  /** `label` is what the "connected" note names: the provider, or the new account. */
-  onConnected: (label: string) => void;
+  /** `label` is what the "connected" note names: the provider, or the new account. `unchecked`: saved without a live check. */
+  onConnected: (label: string, unchecked?: boolean) => void;
 }) {
   const hasKey = provider.authMethods.includes("api-key");
   const hasDevice = provider.authMethods.includes("device-code");
@@ -537,7 +556,7 @@ function ConnectForm({
       if (provider.needsBaseUrl) params.baseUrl = url;
       if (account) params.newAccount = account;
       const r = await api.request<ProviderConnectResult>(PROVIDERS_CONNECT, params);
-      if (r?.ok) onConnected(connectedLabel(r.providerId));
+      if (r?.ok) onConnected(connectedLabel(r.providerId), r.checked === false);
       else setError(scrub(retryHint(r ?? { ok: false })));
     } catch (e) {
       setError(scrub(errText(e)));
@@ -682,26 +701,21 @@ function DeviceLogin({
   const [message, setMessage] = useState<string | null>(null);
   const loginId = useRef<string | null>(null);
   const live = useRef(false);
-  // A new account's id is keryx's to give, so its first challenge is matched by type (`accountOf`)
-  // while this login is pending, and every later one by the id that challenge carried.
   const addsAccount = newAccount !== undefined;
-  const pending = useRef(false);
-  const accountId = useRef<string | null>(null);
-  // This login's own tag, sent with `newAccount`: a challenge that carries one is adopted only when it is ours.
+  // This login's own tag, sent with every login while it runs (null otherwise). keryx echoes it in the
+  // login's challenge, and `login_cancel { requestId }` ends the login before that challenge arrives.
   const requestId = useRef<string | null>(null);
-  // Set while an unmounted login still awaits its first challenge, so that login can be cancelled.
-  const orphanOff = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     live.current = true;
     const ours = (c: LoginChallenge): boolean => {
-      if (!addsAccount) return c.providerId === provider.id;
-      if (accountId.current !== null) return c.providerId === accountId.current;
-      // keryx echoes the tag: another login's challenge is never ours. An older keryx sends none (matched by type below).
-      if (c.requestId !== undefined && c.requestId !== requestId.current) return false;
-      if (!pending.current || c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return false;
-      accountId.current = c.providerId;
-      return true;
+      if (requestId.current === null) return false;
+      // A tagged challenge is this login's only when it carries this login's own tag: another login's,
+      // or one this dialog left, is never adopted. Only a tag can match a new account's challenge,
+      // whose id keryx gives.
+      if (c.requestId !== undefined) return c.requestId === requestId.current;
+      // A keryx released before accounts echoes no tag and runs no new-account login.
+      return !addsAccount && c.providerId === provider.id;
     };
     const off = api.onChallenge((c) => {
       if (!ours(c)) return;
@@ -711,21 +725,12 @@ function DeviceLogin({
     return () => {
       live.current = false;
       off();
-      // Closing the dialog mid-login ends the login on keryx's side too.
-      if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current }).catch(() => {});
-      else if (addsAccount && pending.current && accountId.current === null) {
-        // No challenge yet: its loginId is unknown. Cancel it when it arrives, and keep a later login from adopting it.
-        const tag = requestId.current;
-        const stop = api.onChallenge((c) => {
-          if (c.accountOf !== provider.id || staleAccounts.has(c.providerId)) return;
-          if (c.requestId !== undefined && c.requestId !== tag) return; // another login's challenge: not ours to cancel
-          staleAccounts.add(c.providerId);
-          stop();
-          orphanOff.current = null;
-          void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: c.loginId }).catch(() => {}).finally(() => staleAccounts.delete(c.providerId));
-        });
-        orphanOff.current = stop;
-      }
+      // Leaving the form mid-login (another provider, another tab, closing the dialog) ends the login on
+      // keryx's side too: by the loginId its challenge carried, else, before that challenge, by its tag
+      // (LOG-R2-W6-F-001). keryx then accepts a new login for the same provider at once.
+      const naming: ProviderLoginCancelParams | null =
+        loginId.current !== null ? { loginId: loginId.current } : requestId.current !== null ? { requestId: requestId.current } : null;
+      if (naming !== null) void api.request(PROVIDERS_LOGIN_CANCEL, naming).catch(() => {});
     };
   }, [api, provider.id, addsAccount]);
 
@@ -736,24 +741,20 @@ function DeviceLogin({
     setMessage(null);
     setChallenge(null);
     loginId.current = null;
-    accountId.current = null;
-    pending.current = true;
-    const tag = newAccount ? newRequestId() : null;
+    const tag = newRequestId();
     requestId.current = tag;
     try {
-      const params = newAccount && tag !== null ? { providerId: provider.id, newAccount: { ...newAccount, requestId: tag } } : { providerId: provider.id };
+      const params: ProviderLoginParams = { providerId: provider.id, requestId: tag, ...(newAccount ? { newAccount } : {}) };
       const r = await api.request<ProviderLoginResult>(PROVIDERS_LOGIN, params);
       if (!live.current) return;
-      loginId.current = null;
       if (r?.outcome === "connected") onConnected(r.providerId);
       else setMessage(r?.outcome === "cancelled" ? "Sign-in cancelled." : r?.error || "Sign-in failed.");
     } catch (e) {
       if (live.current) setMessage(errText(e));
     } finally {
-      pending.current = false;
-      accountId.current = null;
-      orphanOff.current?.();
-      orphanOff.current = null;
+      // The login is over: nothing is left to cancel, and no later challenge is its.
+      loginId.current = null;
+      requestId.current = null;
       if (live.current) {
         setWaiting(false);
         setChallenge(null);
@@ -762,7 +763,7 @@ function DeviceLogin({
   };
 
   const cancel = () => {
-    if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current }).catch(() => {});
+    if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current } satisfies ProviderLoginCancelParams).catch(() => {});
   };
 
   const open = async (url: string) => {

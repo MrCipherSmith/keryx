@@ -27,9 +27,10 @@
 // its own (`deepseek-2`) with a record in `auth.json` (`../lib/provider-accounts`).
 // `list` shows one row per account under its name, with `accountOf` naming the
 // type; every per-type decision (auth methods, locked endpoint, codex) asks the
-// account's TYPE. `connect`/`login` with `newAccount` create the account first,
-// then check it live; a rejected key, a failed or a cancelled login removes the
-// account again, so a failed add leaves nothing. A new account's API key goes
+// account's TYPE. `connect` with `newAccount` checks the key live first and
+// saves the account only when it passed; `login` with `newAccount` creates the
+// account, then signs it in, and a failed or cancelled login removes it again,
+// so a failed add leaves nothing. A new account's API key goes
 // into its record only — never `saveApiKey`, never the env. An api-key connect
 // to an existing further account replaces that account's key, after the new
 // key passed the live check. Rules every surface shares (the locked endpoints,
@@ -68,6 +69,7 @@ import {
   providerTypeOf,
   renameProviderAccount,
   setProviderAccountKey,
+  validateAccountName,
   type ProviderAccountSummary,
 } from "../lib/provider-accounts";
 import {
@@ -177,18 +179,13 @@ function optionalString(obj: Record<string, unknown>, field: string, method: str
   return value;
 }
 
-/** `newAccount: { name?, requestId? }` of `connect`/`login`; absent (or null) is the request as it always was. */
+/** `newAccount: { name? }` of `connect`/`login`; absent (or null) is the request as it always was. */
 function newAccountOf(obj: Record<string, unknown>, method: string): NewAccountRequest | undefined {
   const value = obj["newAccount"];
   if (value === undefined || value === null) return undefined;
   if (typeof value !== "object" || Array.isArray(value)) refuse(`${method}: newAccount must be an object`, { field: "newAccount" });
-  const fields = value as Record<string, unknown>;
-  const name = optionalString(fields, "name", method);
-  const requestId = optionalString(fields, "requestId", method);
-  return {
-    ...(name !== undefined && name.trim().length > 0 ? { name } : {}),
-    ...(requestId !== undefined ? { requestId } : {}),
-  };
+  const name = optionalString(value as Record<string, unknown>, "name", method);
+  return name !== undefined && name.trim().length > 0 ? { name } : {};
 }
 
 const errorMessage = (error: unknown, fallback: string): string => (error instanceof Error ? error.message : fallback);
@@ -213,15 +210,15 @@ const RESERVED_NAMES: readonly string[] = ["fake", "ollama", "anthropic", "gemin
 /** What `newAccount` asks for: a further account of the request's provider type, optionally named. */
 interface NewAccountRequest {
   readonly name?: string;
-  /**
-   * `login` only: the client's own tag for this login, echoed in its `login_challenge` so a client
-   * running several logins ties each challenge to the login that asked for it.
-   */
-  readonly requestId?: string;
 }
 
 interface LoginRun {
   readonly providerId: string;
+  /**
+   * The client's own tag for this login (`login`'s `requestId`): echoed in its challenge, and a
+   * `login_cancel` may name the login by it before the challenge has told the client its `loginId`.
+   */
+  readonly requestId?: string;
   readonly controller: AbortController;
 }
 
@@ -449,8 +446,19 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   // ---- connect -------------------------------------------------------------
 
-  /** `providerId` answers a `newAccount` connect: the id the new account got. */
-  type ConnectResult = { ok: boolean; error?: string; retry?: "credential" | "base-url"; models?: number; providerId?: string };
+  /**
+   * `providerId` answers a `newAccount` connect: the id the new account got. `checked: false` says
+   * the key was saved without a live check, because keryx has no live model list for the type
+   * (gemini: its curated list answered), as `providers add` prints "Not checked" (flow 542, T8).
+   */
+  type ConnectResult = {
+    ok: boolean;
+    error?: string;
+    retry?: "credential" | "base-url";
+    models?: number;
+    providerId?: string;
+    checked?: false;
+  };
 
   /** What a failed live check says to do next. `locked` endpoints are never the user's to fix. */
   function failureOutcome(label: string, failure: ModelsFailure | undefined, locked: boolean, secrets: readonly (string | undefined)[]): ConnectResult {
@@ -459,6 +467,16 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     if ((failure?.kind === "unreachable" || failure?.kind === "http") && !locked) return { ok: false, error, retry: "base-url" };
     return { ok: false, error };
   }
+
+  /** Whether a model list refuses the key: a failure, or no models at all. */
+  const refusesKey = (models: ModelsResolveResult): boolean => models.failure !== undefined || models.models.length === 0;
+
+  /** The success reply for `models`; a list no live request produced (gemini's curated one) checked nothing. */
+  const connectedReply = (models: ModelsResolveResult): ConnectResult => ({
+    ok: true,
+    models: models.models.length,
+    ...(models.source === "live" ? {} : { checked: false as const }),
+  });
 
   async function connectApiKey(provider: DetectedProvider, apiKey: string, baseUrlRaw: string | undefined): Promise<ConnectResult> {
     const label = labelOf(provider);
@@ -497,12 +515,12 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       // The key first, THEN `/models`: most gateways answer 401 without a Bearer key.
       const probe = baseUrl === undefined ? provider : { ...provider, baseUrl };
       const models = await resolveModelsForPicker(fetchImpl, probe, env, { ...(dir !== undefined ? { configDir: dir } : {}) });
-      if (models.failure !== undefined || models.models.length === 0) {
+      if (refusesKey(models)) {
         restore();
         return failureOutcome(label, models.failure, locked, secrets);
       }
       host.onProvidersChanged();
-      return { ok: true, models: models.models.length };
+      return connectedReply(models);
     } catch (error) {
       restore();
       return { ok: false, error: redactSecrets(error instanceof Error ? error.message : `${label} could not be connected`, secrets) };
@@ -527,19 +545,20 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
    * Replace the key of an existing further account (operator decision, flow 542): the new key is
    * checked live at the account's own endpoint FIRST and stored on that account's record only on
    * success. Its id, name, endpoint and routing pins stay; `apiKeys` and the env are never touched.
-   * A rejected key leaves the old one, answered with the usual retry hint.
+   * A rejected key leaves the old one, answered with the usual retry hint. A type with no live list
+   * (gemini) is saved unchecked and answered `checked: false`, as a new account of it is.
    */
   async function replaceAccountKey(provider: DetectedProvider, apiKey: string): Promise<ConnectResult> {
     const label = labelOf(provider);
     const secrets = [apiKey, ...secretsFor(provider)];
     try {
       const models = await modelsWithKey(provider, apiKey);
-      if (models.failure !== undefined || models.models.length === 0) {
+      if (refusesKey(models)) {
         return failureOutcome(label, models.failure, endpointLocked(provider.name), secrets);
       }
       setProviderAccountKey(provider.name, apiKey, dir);
       host.onProvidersChanged();
-      return { ok: true, models: models.models.length };
+      return connectedReply(models);
     } catch (error) {
       return { ok: false, error: redactSecrets(errorMessage(error, `${label} could not be connected`), secrets) };
     }
@@ -550,15 +569,19 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     leftover === undefined ? "" : ` The unfinished account ${id} could not be removed: ${leftover}`;
 
   /**
-   * Add a further account of `provider`'s type with `apiKey` (flow 542): the key goes into the
-   * account's record only, the endpoint is saved under the account id, and the live `/models`
-   * check runs with the account's own credential. Any failure removes the account again
-   * (`withNewProviderAccount`).
+   * Add a further account of `provider`'s type with `apiKey` (flow 542). The key is checked live
+   * BEFORE anything is saved, as `providers add` does (SEC-R2-W1-F-001): the type's own probe with
+   * exactly this key, at the endpoint the new account will have — the given one, else the type's
+   * default under the type's env override, never the first account's saved endpoint. Only a key
+   * that passed is saved, into the account's record only, with the endpoint under the account id.
+   * A process that ends during the check leaves nothing behind; a failed endpoint write removes
+   * the account again (`withNewProviderAccount`).
    */
   async function connectNewAccount(provider: DetectedProvider, apiKey: string, baseUrlRaw: string | undefined, request: NewAccountRequest): Promise<ConnectResult> {
     const type = provider.name;
     const label = labelOf(provider);
-    if (isAccountableType(type) && (!catalogMethods(type, dir).includes("api-key") || provider.envKey === undefined)) {
+    const accountable = isAccountableType(type);
+    if (accountable && (!catalogMethods(type, dir).includes("api-key") || provider.envKey === undefined)) {
       return { ok: false, error: `${label} does not take an API key` };
     }
     if (apiKey.length === 0) return { ok: false, error: "An API key is required.", retry: "credential" };
@@ -569,20 +592,29 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       if (baseUrl === undefined) return { ok: false, error: "The base URL must start with http:// or https://", retry: "base-url" };
     }
     const secrets = [apiKey, ...secretsFor(provider)];
-    // Refuses a type that cannot have accounts (ollama, a custom provider) and a bad name, saving nothing.
+    let checked: ModelsResolveResult | undefined;
+    // A type that cannot have accounts is refused by the add below, in the account layer's words.
+    if (accountable) {
+      // A refused name costs no request to the vendor.
+      if (request.name !== undefined) {
+        const name = validateAccountName(request.name, dir);
+        if (!name.ok) return { ok: false, error: redactSecrets(name.reason, secrets) };
+      }
+      const registry = connectionProviderByName(type, dir);
+      const endpoint = baseUrl ?? (registry === undefined ? undefined : resolveProviderBaseUrl(registry, env));
+      const { baseUrl: _typeEndpoint, ...typeRow } = provider;
+      checked = await modelsWithKey(endpoint === undefined ? typeRow : { ...typeRow, baseUrl: endpoint }, apiKey);
+      if (refusesKey(checked)) return failureOutcome(label, checked.failure, locked, secrets);
+    }
+    const models = checked;
     const run = await withNewProviderAccount<ConnectResult>(
       type,
       { apiKey, ...(request.name !== undefined ? { name: request.name } : {}) },
       async (id) => {
-        // Compared with the endpoint THIS account would get, not the type row's: that one is the
-        // first account's saved endpoint, which a new account never inherits.
+        // Compared with the endpoint THIS account gets by default, not the type row's: that one is
+        // the first account's saved endpoint, which a new account never inherits.
         if (baseUrl !== undefined && baseUrl !== lookup(id)?.baseUrl) saveProviderBaseUrl(id, baseUrl, dir);
-        const probe = lookup(id) ?? { ...provider, name: id };
-        const models = await resolveModelsForPicker(fetchImpl, probe, env, { ...(dir !== undefined ? { configDir: dir } : {}) });
-        if (models.failure !== undefined || models.models.length === 0) {
-          return { ok: false, value: failureOutcome(label, models.failure, locked, secrets) };
-        }
-        return { ok: true, value: { ok: true, providerId: id, models: models.models.length } };
+        return { ok: true, value: { ...(models === undefined ? { ok: true } : connectedReply(models)), providerId: id } };
       },
       dir,
     );
@@ -592,13 +624,13 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       case "kept":
         host.onProvidersChanged();
         return run.value;
+      // The key was checked before the add, so only the endpoint write can fail here: it threw,
+      // and the account was removed again. `removed` (a verdict that refuses) cannot happen.
       case "removed":
-        return { ...run.value, error: `${run.value.error ?? ""}${redactSecrets(leftoverSentence(run.id, run.leftover), secrets)}` };
-      case "threw":
-        return {
-          ok: false,
-          error: redactSecrets(`${errorMessage(run.error, `${label} could not be connected`)}${leftoverSentence(run.id, run.leftover)}`, secrets),
-        };
+      case "threw": {
+        const cause = run.kind === "threw" ? errorMessage(run.error, `${label} could not be connected`) : `${label} could not be connected`;
+        return { ok: false, error: redactSecrets(`${cause}${leftoverSentence(run.id, run.leftover)}`, secrets) };
+      }
     }
   }
 
@@ -725,17 +757,19 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   /**
    * One device login under account id `providerId`, answered as the request's reply. `requestId`
-   * (a new-account login's client tag) is echoed in the challenge.
+   * (the client's tag for this login) is echoed in the challenge and lets `login_cancel` name the
+   * login before its challenge arrives.
    */
   async function runLogin(providerId: string, requestId: string | undefined): Promise<LoginResult> {
-    // One login per account id at a time; two accounts of one type may log in side by side.
-    if ([...logins.values()].some((run) => run.providerId === providerId)) {
+    // One login per account id at a time; two accounts of one type may log in side by side. A
+    // cancelled login no longer counts while it unwinds, so a retry right after a cancel is accepted.
+    if ([...logins.values()].some((run) => run.providerId === providerId && !run.controller.signal.aborted)) {
       return { outcome: "failed", error: "A login for this provider is already in progress." };
     }
     const accountOf = furtherAccount(providerId) ? typeOf(providerId) : undefined;
     const loginId = newId();
     const controller = new AbortController();
-    logins.set(loginId, { providerId, controller });
+    logins.set(loginId, { providerId, ...(requestId !== undefined ? { requestId } : {}), controller });
     try {
       const result = await loginDeviceCode({
         provider: providerId,
@@ -744,6 +778,8 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
         ...(host.sleep !== undefined ? { sleep: host.sleep } : {}),
         ...(dir !== undefined ? { dir } : {}),
         onChallenge: (challenge) => {
+          // A login cancelled while its vendor answered shows no code: nobody waits for it.
+          if (controller.signal.aborted) return;
           host.notify(KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge, {
             loginId,
             providerId,
@@ -774,7 +810,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
    * remove it again unless the login connected (`withNewProviderAccount`), so a failed or cancelled
    * login leaves nothing. The reply names the account.
    */
-  async function loginNewAccount(type: string, request: NewAccountRequest): Promise<LoginResult> {
+  async function loginNewAccount(type: string, request: NewAccountRequest, requestId: string | undefined): Promise<LoginResult> {
     if (isAccountableType(type) && !catalogMethods(type, dir).includes("device-code")) {
       return { outcome: "failed", error: catalogRefusal(type, dir) ?? `${type} has no device login` };
     }
@@ -782,7 +818,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       type,
       request.name !== undefined ? { name: request.name } : {},
       async (id) => {
-        const result = await runLogin(id, request.requestId);
+        const result = await runLogin(id, requestId);
         return { ok: result.outcome === "connected", value: result };
       },
       dir,
@@ -807,8 +843,9 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const obj = requireObjectParams(params, method);
     const requested = requireStringField(obj, "providerId", method);
     requireProvider(method, requested);
+    const requestId = optionalString(obj, "requestId", method);
     const newAccount = newAccountOf(obj, method);
-    return newAccount === undefined ? runLogin(requested, undefined) : loginNewAccount(requested, newAccount);
+    return newAccount === undefined ? runLogin(requested, requestId) : loginNewAccount(requested, newAccount, requestId);
   }
 
   // ---- rename --------------------------------------------------------------
@@ -835,9 +872,16 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const method = KERYX_ACP_EXTENSION_METHODS.providersLoginCancel;
     host.requireInitialized(method);
     const obj = requireObjectParams(params, method);
-    const loginId = requireStringField(obj, "loginId", method);
+    // `loginId` from the challenge, or the `requestId` the login was sent with: a client that leaves a
+    // login before its challenge arrives knows only the latter (LOG-R2-W6-F-001).
+    const loginId = optionalString(obj, "loginId", method);
+    const requestId = optionalString(obj, "requestId", method);
+    if (loginId === undefined && requestId === undefined) refuse(`${method}: loginId or requestId is required`, { field: "loginId" });
     // An unknown id is a login that already ended: cancelling it is a no-op, not an error.
-    logins.get(loginId)?.controller.abort();
+    if (loginId !== undefined) logins.get(loginId)?.controller.abort();
+    if (requestId !== undefined) {
+      for (const run of logins.values()) if (run.requestId === requestId) run.controller.abort();
+    }
     return {};
   }
 

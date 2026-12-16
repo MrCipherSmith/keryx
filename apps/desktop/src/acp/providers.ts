@@ -90,9 +90,21 @@ export interface ProviderInfo {
 /** What a connect or login asks for when it adds another account of the provider's type. */
 export interface NewAccount {
   name?: string;
-  /** `login` only: this login's own tag; keryx echoes it as `requestId` in that login's challenge. An older keryx ignores it. */
-  requestId?: string;
 }
+
+/**
+ * `_keryx/providers/login` params. `requestId` is this login's own tag: keryx echoes it in the login's
+ * challenge, and `login_cancel { requestId }` ends the login before that challenge has told the client
+ * its `loginId`. An older keryx ignores it.
+ */
+export interface ProviderLoginParams {
+  providerId: string;
+  requestId?: string;
+  newAccount?: NewAccount;
+}
+
+/** `_keryx/providers/login_cancel` params: the login's `loginId` from its challenge, or the `requestId` it was sent with. */
+export type ProviderLoginCancelParams = { loginId: string } | { requestId: string };
 
 export interface ProvidersListResult {
   providers: ProviderInfo[];
@@ -111,6 +123,8 @@ export interface ProviderConnectResult {
   retry?: "credential" | "base-url";
   /** A `newAccount` connect: the id the new account got. */
   providerId?: string;
+  /** `false`: the key was saved without a live check, because keryx has no live model list for the type (Gemini). */
+  checked?: false;
 }
 export interface ProviderLoginResult {
   outcome: "connected" | "cancelled" | "failed";
@@ -127,7 +141,7 @@ export interface LoginChallenge {
   providerId: string;
   /** A login of a further account: its provider type, so a new account's challenge can be matched before its id is known. */
   accountOf?: string;
-  /** The `newAccount.requestId` of the login that asked for this challenge; absent from an older keryx and from a login without one. */
+  /** The `requestId` of the login that asked for this challenge; absent from an older keryx and from a login without one. */
   requestId?: string;
   userCode: string;
   verificationUri: string;

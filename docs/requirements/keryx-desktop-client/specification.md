@@ -322,16 +322,34 @@ these requests.
 
 | Method | Params | Result |
 |---|---|---|
-| `_keryx/providers/list` | `{}` | `{ providers: [{ id, label, connected, authMethods: ["api-key"\|"device-code"\|"none"], needsBaseUrl, baseUrl?, refusal? }] }` |
+| `_keryx/providers/list` | `{}` | `{ providers: [{ id, label, typeLabel, accountOf?, nextAccountId?, connected, authMethods: ["api-key"\|"device-code"\|"none"], needsBaseUrl, baseUrl?, refusal? }] }` |
 | `_keryx/providers/test` | `{ providerId }` | `{ ok, models?: number, error? }` |
 | `_keryx/providers/disconnect` | `{ providerId }` | `{ sharedEnvWith: [id] }` |
-| `_keryx/providers/connect` | `{ providerId, method: "api-key", apiKey, baseUrl? }` or custom `{ custom: { name, baseUrl, apiKey? } }` | `{ ok, error?, retry?: "credential"\|"base-url" }` |
-| `_keryx/providers/login` | `{ providerId }` (device code) | answered when the login ends: `{ outcome: "connected"\|"cancelled"\|"failed", error? }` |
-| `_keryx/providers/login_cancel` | `{ loginId }` | `{}` |
+| `_keryx/providers/connect` | `{ providerId, method: "api-key", apiKey, baseUrl?, newAccount?: { name? } }` or custom `{ custom: { name, baseUrl, apiKey? } }` | `{ ok, error?, retry?: "credential"\|"base-url", models?: number, providerId?, checked?: false }` |
+| `_keryx/providers/rename` | `{ providerId, name }` | `{ ok, error? }` |
+| `_keryx/providers/login` | `{ providerId, requestId?, newAccount?: { name? } }` (device code) | answered when the login ends: `{ outcome: "connected"\|"cancelled"\|"failed", error?, providerId? }` |
+| `_keryx/providers/login_cancel` | `{ loginId }` or `{ requestId }` | `{}` |
+
+Provider accounts (flow 542). A provider type can have several accounts. The
+first account is the type itself (`deepseek`); each further one is a provider id
+of its own (`deepseek-2`). A list row's `label` is the account's name, and
+`typeLabel` is the display name of its provider type (`DeepSeek`), never an
+account's name. A further account's row carries `accountOf`, its type's id. A
+connected type that can have more accounts carries `nextAccountId`, the id the
+next account would get, which the client uses to prefill its Name field.
+`newAccount` on `connect` or `login` adds a further account of `providerId`'s
+type, optionally named. `connect` checks the key live before it saves anything,
+and `login` removes the account again unless the login connects. The result's
+`providerId` names the id the new account got. `checked: false` on a successful
+`connect` says the key was saved without a live check: keryx has no live model
+list for that type (Gemini). An api-key `connect` to an existing further
+account replaces that account's key once the new key passes the live check.
+`rename` sets an account's display name and answers a refused name in `error`.
 
 During a login keryx sends the notification
-`_keryx/providers/login_challenge { loginId, providerId, userCode,
-verificationUri, verificationUriComplete?, instructions? }`; the client shows
+`_keryx/providers/login_challenge { loginId, providerId, accountOf?,
+requestId?, userCode, verificationUri, verificationUriComplete?,
+instructions? }`; the client shows
 the code, offers Copy and opens the URL in the system browser. keryx polls and
 writes the grant exactly as the shell does (`auth.json`, 0600). The API key
 travels only inside the `connect` params over the private stdio pipe; it is
@@ -343,7 +361,15 @@ new providers; switching the session's provider stays the client's
 A provider whose `authMethods` is `["none"]` (Ollama, rapid-mlx, a base-URL
 only endpoint) is connected with `{ providerId, method: "none", baseUrl? }`.
 The `login` request is answered only when the login ends, so the client
-learns `loginId` from the first `login_challenge` (matched by `providerId`).
+learns `loginId` from the login's `login_challenge`. The client sends a fresh
+`requestId` with every login, and keryx echoes it in that login's challenge.
+The client adopts a challenge that carries a `requestId` only when it is its
+own. That is the only way to match a new account's challenge, whose
+`providerId` is the id keryx gives the account. A keryx that echoes no
+`requestId` (one released before accounts) is matched by `providerId`. A
+client that leaves a login before its challenge arrives cancels it with
+`login_cancel { requestId }`, and keryx then accepts a new login for the same
+`providerId` right away. A cancel that names no running login is a no-op.
 
 `/search-provider` uses the same pattern:
 

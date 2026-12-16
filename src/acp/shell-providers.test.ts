@@ -6,16 +6,19 @@
 // Every test runs against a private config directory and a private environment object: nothing
 // reads or writes the developer's real `auth.json`, and `process.env` keeps what it had.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { shellModelSource } from "../commands/acp";
+import * as providersCommands from "../commands/providers";
 import { detectProviders } from "../commands/select";
 import type { ProviderPort } from "../harness/provider/types";
 import type { SearchProviderController } from "../harness/search";
 import { loadOAuthGrant } from "../lib/oauth/grants";
+import * as accountLayer from "../lib/provider-accounts";
 import { addProviderAccount } from "../lib/provider-accounts";
+import * as shellConfigModule from "../lib/shell-config";
 import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../lib/shell-config";
 import { acpModelChoice, type AcpModelChoice } from "./models";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
@@ -168,25 +171,44 @@ test("connect api-key: saved 0600, key in no frame or log line, config_option_up
 
 // Gemini has no live model list: like `/connect` in the TUI, its curated list answers the check, so a
 // first account, a new account and a key replacement each connect instead of "no models returned".
-test("connect api-key: Gemini connects on its curated models, as the first account, a new account and a key replacement", async () => {
+// Nothing checked the key, and the reply says so (`checked: false`), as `providers add` prints
+// "Not checked" for the same case (operator decision, flow 542 T8; LOG-R2-W1-F-001).
+test("connect api-key: Gemini is saved on its curated models, unchecked and saying so, as the first account, a new account and a key replacement", async () => {
   const seen: Fetched[] = [];
   const h = await start({}, { fetch: modelsFetch(() => json(500, {}), seen) });
 
   const first = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: KEY });
-  expect(first.result).toMatchObject({ ok: true });
+  expect(first.result).toMatchObject({ ok: true, checked: false });
   expect((first.result as { models: number }).models).toBeGreaterThan(0);
   expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
 
   const added = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: `${KEY}-second`, newAccount: { name: "Work" } });
-  expect(added.result).toMatchObject({ ok: true, providerId: "gemini-2" });
+  expect(added.result).toMatchObject({ ok: true, providerId: "gemini-2", checked: false });
   expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]).toMatchObject({ type: "gemini", name: "Work", apiKey: `${KEY}-second` });
 
   const replaced = await call(h, M.providersConnect, { providerId: "gemini-2", method: "api-key", apiKey: `${KEY}-third` });
-  expect(replaced.result).toMatchObject({ ok: true });
+  expect(replaced.result).toMatchObject({ ok: true, checked: false });
   expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]?.apiKey).toBe(`${KEY}-third`);
   // The first account's key is untouched by the account's connect and key replacement.
   expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
+  // No request was made with any of the keys: there was nothing to check them against.
+  expect(seen.filter((s) => s.authorization?.includes(KEY))).toEqual([]);
   expect(outbound(h)).not.toContain(KEY);
+});
+
+test("connect api-key: a key checked live is answered without the unchecked marker, on all three paths", async () => {
+  const OLD = "sk-second-account-OLD-KEY-7";
+  const second = addProviderAccount("groq", { name: "Lab", apiKey: OLD }, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("llama-x")) });
+  const replies = [
+    await call(h, M.providersConnect, { providerId: "groq", method: "api-key", apiKey: KEY }),
+    await call(h, M.providersConnect, { providerId: "groq", method: "api-key", apiKey: KEY, newAccount: {} }),
+    await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY }),
+  ];
+  for (const reply of replies) {
+    expect(reply.result).toMatchObject({ ok: true, models: 1 });
+    expect((reply.result as { checked?: boolean }).checked).toBeUndefined();
+  }
 });
 
 test("connect api-key: a rejected key is answered with retry credential, rolled back, and never echoed", async () => {
@@ -744,6 +766,108 @@ test("accounts: a rejected key with an endpoint leaves the first account's endpo
   expect(config.providerAccounts ?? {}).toEqual({});
 });
 
+test("accounts: a new account's key is checked live BEFORE anything is saved, at the endpoint it will get (SEC-R2-W1-F-001)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  // The first account's own endpoint is never the new account's.
+  saveProviderBaseUrl("deepseek", "https://first.example", configDir);
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://override.example";
+  const atCheck: { url: string; accounts: unknown; endpoints: unknown }[] = [];
+  const h = await start({}, {
+    fetch: modelsFetch((c) => {
+      if (c.authorization === `Bearer ${KEY}`) {
+        const config = loadShellConfig(configDir);
+        atCheck.push({ url: c.url, accounts: config.providerAccounts ?? {}, endpoints: config.baseUrls ?? {} });
+      }
+      return json(200, { data: [{ id: "deepseek-chat" }] });
+    }),
+  });
+
+  // No endpoint given: the type's default under the type's env override.
+  const plain = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+  expect(plain.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  // An endpoint given: checked there, and nothing of the new account existed while it was checked.
+  const gateway = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: { name: "Lab" },
+  });
+  expect(gateway.result).toMatchObject({ ok: true, providerId: "deepseek-3" });
+  expect(atCheck).toEqual([
+    { url: "https://override.example/v1/models", accounts: {}, endpoints: { deepseek: "https://first.example" } },
+    {
+      url: "https://gw.example/v1/models",
+      accounts: { "deepseek-2": expect.objectContaining({ name: "Work" }) },
+      endpoints: { deepseek: "https://first.example" },
+    },
+  ]);
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts?.["deepseek-3"]).toMatchObject({ type: "deepseek", name: "Lab", apiKey: KEY });
+  expect(config.baseUrls).toEqual({ deepseek: "https://first.example", "deepseek-3": "https://gw.example" });
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: a new account whose check answers no models is refused and leaves nothing (TST-R2-W1-F-001)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const h = await start({}, { fetch: modelsFetch(() => json(200, { data: [] })) });
+  const empty = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+  expect(empty.result).toMatchObject({ ok: false });
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+
+  // The gate itself, not the vendor's failure kind: a check answering no models and no failure is a refusal too.
+  const spy = spyOn(providersCommands, "resolveModelsForPicker").mockImplementation(async () => ({ models: [], source: "live" }));
+  try {
+    const none = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+    expect(none.result).toMatchObject({ ok: false });
+    expect((none.result as { error: string }).error).toContain("no models returned");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: a new account that cannot be finished, nor removed again, says it was left behind (TST-R2-W1-F-002)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  const endpoint = spyOn(shellConfigModule, "saveProviderBaseUrl").mockImplementation(() => {
+    throw new Error(`the endpoint could not be written for ${KEY}`);
+  });
+  const removal = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+    throw new accountLayer.ProviderAccountError("could not remove deepseek-2: the file kept changing");
+  });
+  try {
+    const reply = await call(h, M.providersConnect, {
+      providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
+    });
+    expect(reply.result).toMatchObject({ ok: false });
+    const error = (reply.result as { error: string }).error;
+    expect(error).toContain("The unfinished account deepseek-2 could not be removed: could not remove deepseek-2: the file kept changing");
+    expect(error).not.toContain(KEY);
+  } finally {
+    endpoint.mockRestore();
+    removal.mockRestore();
+  }
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("disconnect: a renamed first account whose name record cannot be removed is refused and keeps its key (TST-R2-W1-F-002)", async () => {
+  saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
+  const removal = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+    throw new accountLayer.ProviderAccountError("could not remove deepseek: the file kept changing");
+  });
+  try {
+    const reply = await call(h, M.providersDisconnect, { providerId: "deepseek" });
+    expect(reply.error?.code).toBe(-32602);
+    expect(reply.error?.message).toContain("could not remove deepseek: the file kept changing");
+  } finally {
+    removal.mockRestore();
+  }
+  const config = loadShellConfig(configDir);
+  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
+  expect(config.providerAccounts?.["deepseek"]).toMatchObject({ name: "Main" });
+  expect(outbound(h)).not.toContain(FIRST);
+});
+
 test("accounts: new-account gates answer with their own refusal before anything is saved or fetched", async () => {
   env["DEEPSEEK_API_KEY"] = FIRST;
   const seen: Fetched[] = [];
@@ -826,13 +950,20 @@ test("accounts: list — a further account is connected by its own credential on
 test("accounts: list — every row names its type's label, a renamed first account included", async () => {
   env["DEEPSEEK_API_KEY"] = FIRST;
   const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
-  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  // A gemini account's own fallback label is its id: only the type branch names it (TST-R2-W1-F-005).
+  const gemini = addProviderAccount("gemini", { apiKey: KEY }, configDir);
+  // A running Ollama is detected with no label: only the type branch names it (TST-R2-W4-F-002).
+  const fetchImpl = (async (input: string | URL | Request) =>
+    String(input).endsWith("/api/tags") ? json(200, { models: [{ name: "qwen3:8b" }] }) : json(200, { data: [{ id: "deepseek-chat" }] })) as typeof fetch;
+  const h = await start({}, { fetch: fetchImpl });
   expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
   const rows = rowsOf(await call(h, M.providersList, {})) as (Row & { typeLabel?: string })[];
   expect(rows.find((row) => row.id === "deepseek")).toMatchObject({ label: "Main", typeLabel: "DeepSeek" });
   expect(rows.find((row) => row.id === second)).toMatchObject({ label: "Work", typeLabel: "DeepSeek", accountOf: "deepseek" });
   expect(rows.find((row) => row.id === "anthropic")?.typeLabel).toBe("Anthropic");
   expect(rows.find((row) => row.id === "gemini")?.typeLabel).toBe("Google Gemini");
+  expect(rows.find((row) => row.id === gemini)).toMatchObject({ label: gemini, typeLabel: "Google Gemini", accountOf: "gemini" });
+  expect(rows.find((row) => row.id === "ollama")).toMatchObject({ connected: true, typeLabel: "Ollama" });
 });
 
 test("accounts: a gemini account is found by its type for test and rename", async () => {
@@ -856,21 +987,123 @@ test("accounts: test of a further account never repeats its own stored key", asy
   expect(outbound(h)).not.toContain(KEY);
 });
 
-test("accounts: a new-account login echoes the client's requestId in its challenge", async () => {
+test("login: every login echoes the client's requestId in its challenge, a new account's and a type's own", async () => {
   const state = { grant: false };
   const h = await start({}, { oauthFetch: deviceFake(state), sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
-  const id = h.request(M.providersLogin, { providerId: "grok", newAccount: { requestId: "dialog-1" } });
+  const id = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-1", newAccount: {} });
   const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
   expect(challenge.params).toMatchObject({ providerId: "grok-2", accountOf: "grok", requestId: "dialog-1" });
   await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
   expect((await h.waitFor((f) => f.id === id && f.method === undefined)).result).toEqual({ outcome: "cancelled", providerId: "grok-2" });
+
+  const own = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-2" });
+  const ownChallenge = await h.waitFor((f) => f.method === M.providersLoginChallenge && (f.params as { providerId?: string }).providerId === "grok");
+  expect(ownChallenge.params).toMatchObject({ providerId: "grok", requestId: "dialog-2" });
+  expect((ownChallenge.params as { accountOf?: string }).accountOf).toBeUndefined();
+  await call(h, M.providersLoginCancel, { loginId: (ownChallenge.params as { loginId: string }).loginId });
+  await h.waitFor((f) => f.id === own && f.method === undefined);
+
   // A login without one sends none.
   const plain = h.request(M.providersLogin, { providerId: "grok" });
-  const second = await h.waitFor((f) => f.method === M.providersLoginChallenge && (f.params as { providerId?: string }).providerId === "grok");
-  expect((second.params as { requestId?: string }).requestId).toBeUndefined();
-  await call(h, M.providersLoginCancel, { loginId: (second.params as { loginId: string }).loginId });
+  const third = await h.waitFor(
+    (f) => f.method === M.providersLoginChallenge && f !== ownChallenge && (f.params as { providerId?: string }).providerId === "grok",
+  );
+  expect((third.params as { requestId?: string }).requestId).toBeUndefined();
+  await call(h, M.providersLoginCancel, { loginId: (third.params as { loginId: string }).loginId });
   await h.waitFor((f) => f.id === plain && f.method === undefined);
-  expect((await call(h, M.providersLogin, { providerId: "grok", newAccount: { requestId: 7 } })).error?.code).toBe(-32602);
+  expect((await call(h, M.providersLogin, { providerId: "grok", requestId: 7 })).error?.code).toBe(-32602);
+  expect((await call(h, M.providersLoginCancel, {})).error?.code).toBe(-32602);
+  expect((await call(h, M.providersLoginCancel, { requestId: 7 })).error?.code).toBe(-32602);
+});
+
+/**
+ * A device-code transport whose FIRST device-code request hangs until `release()`, ignoring the abort:
+ * the login it serves has no challenge (so no loginId) and keeps running for a while after a cancel.
+ * `asked` settles once that request was made.
+ */
+function stalledFirstDeviceCode(state: { grant: boolean }): {
+  fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  asked: Promise<void>;
+  release: () => void;
+} {
+  const device = deviceFake(state);
+  let markAsked!: () => void;
+  const asked = new Promise<void>((resolve) => {
+    markAsked = resolve;
+  });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let codes = 0;
+  return {
+    asked,
+    release: () => release(),
+    fetch: async (input, init) => {
+      if (input.includes("/device/code") && ++codes === 1) {
+        markAsked();
+        await released;
+      }
+      return device(input, init);
+    },
+  };
+}
+
+const challengeOf = (h: ShellHarness, requestId: string): Frame | undefined =>
+  h.frames.find((f) => f.method === M.providersLoginChallenge && (f.params as { requestId?: string }).requestId === requestId);
+
+test("login_cancel by requestId ends a type's own login before its challenge, and a retry right away is accepted (LOG-R2-W6-F-001)", async () => {
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-old" });
+  await stalled.asked;
+  expect((await call(h, M.providersLoginCancel, { requestId: "dialog-old" })).result).toEqual({});
+
+  // The abandoned login has not unwound yet, and still the retry is accepted.
+  const retry = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-new" });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: "grok", requestId: "dialog-new" });
+
+  // The vendor answers the abandoned login late: it sends no challenge and answers cancelled.
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  expect(challengeOf(h, "dialog-old")).toBeUndefined();
+
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === retry && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  expect(loadOAuthGrant("grok", configDir)).toBeUndefined();
+  // A cancel naming no login that runs is a no-op.
+  expect((await call(h, M.providersLoginCancel, { requestId: "dialog-old" })).result).toEqual({});
+});
+
+test("login_cancel by requestId ends a further account's login before its challenge; a retry right away is accepted (LOG-R2-W6-F-001)", async () => {
+  const second = addProviderAccount("grok", { name: "Lab" }, configDir);
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: second, requestId: "reconnect-old" });
+  await stalled.asked;
+  await call(h, M.providersLoginCancel, { requestId: "reconnect-old" });
+  const retry = h.request(M.providersLogin, { providerId: second, requestId: "reconnect-new" });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: second, accountOf: "grok", requestId: "reconnect-new" });
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  await call(h, M.providersLoginCancel, { requestId: "reconnect-new" });
+  expect((await h.waitFor((f) => f.id === retry && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  // The account itself stays: only a new account's failed login removes it.
+  expect(loadShellConfig(configDir).providerAccounts?.[second]).toMatchObject({ type: "grok", name: "Lab" });
+});
+
+test("login_cancel by requestId ends a new account's login before its challenge and leaves no account (LOG-R2-W6-F-001)", async () => {
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: "grok", requestId: "add-old", newAccount: { name: "Team" } });
+  await stalled.asked;
+  await call(h, M.providersLoginCancel, { requestId: "add-old" });
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled", providerId: "grok-2" });
+  expect(challengeOf(h, "add-old")).toBeUndefined();
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
 });
 
 /** A search-provider controller over an in-memory store: what the dialog drives. */
