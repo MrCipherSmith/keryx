@@ -4,10 +4,25 @@ import { Badge, Banner } from "../../components/Status";
 import { Spinner } from "../../components/ui";
 import { errMessage } from "../../lib/format";
 import { isStaleRefusal, type AssistantRightsView } from "../../platform/assistant";
+import { absolutePath, projectConfigs } from "../../shell/projectConfig";
+import { useProjectCatalog } from "../../shell/projectCatalog";
 import type { AssistantSettingsApi } from "./api";
-import { classesNamedIn, classOrder, draftOf, FLOOR_CLASSES, levelsFor, rebaseDraft, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
+import { SettingsField } from "./SettingsField";
+import { classesNamedIn, classOrder, draftOf, draftsEqual, FLOOR_CLASSES, levelsFor, rebaseDraft, rightsDocument, withLevel, type DefaultLevel, type RightLevel, type RightsDraft } from "./rightsDraft";
 
 const ALL_PROJECTS = "";
+const NO_PROJECTS: readonly string[] = [];
+
+/**
+ * The local projects Desktop knows: the ones it opened lately and the ones it saved a configuration for, minus the ones
+ * the operator removed. A remote (`ssh:`) project is not here: keryx matches an override by the project's own path.
+ */
+function useDesktopProjects(): string[] {
+  const catalog = useProjectCatalog();
+  const removed = new Set(catalog.removed);
+  return [...catalog.recent, ...projectConfigs().filter((project) => project.host === undefined).map((project) => project.path)]
+    .filter((path) => absolutePath(path) && !removed.has(path));
+}
 
 function revisionText(view: AssistantRightsView): string {
   if (view.outcome !== "ok") return `The rights file cannot be used (${view.outcome}): ${view.detail}. Saving here replaces it.`;
@@ -34,8 +49,16 @@ function expectedRevisionOf(view: AssistantRightsView): number | undefined {
  * when another editor saved since, and the editor then keeps the operator's edits on top of the newly read file, with
  * the levels saved elsewhere beside them (review r2 F-049).
  */
-export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
+export function RightsEditor({ api, desktopProjects, keryxProjects = NO_PROJECTS }: {
+  api: AssistantSettingsApi;
+  /** The projects Desktop knows; the app's own list when absent (tests pass theirs). */
+  desktopProjects?: readonly string[];
+  /** The projects keryx knows (the sessions the assistant covers). */
+  keryxProjects?: readonly string[];
+}) {
   const heading = useId();
+  const scopeId = useId();
+  const catalogProjects = useDesktopProjects();
   const errorId = useId();
   const [view, setView] = useState<AssistantRightsView | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -44,7 +67,7 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const [before, setBefore] = useState<RightsDraft | null>(null);
   const [draft, setDraft] = useState<RightsDraft | null>(null);
   const [scope, setScope] = useState(ALL_PROJECTS);
-  const [newProject, setNewProject] = useState("");
+  const [pick, setPick] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [refused, setRefused] = useState<string[]>([]);
@@ -99,7 +122,11 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   const beforeLevels = before === null ? null : scope === ALL_PROJECTS ? before.classes : before.projects[scope] ?? {};
   /** "Saved elsewhere" when the saved value moved since the read before the last conflict, else "Saved". */
   const savedLabel = (movedElsewhere: boolean) => (movedElsewhere ? "Saved elsewhere" : "Saved");
-  const dirty = JSON.stringify(draft) !== JSON.stringify(saved);
+  // An unusable file reads as the defaults on both sides, yet the banner offers to replace it: Save stays on (review r1 F-074).
+  const dirty = view.outcome !== "ok" || !draftsEqual(draft, saved);
+  const known = [...new Set([...(desktopProjects ?? catalogProjects), ...keryxProjects])].sort();
+  const addable = known.filter((project) => !(project in draft.projects));
+  const scopeUnknown = scope !== ALL_PROJECTS && !known.includes(scope);
   const inherited = (cls: string) => scope === ALL_PROJECTS ? `Default (${draft.default})` : `All projects (${draft.classes[cls] ?? draft.default})`;
 
   /**
@@ -156,11 +183,10 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
   };
 
   const addProject = () => {
-    const path = newProject.trim();
-    if (!path) return;
-    if (!(path in draft.projects)) setDraft({ ...draft, projects: { ...draft.projects, [path]: {} } });
-    setScope(path);
-    setNewProject("");
+    if (!pick || !known.includes(pick)) return;
+    if (!(pick in draft.projects)) setDraft({ ...draft, projects: { ...draft.projects, [pick]: {} } });
+    setScope(pick);
+    setPick("");
   };
 
   const removeProject = () => {
@@ -179,17 +205,24 @@ export function RightsEditor({ api }: { api: AssistantSettingsApi }) {
       {view.outcome === "ok" ? <p className="settings-row-help">{revisionText(view)}</p> : <Banner tone="warn">{revisionText(view)}</Banner>}
       <div className="settings-row">
         <div className="settings-row-text">
-          <div className="settings-row-title">Projects</div>
+          <label className="settings-row-title" htmlFor={scopeId}>Rights scope</label>
+          {scopeUnknown ? <div className="settings-row-help">Neither Desktop nor keryx knows this project. Its overrides stay until you remove them.</div> : null}
         </div>
-        <select className="select-compact" aria-label="Rights scope" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>
+        <select id={scopeId} className="select-compact" value={scope} disabled={saving} onChange={(event) => setScope(event.currentTarget.value)}>
           <option value={ALL_PROJECTS}>All projects</option>
-          {Object.keys(draft.projects).sort().map((project) => <option key={project} value={project}>{project}</option>)}
+          {Object.keys(draft.projects).sort().map((project) => <option key={project} value={project}>{known.includes(project) ? project : `${project} (unknown project)`}</option>)}
         </select>
       </div>
       <div className="field-row">
-        <input className="mono" aria-label="Project path" placeholder="/path/to/project" value={newProject} disabled={saving}
-          onChange={(event) => setNewProject(event.currentTarget.value)} />
-        <Button type="button" disabled={saving || newProject.trim() === ""} onClick={addProject}>Add project</Button>
+        <SettingsField label="Project path" hint="Pick a project Desktop or keryx knows; open a project in Desktop to see it here.">
+          {(control) => (
+            <select className="select-compact mono" value={pick} disabled={saving || addable.length === 0} onChange={(event) => setPick(event.currentTarget.value)} {...control}>
+              <option value="">{addable.length === 0 ? "No project left to add" : "Choose a project"}</option>
+              {addable.map((project) => <option key={project} value={project}>{project}</option>)}
+            </select>
+          )}
+        </SettingsField>
+        <Button type="button" disabled={saving || pick === ""} onClick={addProject}>Add project</Button>
         {scope !== ALL_PROJECTS ? <Button variant="ghost" type="button" disabled={saving} onClick={removeProject}>Remove project overrides</Button> : null}
       </div>
       {scope === ALL_PROJECTS ? (
