@@ -9,9 +9,38 @@ All notable changes to `keryx` are documented here. The format follows
 
 - `bench/rules-ab` suite `ux`: a small back-office app with 28 planted usability, accessibility, deceptive-pattern and AI-UX defects across a sign-up form, an orders table and an AI assistant panel, each tagged with the `ux-guidelines` IDs it breaks, plus a clean control. Measures recall, valid extras, noise and decoys for `review-ui-ux`; the answer key lives on the research branch.
 
+- Assistant chat: text the assistant sends to a project session is marked "From the assistant" on that session's row and in its composer queue, live and after a reload, and never names or retitles the session. (#1586)
+- `keryx assistant status --json` carries `projects`: every registered project and live session's project, raw and sorted — the keys a per-project rights override matches — or `null` when the project registry could not be read. (#1586)
+- Assistant chat: a `send_to_project` answer that reaches keryx after it stopped waiting (its wait ran out, or the turn was stopped) is written into the assistant chat as a system note — the session the text reached, why nothing was sent, or that the outcome is unknown. The note is for the operator; the model does not see it. (#1586)
+- `initialize` from the assistant chat states Desktop's send-to-project bound (`clientCapabilities._meta.keryx.assistantSendToProjectAnswerMs`, 75 s: 30 s to open the project, 45 s for its session); keryx waits that bound plus 5 s. A client that states no bound keeps the 60 s default. (#1586)
+- Guide: `docs/docs/guides/assistant-chat.md` — the assistant chat, sending to a project, its approvals and Settings → Assistant.
+
 ### Changed
 
 - `ux-guidelines` build mode reads `DESIGN.md` and `ui-anti-slop.mdc` before the corpus, and `review-ui-ux` names the full install path of the checklists it loads.
+- Assistant chat: **New chat** asks for confirmation when the chat has messages; messages still queued move to the new chat, paused. (#1586)
+- `keryx assistant config set chat.provider` or `chat.model` alone is refused with a pointer to `config set-chat-model`, which writes the pair in one locked edit. Settings → Assistant, the dev bridge and the Desktop host refuse a lone chat key with the same wording. (#1586)
+- Assistant chat: after `sessions_list` in a turn, every tool that is not read-only asks the operator for the rest of that turn, in every permission mode, `project_session_send` included — session names are other processes' text. (#1586)
+- Assistant chat: `project_session_send` is an ACP tool call of kind `other`, and Desktop asks "send a message to a project?" instead of "run a command?". (#1586)
+- Assistant profile: `hub_sessions`, `hub_session_pull` and `routing get|set` use the assistant workspace (`~/.keryx/assistant`) and ignore the client's `cwd`; the `shell` profile is unchanged. (#1586)
+- Settings → Assistant: a per-project rights override is picked from the projects Desktop and keryx know; an override for an unknown path is shown marked and can be removed. The rights editor reads the project catalog only when the app hands no list down, and says when a list failed to load. (#1586)
+- Settings → Assistant: the status section is "Background assistant" and its process row reads "Daemon (Telegram, inbox)"; the tab shows the Keryx mark. (#1586)
+- Desktop project windows send the Desktop package version as `initialize` `clientInfo` instead of a fixed "0.2.5". (#1586)
+
+### Fixed
+
+- Assistant config and rights locks are broken only when the process that holds them is dead on this host, never by age alone. (#1586)
+- `keryx assistant rights set` drops a `revision` given in the input and reports "Rights written but not verified" when the read-back after the rename fails, instead of "Nothing was written". (#1586)
+- A Desktop `ask_user` decline no longer settles the assistant's approval relay leg; only an answer does. (#1586)
+- The assistant's Telegram callbacks sweep reads each escalation record once and keeps its retry count; the poller no longer reports its loop `active` over a tick that found Telegram not configured. (#1586)
+- An existing assistant workspace that is a symlink or owned by another user is refused, and a failed `chmod` on it is reported. (#1586)
+- Assistant `project_session_send` prefers an exact project path, and two matches that differ only in control characters are ambiguous; withdrawn requests are cleared when the session closes and expire. (#1586)
+- Desktop assistant chat host: agent lines are parsed outside the lock; ownership follows the newest start and an older `assistant_acp_start` that arrives later fails instead of taking the chat back; a reloaded page's delivery is settled; answers are keyed to the process generation; the bot token is redacted in `Debug`; the owner view is kept, and views over the window cap are evicted under the chat lock. (#1586)
+- Settings → Assistant status badges no longer wrap at 320 px. (#1586)
+
+### Known gaps
+
+- Assistant: Hub session sync keeps only the "telegram" source mark and drops "assistant"; the model does not see the late-delivery note; the chat-model save waits (bounded) on the config lock inside the ACP handler; when the window showing the assistant chat is also showing a project, text sent to that project still goes to the project session behind it. None of this was run against real Telegram — only the in-process fake Bot API.
 
 ## [0.6.0] - 2026-12-16
 
