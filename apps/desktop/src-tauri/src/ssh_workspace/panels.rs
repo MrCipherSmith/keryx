@@ -79,8 +79,10 @@ const SECTION_MARK: &str = "\x00\x00keryx:";
 /// The most untracked files the listing script counts lines of (`$3`), so a big untracked set costs a
 /// bounded number of host processes. A file past it is listed with 0 added lines: the count is best effort.
 const COUNT_FILES: usize = 200;
+/// The seconds the listing script may spend counting (`$4`); the count stops there, leaving the rest at 0.
+const COUNT_SECONDS: u64 = 6;
 /// The listing in one call. `$1` old side, `$2` new side (both validated by `diff::check_base`), `$3`
-/// the most untracked files to count. Prints the resolved old side, both diff listings, and for the
+/// the most untracked files to count, `$4` the seconds the counting may take. Prints the resolved old side, both diff listings, and for the
 /// working tree the untracked paths and their added lines (counted by git itself). The counting is
 /// best effort and bounded inside the script (files, bytes per file and in all, seconds), so it cannot
 /// push the call past its timeout: a count cut short leaves the listing whole, with 0 counts. It reads
@@ -107,7 +109,7 @@ fi
 m others "$rc"
 if test -n "$tmp"; then
   if test "$rc" -eq 0; then
-    sep=$(printf '\001'); end=$(( $(date +%s) + 6 )); n=0; total=0
+    sep=$(printf '\001'); end=$(( $(date +%s) + $4 )); n=0; total=0
     tr '\000\n' '\n\001' <"$tmp" | while IFS= read -r f; do
       test "$n" -lt "$3" && test "$total" -lt 16777216 && test "$(date +%s)" -lt "$end" || break
       case "$f" in ""|*"$sep"*|/*|..|../*|*/..|*/../*) continue;; esac
@@ -237,10 +239,16 @@ fn host_script(body: &str) -> String {
 /// host (an unborn `HEAD` becomes the empty tree, see `diff::resolve_unborn`) and returned beside the
 /// changes, for the file diffs of that listing to reuse.
 fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, BaseRef, CompareChanges), String> {
+    host_list_within(run, base, COUNT_SECONDS)
+}
+
+/// `host_list` with the counting deadline given, so a test can take the clock out of the count.
+fn host_list_within(run: HostRun, base: &BaseRef, count_seconds: u64) -> Result<(String, BaseRef, CompareChanges), String> {
     diff::check_base(base)?;
     let script = host_script(LIST_BODY);
     let max = COUNT_FILES.to_string();
-    let args = ["-c", script.as_str(), "sh", base.from_rev.as_str(), base.to_rev.as_str(), max.as_str()].map(String::from);
+    let seconds = count_seconds.to_string();
+    let args = ["-c", script.as_str(), "sh", base.from_rev.as_str(), base.to_rev.as_str(), max.as_str(), seconds.as_str()].map(String::from);
     let out = run("sh", &args[..], TIMEOUT, &[])?;
     let sections = script_sections(&out.stdout);
     let top = match sections.get("top") {
@@ -691,9 +699,9 @@ mod compare_tests {
         parts.iter().map(|(name, code, data)| format!("{data}\x00\x00keryx:{name}:{code}\x00")).collect()
     }
 
-    /// The end of the command line of the listing script for a base (`sh -c <script> sh FROM TO MAX`).
+    /// The end of the command line of the listing script for a base (`sh -c <script> sh FROM TO MAX SECONDS`).
     fn listing_tail(from: &str, to: &str) -> String {
-        format!(" sh {from} {to} {COUNT_FILES}")
+        format!(" sh {from} {to} {COUNT_FILES} {COUNT_SECONDS}")
     }
 
     fn is_script(line: &str, tail: &str) -> bool {
@@ -983,9 +991,15 @@ mod compare_tests {
     /// The listing of the fixture's working tree through the real script, as an SSH host would run it.
     #[cfg(unix)]
     fn listed_files(fx: &GitFixture) -> Vec<CompareFile> {
+        listed_files_within(fx, COUNT_SECONDS)
+    }
+
+    /// `listed_files` with the counting deadline given.
+    #[cfg(unix)]
+    fn listed_files_within(fx: &GitFixture, count_seconds: u64) -> Vec<CompareFile> {
         let run = |program: &str, args: &[String], timeout: Duration, input: &[u8]| real_in(Some(fx.work_dir()), program, args, timeout, input);
         let base = BaseRef { kind: BaseKind::Local, from_rev: "HEAD".into(), to_rev: WORKTREE.into() };
-        host_list(&run, &base).unwrap().2.files
+        host_list_within(&run, &base, count_seconds).unwrap().2.files
     }
 
     #[cfg(unix)]
@@ -996,11 +1010,25 @@ mod compare_tests {
         for i in 0..total {
             fx.write(&format!("many/f{i:03}.txt"), b"x\n");
         }
-        let files = listed_files(&fx);
+        // A long deadline, so only the file bound limits the count, whatever the speed of the machine.
+        let files = listed_files_within(&fx, 600);
         let untracked: Vec<&CompareFile> = files.iter().filter(|f| f.path.starts_with("many/")).collect();
         assert_eq!(untracked.len(), total, "every file is listed");
         assert_eq!(untracked.iter().filter(|f| f.added == 1).count(), COUNT_FILES, "only the first COUNT_FILES are counted");
         assert!(untracked.iter().all(|f| f.status == "?"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_list_script_counts_nothing_past_a_spent_deadline_and_still_lists_every_untracked_file() {
+        let fx = GitFixture::builder().build();
+        for i in 0..5 {
+            fx.write(&format!("few/f{i}.txt"), b"x\n");
+        }
+        let files = listed_files_within(&fx, 0);
+        let untracked: Vec<&CompareFile> = files.iter().filter(|f| f.path.starts_with("few/")).collect();
+        assert_eq!(untracked.len(), 5, "every file is listed");
+        assert!(untracked.iter().all(|f| f.added == 0), "nothing is counted: {untracked:?}");
     }
 
     #[cfg(unix)]
