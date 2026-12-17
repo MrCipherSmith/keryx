@@ -93,21 +93,17 @@ export interface BotUpdate {
 export type InlineButtonStyle = "primary" | "success" | "danger";
 
 /**
- * One inline button. The usual form is `{ text, callback_data }`. With `copyText` set the button copies
- * that text (1-256 chars) to the clipboard and is sent WITHOUT `callback_data`: `callback_data` is
- * ignored then (build such a button with `copyTextButton`). Kept as one shape so every reader of
- * `callback_data` stays typed `string`.
+ * One inline button: exactly one of `callback_data` (the usual form) or `copyText` (copies that text, 1-256
+ * code points, to the clipboard; build it with `copyTextButton`). A copy button has no `callback_data`, so a
+ * reader of `callback_data` must handle `undefined`.
  */
-export interface InlineButton {
-  text: string;
-  callback_data: string;
-  style?: InlineButtonStyle;
-  copyText?: string;
-}
+export type InlineButton =
+  | { text: string; callback_data: string; style?: InlineButtonStyle; copyText?: never }
+  | { text: string; copyText: string; style?: InlineButtonStyle; callback_data?: never };
 
-/** A copy-to-clipboard button; `callback_data` is the empty placeholder the wire form drops. */
+/** A copy-to-clipboard button. */
 export function copyTextButton(text: string, copyText: string, style?: InlineButtonStyle): InlineButton {
-  return { text, callback_data: "", copyText, ...(style === undefined ? {} : { style }) };
+  return { text, copyText, ...(style === undefined ? {} : { style }) };
 }
 
 /** Rows of buttons, as Telegram's `inline_keyboard`. */
@@ -212,12 +208,12 @@ export interface BotApi {
   setMyCommands(params: { commands: BotCommandMenuEntry[]; chatId?: number }): Promise<void>;
   /** Put one reaction on a message, or clear it when `emoji` is undefined. */
   setMessageReaction(params: { chatId: number; messageId: number; emoji?: BotReactionEmoji }): Promise<void>;
-  /** Upload a voice note (OGG/Opus) as multipart/form-data. */
-  sendVoice(params: SendVoiceParams): Promise<{ message_id: number }>;
-  /** Resolve a `file_id` to a downloadable `file_path`. */
-  getFile(params: { fileId: string }): Promise<BotFileInfo>;
-  /** Fetch the bytes of a `file_path` from `getFile`. Refuses files over 20 MB. */
-  downloadFile(params: { filePath: string }): Promise<Uint8Array>;
+  /** Upload a voice note (OGG/Opus) as multipart/form-data. Optional, like `sendRichMessage`: a client without it cannot speak. */
+  sendVoice?(params: SendVoiceParams): Promise<{ message_id: number }>;
+  /** Resolve a `file_id` to a downloadable `file_path`. Optional. */
+  getFile?(params: { fileId: string }): Promise<BotFileInfo>;
+  /** Fetch the bytes of a `file_path` from `getFile`. Refuses files over 20 MB. Optional. */
+  downloadFile?(params: { filePath: string }): Promise<Uint8Array>;
   /** Show a chat action (the "typing" indicator) in a chat, or in one forum topic. */
   sendChatAction(params: { chatId: number; action: BotChatAction; messageThreadId?: number }): Promise<void>;
   createForumTopic(params: { chatId: number; name: string }): Promise<{ message_thread_id: number }>;

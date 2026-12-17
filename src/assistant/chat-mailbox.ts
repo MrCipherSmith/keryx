@@ -12,7 +12,7 @@
 
 import { repositoryRoot } from "./project-topics";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
@@ -100,12 +100,15 @@ function entries(box: string): Array<{ file: string; value: Record<string, unkno
 
 const stale = (at: string, now: number): boolean => !(now - Date.parse(at) <= MAILBOX_TTL_MS);
 
-/** Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. */
-export function queueMirror(dir: string | undefined, kind: MirrorKind, text: string, now: number = Date.now()): void {
+/**
+ * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. `project` is the
+ * project topic the turn came from (the machine topic when absent), so the text lands where the user wrote.
+ */
+export function queueMirror(dir: string | undefined, kind: MirrorKind, text: string, now: number = Date.now(), project?: string): void {
   const safe = redactSensitiveText(text).trim();
   if (safe.length === 0) return;
   const clipped = safe.length > MIRROR_TEXT_MAX ? `${safe.slice(0, MIRROR_TEXT_MAX)}…` : safe;
-  put(outbox(dir), dir, () => ({ kind, text: clipped, at: new Date(now).toISOString() }) satisfies MirrorEntry, now);
+  put(outbox(dir), dir, () => ({ kind, text: clipped, at: new Date(now).toISOString(), ...(project === undefined ? {} : { project }) }) satisfies MirrorEntry & { project?: string }, now);
 }
 
 export function listMirror(dir: string | undefined): MirrorEntry[] {
@@ -129,13 +132,14 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
   let sent = 0;
   for (const { file, value } of entries(outbox(deps.dir))) {
     const entry = value as unknown as MirrorEntry;
+    const project = typeof value["project"] === "string" ? value["project"] : undefined;
     if (stale(entry.at, now())) {
       remove(file);
       continue;
     }
     try {
       for (const message of renderMirror(entry)) {
-        await sendToAssistantTopic({ bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) }, message);
+        await sendToAssistantTopic({ bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) }, message, project);
       }
     } catch (error) {
       deps.onEvent?.("mirror-failed", path.basename(file));
@@ -223,36 +227,110 @@ export interface VoiceFlushDeps extends MirrorDeps {
   voice?: VoiceDeps;
 }
 
+/** Retry waits after a network or server error: doubling from the first, never above the last. */
+const VOICE_BACKOFF_MS = [5_000, 15_000, 60_000];
+/** Longest a 429 can hold an item back, whatever Telegram asks. */
+const VOICE_RETRY_AFTER_MAX_MS = 10 * 60_000;
+
+/** Per item file: when it may be tried again and how often it failed in a row. Kept in memory: a restart tries at once. */
+const voiceHolds = new Map<string, { notBefore: number; failures: number }>();
+/** Mailboxes with a flush running: a second call finds it busy and does nothing. */
+const voiceFlushing = new Set<string>();
+
+const audioOf = (file: string): string => file.replace(/\.json$/, ".ogg");
+const sentMarkOf = (file: string): string => file.replace(/\.json$/, ".sent");
+
+function removeVoiceItem(file: string): void {
+  remove(file);
+  remove(audioOf(file));
+  remove(sentMarkOf(file));
+  voiceHolds.delete(file);
+}
+
+function holdVoiceItem(file: string, error: unknown, now: number): void {
+  const failures = (voiceHolds.get(file)?.failures ?? 0) + 1;
+  const wait =
+    isBotApiError(error) && error.kind === "rate-limited"
+      ? Math.min(Math.max(1, error.retryAfterSec ?? 1) * 1000, VOICE_RETRY_AFTER_MAX_MS)
+      : (VOICE_BACKOFF_MS[Math.min(failures, VOICE_BACKOFF_MS.length) - 1] ?? 60_000);
+  voiceHolds.set(file, { notBefore: now + wait, failures });
+}
+
+/** The audio of an item: the copy kept from an earlier try, else synthesized once and kept for the next. */
+async function voiceAudio(deps: VoiceFlushDeps, file: string, text: string): Promise<Uint8Array> {
+  try {
+    const kept = readFileSync(audioOf(file));
+    if (kept.length > 0) return new Uint8Array(kept);
+  } catch {
+    // Not synthesized yet.
+  }
+  const audio = await synthesizeSpeech(deps.dir, text, deps.voice);
+  try {
+    writeFileSync(audioOf(file), audio, { mode: 0o600 });
+  } catch {
+    // Kept only to spare a retry; the note is sent either way.
+  }
+  return audio;
+}
+
 /**
  * Speak what waits: a voice note, then the same words as a quote. A refusal by Telegram or a failure of the speech
- * engine drops the entry after ONE note; a network or server error keeps it and stops, as the mirror does.
+ * engine drops the entry after ONE note. A network or server error, or a 429, keeps it and stops, as the mirror does,
+ * and the entry waits (`retryAfterSec`, or a growing backoff) before it is tried again; its audio is kept, so a retry
+ * does not synthesize again, and a note already sent is not sent twice.
+ *
+ * Only one flush runs per mailbox: while one is running, a call returns 0 at once. A caller in the daemon tick starts
+ * it without awaiting, so a slow synthesis never holds up the sweep or the poll.
  */
 export async function flushVoice(deps: VoiceFlushDeps): Promise<number> {
+  const key = voiceBox(deps.dir);
+  if (voiceFlushing.has(key)) return 0;
+  voiceFlushing.add(key);
+  try {
+    return await flushVoiceItems(deps);
+  } finally {
+    voiceFlushing.delete(key);
+  }
+}
+
+async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
   const now = deps.now ?? Date.now;
   const context = { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) };
   let sent = 0;
   for (const { file, value } of entries(voiceBox(deps.dir))) {
     const entry = value as unknown as VoiceEntry;
     if (stale(entry.at, now())) {
-      remove(file);
+      removeVoiceItem(file);
       continue;
     }
-    let voiceSent = false;
+    const hold = voiceHolds.get(file);
+    if (hold !== undefined && hold.notBefore > now()) break;
+    let voiceSent = existsSync(sentMarkOf(file));
     try {
       const threadId =
         entry.project === undefined
           ? await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram)
           : await ensureProjectTopic(deps.bot, deps.dir, deps.telegram.chatId, entry.project);
-      await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
-      const audio = await synthesizeSpeech(deps.dir, entry.text, deps.voice);
-      await deps.bot.sendVoice({ chatId: deps.telegram.chatId, messageThreadId: threadId, voice: audio, filename: "recap.ogg" });
-      voiceSent = true;
+      if (!voiceSent && deps.bot.sendVoice !== undefined) {
+        await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
+        const audio = await voiceAudio(deps, file, entry.text);
+        await deps.bot.sendVoice({ chatId: deps.telegram.chatId, messageThreadId: threadId, voice: audio, filename: "recap.ogg" });
+        voiceSent = true;
+        try {
+          writeFileSync(sentMarkOf(file), "", { mode: 0o600 });
+        } catch {
+          // Only spares a duplicate on a retry.
+        }
+      }
       const quoted = entry.text.length > SAID_ALOUD_MAX ? `${entry.text.slice(0, SAID_ALOUD_MAX - 1)}…` : entry.text;
       await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML" }, entry.project);
       sent += 1;
     } catch (error) {
       deps.onEvent?.("voice-failed", path.basename(file));
-      if (!voiceSent && isBotApiError(error) && error.kind !== "rejected") break;
+      if (isBotApiError(error) && error.kind !== "rejected") {
+        holdVoiceItem(file, error, now());
+        break;
+      }
       if (!voiceSent) {
         const reason = error instanceof VoiceError ? error.message : isBotApiError(error) ? "Telegram refused the voice note" : "the speech step failed";
         try {
@@ -262,7 +340,7 @@ export async function flushVoice(deps: VoiceFlushDeps): Promise<number> {
         }
       }
     }
-    remove(file);
+    removeVoiceItem(file);
   }
   return sent;
 }

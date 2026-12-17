@@ -320,7 +320,7 @@ describe("each verb on each kind, pressed in Telegram", () => {
     await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 120_000 });
     const record = readEscalation(row.id, dir);
     if (record === undefined) throw new Error("expected a posted escalation");
-    const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => button.callback_data.split(":")[1] ?? "");
+    const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1] ?? "");
     const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: 120_000 });
     await handler.handle([press(api, verb, row.id, { messageId: record.messageId })]);
     if (verb === "other" && text !== undefined) {

@@ -72,7 +72,7 @@ import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
-import { chatListening, queueIncoming } from "./chat-mailbox";
+import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
 import { projectOfThread, topicProject } from "./project-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
@@ -142,6 +142,9 @@ const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request 
 const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
 /** The echoed transcript has to fit a message with its icon. */
 const TRANSCRIPT_SHOWN_MAX = 3_500;
+const VOICE_UNSUPPORTED = "Voice notes are not supported by this bot connection. Send it as text.";
+/** Voice notes transcribed at the same time; more wait in line. */
+const MAX_TRANSCRIPTIONS = 2;
 
 interface AwaitingOther {
   requestId: string;
@@ -489,36 +492,73 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await sendToAssistantTopic(topic, { text: note, parseMode: "HTML" }, project?.root);
     };
     const voice = text === undefined ? (message.voice ?? message.audio) : undefined;
-    try {
-      let task = text;
-      if (voice !== undefined) {
-        // Nothing is downloaded for a chat that is not there to take it.
-        if (!chatListening(deps.dir)) {
-          await say(escapeHtml(NOT_OPEN));
-          return;
-        }
-        await react(message, "👀");
-        task = await transcribe(message, voice, say);
-        if (task === undefined) return;
-      }
-      if (task === undefined) return;
+    const metaOf = (): IncomingMeta => ({
+      chatId: message.chat.id,
+      messageId: message.message_id,
+      threadId,
+      ...(voice === undefined ? {} : { voice: true }),
+      ...(project === undefined ? {} : { project: project.root }),
+    });
+    /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
+    const submit = async (task: string): Promise<void> => {
       const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatListening(deps.dir) ? NOT_OPEN : undefined;
       if (refusal !== undefined) {
         await say(escapeHtml(refusal));
         return;
       }
       const prefixed = project === undefined ? task : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] ${task}`;
-      queueIncoming(deps.dir, prefixed, now(), {
-        chatId: message.chat.id,
-        messageId: message.message_id,
-        threadId,
-        ...(voice === undefined ? {} : { voice: true }),
-        ...(project === undefined ? {} : { project: project.root }),
+      if (voice === undefined) await react(message, "\u{1F440}");
+      queueIncoming(deps.dir, prefixed, now(), metaOf());
+    };
+    try {
+      if (voice === undefined) {
+        if (text !== undefined) await submit(text);
+        return;
+      }
+      // Nothing is downloaded for a chat that is not there to take it.
+      if (!chatListening(deps.dir)) {
+        await say(escapeHtml(NOT_OPEN));
+        return;
+      }
+      if (deps.bot.getFile === undefined || deps.bot.downloadFile === undefined) {
+        event("voice-unsupported", String(message.message_id));
+        await say(escapeHtml(VOICE_UNSUPPORTED));
+        return;
+      }
+      await react(message, "\u{1F440}");
+      // Transcription takes seconds to minutes: it runs apart from the update loop, so a button press is not held up.
+      runTranscription(message, async () => {
+        const task = await transcribe(message, voice, say);
+        if (task !== undefined) await submit(task);
       });
-      if (voice === undefined) await react(message, "👀");
     } catch {
       event("chat-message-failed", String(message.message_id));
     }
+  };
+
+  /** Voice jobs run at most `MAX_TRANSCRIPTIONS` at a time; the rest wait their turn. Every error ends in an event. */
+  const transcriptionQueue: Array<() => Promise<void>> = [];
+  let transcribing = 0;
+  const pumpTranscriptions = (): void => {
+    while (transcribing < MAX_TRANSCRIPTIONS) {
+      const job = transcriptionQueue.shift();
+      if (job === undefined) return;
+      transcribing += 1;
+      void job().finally(() => {
+        transcribing -= 1;
+        pumpTranscriptions();
+      });
+    }
+  };
+  const runTranscription = (message: BotMessage, work: () => Promise<void>): void => {
+    transcriptionQueue.push(async () => {
+      try {
+        await work();
+      } catch {
+        event("chat-message-failed", String(message.message_id));
+      }
+    });
+    pumpTranscriptions();
   };
 
   /** The text of a voice note, or undefined after the operator was told why there is none. */
@@ -536,6 +576,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     let transcript: string;
     try {
+      if (deps.bot.getFile === undefined || deps.bot.downloadFile === undefined) return failed("this bot connection cannot download files");
       const file = await deps.bot.getFile({ fileId: voice.file_id });
       if (file.file_path === undefined) return failed("Telegram gave no file to download");
       const bytes = await deps.bot.downloadFile({ filePath: file.file_path });
@@ -544,7 +585,12 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       return failed(error instanceof VoiceError ? error.message : isBotApiError(error) ? "the file could not be downloaded" : "the speech step failed");
     }
     const shown = transcript.length > TRANSCRIPT_SHOWN_MAX ? `${transcript.slice(0, TRANSCRIPT_SHOWN_MAX - 1)}\u2026` : transcript;
-    await say(`\u{1F3A4} <i>${escapeHtml(shown)}</i>`);
+    // The echo is a courtesy: if it cannot be sent, the spoken task is still queued.
+    try {
+      await say(`\u{1F3A4} <i>${escapeHtml(shown)}</i>`);
+    } catch {
+      event("voice-echo-failed", String(message.message_id));
+    }
     return transcript;
   };
 

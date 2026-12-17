@@ -21,6 +21,7 @@ import {
   type BotFileInfo,
   type GetUpdatesParams,
   type InlineKeyboard,
+  isBotApiError,
   type SendMessageParams,
   type SendVoiceParams,
   TELEGRAM_MAX_DOWNLOAD_BYTES,
@@ -82,6 +83,21 @@ function wireKeyboard(keyboard: InlineKeyboard): Record<string, unknown>[][] {
       return wire;
     }),
   );
+}
+
+/** Seconds Telegram asked to wait: the `Retry-After` header (seconds), else `parameters.retry_after` of the body; undefined when neither is usable. */
+async function readRetryAfter(response: Response): Promise<number | undefined> {
+  const header = Number(response.headers.get("retry-after"));
+  if (Number.isFinite(header) && header > 0) {
+    return header;
+  }
+  try {
+    const envelope = safeJson(await response.text());
+    const retryAfter = envelope?.parameters?.retry_after;
+    return typeof retryAfter === "number" && retryAfter > 0 ? retryAfter : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
@@ -266,23 +282,49 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       if (!response.ok) {
         const status = response.status;
         const kind = status === 429 ? "rate-limited" : status >= 500 ? "server" : "rejected";
+        const retryAfterSec = kind === "rate-limited" ? await readRetryAfter(response) : undefined;
         throw new BotApiError(kind, `downloadFile: ${status} HTTP ${status}`, {
           status,
-          ...(kind === "rate-limited" ? { retryAfterSec: 1 } : {}),
+          ...(retryAfterSec === undefined ? {} : { retryAfterSec }),
         });
       }
+      const tooLarge = (): BotApiError => new BotApiError("rejected", "downloadFile: file is larger than 20 MB", { status: response.status });
       const declared = Number(response.headers.get("content-length") ?? "0");
       if (declared > TELEGRAM_MAX_DOWNLOAD_BYTES) {
-        throw new BotApiError("rejected", "downloadFile: file is larger than 20 MB", { status: response.status });
+        await response.body?.cancel().catch(() => undefined);
+        throw tooLarge();
       }
-      let bytes: Uint8Array;
+      if (response.body === null) {
+        return new Uint8Array(0);
+      }
+      // Stream the body so a server that sends no Content-Length cannot make this buffer more than the cap.
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      const reader = response.body.getReader();
       try {
-        bytes = new Uint8Array(await response.arrayBuffer());
-      } catch {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          total += value.byteLength;
+          if (total > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+            await reader.cancel().catch(() => undefined);
+            throw tooLarge();
+          }
+          chunks.push(value);
+        }
+      } catch (error) {
+        if (isBotApiError(error)) {
+          throw error;
+        }
         throw new BotApiError("network", "downloadFile: response body unreadable", { status: response.status });
       }
-      if (bytes.byteLength > TELEGRAM_MAX_DOWNLOAD_BYTES) {
-        throw new BotApiError("rejected", "downloadFile: file is larger than 20 MB", { status: response.status });
+      const bytes = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        bytes.set(chunk, offset);
+        offset += chunk.byteLength;
       }
       return bytes;
     },

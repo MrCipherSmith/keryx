@@ -508,15 +508,24 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
 }
 
-/** The icon and word a closed request shows, from the closure's label and its plain-text reason. */
+/**
+ * The icon and word a closed request shows, from the closure's label and its plain-text reason. Every label that
+ * reaches here is mapped on purpose: "Expired" (no answer in time), "Answered" (an operator press, or the assistant
+ * chat answered it), "Closed" (the session settled it itself, or it was closed with no answer: the session is gone,
+ * the request could not be recorded, it was cancelled). Only an answer given elsewhere reads "Answered in the app";
+ * a card closed without any answer never claims one.
+ */
 function outcomeOf(label: string, closing: string): { icon: string; word: string } {
   if (label === "Expired") return { icon: "⏰", word: "Expired" };
   if (label === "Answered") {
     if (/^allowed by you/.test(closing)) return { icon: "✅", word: "Allowed" };
     if (/^(denied|dismissed) by you/.test(closing)) return { icon: "❌", word: "Denied" };
     if (/^answered by you/.test(closing)) return { icon: "✅", word: "Answered" };
+    return { icon: "↩️", word: "Answered in the app" };
   }
-  return { icon: "↩️", word: "Answered in the app" };
+  // The session settled the request itself (answered there or cancelled): the same words sessionClosure writes.
+  if (label === "Closed" && /^settled in the session/.test(closing)) return { icon: "↩️", word: "Answered in the app" };
+  return { icon: "⏹️", word: "Closed" };
 }
 
 /** The closed message: the outcome, the headline and the reason, no buttons. `closing` is plain text. */

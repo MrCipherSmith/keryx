@@ -48,6 +48,11 @@ import {
 import { checkTelegramHtml } from "./format-html";
 import { type InputRichBlock, type InputRichMessage, RICH_LIMITS, type RichText } from "./rich-types";
 
+/** Telegram's cap for a media caption, in characters after entity parsing. */
+export const TELEGRAM_MAX_CAPTION = 1024;
+/** Telegram's cap for a file a bot uploads with sendVoice (50 MB). */
+const TELEGRAM_MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+
 export interface FakeTopic {
   messageThreadId: number;
   name: string;
@@ -497,15 +502,15 @@ export class FakeBotApi implements BotApi {
   }
 
   sendVoice(params: SendVoiceParams): Promise<{ message_id: number }> {
-    return this.defaultClient.sendVoice(params);
+    return this.sendVoiceFor("default", params);
   }
 
   getFile(params: { fileId: string }): Promise<BotFileInfo> {
-    return this.defaultClient.getFile(params);
+    return this.getFileFor("default", params);
   }
 
   downloadFile(params: { filePath: string }): Promise<Uint8Array> {
-    return this.defaultClient.downloadFile(params);
+    return this.downloadFileFor("default", params);
   }
 
   createForumTopic(params: { chatId: number; name: string }): Promise<{ message_thread_id: number }> {
@@ -867,8 +872,24 @@ export class FakeBotApi implements BotApi {
 
   private async sendVoiceFor(label: string, params: SendVoiceParams): Promise<{ message_id: number }> {
     this.begin("sendVoice", label);
-    if (params.chatId !== this.chatId && params.chatId <= 0) {
+    if (params.chatId !== this.chatId) {
       throw rejected("sendVoice", 400, "Bad Request: chat not found");
+    }
+    if (params.voice.byteLength > TELEGRAM_MAX_UPLOAD_BYTES) {
+      throw rejected("sendVoice", 413, "Request Entity Too Large");
+    }
+    if (params.caption !== undefined) {
+      let shownCaption = params.caption;
+      if (params.parseMode === "HTML") {
+        const checked = checkTelegramHtml(params.caption);
+        if (!checked.ok) {
+          throw rejected("sendVoice", 400, `Bad Request: ${checked.reason}`);
+        }
+        shownCaption = checked.text;
+      }
+      if (shownCaption.length > TELEGRAM_MAX_CAPTION) {
+        throw rejected("sendVoice", 400, "Bad Request: message caption is too long");
+      }
     }
     if (params.voice.byteLength === 0) {
       throw rejected("sendVoice", 400, "Bad Request: file must be non-empty");
@@ -896,6 +917,10 @@ export class FakeBotApi implements BotApi {
     const file = this.files.get(params.fileId);
     if (file === undefined) {
       throw rejected("getFile", 400, "Bad Request: invalid file_id");
+    }
+    // Real Telegram refuses a file over 20 MB already at getFile ("file is too big").
+    if (file.bytes.byteLength > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+      throw rejected("getFile", 400, "Bad Request: file is too big");
     }
     return { file_id: params.fileId, file_path: file.filePath, file_size: file.bytes.byteLength };
   }

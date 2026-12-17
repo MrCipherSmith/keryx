@@ -59,13 +59,19 @@ describe("the approval card", () => {
       { text: "✅ Allow", callback_data: "ast:allow:r1", style: "success" },
       { text: "❌ Deny", callback_data: "ast:deny:r1", style: "danger" },
     ]);
-    expect(card.inlineKeyboard.at(-1)).toEqual([{ text: "📋 Copy", callback_data: "", copyText: "bun test src/a.test.ts" }]);
+    expect(card.inlineKeyboard.at(-1)).toEqual([{ text: "📋 Copy", copyText: "bun test src/a.test.ts" }]);
   });
 
   test("the copy button exists at 256 characters and is gone at 257", () => {
     const copyOf = (card: ReturnType<typeof shell>) => card.inlineKeyboard.flat().find((button) => button.copyText !== undefined);
     expect(copyOf(shell(`echo ${"a".repeat(251)}`))?.copyText?.length).toBe(256);
     expect(copyOf(shell(`echo ${"a".repeat(252)}`))).toBeUndefined();
+    // The limit counts code points, not UTF-16 units: 256 emoji (512 units) fit, 257 do not.
+    const emoji = (count: number) => `echo ${"😀".repeat(count)}`.slice(0, 5) === "echo " ? `echo ${"😀".repeat(count)}` : "";
+    const fits = copyOf(shell(emoji(251)));
+    expect(fits).toBeDefined();
+    expect(Array.from(fits?.copyText ?? "")).toHaveLength(256);
+    expect(copyOf(shell(emoji(252)))).toBeUndefined();
     // Still allowed: a longer command that is fully shown keeps its Allow button.
     expect(shell(`echo ${"a".repeat(252)}`).verbs).toContain("allow");
   });
@@ -83,9 +89,24 @@ describe("the approval card", () => {
     expect(card.inlineKeyboard.flat().some((button) => button.copyText !== undefined)).toBe(false);
   });
 
+  test("a question card has the question header, not the permission one", () => {
+    const row = request("r1", {
+      kind: "ask",
+      tool: "_keryx/ask_user",
+      project: "/work/app",
+      args: { question: "Which way?", options: [{ id: "a", label: "A", recommended: true }], allowFreeform: false },
+    });
+    const card = renderEscalation(row, { reason: "suggest-only" });
+    expect(card.text.startsWith("❓ <b>Question</b> · <b>app</b>")).toBe(true);
+    expect(card.text).not.toContain("🔐");
+    expect(card.text).toContain("Asks you a question");
+  });
+
   test("every callback_data stays within 64 bytes and the text within 4096", () => {
     const card = shell("x".repeat(1400));
-    for (const button of card.inlineKeyboard.flat()) expect(new TextEncoder().encode(button.callback_data).length).toBeLessThanOrEqual(64);
+    for (const button of card.inlineKeyboard.flat()) {
+      if (button.callback_data !== undefined) expect(new TextEncoder().encode(button.callback_data).length).toBeLessThanOrEqual(64);
+    }
     expect(card.text.length).toBeLessThanOrEqual(4096);
   });
 });
@@ -101,6 +122,19 @@ describe("a closed request", () => {
     expect(finalText(record, "Expired", "no answer before the deadline")).toBe("⏰ <b>Expired</b> · <b>app</b> · bun test\n<i>no answer before the deadline</i>");
     expect(finalText(record, "Closed", "settled in the session")).toBe("↩️ <b>Answered in the app</b> · <b>app</b> · bun test\n<i>settled in the session</i>");
     expect(finalText(record, "Answered", "answered by you: <yes>")).toBe("✅ <b>Answered</b> · <b>app</b> · bun test\n<i>answered by you: &lt;yes&gt;</i>");
+  });
+
+  test("a card closed with no answer never claims one was given", () => {
+    const gone = finalText(record, "Closed", "the session that asked is gone; nothing waits for this answer");
+    expect(gone).toBe("⏹️ <b>Closed</b> · <b>app</b> · bun test\n<i>the session that asked is gone; nothing waits for this answer</i>");
+    const failed = finalText(record, "Closed", "this request could not be recorded; answer it where the session asks");
+    expect(failed.startsWith("⏹️ <b>Closed</b>")).toBe(true);
+    const cancelled = finalText(record, "Closed", "cancelled");
+    expect(cancelled.startsWith("⏹️ <b>Closed</b>")).toBe(true);
+    for (const text of [gone, failed, cancelled]) expect(text).not.toContain("Answered in the app");
+    // Only an answer given elsewhere reads as answered in the app.
+    expect(finalText(record, "Answered", "answered in the assistant chat").startsWith("↩️ <b>Answered in the app</b>")).toBe(true);
+    expect(finalText(record, "Closed", "settled in the session (answered there or cancelled)").startsWith("↩️ <b>Answered in the app</b>")).toBe(true);
   });
 
   test("without a headline the card's own header line takes the outcome", () => {

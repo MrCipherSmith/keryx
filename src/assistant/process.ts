@@ -318,7 +318,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await flushMirror(topicDeps);
             await flushAccepted(topicDeps);
             // After the text of the reply, so the voice note and its quote follow what they retell.
-            await flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) });
+            // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
+            // flushVoice is single-flight, so a tick that finds one running skips it.
+            void flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) }).catch((error: unknown) => {
+              options.onTelegramEvent?.("voice-flush-failed", error instanceof Error ? error.message : String(error));
+            });
           }
           const swept = await telegram.started.handler.sweep();
           const poller = telegram.started.poller.status();

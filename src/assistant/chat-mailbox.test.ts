@@ -6,7 +6,8 @@ import path from "node:path";
 import { createChatBridge } from "../acp/assistant-chat-bridge";
 import { announceProjectOpened } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
-import { OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpers";
+import { BotApiError } from "../remote/types";
+import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
 import { createCallbackHandler } from "./callbacks";
 import {
   flushAccepted,
@@ -29,6 +30,9 @@ import { readProjectTopic } from "./project-topics";
 import { ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
 import { type KeshaRunner, VoiceError } from "./voice";
 import { DEADLINE_MS, makeDir, T0, TELEGRAM } from "./telegram.test-helpers";
+
+/** A bounded wait: fails after 2 s instead of hanging the run. */
+const wait = (check: () => boolean | Promise<boolean>, what: string): Promise<void> => until(check, what, 2_000);
 
 const FAKE_SECRET = `ghp_${"a1B2".repeat(9)}`;
 
@@ -160,7 +164,7 @@ describe("the chat process's bridge", () => {
       // The shape `clientRequests.request` resolves with: the app's answer is inside the outcome.
       return { kind: "result", result: { accepted: asked.length > 1 } };
     });
-    while (listIncoming(dir).length > 0) await Bun.sleep(5);
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
     chat.close();
     expect(asked).toEqual(["from the phone", "from the phone"]);
 
@@ -182,7 +186,9 @@ describe("the chat process's bridge", () => {
         asked += 1;
         return outcome;
       });
-      await Bun.sleep(60);
+      await wait(() => asked >= 1 && listIncoming(dir).length === 0, "the message to be handed over");
+      // A short window in which a second delivery would show; the wait above is what bounds the test.
+      await Bun.sleep(25);
       chat.close();
       expect(asked).toBe(1);
       expect(listIncoming(dir)).toEqual([]);
@@ -255,7 +261,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
 
     const chat = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 });
     chat.listen(async () => ({ kind: "result", result: { accepted: true } }));
-    while (listIncoming(dir).length > 0) await Bun.sleep(5);
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
     chat.close();
     expect(await flushAccepted({ bot: api, telegram: TELEGRAM, dir })).toBe(1);
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀", "👍"]);
@@ -265,9 +271,20 @@ describe("voice, reactions and project tasks from Telegram", () => {
   test("a failing reaction does not stop the message", async () => {
     const threadId = await machineTopic();
     writeChatListener(dir, process.pid);
-    const broken = new Proxy(api, { get: (target, key) => (key === "setMessageReaction" ? async () => Promise.reject(new Error("no")) : Reflect.get(target, key)) });
+    let reactionCalls = 0;
+    const broken = new Proxy(api, {
+      get: (target, key) =>
+        key === "setMessageReaction"
+          ? async () => {
+              reactionCalls += 1;
+              throw new Error("no");
+            }
+          : Reflect.get(target, key),
+    });
     await createCallbackHandler({ bot: broken, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => Date.now() }).handle([api.pushMessage({ fromId: OWNER_ID, text: "go", threadId })]);
-    expect(listIncoming(dir)).toHaveLength(1);
+    // The reaction was tried and refused, and the message was still queued.
+    expect(reactionCalls).toBe(1);
+    expect(listIncoming(dir).map((entry) => entry.text)).toEqual(["go"]);
   });
 
   test("a text in a project topic is queued with the project named; General is not read", async () => {
@@ -302,6 +319,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     api.registerFile("f1", new Uint8Array([1, 2, 3]));
     const seen: string[] = [];
     await handler(transcriber("what is <running> now", seen)).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f1", duration: 4, threadId })]);
+    await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
 
     expect(seen).toEqual(["--format transcript -q"]);
     expect(api.sent.at(-1)?.text).toBe("🎤 <i>what is &lt;running&gt; now</i>");
@@ -316,6 +334,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     writeChatListener(dir, process.pid);
     api.registerFile("f2", new Uint8Array([1]));
     await handler(transcriber("start a new session")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f2", duration: 2, threadId, kind: "audio" })]);
+    await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
     expect(listIncoming(dir).map((entry) => [entry.text, entry.voice, entry.project])).toEqual([[`${SHOP} start a new session`, true, "/work/shop"]]);
   });
 
@@ -327,6 +346,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
       throw new VoiceError("kesha is not installed");
     };
     await handler(failing).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f3", duration: 2, threadId })]);
+    await wait(() => api.sent.at(-1)?.text.startsWith("⚠️") === true, "the failure note");
     expect(api.sent.at(-1)?.text).toBe("⚠️ Voice could not be transcribed: kesha is not installed. Send it as text.");
     expect(listIncoming(dir)).toEqual([]);
     expect(tempFilesLeft()).toEqual([]);
@@ -347,6 +367,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(api.sent.at(-1)?.text).toContain("not open in Keryx Desktop");
     writeChatListener(dir, process.pid);
     await handler(counting).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f4", duration: 2, threadId, fileSize: 25 * 1024 * 1024 })]);
+    await wait(() => api.sent.at(-1)?.text.includes("larger than 20 MB") === true, "the size refusal");
     expect(api.sent.at(-1)?.text).toContain("larger than 20 MB");
     expect(ran).toBe(0);
     expect(listIncoming(dir)).toEqual([]);
@@ -357,6 +378,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     writeChatListener(dir, process.pid);
     api.registerFile("f5", new Uint8Array([1]));
     await handler(transcriber("status please")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f5", duration: 2, threadId })]);
+    await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
 
     const recaps: string[] = [];
     const chat = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 }, process.pid, {
@@ -370,13 +392,13 @@ describe("voice, reactions and project tasks from Telegram", () => {
       delivered.push(message.text);
       return { kind: "result", result: { accepted: true } };
     });
-    while (listIncoming(dir).length > 0) await Bun.sleep(5);
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
     chat.close();
 
     const turn = chat.turnStarted(delivered[0] as string, "s9");
     turn.text("Two tests fail in shop. See `a.ts`.");
     turn.finish(false);
-    while (listVoice(dir).length === 0) await Bun.sleep(5);
+    await wait(() => listVoice(dir).length > 0, "the spoken recap to be queued");
     expect(recaps).toEqual(["s9:Two tests fail in shop. See `a.ts`."]);
     expect(listVoice(dir).map((entry) => [entry.text, entry.project])).toEqual([["Two tests fail <b>in</b> shop.", "/work/shop"]]);
 
@@ -393,24 +415,139 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(tempFilesLeft()).toEqual([]);
   });
 
+  test("the update loop returns before a slow transcription ends, and the task is queued after it", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    api.registerFile("slow", new Uint8Array([1]));
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow: KeshaRunner = async () => {
+      await gate;
+      return "slow words\n";
+    };
+    await handler(slow).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "slow", duration: 2, threadId })]);
+    // handle() has returned while kesha is still running: nothing is queued yet, 👀 is already on.
+    expect(listIncoming(dir)).toEqual([]);
+    expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀"]);
+    release();
+    await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
+    expect(listIncoming(dir)[0]?.text).toBe("slow words");
+  });
+
+  test("at most two transcriptions run at once; the others wait in line", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    let running = 0;
+    let peak = 0;
+    const releases: Array<() => void> = [];
+    const runner: KeshaRunner = async () => {
+      running += 1;
+      peak = Math.max(peak, running);
+      await new Promise<void>((resolve) => releases.push(resolve));
+      running -= 1;
+      return "words\n";
+    };
+    const chat = handler(runner);
+    for (const id of ["q1", "q2", "q3"]) {
+      api.registerFile(id, new Uint8Array([1]));
+      await chat.handle([api.pushVoice({ fromId: OWNER_ID, fileId: id, duration: 1, threadId })]);
+    }
+    await wait(() => releases.length === 2, "two transcriptions to start");
+    expect(peak).toBe(2);
+    releases[0]?.();
+    await wait(() => releases.length === 3, "the third transcription to start");
+    expect(peak).toBe(2);
+    releases[1]?.();
+    releases[2]?.();
+    await wait(() => listIncoming(dir).length === 3, "all three tasks to be queued");
+  });
+
+  test("a failed 🎤 echo still queues the spoken task", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    api.registerFile("e1", new Uint8Array([1]));
+    const events: string[] = [];
+    const noEcho = new Proxy(api, {
+      get: (target, key) => {
+        if (key !== "sendMessage") return Reflect.get(target, key);
+        return (params: { text: string }) => (params.text.startsWith("🎤") ? Promise.reject(new Error("offline")) : target.sendMessage(params as never));
+      },
+    });
+    await createCallbackHandler({
+      bot: noEcho,
+      telegram: TELEGRAM,
+      dir,
+      deadlineMs: DEADLINE_MS,
+      now: () => Date.now(),
+      voice: { run: transcriber("do the thing") },
+      onEvent: (kind) => events.push(kind),
+    }).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "e1", duration: 1, threadId })]);
+    await wait(() => listIncoming(dir).length === 1, "the task to be queued");
+    expect(listIncoming(dir)[0]?.text).toBe("do the thing");
+    expect(events).toContain("voice-echo-failed");
+  });
+
+  test("👀 is set before the task is queued, so it cannot land after 👍", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    let queuedWhenReacted: number | undefined;
+    const spy = new Proxy(api, {
+      get: (target, key) => {
+        if (key !== "setMessageReaction") return Reflect.get(target, key);
+        return (params: Parameters<FakeBotApi["setMessageReaction"]>[0]) => {
+          queuedWhenReacted = listIncoming(dir).length;
+          return target.setMessageReaction(params);
+        };
+      },
+    });
+    await createCallbackHandler({ bot: spy, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => Date.now() }).handle([api.pushMessage({ fromId: OWNER_ID, text: "go", threadId })]);
+    expect(queuedWhenReacted).toBe(0);
+    expect(listIncoming(dir)).toHaveLength(1);
+  });
+
+  test("a bot without file methods answers that voice is not supported and queues nothing", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    const bare = new Proxy(api, { get: (target, key) => (key === "getFile" || key === "downloadFile" ? undefined : Reflect.get(target, key)) });
+    await createCallbackHandler({ bot: bare, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => Date.now() }).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "n1", duration: 1, threadId })]);
+    expect(api.sent.at(-1)?.text).toContain("not supported");
+    expect(listIncoming(dir)).toEqual([]);
+  });
+
+  test("the text reply to a project topic goes to that topic, next to its voice note", async () => {
+    const threadId = await projectTopic();
+    queueMirror(dir, "assistant", "Two tests fail.", Date.now(), "/work/shop");
+    queueMirror(dir, "assistant", "Machine news.", Date.now());
+    queueVoice(dir, "Two tests fail.", "/work/shop", Date.now());
+    const deps = { bot: api, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } };
+    await flushMirror(deps);
+    await flushVoice(deps);
+    const text = api.sent.find((message) => message.text.includes("Two tests fail.") && message.text.includes("Assistant"));
+    expect(text?.messageThreadId).toBe(threadId);
+    expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
+    expect(api.sent.find((message) => message.text.includes("Said aloud"))?.messageThreadId).toBe(threadId);
+    expect(api.sent.find((message) => message.text.includes("Machine news."))?.messageThreadId).not.toBe(threadId);
+  });
+
   test("a typed turn is not spoken, and a voice turn without a model recap is retold from its first sentences", async () => {
     queueIncoming(dir, "typed");
     const chat = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 });
     chat.listen(async () => ({ kind: "result", result: { accepted: true } }));
-    while (listIncoming(dir).length > 0) await Bun.sleep(5);
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
     const typed = chat.turnStarted("typed");
     typed.text("Done.");
     typed.finish(false);
+    // A short window in which a recap would show; nothing is awaited that could hang.
     await Bun.sleep(20);
     expect(listVoice(dir)).toEqual([]);
 
     queueIncoming(dir, "spoken", Date.now(), { voice: true });
-    while (listIncoming(dir).length > 0) await Bun.sleep(5);
+    await wait(() => listIncoming(dir).length === 0, "the inbox to be taken");
     chat.close();
     const voiced = chat.turnStarted("spoken");
     voiced.text("Первый итог готов. Второй тоже. Третий ждёт.\n\n```ts\nconst x = 1;\n```\nЧетвёртый.");
     voiced.finish(false);
-    while (listVoice(dir).length === 0) await Bun.sleep(5);
+    await wait(() => listVoice(dir).length > 0, "the spoken recap to be queued");
     expect(listVoice(dir)[0]?.text).toBe("Первый итог готов. Второй тоже. Третий ждёт.");
 
     const spoken: string[] = [];
@@ -436,5 +573,82 @@ describe("voice, reactions and project tasks from Telegram", () => {
     await flushVoice({ bot: api, telegram: TELEGRAM, dir, now: () => T0 + MAILBOX_TTL_MS + 1, voice: { run: sayRunner() } });
     expect(listVoice(dir)).toEqual([]);
     expect(api.sentVoices).toEqual([]);
+  });
+});
+
+describe("flushing spoken recaps", () => {
+  const deps = (run: KeshaRunner, now: () => number = () => Date.now()) => ({ bot: api, telegram: TELEGRAM, dir, now, voice: { run } });
+
+  test("a second flush while one is running does nothing, and the daemon does not wait for it", async () => {
+    queueVoice(dir, "First.", undefined, Date.now());
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let started = 0;
+    const slow: KeshaRunner = async (args) => {
+      started += 1;
+      await gate;
+      writeFileSync(args[args.indexOf("--out") + 1] as string, OGG);
+      return "";
+    };
+    const first = flushVoice(deps(slow));
+    await wait(() => started === 1, "the synthesis to start");
+    expect(await flushVoice(deps(slow))).toBe(0);
+    expect(started).toBe(1);
+    release();
+    expect(await first).toBe(1);
+    expect(api.sentVoices).toHaveLength(1);
+  });
+
+  test("a 429 keeps the item until retryAfterSec has passed, and the speech is synthesized only once", async () => {
+    queueVoice(dir, "Hold on.", undefined, T0);
+    const spoken: string[] = [];
+    const run = sayRunner(spoken);
+    await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
+    api.rateLimitNext("sendVoice", 30);
+    expect(await flushVoice(deps(run, () => T0 + 1_000))).toBe(0);
+    expect(listVoice(dir)).toHaveLength(1);
+    expect(spoken).toHaveLength(1);
+
+    // Too early: nothing is sent and nothing is synthesized.
+    expect(await flushVoice(deps(run, () => T0 + 20_000))).toBe(0);
+    expect(api.sentVoices).toEqual([]);
+    expect(spoken).toHaveLength(1);
+
+    // After the 30 s it is sent from the kept audio.
+    expect(await flushVoice(deps(run, () => T0 + 32_000))).toBe(1);
+    expect(spoken).toHaveLength(1);
+    expect(api.sentVoices).toHaveLength(1);
+    expect(listVoice(dir)).toEqual([]);
+    const box = path.join(assistantDirPath(dir), "chat-voice");
+    expect(existsSync(box) ? readdirSync(box) : []).toEqual([]);
+  });
+
+  test("a network error backs off before the next try", async () => {
+    queueVoice(dir, "Later.", undefined, T0);
+    await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
+    api.failNext("sendVoice", new BotApiError("network", "offline"));
+    expect(await flushVoice(deps(sayRunner(), () => T0 + 1_000))).toBe(0);
+    expect(await flushVoice(deps(sayRunner(), () => T0 + 2_000))).toBe(0);
+    expect(api.sentVoices).toEqual([]);
+    expect(await flushVoice(deps(sayRunner(), () => T0 + 10_000))).toBe(1);
+  });
+
+  test("a note that was sent is not sent again when only the quote failed", async () => {
+    queueVoice(dir, "Once.", undefined, T0);
+    await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "warm up the topic" });
+    api.failNext("sendMessage", new BotApiError("server", "boom"));
+    expect(await flushVoice(deps(sayRunner(), () => T0 + 1_000))).toBe(0);
+    expect(api.sentVoices).toHaveLength(1);
+    expect(await flushVoice(deps(sayRunner(), () => T0 + 10_000))).toBe(1);
+    expect(api.sentVoices).toHaveLength(1);
+    expect(api.sent.at(-1)?.text).toContain("Said aloud");
+  });
+
+  test("a bot that cannot send voice gets the quote as text", async () => {
+    queueVoice(dir, "Text only.", undefined, Date.now());
+    const bare = new Proxy(api, { get: (target, key) => (key === "sendVoice" ? undefined : Reflect.get(target, key)) });
+    expect(await flushVoice({ bot: bare, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } })).toBe(1);
+    expect(api.sentVoices).toEqual([]);
+    expect(api.sent.at(-1)?.text).toContain("Text only.");
   });
 });

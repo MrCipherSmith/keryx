@@ -350,7 +350,7 @@ describe("AC6: failure paths", () => {
     expect(row).toMatchObject({ asker: "assistant-chat", class: "self-request", tool: "_keryx/ask_user" });
     await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
     // A floor-class question never offers Allow with one press.
-    const offered = (api.sent[0]?.inlineKeyboard ?? []).flat().map((button) => button.callback_data.split(":")[1]);
+    const offered = (api.sent[0]?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1]);
     expect(offered).not.toContain("allow");
     desktop.resolve({ kind: "result", result: { answer: "b" } } as unknown as AcpClientRequestOutcome);
     expect((await raced).from).toBe("desktop");

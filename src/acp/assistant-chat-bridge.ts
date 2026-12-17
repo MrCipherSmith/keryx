@@ -96,9 +96,11 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         finish(cancelled) {
           if (!mirroring()) return;
           quietly(() => {
-            queueMirror(dir, "assistant", reply);
-            if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.");
-            else if (reply.trim() === "" && fromTopic) queueMirror(dir, "note", "The assistant ended the turn without a reply. See the chat in the app.");
+            // A message from a project topic is answered in that topic, so text and voice stay together.
+            const project = origin?.project;
+            queueMirror(dir, "assistant", reply, undefined, project);
+            if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.", undefined, project);
+            else if (reply.trim() === "" && fromTopic) queueMirror(dir, "note", "The assistant ended the turn without a reply. See the chat in the app.", undefined, project);
           });
           // A voice note asked, so the answer is spoken as well: a recap, never the whole reply.
           if (!cancelled && origin?.voice === true && reply.trim() !== "") void speak(reply, origin.project, sessionId);

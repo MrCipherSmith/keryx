@@ -63,7 +63,7 @@ describe("the escalation message", () => {
         { text: "✅ Allow", callback_data: "ast:allow:r1", style: "success" },
         { text: "❌ Deny", callback_data: "ast:deny:r1", style: "danger" },
       ],
-      [{ text: "📋 Copy", callback_data: "", copyText: "bun test src/a.test.ts" }],
+      [{ text: "📋 Copy", copyText: "bun test src/a.test.ts" }],
     ]);
     expect(readEscalation("r1", dir)?.verbs).toEqual(["allow", "deny"]);
   });
@@ -161,7 +161,7 @@ describe("the escalation message", () => {
     }
     const rendered = renderEscalation(request(id), { reason: "suggest-only" });
     for (const button of rendered.inlineKeyboard.flat()) {
-      expect(Buffer.byteLength(button.callback_data, "utf8")).toBeLessThanOrEqual(64);
+      expect(Buffer.byteLength(button.callback_data ?? "", "utf8")).toBeLessThanOrEqual(64);
     }
   });
 
