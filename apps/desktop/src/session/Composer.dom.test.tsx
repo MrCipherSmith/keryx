@@ -204,11 +204,32 @@ test("an account's models show its name on the provider chip and in the menu; th
   const items = () => Array.from(document.querySelectorAll<HTMLElement>('[role^="menuitem"]'));
   await act(async () => chip.click());
   expect(items().map((e) => (e.textContent ?? "").trim())).toEqual(["deepseek", "Work", "Add or manage providers…"]);
+  // TST-R4-W3-F-001: the check follows the provider id, not the label: only the active account's row is checked.
+  const checked = () => items().filter((e) => e.getAttribute("aria-checked") === "true").map((e) => (e.textContent ?? "").trim());
+  expect(checked()).toEqual(["Work"]);
   await act(async () => items().find((e) => e.textContent?.trim() === "deepseek")!.click());
   expect(calls).toEqual(["model=deepseek/deepseek-chat"]);
   // The model menu holds the account's own models, found by the account id.
   await act(async () => host.querySelector<HTMLElement>('button[title="Model for this session"]')!.click());
   expect(items().map((e) => e.textContent ?? "").filter((t) => t.includes("deepseek-"))).toHaveLength(2);
+
+  // A renamed first account (value keeps the type id, description is its name) is the checked row too,
+  // and two accounts sharing a label are told apart by id.
+  await act(() => root.render(createElement(Composer, {
+    ...props("accounts-first", createRef()),
+    model: {
+      ...model,
+      currentValue: "deepseek/deepseek-chat",
+      options: [opt("deepseek", "deepseek-chat", "Main"), opt("deepseek-2", "deepseek-chat", "Main")],
+    } as unknown as import("../acp/types").ConfigOption,
+    onModel: () => {},
+    onProviders: () => {},
+  })));
+  const chip2 = host.querySelector<HTMLElement>('button[aria-label="Provider"]')!;
+  expect(chip2.textContent).toContain("Main");
+  await act(async () => chip2.click());
+  const rows = items().filter((e) => e.getAttribute("role") === "menuitemradio");
+  expect(rows.map((e) => e.getAttribute("aria-checked"))).toEqual(["true", "false"]);
   await act(() => root.render(null));
 });
 

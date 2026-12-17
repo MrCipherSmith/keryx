@@ -323,11 +323,11 @@ test("device code without verificationUriComplete opens the plain verification U
 const WITH_RENAME = [...ALL, "_keryx/providers/rename"];
 
 const ACCOUNTS: ProviderInfo[] = [
-  { id: "anthropic", label: "Anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false, nextAccountId: "anthropic-3" },
-  { id: "anthropic-2", label: "Work", accountOf: "anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
-  { id: "openai-codex", label: "OpenAI Codex", connected: true, authMethods: ["device-code"], needsBaseUrl: false, nextAccountId: "openai-codex-2" },
-  { id: "openai", label: "OpenAI", connected: false, authMethods: ["api-key"], needsBaseUrl: false },
-];
+  { id: "anthropic", label: "Anthropic", typeLabel: "Anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false, nextAccountId: "anthropic-3" },
+  { id: "anthropic-2", label: "Work", typeLabel: "Anthropic", accountOf: "anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
+  { id: "openai-codex", label: "OpenAI Codex", typeLabel: "OpenAI Codex", connected: true, authMethods: ["device-code"], needsBaseUrl: false, nextAccountId: "openai-codex-2" },
+  { id: "openai", label: "OpenAI", typeLabel: "OpenAI", connected: false, authMethods: ["api-key"], needsBaseUrl: false },
+] as unknown as ProviderInfo[];
 
 const row = (id: string) => document.querySelector(`[data-provider="${id}"]`)!;
 const rowButton = (id: string, label: string) => Array.from(row(id).querySelectorAll("button")).find((b) => b.textContent!.trim() === label);
@@ -567,8 +567,8 @@ const connectCalls = () => calls.filter((c) => c.method === "_keryx/providers/co
 test("a further account without a credential stays on the Connected tab: Not signed in, Reconnect, Disconnect, no Test", async () => {
   const list: ProviderInfo[] = [
     ...ACCOUNTS,
-    { id: "openai-codex-2", label: "Team", accountOf: "openai-codex", connected: false, authMethods: ["device-code"], needsBaseUrl: false },
-  ];
+    { id: "openai-codex-2", label: "Team", typeLabel: "OpenAI Codex", accountOf: "openai-codex", connected: false, authMethods: ["device-code"], needsBaseUrl: false },
+  ] as unknown as ProviderInfo[];
   handlers["_keryx/providers/list"] = () => ({ providers: list });
   handlers["_keryx/providers/disconnect"] = () => ({});
   await open("connect", "", api(WITH_RENAME));
@@ -579,6 +579,23 @@ test("a further account without a credential stays on the Connected tab: Not sig
   expect(rowButton("openai-codex-2", "Disconnect")).not.toBeUndefined();
   await click(rowButton("openai-codex-2", "Reconnect")!);
   expect(button("Sign in with Team")).not.toBeUndefined();
+});
+
+test("TST-R4-W3-F-003: Disconnect on an account row confirms by the account's name and sends that account's id only", async () => {
+  const list = [
+    ...ACCOUNTS,
+    { id: "openai-codex-2", label: "Team", typeLabel: "OpenAI Codex", accountOf: "openai-codex", connected: false, authMethods: ["device-code"], needsBaseUrl: false },
+  ] as unknown as ProviderInfo[];
+  handlers["_keryx/providers/list"] = () => ({ providers: list });
+  handlers["_keryx/providers/disconnect"] = () => ({});
+  await open("connect", "", api(WITH_RENAME));
+  await click(rowButton("openai-codex-2", "Disconnect")!);
+  expect(calls.some((c) => c.method === "_keryx/providers/disconnect")).toBe(false);
+  expect(document.body.textContent).toContain("Disconnect Team?");
+  const confirmBtn = Array.from(document.querySelectorAll('[role="dialog"] [role="dialog"] button, .dialog button')).filter((b) => b.textContent === "Disconnect").pop()!;
+  await click(confirmBtn);
+  await flush();
+  expect(calls.filter((c) => c.method === "_keryx/providers/disconnect").map((c) => c.params)).toEqual([{ providerId: "openai-codex-2" }]);
 });
 
 test("the type's own name is shown beside a renamed account, and in the new-account form title", async () => {
@@ -622,9 +639,10 @@ test("Rename refuses an empty name and sends nothing", async () => {
   expect(calls.some((c) => c.method === "_keryx/providers/rename")).toBe(false);
 });
 
-test("Rename is offered only for an account or a type that can have more; Reconnect never on a refused account", async () => {
-  // Shaped as keryx's rowFor sends them (TST-R2-W1-F-011): nextAccountId is a free id, and a refusal
-  // comes only with no auth methods, on a row that is not connected.
+test("Rename is offered only for an account or a type that can have more; the Reconnect gate also holds off a refused account (defensive)", async () => {
+  // These rows carry no typeLabel: an older keryx (the fallback path). nextAccountId is a free id. The
+  // refused account is a defensive input: keryx's rowFor sets a refusal only for a row with no auth
+  // methods, which a further account (an accountable type) never has (TST-R4-W3-F-004).
   const list: ProviderInfo[] = [
     { id: "plain", label: "Plain", connected: true, authMethods: ["api-key"], needsBaseUrl: false },
     { id: "anthropic", label: "Anthropic", connected: true, authMethods: ["api-key"], needsBaseUrl: false, nextAccountId: "anthropic-3" },
@@ -901,4 +919,28 @@ test("an older keryx without typeLabel shows the type row's label", async () => 
   handlers["_keryx/providers/list"] = () => ({ providers: list });
   await open("connect", "", api(WITH_RENAME));
   expect(row("deepseek-2").querySelector(".providers-row-detail")!.textContent).toBe("DeepSeek");
+});
+
+test("TST-R4-W3-F-002: a login that got its challenge and then failed leaves the form without a cancel", async () => {
+  handlers["_keryx/providers/login"] = () => new Promise((r) => (loginResolve = r));
+  handlers["_keryx/providers/login_cancel"] = () => ({});
+  await open();
+  await click(tab("Add"));
+  await click(document.querySelector('[data-provider="openai-codex"] button')!);
+  await click(button("Sign in with OpenAI Codex"));
+  await act(async () => emit({ loginId: "L1", providerId: "openai-codex", requestId: sentRequestId(), userCode: "CODE-1", verificationUri: "https://auth.example/device" }));
+  expect(document.querySelector(".device-code")!.textContent).toBe("CODE-1");
+  await act(async () => loginResolve!({ outcome: "failed", error: "Sign-in failed upstream." }));
+  await flush();
+  expect(document.body.textContent).toContain("Sign-in failed upstream.");
+  await click(button("All providers"));
+  // The login is over: nothing is left to cancel, so leaving names no login to keryx.
+  expect(cancels()).toEqual([]);
+});
+
+test("ARC-R4-W3-F-001: a login is named by its loginId, else by its tag, else not at all", async () => {
+  const { cancelParamsFor } = await import("./ProvidersDialog");
+  expect(cancelParamsFor("L1", "tag")).toEqual({ loginId: "L1" });
+  expect(cancelParamsFor(null, "tag")).toEqual({ requestId: "tag" });
+  expect(cancelParamsFor(null, null)).toBeNull();
 });

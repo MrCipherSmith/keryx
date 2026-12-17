@@ -241,6 +241,8 @@ function ConnectedTab({
   const connected = providers.filter(onConnectedTab);
   const labelOf = (id: string) => providers.find((p) => p.id === id)?.label ?? id;
   // An account (a further one, or a type that can have more) can be named; an older keryx cannot rename.
+  // keryx sends nextAccountId on a type row it can add accounts to, which is also the row whose own record it can
+  // rename; an account row always can be renamed. Rename availability rides on that field (ARC-R4-W3-F-002).
   const canRename = (p: ProviderInfo) => supportsRename(api.extensions) && (p.accountOf !== undefined || p.nextAccountId !== undefined);
 
   const test = async (p: ProviderInfo) => {
@@ -691,6 +693,16 @@ function CustomForm({ api, onConnected }: { api: ProvidersApi; onConnected: (lab
 
 // ---- device code ---------------------------------------------------------------------------------
 
+/**
+ * How a login is named to `login_cancel`: by the loginId its challenge carried, else, before that challenge,
+ * by its own tag; null when there is nothing to cancel.
+ */
+export function cancelParamsFor(loginId: string | null, requestId: string | null): ProviderLoginCancelParams | null {
+  if (loginId !== null) return { loginId };
+  if (requestId !== null) return { requestId };
+  return null;
+}
+
 function DeviceLogin({
   provider,
   api,
@@ -738,8 +750,7 @@ function DeviceLogin({
       // Leaving the form mid-login (another provider, another tab, closing the dialog) ends the login on
       // keryx's side too: by the loginId its challenge carried, else, before that challenge, by its tag
       // (LOG-R2-W6-F-001). keryx then accepts a new login for the same provider at once.
-      const naming: ProviderLoginCancelParams | null =
-        loginId.current !== null ? { loginId: loginId.current } : requestId.current !== null ? { requestId: requestId.current } : null;
+      const naming = cancelParamsFor(loginId.current, requestId.current);
       if (naming !== null) void api.request(PROVIDERS_LOGIN_CANCEL, naming).catch(() => {});
     };
   }, [api, provider.id, addsAccount]);
@@ -773,7 +784,8 @@ function DeviceLogin({
   };
 
   const cancel = () => {
-    if (loginId.current) void api.request(PROVIDERS_LOGIN_CANCEL, { loginId: loginId.current } satisfies ProviderLoginCancelParams).catch(() => {});
+    const naming = cancelParamsFor(loginId.current, null);
+    if (naming !== null) void api.request(PROVIDERS_LOGIN_CANCEL, naming).catch(() => {});
   };
 
   const open = async (url: string) => {
