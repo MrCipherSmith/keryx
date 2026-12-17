@@ -620,6 +620,13 @@ impl Inner {
         self.not_viewed.clear(&project, &session_id)
     }
 
+    /// View `label` says session `session_id` of its project is gone (trashed) or cannot be shown: its mark
+    /// goes, so "Next to check" moves on to the next one. Returns whether a mark was removed.
+    fn forget_session(&mut self, label: &str, session_id: &str) -> bool {
+        let Some(project) = self.by_label.get(label).and_then(|entry| entry.cwd.clone()) else { return false };
+        self.not_viewed.clear(&project, session_id)
+    }
+
     fn not_viewed_list(&self) -> Vec<NotViewedSession> {
         self.not_viewed.0.iter()
             .map(|m| NotViewedSession { project: m.project.clone(), session_id: m.session_id.clone() })
@@ -1515,6 +1522,15 @@ pub fn session_shown(app: AppHandle, webview: Webview, state: State<'_, ProjectW
     Ok(())
 }
 
+/// The calling view's session `session_id` (`sessionId` in the invoke arguments) no longer exists (trashed) or
+/// could not be shown for "Next to check": its "Not viewed" mark is dropped so the ⌘J walk does not stay on it.
+#[tauri::command]
+pub fn session_forgotten(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, session_id: String) -> Result<(), String> {
+    let removed = state.inner.lock().unwrap().forget_session(webview.label(), &session_id);
+    if removed { state.broadcast(&app); }
+    Ok(())
+}
+
 /// Every session with the "Not viewed" mark, across all windows, oldest first: the session list
 /// shows the mark from it. A view reads it when it opens and again on every `projects://state`
 /// broadcast (`STATE_EVENT`), which N1 sends whenever a mark is set or cleared; no other event.
@@ -2070,6 +2086,22 @@ mod tests {
         assert!(i.show_session("a", "s2"));
         assert_eq!(marks(&i), pairs(&[("ssh:dev:/b", "s1")]));
         assert_eq!(next(&i, "a"), None);
+    }
+
+    /// A trashed session leaves no row to check against, so the view reports it: its mark must not pin the walk.
+    #[test]
+    fn not_viewed_forgotten_session_no_longer_pins_next_to_check() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1), ("b", "w", "/b", "idle", 2)], &[("w", "b")]);
+        report(&mut i, "a", &[("gone", Working), ("kept", Working)]);
+        report(&mut i, "a", &[]);
+        assert_eq!(next(&i, "b"), Some((AttentionReason::NotViewed, "gone".into(), "a".into(), false)));
+        assert!(!i.forget_session("b", "gone"), "another project's view does not own the mark");
+        assert!(!i.forget_session("nobody", "gone"));
+        assert!(i.forget_session("a", "gone"));
+        assert_eq!(marks(&i), pairs(&[("/a", "kept")]));
+        assert_eq!(next(&i, "b"), Some((AttentionReason::NotViewed, "kept".into(), "a".into(), false)));
+        assert!(!i.forget_session("a", "gone"), "forgetting twice changes nothing");
     }
 
     #[test]

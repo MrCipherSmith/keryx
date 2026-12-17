@@ -446,6 +446,9 @@ export const attentionNext = () => invoke<AttentionTarget | null>("attention_nex
 /** This view now shows session `sessionId`: the host clears its "Not viewed" mark. */
 export const sessionShown = (sessionId: string) => invoke<void>("session_shown", { sessionId });
 
+/** Session `sessionId` of this view's project no longer exists (trashed) or could not be shown: the host drops its "Not viewed" mark. */
+export const sessionForgotten = (sessionId: string) => invoke<void>("session_forgotten", { sessionId });
+
 /** A session carrying the "Not viewed" mark. */
 export interface NotViewedSession {
   /** Native project identity (`ssh:<host>:<path>` for an SSH project). */

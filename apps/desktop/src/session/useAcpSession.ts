@@ -19,7 +19,7 @@ import {
   toTasks,
   type LoginChallenge,
 } from "../acp/providers";
-import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../platform/commands";
+import { acpStart, acpTransport, acpStop, listenBridge, sessionForgotten, versionCheck } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
 import { closePanelSession, discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
@@ -1515,6 +1515,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         console.warn("Could not close the trashed session's panel tabs:", errMessage(error));
       });
       clearPicks(cwd, undefined, sessionId);
+      // A trashed session is never shown again: its "Not viewed" mark would pin the ⌘J walk.
+      void sessionForgotten(sessionId).catch(() => {});
       if (l.client !== client) return true;
       l.reg.release(sessionId);
       hubShareCommands.drop(sessionId);

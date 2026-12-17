@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { overlayOpen } from "../components/ui";
-import { attentionNext, notViewedList, sessionShown, type AttentionTarget, type NotViewedSession } from "../platform/commands";
+import { attentionNext, notViewedList, sessionForgotten, sessionShown, type AttentionTarget, type NotViewedSession } from "../platform/commands";
 import { onProjectsState } from "../platform/projects";
 
 /** The notice when ⌘J / "Next to check" finds no waiting or not-viewed session. */
@@ -76,6 +76,14 @@ export async function runNextToCheck(ask: () => Promise<AttentionTarget | null>,
   }
   if (action.kind === "open") act.open(action.sessionId);
   else if (action.kind === "notice") act.notice(action.text);
+}
+
+/**
+ * ⌘J chose a session this view could not show (trashed, or no longer held): the host drops its mark so the next ⌘J
+ * moves on instead of choosing it again. A shown session keeps its mark until `session_shown` clears it.
+ */
+export function forgetUnshown(shown: boolean, sessionId: string, forget: (id: string) => Promise<void> = sessionForgotten): void {
+  if (!shown) void forget(sessionId).catch(() => {});
 }
 
 /** ⌘J and the palette's "Next to check" share this. */
