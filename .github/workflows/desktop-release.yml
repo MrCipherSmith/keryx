@@ -276,7 +276,8 @@ jobs:
       # them to the GitHub Release instead. Dry runs never see signing secrets.
       - name: Keep the dry-run build as a workflow artifact
         if: steps.release.outputs.release != 'true'
-        uses: actions/upload-artifact@v4
+        # actions/upload-artifact v4.6.2
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           # The commit, not the branch: a branch name may hold "/", which artifact names refuse.
           name: keryx-desktop-${{ github.sha }}
