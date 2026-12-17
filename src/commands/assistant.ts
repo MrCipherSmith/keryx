@@ -24,6 +24,7 @@
 // There is no `reset-breaker` verb: the breaker is phase A2.
 
 import { optionValue, rejectUnknownFlags } from "../lib/args";
+import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
@@ -174,29 +175,7 @@ export async function readSecretFromStdin(): Promise<string> {
     for await (const chunk of input) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)));
     return Buffer.concat(chunks).toString("utf8");
   }
-  process.stderr.write("Bot token (input is hidden): ");
-  return new Promise<string>((resolve, reject) => {
-    let text = "";
-    const finish = (error?: Error): void => {
-      input.setRawMode(false);
-      input.off("data", onData);
-      input.pause();
-      process.stderr.write("\n");
-      if (error === undefined) resolve(text);
-      else reject(error);
-    };
-    const onData = (chunk: Buffer): void => {
-      for (const char of chunk.toString("utf8")) {
-        if (char === "\r" || char === "\n") return finish();
-        if (char === "\u0003") return finish(new Error("cancelled"));
-        if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
-        else text += char;
-      }
-    };
-    input.setRawMode(true);
-    input.resume();
-    input.on("data", onData);
-  });
+  return readHiddenLine({ question: "Bot token (input is hidden): " });
 }
 
 async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<void> {

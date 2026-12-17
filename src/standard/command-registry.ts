@@ -1788,7 +1788,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     summary: "Authorization method, expiry and refreshability for one provider. Never prints a token.",
     intent: ["keryx auth status", "oauth grant expiry"],
     args: [
-      { name: "<provider>", type: "string", required: true, desc: "provider id (grok, openai, github-copilot)" },
+      { name: "<provider>", type: "string", required: true, desc: "provider or account id (grok, openai-codex, openai-codex-2, github-copilot)" },
       { name: "json", type: "bool", required: false, desc: "status without secrets" },
     ],
     json: true,
@@ -1797,17 +1797,24 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   {
     module: "providers",
     command: "auth login",
-    summary: "Authorize a sanctioned subscription via device-code (SuperGrok, ChatGPT Plus/Pro, Copilot).",
+    summary: "Authorize a sanctioned subscription via device-code (SuperGrok, ChatGPT Plus/Pro, Copilot); --new signs in another account of that type.",
     intent: ["keryx auth login", "подключить SuperGrok", "login grok oauth"],
-    args: [{ name: "<provider>", type: "string", required: true, desc: "grok, openai, or github-copilot" }],
-    sideEffects: ["writes an OAuth grant to user-global auth.json (0600)"],
+    args: [
+      { name: "<provider>", type: "string", required: true, desc: "grok, openai-codex, github-copilot, or an account id (openai-codex-2)" },
+      { name: "new", type: "bool", required: false, desc: "create another account of that type (<type>-<n>) and sign it in; a failed login leaves no account" },
+      { name: "name", type: "string", required: false, desc: "with --new: the new account's display name (default: its id)" },
+    ],
+    sideEffects: [
+      "writes an OAuth grant to user-global auth.json (0600)",
+      "with --new: adds an account record to user-global auth.json, removed again when the login fails",
+    ],
   },
   {
     module: "providers",
     command: "auth logout",
-    summary: "Discard a stored OAuth grant.",
+    summary: "Discard a stored OAuth grant (of one account, when given an account id).",
     intent: ["keryx auth logout", "отозвать grok oauth"],
-    args: [{ name: "<provider>", type: "string", required: true, desc: "provider id" }],
+    args: [{ name: "<provider>", type: "string", required: true, desc: "provider or account id" }],
     sideEffects: ["deletes the OAuth grant from user-global auth.json"],
   },
   // ---- providers --------------------------------------------------------
@@ -1818,7 +1825,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
   {
     module: "providers",
     command: "providers list",
-    summary: "Providers this operator has configured, and the model family of each.",
+    summary: "Providers this operator has configured, and the model family of each; further accounts show their name and type.",
     intent: ["какие провайдеры настроены", "list providers", "configured providers", "провайдеры"],
     args: [{ name: "json", type: "bool", required: false, desc: "structured provider/family list" }],
     json: true,

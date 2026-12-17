@@ -1861,16 +1861,17 @@ Claude Pro/Max, Gemini Google-account login, and DeepSeek subscription OAuth are
 ```
 keryx auth list [--json]
 keryx auth login <provider>
+keryx auth login <type> --new [--name <name>]
 keryx auth logout <provider>
 keryx auth status <provider> [--json]
 ```
 
 | Subcommand | Flags | Description |
 |---|---|---|
-| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. |
-| `login` | `<provider>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. |
-| `logout` | `<provider>` | Discard the stored grant. |
-| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. |
+| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. An account row reads `<id>  <name>  (<type>)`; in `--json` it carries `account: { id, name, type }`. |
+| `login` | `<provider>`, `--new`, `--name <name>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. `<provider>` may be an account id (`openai-codex-2`), which signs that account in again. With `--new`, keryx creates another account of that type (`<type>-<n>`, named `--name` or its id), signs it in and prints `Signed in as <id> (<name>)`; a failed or cancelled login removes the account again, so nothing is left behind. `--new` on a type without a device-code login refuses and points at `keryx providers add`. |
+| `logout` | `<provider>` | Discard the stored grant. For an account id, only that account's grant; the account itself stays. |
+| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. Accepts an account id. |
 
 The Add provider tab of `/connect` in `keryx shell` offers the same SuperGrok vs API-key choice for xAI.
 
@@ -1945,6 +1946,8 @@ keryx providers status [--json] [--refresh]
 keryx providers cross-family [--opt-in] [--session-provider <id>] [--session-model <id>] [--from-shell-config] [--json]
 keryx providers test <name> [--json]
 keryx providers remove <name> [--yes]
+keryx providers add <type> [--name <name>] [--key-stdin]
+keryx providers rename <id> <name>
 ```
 
 Bare `keryx providers` (no subcommand) prints the same output as
@@ -1957,7 +1960,18 @@ the bare noun actually wants. `keryx providers --help` still prints usage.
 | `status` | `--json`, `--refresh` | The **live provider catalog** (flow 309): per connected provider, its status (`ok` / `auth-failed` / `unreachable` / `timeout` / `not-supported`), its live model count (or the curated offline count, clearly marked, when the live fetch failed), its balance when the provider exposes one (OpenRouter, DeepSeek — never a guessed number), and how old that reading is. An unconnected provider is never probed and never listed. A fresh cache (already refreshed by `keryx shell` starting up, `/connect`, or `providers test`) answers immediately; `--refresh` forces a fresh probe of every connected provider now. |
 | `cross-family` | `--opt-in`, `--session-provider <id>`, `--session-model <id>`, `--from-shell-config`, `--json` | Decide whether review may run on a different model family than authored the change, and print the record the round should carry. The authoring session comes from the flags, else `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; the selection `keryx shell` persisted only with `--from-shell-config`. |
 | `test` | `<name>`, `--json` | Run that provider's live model-list probe (the same one `/connect` uses to decide what's "connected") and report `ok` with the model count, or the humanized failure reason. Exits non-zero on a failed probe. Also updates that provider's entry in the `status` catalog. |
-| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). |
+| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). For an account id (`deepseek-2`) it deletes that account's key, login, endpoint and record only — never the first account's credentials or a sibling's. |
+| `add` | `<type>`, `--name <name>`, `--key-stdin` | Add **another account** of a built-in provider type. The new id is `<type>-<n>` (the next `n ≥ 2` never issued for that type; a removed account's id is never reused); its name is `--name`, else the id. For an API-key type the key is read from stdin with `--key-stdin` (`keryx providers add deepseek --key-stdin < key.txt`), or prompted for without echo on a terminal; with neither, the command refuses. The live model-list check runs first, with exactly that key and no stored one; only a key that passes is saved, with the account only — never in `apiKeys` or the environment. A check that fails (or is interrupted) saves nothing: the reason is printed and no account exists. A type with no live list (`gemini`) is saved unchecked, and the command says so. `--name` without a value is refused. For a device-code type (`openai-codex`, `github-copilot`) it runs `keryx auth login <type> --new`. A type that cannot have accounts (`ollama`, `rapid-mlx`, a custom provider) and a duplicate, empty or control-character name are refused with a message. The key is never printed. |
+| `rename` | `<id>`, `<name>` | Rename an account — the first account of a type included (`keryx providers rename deepseek Personal`). The id does not change, so routing and saved selections keep working. |
+
+### Accounts
+
+Several accounts of one provider type sit side by side: the first keeps the
+type id (`deepseek`), every further one is `<type>-<n>` (`deepseek-2`). `list`,
+`status`, `test` and `remove` show an account row as `<id>  <name>  (<type>)`
+— `<id>  (<type>)` while its name is still its id — and their `--json` rows
+carry `account: { id, name, type }`. A configuration with no accounts prints
+exactly what it printed before.
 
 ### Live provider catalog
 

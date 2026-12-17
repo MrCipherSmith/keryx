@@ -71,6 +71,19 @@ export function acpModelChoice(providerId: string, modelId: string, baseUrl?: st
   };
 }
 
+/**
+ * `choice` shown under `label` — an account's display name (flow 542) — instead
+ * of its provider id. Only the `description` changes: the wire value and the
+ * provider id stay `<accountId>/<model>` and `<accountId>`, so a client that
+ * resolves the provider by the value's prefix (Keryx Desktop's `providerOf`)
+ * keeps resolving the id and can show the description as the provider's name.
+ * A label that is empty or the id itself leaves the choice as it was.
+ */
+export function withProviderLabel(choice: AcpModelChoice, label: string | undefined): AcpModelChoice {
+  if (label === undefined || label.length === 0 || label === choice.providerId) return choice;
+  return { ...choice, description: label };
+}
+
 /** The one `select` option of category `model`, with `currentValue` the model the session runs. */
 export function acpModelConfigOption(
   choices: readonly AcpModelChoice[],

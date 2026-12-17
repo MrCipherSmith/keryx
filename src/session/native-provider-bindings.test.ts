@@ -7,6 +7,8 @@ import { createNativeProviderServices } from "./native-provider-bindings";
 import { createNativeSessionServices } from "./native-services-production";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
 import { executeTasksIntegration } from "./commands/tasks-integrations";
+import { addProviderAccount } from "../lib/provider-accounts";
+import { saveProviderBaseUrl } from "../lib/shell-config";
 
 const roots: string[] = []; const cleanup: (() => unknown)[] = [];
 afterEach(async () => { for (const close of cleanup.splice(0)) await close(); await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
@@ -73,4 +75,63 @@ test("the admitted command path keeps the owner's typed outcome and never report
   // Selection belongs to the host's session config transaction: refused here before any authorization or request.
   expect(await executeTasksIntegration(context, "connect.select", { id: "local:custom" })).toMatchObject({ ok: false, error: { code: "domain-refused" } });
   expect(authorized).toBe(2); expect(f.requests()).toBe(1);
+});
+
+// Flow 542: a session or routing candidate bound to a further account (`deepseek-2`) binds that account's OWN key,
+// never the first account's key the env holds; an account with no key of its own is not configured.
+test("a further account binds its own key, never the first account's, and is not configured without one", async () => {
+  const f = await fixture();
+  const keyed = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
+  const keyless = addProviderAccount("deepseek", {}, f.configDir);
+  const driver = createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env: { DEEPSEEK_API_KEY: "test-only-first" },
+    candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:keyed", keyed, "deepseek-chat"), candidate("cloud:keyless", keyless, "deepseek-chat")],
+    bindings: [bound("deepseek", "deepseek-chat"), bound(keyed, "deepseek-chat"), bound(keyless, "deepseek-chat")] });
+  expect(driver.bindings.map((row) => [row.candidateId, row.provider.name, row.provider.apiKey])).toEqual([
+    ["cloud:first", "deepseek", "test-only-first"],
+    ["cloud:keyed", keyed, "test-only-second"],
+  ]);
+  expect(driver.unavailable).toEqual([{ candidateId: "cloud:keyless", label: keyless, state: "not-configured" }]);
+});
+
+// ARC-R3-W9-F-001: an account's endpoint is decided once (its saved endpoint, else the TYPE's env override read from the
+// binding's own env); a variable named after the account id is consulted by no surface.
+test("a further account takes its saved endpoint, else the type's env override, never one named after its id", async () => {
+  const f = await fixture();
+  const plain = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
+  const saved = addProviderAccount("deepseek", { apiKey: "test-only-third" }, f.configDir);
+  saveProviderBaseUrl(saved, "https://saved.example.test", f.configDir);
+  const env = {
+    DEEPSEEK_API_KEY: "test-only-first",
+    KERYX_DEEPSEEK_BASE_URL: "https://type-override.example.test",
+    [`KERYX_${plain.replace("-", "_").toUpperCase()}_BASE_URL`]: "https://account-named.example.test",
+  };
+  const driver = createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env,
+    candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:plain", plain, "deepseek-chat"), candidate("cloud:saved", saved, "deepseek-chat")],
+    bindings: [bound("deepseek", "deepseek-chat"), bound(plain, "deepseek-chat"), bound(saved, "deepseek-chat")] });
+  expect(driver.bindings.map((row) => [row.candidateId, row.provider.baseUrl])).toEqual([
+    ["cloud:first", "https://type-override.example.test"],
+    ["cloud:plain", "https://type-override.example.test"],
+    ["cloud:saved", "https://saved.example.test"],
+  ]);
+});
+
+// TST-R5-W5-F-002: the native owner's own saved-provider endpoint (`savedBaseUrl`) outranks BOTH the account's endpoint
+// (a further account's saved one, else the type's env override) and a first account's env override, for that provider
+// only. Each arm gets its own distinct URL so replacing the branch with the account endpoint fails every row.
+test("savedBaseUrl wins over the account's own endpoint for its provider only", async () => {
+  const f = await fixture();
+  const withSaved = addProviderAccount("deepseek", { apiKey: "test-only-second" }, f.configDir);
+  saveProviderBaseUrl(withSaved, "https://account-saved.example.test", f.configDir);
+  const viaEnv = addProviderAccount("deepseek", { apiKey: "test-only-third" }, f.configDir);
+  const other = addProviderAccount("deepseek", { apiKey: "test-only-fourth" }, f.configDir);
+  saveProviderBaseUrl(other, "https://other-saved.example.test", f.configDir);
+  const env = { DEEPSEEK_API_KEY: "test-only-first", KERYX_DEEPSEEK_BASE_URL: "https://type-override.example.test" };
+  const native = "https://native-saved.example.test";
+  const build = (providerId: string) => createNativeProviderServices({ configDir: f.configDir, fetch: globalThis.fetch, env, savedBaseUrl: { providerId, baseUrl: native },
+    candidates: [candidate("cloud:first", "deepseek", "deepseek-chat"), candidate("cloud:saved", withSaved, "deepseek-chat"), candidate("cloud:env", viaEnv, "deepseek-chat"), candidate("cloud:other", other, "deepseek-chat")],
+    bindings: [bound("deepseek", "deepseek-chat"), bound(withSaved, "deepseek-chat"), bound(viaEnv, "deepseek-chat"), bound(other, "deepseek-chat")] });
+  const urls = (providerId: string) => Object.fromEntries(build(providerId).bindings.map((row) => [row.candidateId, row.provider.baseUrl]));
+  expect(urls(withSaved)).toEqual({ "cloud:first": "https://type-override.example.test", "cloud:saved": native, "cloud:env": "https://type-override.example.test", "cloud:other": "https://other-saved.example.test" });
+  expect(urls(viaEnv)).toEqual({ "cloud:first": "https://type-override.example.test", "cloud:saved": "https://account-saved.example.test", "cloud:env": native, "cloud:other": "https://other-saved.example.test" });
+  expect(urls("deepseek")).toEqual({ "cloud:first": native, "cloud:saved": "https://account-saved.example.test", "cloud:env": "https://type-override.example.test", "cloud:other": "https://other-saved.example.test" });
 });

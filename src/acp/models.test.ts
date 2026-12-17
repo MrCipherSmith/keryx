@@ -1,7 +1,7 @@
 // The model config option's shape and lookup (flow 288, AC5/AC7).
 
 import { describe, expect, test } from "bun:test";
-import { acpModelChoice, acpModelConfigOption, findAcpModelChoice, isRecordedModelAChoice } from "./models";
+import { acpModelChoice, acpModelConfigOption, findAcpModelChoice, isRecordedModelAChoice, withProviderLabel } from "./models";
 
 const choices = [
   acpModelChoice("anthropic", "claude-sonnet-5"),
@@ -32,6 +32,23 @@ describe("the model option", () => {
     const option = acpModelConfigOption(choices, running);
     expect(option.currentValue).toBe("zai/glm-5");
     expect(option.options.map((entry) => ("value" in entry ? entry.value : ""))).toContain("zai/glm-5");
+  });
+});
+
+describe("an account's choices (flow 542)", () => {
+  test("carry the account name as the provider label; the wire value and provider id stay the account id", () => {
+    const choice = withProviderLabel(acpModelChoice("deepseek-2", "deepseek-chat"), "Work");
+    expect(choice).toMatchObject({ value: "deepseek-2/deepseek-chat", providerId: "deepseek-2", modelId: "deepseek-chat", description: "Work" });
+    const option = acpModelConfigOption([choice], choice);
+    expect(option.options).toEqual([{ value: "deepseek-2/deepseek-chat", name: "deepseek-chat", description: "Work" }]);
+    expect(findAcpModelChoice([choice], "deepseek-2/deepseek-chat", false)?.providerId).toBe("deepseek-2");
+  });
+
+  test("a label that is the id itself, or none, leaves the choice as it was", () => {
+    const plain = acpModelChoice("deepseek", "deepseek-chat", "https://api.example/v1");
+    expect(withProviderLabel(plain, "deepseek")).toBe(plain);
+    expect(withProviderLabel(plain, undefined)).toBe(plain);
+    expect(withProviderLabel(plain, "")).toBe(plain);
   });
 });
 

@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { keryxConfigDir } from "../lib/config-dir";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { ensureOpenAiCodexGrant } from "../lib/oauth/openai-subscription";
 import { resolveCodexCatalogVersion } from "../lib/oauth/codex-catalog-version";
 import type { ModelsResolveResult, OpenAiCompatProvider } from "./providers";
@@ -26,45 +27,70 @@ function positiveInt(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
+/**
+ * Options of a subscription catalogue fetch. `account` is the `openai-codex`-type
+ * account whose grant authorizes it (flow 542); the first account by default.
+ */
+export interface OpenAiCodexCatalogOpts {
+  configDir?: string;
+  account?: string;
+  timeoutMs?: number;
+  refreshCatalogVersion?: boolean;
+}
+
 export async function fetchOpenAiCodexModels(
   fetchFn: typeof fetch,
-  opts: { configDir?: string; timeoutMs?: number; refreshCatalogVersion?: boolean } = {},
+  opts: OpenAiCodexCatalogOpts = {},
 ): Promise<ModelsResolveResult> {
   // Window map is for loadSessionLimits only; picker/catalog/tui keep the old shape.
   const { contextWindows: _windows, ...result } = await fetchOpenAiCodexCatalog(fetchFn, opts);
   return result;
 }
 
-// Only overlapping requests are shared; settled results and credentials are not cached.
+// Only overlapping requests are shared — per config dir AND account, so one
+// account's request never answers for another's; settled results and credentials are not cached.
 const catalogInFlight = new WeakMap<typeof fetch, Map<string, Promise<OpenAiCodexCatalog>>>();
 
 export function fetchOpenAiCodexCatalog(
   fetchFn: typeof fetch,
-  opts: { configDir?: string; timeoutMs?: number; refreshCatalogVersion?: boolean } = {},
+  opts: OpenAiCodexCatalogOpts = {},
 ): Promise<OpenAiCodexCatalog> {
+  // Normalised once: the in-flight key and the grant lookup agree on who the first account is.
+  const account = opts.account ?? OPENAI_CODEX_TYPE;
   let requests = catalogInFlight.get(fetchFn);
   if (requests === undefined) {
     requests = new Map();
     catalogInFlight.set(fetchFn, requests);
   }
-  const key = JSON.stringify([resolve(keryxConfigDir(opts.configDir)), opts.timeoutMs ?? 8_000, opts.refreshCatalogVersion ?? false]);
+  const key = JSON.stringify([
+    resolve(keryxConfigDir(opts.configDir)),
+    account,
+    opts.timeoutMs ?? 8_000,
+    opts.refreshCatalogVersion ?? false,
+  ]);
   const existing = requests.get(key);
   if (existing !== undefined) return existing;
   const scope = requests;
-  const request = requestOpenAiCodexCatalog(fetchFn, opts).finally(() => scope.delete(key));
+  const request = requestOpenAiCodexCatalog(fetchFn, { ...opts, account }).finally(() => scope.delete(key));
   scope.set(key, request);
   return request;
 }
 
 async function requestOpenAiCodexCatalog(
   fetchFn: typeof fetch,
-  opts: { configDir?: string; timeoutMs?: number; refreshCatalogVersion?: boolean } = {},
+  opts: OpenAiCodexCatalogOpts = {},
 ): Promise<OpenAiCodexCatalog> {
+  const account = opts.account ?? OPENAI_CODEX_TYPE;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs ?? 8_000);
   let authenticated = false;
   try {
-    const grant = await ensureOpenAiCodexGrant({ fetch: fetchFn, signal: controller.signal, ...(opts.configDir !== undefined ? { configDir: opts.configDir } : {}) });
+    const grant = await ensureOpenAiCodexGrant({
+      fetch: fetchFn,
+      signal: controller.signal,
+      account,
+      ...(opts.configDir !== undefined ? { configDir: opts.configDir } : {}),
+    });
     authenticated = true;
     const clientVersion = await resolveCodexCatalogVersion(fetchFn, { signal: controller.signal,
       ...(opts.refreshCatalogVersion !== undefined ? { forceRefresh: opts.refreshCatalogVersion } : {}),
@@ -98,7 +124,7 @@ async function requestOpenAiCodexCatalog(
   } catch {
     return { models: [], source: "fallback", contextWindows: {}, failure: controller.signal.aborted || authenticated
       ? { kind: "unreachable", detail: controller.signal.aborted ? "model listing timed out" : "subscription model listing failed" }
-      : { kind: "rejected", status: 401, detail: "Run `keryx auth login openai-codex` to connect your ChatGPT subscription." } };
+      : { kind: "rejected", status: 401, detail: `Run \`keryx auth login ${account}\` to connect your ChatGPT subscription.` } };
   } finally {
     clearTimeout(timer);
   }
