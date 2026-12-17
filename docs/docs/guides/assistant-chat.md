@@ -35,9 +35,15 @@ The shell tools follow the permission mode of the chat session:
 - **trust** lifts approval for non-destructive actions.
 - **auto** lifts approval for all of them.
 
+The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for the next time. A turn that holds untrusted content, such as one after `sessions_list`, still asks.
+
 The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
+
+### Replies from project sessions
+
+When the chat sends text to a project session with `project_session_send`, Desktop follows the turn that text starts. At its end, the session's final reply comes back to the assistant as a follow-up turn, and the assistant passes it on to you in the chat (and in Telegram, when it is mirrored there). A turn that failed, was stopped or was closed comes back as a short note instead of silence. The reply is handled as untrusted data, so the follow-up turn is subject to the rule above. This needs Keryx Desktop to be running.
 
 ## Send a message to a project
 
@@ -110,6 +116,12 @@ It works the other way too. A message an allowed user writes in that topic is se
 - While a turn runs, the message joins the chat's queue.
 - Messages starting with `/` are refused. The General topic is not read.
 - The bot must be able to read group messages: turn privacy mode off with BotFather, or make the bot an administrator.
+
+### Threaded replies and the live status message
+
+The assistant's replies, voice notes and recaps in Telegram are threaded as replies to your message, or to its "You · in the app" copy, instead of quoting the topic's first message. A spoken recap that only repeats the reply is not quoted again.
+
+Each turn mirrored to Telegram also gets a live status message, sent as a reply to your message and pinned while the turn runs. It reads `⏳ 12s · ↓ 2.5k 🧠`: elapsed time, output tokens and the phase (thinking, running a tool or writing). Below it, folded, are the last steps: shell commands, file reads and the first line of the reasoning. It is edited at most every 3 seconds and backs off when Telegram limits the rate. When the turn ends it shows ✅, ❌ or ⏹ with the time, tokens and number of tool calls, and the answer follows.
 
 ### Project topics, voice and reactions
 
