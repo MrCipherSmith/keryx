@@ -167,7 +167,7 @@ test("callers load through a bounded pool below the host's read pool", async () 
   };
   const result = await loadAffected(bounded, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [] });
   expect(peak).toBeLessThanOrEqual(CALLERS_CONCURRENCY);
-  expect(peak).toBeLessThan(8);
+  expect(peak < 8).toBe(true);
   expect(result.symbols.every((symbol) => symbol.callers !== null && symbol.callersFailed !== true)).toBe(true);
 });
 
@@ -186,7 +186,7 @@ test("a read refused because the host pool is full is retried once", async () =>
     },
   };
   const result = await loadAffected(flaky, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [] });
-  expect(POOL_RETRY_MS).toBeLessThan(1000);
+  expect(POOL_RETRY_MS < 1000).toBe(true);
   expect(refused).toBe(1);
   expect(result.symbols[0]!.callersFailed).toBeUndefined();
   expect(result.symbols[0]!.callers).toHaveLength(1);
