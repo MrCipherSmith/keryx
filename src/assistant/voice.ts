@@ -127,12 +127,21 @@ export async function transcribeAudio(dir: string | undefined, bytes: Uint8Array
   try {
     writeFileSync(file, bytes, { mode: 0o600 });
     const out = await (deps.run ?? defaultKeshaRunner)([file, "--format", "transcript", "-q"], { timeoutMs: deps.timeoutMs ?? KESHA_TIMEOUT_MS });
-    const text = out.trim();
+    const text = transcriptText(out);
     if (text.length === 0) throw new VoiceError("no speech was recognised");
     return text;
   } finally {
     rmSync(file, { force: true });
   }
+}
+
+/** kesha prints a `[lang: ru, confidence: 1.00]` line after the transcript; it is not part of what was said. */
+export function transcriptText(out: string): string {
+  return out
+    .split("\n")
+    .filter((line) => !/^\s*\[lang:[^\]]*\]\s*$/.test(line))
+    .join("\n")
+    .trim();
 }
 
 export function hasCyrillic(text: string): boolean {

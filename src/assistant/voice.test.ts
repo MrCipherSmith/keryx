@@ -5,7 +5,7 @@ import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assistantDirPath } from "./paths";
 import { makeDir } from "./telegram.test-helpers";
-import { fallbackRecap, hasCyrillic, type KeshaRunner, synthesizeSpeech, transcribeAudio, VoiceError } from "./voice";
+import { fallbackRecap, hasCyrillic, type KeshaRunner, synthesizeSpeech, transcribeAudio, transcriptText, VoiceError } from "./voice";
 
 let dir: string;
 beforeEach(() => {
@@ -81,4 +81,10 @@ describe("fallbackRecap", () => {
     expect(hasCyrillic("да")).toBe(true);
     expect(hasCyrillic("yes")).toBe(false);
   });
+});
+
+test("the language line kesha prints after a transcript is not part of it", () => {
+  expect(transcriptText("Привет, это проверка.\n[lang: ru, confidence: 1.00]\n")).toBe("Привет, это проверка.");
+  expect(transcriptText("[lang: en, confidence: 0.40]")).toBe("");
+  expect(transcriptText("a [lang: ru] mention stays")).toBe("a [lang: ru] mention stays");
 });
