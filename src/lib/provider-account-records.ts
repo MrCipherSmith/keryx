@@ -1,5 +1,7 @@
-// The stored account records of flow 542, read-only: which type an id is, what
-// it is called, and whether it is a further account. A leaf over `auth.json`
+// The stored account records of flow 542: which type an id is, what it is
+// called, and whether it is a further account (lookups, read-only), plus
+// `withoutAccountApiKey`, which returns a copy of a record with its key dropped
+// (a pure edit of a config in hand, never a file write). A leaf over `auth.json`
 // (`./shell-config`) and nothing else, so the modules that only need an id's
 // type — the OAuth grant store, the auth catalogue, the external block list —
 // can import it without loading the account layer (`./provider-accounts`, which

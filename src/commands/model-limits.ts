@@ -7,6 +7,7 @@
 
 import { isLoopbackHost, isPrivateEgressHost } from "../harness/mutation/guard";
 import { envWithSavedApiKeys } from "../lib/shell-config";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
 import { fetchOpenAiCodexCatalog } from "./subscription-models";
 import {
@@ -406,7 +407,7 @@ export async function loadSessionLimits(input: LoadSessionLimitsInput): Promise<
   const limitsPromise: Promise<Pick<ModelLimits, "contextWindow" | "contextSource" | "rateLimit">> =
     type === "ollama"
       ? fetchOllamaLimits(fetchFn, model, input.baseUrl, timeoutMs)
-      : type === "openai-codex"
+      : type === OPENAI_CODEX_TYPE
         ? fetchCodexLimits(fetchFn, model, input.configDir, timeoutMs, codexAccountOption(provider, type))
       : compat !== undefined
         ? fetchCompatLimits(fetchFn, compat, model, input.baseUrl, env, timeoutMs)

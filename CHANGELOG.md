@@ -40,6 +40,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 - A message written in the assistant's Telegram topic is delivered to the desktop chat once. The app's answer was
   read at the wrong level, so an accepted message stayed waiting and was sent again every second.
+- Hidden key input (`keryx providers add`, `keryx auth`): a stray Esc no longer swallows the next key, so Enter, Ctrl+C and the key's first character work after it, and Backspace removes a whole character instead of half of an emoji or other astral character.
 - Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
 - Desktop review: two quick clicks on Detach open one review window, not two, and a base picked while the bases were still loading no longer switches in later after that base was reported unavailable.
 - A request settled in the session (desktop card, chat card, cancel) has its Telegram message edited on the assistant's next poll, so its buttons no longer stay until pressed.
