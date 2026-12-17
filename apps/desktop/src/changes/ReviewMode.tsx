@@ -261,6 +261,8 @@ export function ReviewMode({
     path: file?.origPath ?? file?.path ?? "",
     enabled: blameOn && file?.status !== "A" && file?.status !== "?",
     api: api.blame,
+    // The Local base names its old side `HEAD`, which moves when a commit lands under the open view: read again with each new diff.
+    stamp: state.base?.fromRev === "HEAD" ? diffValue?.text : null,
   });
   const newBlame = useBlame({
     cwd,
