@@ -7,6 +7,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- **Keryx Desktop sessions can now be answered from Telegram.** Their permission requests and questions are handed
+  to the assistant and posted to its Telegram topic; the card in the app stays, and the first answer wins. **Request
+  text (the command or question, the project and session names) now leaves this machine for Telegram** (and for the
+  model that writes the suggestion) whenever the assistant is running with Telegram set up. The setting is on by
+  default. Turn it off in Settings → Assistant → "Send requests from app sessions to Telegram", with `keryx assistant
+  config set relayDesktopSessions false`, or with `KERYX_ASSISTANT=0` in the environment of the app.
 - `keryx assistant history [--json]`: the last requests the assistant relayed, newest first — project, session title, the command or question, how it ended and where it was answered.
 - Keryx Desktop, Assistant view: a **History** section in the status column shows the same list.
 - Keryx Desktop, Settings → Integrations: a card above Telegram names the assistant's own bot, shows its state and opens Settings → Assistant.

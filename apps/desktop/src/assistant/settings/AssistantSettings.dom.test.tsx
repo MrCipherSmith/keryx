@@ -46,6 +46,7 @@ function rightsOk(revision: number | null, rights: Record<string, unknown>, floo
 function defaultConfig(): AssistantConfigValues {
   return {
     deadlineSeconds: 120,
+    relayDesktopSessions: true,
     tiers: { triage: "light", judgement: "standard" },
     breaker: { consecutive: 3, flood: 20 },
     telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -88,6 +89,12 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     // `config set --expected`, `telegram set-chat|set-users|set-topic --expected-*` (review r1 F-011): keryx compares the
     // values the caller read with the stored ones inside its write lock and refuses a moved one as stale.
     configSet: (key, value, expected) => verb("configSet", [key, value, expected], () => {
+      if (key === "relayDesktopSessions") {
+        const stored = String(state.config.relayDesktopSessions);
+        if (expected !== stored) throw stale(`Not saved (stale): ${key} is now ${stored}, not ${expected} as expected: it changed since it was read. config.json is unchanged.`);
+        state.config.relayDesktopSessions = value === "true";
+        return ok;
+      }
       const now = key === "deadlineSeconds" ? String(state.config.deadlineSeconds) : state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"];
       if (expected !== undefined && now !== expected) {
         throw stale(`Not saved (stale): ${key} is now ${now}, not ${expected} as expected: it changed since it was read. config.json is unchanged.`);
@@ -1120,4 +1127,25 @@ test("F-046: a field's hint and its error sit inside the .field label, so the gr
   // The label's own text names the control, not the hint and the error inside it.
   expect(field("Chat id").getAttribute("aria-labelledby")).toBe(wrapper!.querySelector(".field-label")!.id);
   expect(errorOf("Chat id")).toContain("Chat id must be");
+});
+
+// ---- Requests from app sessions ----
+
+const relayBox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+
+test("the app-sessions relay is on by default and is saved over the value this tab read", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  expect(text()).toContain("Send requests from app sessions to Telegram");
+  expect(relayBox()!.checked).toBe(true);
+  await React.act(async () => { relayBox()!.click(); });
+  await settle();
+  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", "relayDesktopSessions", "false", "true"]]);
+  expect(relayBox()!.checked).toBe(false);
+});
+
+test("a keryx without the relay setting shows no toggle", async () => {
+  const { relayDesktopSessions: _unused, ...older } = defaultConfig();
+  await mount(fakeCli({ config: older }));
+  expect(relayBox()).toBeNull();
 });

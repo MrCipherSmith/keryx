@@ -420,6 +420,7 @@ export type ConfigShowView =
       source: "defaults" | "file";
       config: {
         deadlineSeconds: number;
+        relayDesktopSessions: boolean;
         tiers: AssistantConfig["tiers"];
         breaker: AssistantConfig["breaker"];
         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
@@ -444,6 +445,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
     source: loaded.source,
     config: {
       deadlineSeconds: config.deadlineSeconds,
+      relayDesktopSessions: config.relayDesktopSessions,
       tiers: { ...config.tiers },
       breaker: { ...config.breaker },
       telegram: {
@@ -462,6 +464,7 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
   return [
     view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
     `deadlineSeconds: ${config.deadlineSeconds}`,
+    `relayDesktopSessions: ${config.relayDesktopSessions}`,
     `tiers.triage: ${config.tiers.triage}`,
     `tiers.judgement: ${config.tiers.judgement}`,
     `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
@@ -718,7 +721,8 @@ Usage:
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
 
-The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
+The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
+default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
 the session). It never answers on its own in this release: every request goes to you in its
 own Telegram topic with a suggested answer, and a session whose request is not answered in time
 falls back to its usual prompts.

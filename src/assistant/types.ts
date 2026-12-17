@@ -137,6 +137,11 @@ export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
 /** `config.json`. Holds a tier name, never a model id (AC2). */
 export interface AssistantConfig {
+  /**
+   * Whether desktop app sessions (`keryx acp --profile shell`) hand their permission requests and questions to the
+   * assistant, which posts them to Telegram. Default true; nothing is sent unless the relay can reach the operator.
+   */
+  relayDesktopSessions: boolean;
   telegram: {
     /** Topic name; null means the default `<host> assistant`, derived at send time. */
     topicName: string | null;

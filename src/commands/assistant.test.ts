@@ -819,6 +819,7 @@ describe("config show", () => {
     source: "defaults" | "file";
     config: {
       deadlineSeconds: number;
+      relayDesktopSessions: boolean;
       tiers: { triage: string; judgement: string };
       breaker: { consecutive: number; flood: number };
       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
@@ -836,6 +837,7 @@ describe("config show", () => {
       source: "defaults",
       config: {
         deadlineSeconds: 120,
+        relayDesktopSessions: true,
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -857,6 +859,7 @@ describe("config show", () => {
     expect(view.source).toBe("file");
     expect(view.config).toEqual({
       deadlineSeconds: 300,
+      relayDesktopSessions: true,
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
@@ -873,6 +876,7 @@ describe("config show", () => {
     const text = printed();
     expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
     expect(text).toContain("deadlineSeconds: 120");
+    expect(text).toContain("relayDesktopSessions: true");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");

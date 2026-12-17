@@ -24,6 +24,7 @@ export const MAX_DEADLINE_SECONDS = 3600;
 export function defaultAssistantConfig(): AssistantConfig {
   return {
     telegram: { topicName: null },
+    relayDesktopSessions: true,
     deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
     breaker: { consecutive: 3, flood: 20 },
     tiers: { triage: "light", judgement: "standard" },
@@ -96,13 +97,18 @@ function invalid(reason: string): { ok: false; kind: "invalid"; reason: string }
 export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (!isRecord(raw)) return { ok: false, kind: "invalid", reason: "config.json must be a JSON object" };
   const config = defaultAssistantConfig();
-  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat"], "config.json");
+  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat", "relayDesktopSessions"], "config.json");
   if (top !== undefined) return invalid(top);
 
   if (raw.deadlineSeconds !== undefined) {
     const parsed = positiveInt(raw.deadlineSeconds, "deadlineSeconds", MAX_DEADLINE_SECONDS);
     if (!parsed.ok) return invalid(parsed.reason);
     config.deadlineSeconds = parsed.value;
+  }
+
+  if (raw.relayDesktopSessions !== undefined) {
+    if (typeof raw.relayDesktopSessions !== "boolean") return invalid("relayDesktopSessions must be true or false");
+    config.relayDesktopSessions = raw.relayDesktopSessions;
   }
 
   if (raw.telegram !== undefined) {

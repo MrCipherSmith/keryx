@@ -319,6 +319,8 @@ export type AssistantConfigView =
       source: "defaults" | "file";
       config: {
         deadlineSeconds: number;
+        /** Whether app sessions relay requests to Telegram. Absent from a keryx older than the setting. */
+        relayDesktopSessions?: boolean;
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };

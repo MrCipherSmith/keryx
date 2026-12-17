@@ -116,6 +116,12 @@ The chat works without this process. You need it only to relay approvals to Tele
 - **Topic name.** Default is `<hostname> assistant`.
 - **Last connection error,** if any: `token-invalid`, `proxy-blocked`, `tls-untrusted` or `network-down`.
 
+### Requests from app sessions
+
+**Send requests from app sessions to Telegram** is on by default. While the assistant runs with Telegram set up, a permission request or question from a project session in Keryx Desktop is also posted to the assistant's topic. The card in the app stays and the first answer wins.
+
+With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
+
 ### Model and timing
 
 Choose the model tiers and the deadline (`deadlineSeconds`). A running assistant picks up a new deadline with no restart.

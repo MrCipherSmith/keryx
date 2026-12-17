@@ -7,7 +7,8 @@
 // from, next to the desktop and Telegram legs. It says nothing at a deadline or on any failure, and the
 // human legs carry on exactly as they did.
 //
-// Opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
+// Desktop app sessions (the `shell` profile) are also relayed by the `relayDesktopSessions` setting.
+// Otherwise opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
 // client connection, so this is per connection and, in practice, per session). A session without it
 // gets `createAssistantSeam() === undefined`: the server builds no leg, makes no call into the
 // assistant and touches no file of it. The race is then the code that was there before.
@@ -40,6 +41,7 @@ import { askViaAssistant } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
@@ -69,18 +71,30 @@ export interface AcpAssistantOptions {
    * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
    */
   readonly asker?: AssistantAsker;
+  /**
+   * Set by the server for the `shell` profile (the desktop app): without the flag its requests are relayed when the
+   * `relayDesktopSessions` setting is on and the relay can reach the operator, both read per request.
+   */
+  readonly desktop?: true;
   /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
   readonly relayAvailable?: () => boolean;
 }
 
-/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay. */
+/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay, `shell` is the desktop app. */
 export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssistantOptions = {}): AcpAssistantOptions {
-  return profile === "assistant" ? { ...options, asker: ASSISTANT_CHAT_ASKER } : options;
+  if (profile === "assistant") return { ...options, asker: ASSISTANT_CHAT_ASKER };
+  return profile === "shell" ? { ...options, desktop: true } : options;
 }
 
 export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
   const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
   return value === "1" || value === "true" || value === "on";
+}
+
+/** `KERYX_ASSISTANT=0`: this process relays nothing, whatever the setting says. */
+export function assistantOptedOut(env: Record<string, string | undefined>): boolean {
+  const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
+  return value === "0" || value === "false" || value === "off";
 }
 
 let turnCounter = 0;
@@ -144,16 +158,30 @@ function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-/** The seam for a session that opted in (or is the assistant's own chat), `undefined` otherwise. Reads the flag once. */
+/** A config that cannot be used sends nothing. */
+function desktopRelayOn(dir: string | undefined): boolean {
+  const loaded = loadAssistantConfig(dir);
+  return loaded.ok && loaded.config.relayDesktopSessions;
+}
+
+/**
+ * The seam for a session that opted in, is the assistant's own chat, or belongs to the desktop app; `undefined`
+ * otherwise. Reads the flag once.
+ */
 export function createAssistantSeam(options: AcpAssistantOptions = {}): AssistantSeam | undefined {
   const env = options.env ?? process.env;
   const asker = options.asker;
-  if (asker === undefined && !assistantOptedIn(env)) return undefined;
+  const flagged = assistantOptedIn(env);
+  if (asker === undefined && !flagged && (options.desktop !== true || assistantOptedOut(env))) return undefined;
   const relayAvailable = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
-  /** The relay says nothing when nobody can answer it in Telegram; an opted-in session's leg always runs. */
+  /**
+   * The relay says nothing when nobody can answer it in Telegram, and a desktop session also when the setting is off;
+   * a flagged session's leg always runs.
+   */
   const relayUnavailable = (): boolean => {
-    if (asker === undefined) return false;
+    if (asker === undefined && flagged) return false;
     try {
+      if (asker === undefined && !desktopRelayOn(options.dir)) return true;
       return !relayAvailable();
     } catch {
       return true;

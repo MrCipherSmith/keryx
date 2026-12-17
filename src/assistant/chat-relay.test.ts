@@ -141,10 +141,10 @@ function allowOrDenyRecorded(): unknown[] {
 }
 
 describe("the server's seam for the assistant profile", () => {
-  test("the assistant profile gets the relay seam without KERYX_ASSISTANT; the shell profile does not", () => {
+  test("the assistant profile gets the relay seam without KERYX_ASSISTANT; the shell profile carries no asker", () => {
     expect(assistantSeamOptionsFor("assistant", { env: {}, dir }).asker).toBe("assistant-chat");
     expect(createAssistantSeam(assistantSeamOptionsFor("assistant", { env: {}, dir }))).toBeDefined();
-    expect(createAssistantSeam(assistantSeamOptionsFor("shell", { env: {}, dir }))).toBeUndefined();
+    expect(createAssistantSeam(assistantSeamOptionsFor("editor", { env: {}, dir }))).toBeUndefined();
     expect(assistantSeamOptionsFor("shell", { env: {}, dir }).asker).toBeUndefined();
   });
 });
