@@ -65,19 +65,56 @@ struct HostOut {
 type HostRun<'a> = &'a dyn Fn(&str, &[String], Duration, &[u8]) -> Result<HostOut, String>;
 
 const GH_MISSING: &str = "gh is not installed on the SSH host";
-/// Lines of untracked files, counted by git itself: stdin lists the paths, one per line.
-const UNTRACKED_SCRIPT: &str = r#"cd "$1" || exit 2
-while IFS= read -r f; do
-  git --no-optional-locks diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
+/// What every host script starts with: each section of its output is the data, then
+/// `\0\0keryx:NAME:EXIT\0` (see `script_sections`). A host that cannot run git (126, 127) ends the
+/// script with that exit code, so `guarded` reports the host rather than "not a git repository".
+const SCRIPT_PRELUDE: &str = r##"g() { git --no-optional-locks "$@"; }
+m() { printf '\000\000keryx:%s:%s\000' "$1" "$2"; }
+top=$(g rev-parse --show-toplevel); rc=$?
+case "$rc" in 126|127) exit "$rc";; esac
+printf '%s' "$top"; m top "$rc"
+test "$rc" -eq 0 && test -n "$top" && cd "$top" || exit 0
+"##;
+const SECTION_MARK: &str = "\x00\x00keryx:";
+/// The listing in one call. `$1` old side, `$2` new side (both validated by `diff::check_base`), `$3`
+/// the most untracked files to count. Prints the resolved old side, both diff listings, and for the
+/// working tree the untracked paths and their added lines (counted by git itself).
+const LIST_BODY: &str = r##"from=$1
+rc=0
+if test "$1" = HEAD && ! g rev-parse --verify -q HEAD >/dev/null 2>&1; then
+  from=$(g hash-object -t tree /dev/null); rc=$?
+fi
+printf '%s' "$from"; m from "$rc"
+test "$rc" -eq 0 || exit 0
+to=; test "$2" = WORKTREE || to=$2
+g diff -z -M --no-color --no-ext-diff --name-status "$from" ${to:+"$to"} --; m names "$?"
+g diff -z -M --no-color --no-ext-diff --numstat "$from" ${to:+"$to"} --; m nums "$?"
+test "$2" = WORKTREE || exit 0
+g ls-files --others --exclude-standard -z; m others "$?"
+g ls-files --others --exclude-standard -z | tr '\000' '\n' | head -n "$3" | while IFS= read -r f; do
+  g diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
 done
-exit 0"#;
-/// The lines of a working file git does not track at `HEAD`, refused when it leaves the repository.
-const LINE_COUNT_SCRIPT: &str = r#"top=$(cd "$1" && pwd -P) || exit 2
-cd "$top" || exit 2
-test -f "$2" && ! test -L "$2" || exit 3
-dir=$(cd "$(dirname -- "$2")" && pwd -P) || exit 3
-case "$dir" in "$top"|"$top"/*) ;; *) exit 3;; esac
-awk 'END{print NR}' < "$2""#;
+m counts 0
+exit 0"##;
+/// A blame in one call: `$1` the revision (or `WORKTREE`), `$2` the path. A working file git does not
+/// track at `HEAD` is counted instead (`count`), refused when it leaves the repository.
+const BLAME_BODY: &str = r##"count() {
+  top=$(pwd -P) || return 2
+  test -f "$1" && ! test -L "$1" || return 3
+  dir=$(cd "$(dirname -- "$1")" && pwd -P) || return 3
+  case "$dir" in "$top"|"$top"/*) ;; *) return 3;; esac
+  awk 'END{print NR}' < "$1"
+}
+if test "$1" = WORKTREE; then
+  if ! g cat-file -e "HEAD:$2" >/dev/null 2>&1; then
+    count "$2"; m count "$?"
+    exit 0
+  fi
+  g blame --porcelain -- "$2"; m blame "$?"
+else
+  g blame --porcelain "$1" -- "$2"; m blame "$?"
+fi
+exit 0"##;
 
 /// The runner of an SSH project: any exit code below 255 is an answer (255 is ssh itself failing),
 /// except what `guarded` refuses.
@@ -129,10 +166,6 @@ fn git_in(run: HostRun, top: &str, args: &[&str]) -> Result<HostOut, String> {
     git_run(run, &["-C", top], args)
 }
 
-fn toplevel(run: HostRun) -> Result<String, String> {
-    let top = git_read(run, &["rev-parse", "--show-toplevel"])?.map(|t| t.trim_end_matches(['\n', '\r']).to_owned()).filter(|t| !t.is_empty());
-    top.ok_or_else(|| "not a git repository".to_owned())
-}
 
 fn gh_pr_lookup(run: HostRun) -> bases::PrLookup {
     let args = ["pr", "view", "--json", "number,headRefOid,baseRefName,state"].map(String::from);
@@ -153,44 +186,51 @@ fn host_bases(run: HostRun) -> Result<Value, String> {
     Ok(json!(found))
 }
 
-/// Added lines and binary flag of the untracked files, from one host call (best effort: a file
-/// git cannot count is listed with 0).
-fn untracked_counts(run: HostRun, top: &str, paths: &[&str]) -> HashMap<String, (u32, bool)> {
-    // One path per line, each ended by a newline: `read` skips an unterminated last line.
-    let list: String = paths.iter().filter(|p| !p.contains('\n')).map(|p| format!("{p}\n")).collect();
-    if list.is_empty() {
-        return HashMap::new();
+/// Splits what a host script printed into its sections, `name -> (exit code, data)`. Each section
+/// is its data followed by `\0\0keryx:NAME:CODE\0`; git's `-z` output never holds an empty field, so
+/// two NULs in a row cannot be part of any data.
+fn script_sections(text: &str) -> HashMap<&str, (i32, &str)> {
+    let mut sections = HashMap::new();
+    let mut rest = text;
+    while let Some(at) = rest.find(SECTION_MARK) {
+        let tail = &rest[at + SECTION_MARK.len()..];
+        let Some(end) = tail.find('\x00') else { break };
+        let (name, code) = tail[..end].split_once(':').unwrap_or((&tail[..end], "1"));
+        sections.insert(name, (code.parse().unwrap_or(1), &rest[..at]));
+        rest = &tail[end + 1..];
     }
-    let args = ["-c", UNTRACKED_SCRIPT, "sh", top].map(String::from);
-    match run("sh", &args[..], TIMEOUT, list.as_bytes()) {
-        Ok(out) if out.success => diff::parse_numstat(&out.stdout).into_iter().map(|(path, (added, _, binary))| (path, (added, binary))).collect(),
-        _ => HashMap::new(),
-    }
+    sections
 }
 
-/// `base` with an unborn `HEAD` replaced by the empty tree (see `diff::resolve_unborn`).
-fn host_base(run: HostRun, top: &str, base: &BaseRef) -> Result<BaseRef, String> {
-    diff::resolve_unborn(
-        base,
-        || Ok(git_in(run, top, &["rev-parse", "--verify", "-q", "HEAD"])?.success),
-        || {
-            let out = git_in(run, top, &["hash-object", "-t", "tree", "/dev/null"])?;
-            if out.success { Ok(out.stdout.trim().to_owned()) } else { Err("git hash-object failed".into()) }
-        },
-    )
+/// One shell script for one command: the prelude, then the command's body.
+fn host_script(body: &str) -> String {
+    format!("{SCRIPT_PRELUDE}{body}")
 }
 
-fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, CompareChanges), String> {
+/// The whole listing in one host call, so it costs one ssh round trip. The base is resolved on the
+/// host (an unborn `HEAD` becomes the empty tree, see `diff::resolve_unborn`) and returned beside the
+/// changes, for the file diffs of that listing to reuse.
+fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, BaseRef, CompareChanges), String> {
     diff::check_base(base)?;
-    let top = toplevel(run)?;
-    let effective = host_base(run, &top, base)?;
-    let names = git_in(run, &top, &diff::diff_args("--name-status", &effective))?;
-    let numbers = git_in(run, &top, &diff::diff_args("--numstat", &effective))?;
-    if !names.success || !numbers.success {
+    let script = host_script(LIST_BODY);
+    let max = gitinfo::MAX_CHANGES.to_string();
+    let args = ["-c", script.as_str(), "sh", base.from_rev.as_str(), base.to_rev.as_str(), max.as_str()].map(String::from);
+    let out = run("sh", &args[..], TIMEOUT, &[])?;
+    let sections = script_sections(&out.stdout);
+    let top = match sections.get("top") {
+        Some(&(0, top)) if !top.trim().is_empty() => top.trim_end_matches(['\n', '\r']).to_owned(),
+        _ => return Err("not a git repository".into()),
+    };
+    let from = match sections.get("from") {
+        Some(&(0, from)) if !from.trim().is_empty() => from.trim(),
+        _ => return Err("git hash-object failed".into()),
+    };
+    let effective = BaseRef { from_rev: from.to_owned(), ..base.clone() };
+    let (Some(&(0, names)), Some(&(0, numbers))) = (sections.get("names"), sections.get("nums")) else {
         return Err("git diff failed".into());
-    }
-    let (mut files, mut truncated) = diff::parse_name_status(&names.stdout, gitinfo::MAX_CHANGES);
-    let stats = diff::parse_numstat(&numbers.stdout);
+    };
+    let (mut files, mut truncated) = diff::parse_name_status(names, gitinfo::MAX_CHANGES);
+    let stats = diff::parse_numstat(numbers);
     for file in &mut files {
         if let Some(&(added, removed, binary)) = stats.get(&file.path) {
             file.binary = binary;
@@ -201,30 +241,33 @@ fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, CompareChanges), S
         }
     }
     if !truncated && base.to_rev == WORKTREE {
-        let others = git_in(run, &top, &["ls-files", "--others", "--exclude-standard", "-z"])?;
-        if !others.success {
+        let Some(&(0, others)) = sections.get("others") else {
             return Err("git ls-files failed".into());
-        }
+        };
         let mut paths = Vec::new();
-        for path in others.stdout.split('\0').filter(|p| !p.is_empty() && gitinfo::lexically_safe(p)) {
+        for path in others.split('\x00').filter(|p| !p.is_empty() && gitinfo::lexically_safe(p)) {
             if files.len() + paths.len() >= gitinfo::MAX_CHANGES {
                 truncated = true;
                 break;
             }
             paths.push(path);
         }
-        let counts = untracked_counts(run, &top, &paths);
+        // Best effort: a file git cannot count is listed with 0 added lines.
+        let counts: HashMap<String, (u32, bool)> = sections.get("counts").map_or_else(HashMap::new, |&(_, text)| {
+            diff::parse_numstat(text).into_iter().map(|(path, (added, _, binary))| (path, (added, binary))).collect()
+        });
         for path in paths {
             let (added, binary) = counts.get(path).copied().unwrap_or((0, false));
             files.push(CompareFile { path: path.to_owned(), status: "?".into(), added, binary, ..CompareFile::default() });
         }
     }
-    Ok((top, CompareChanges { base: base.clone(), files, truncated }))
+    Ok((top, effective, CompareChanges { base: base.clone(), files, truncated }))
 }
 
-/// What the last listing returned per (host, project folder, base): the repository top level and the
-/// files. `git_compare_file_diff` serves only these paths, as the local command does.
-type Listed = (String, Vec<CompareFile>);
+/// What the last listing returned per (host, project folder, base): the repository top level, the
+/// base with an unborn `HEAD` already resolved, and the files. `git_compare_file_diff` serves only
+/// these paths, as the local command does, and diffs against the resolved base without probing again.
+type Listed = (String, BaseRef, Vec<CompareFile>);
 type ListedMap = HashMap<(String, String, BaseRef), Listed>;
 static LISTED: OnceLock<Mutex<ListedMap>> = OnceLock::new();
 
@@ -233,8 +276,8 @@ fn listed() -> MutexGuard<'static, ListedMap> {
 }
 
 fn host_changes(run: HostRun, key: (&str, &str), base: &BaseRef) -> Result<Value, String> {
-    let (top, changes) = host_list(run, base)?;
-    listed().insert((key.0.to_owned(), key.1.to_owned(), base.clone()), (top, changes.files.clone()));
+    let (top, effective, changes) = host_list(run, base)?;
+    listed().insert((key.0.to_owned(), key.1.to_owned(), base.clone()), (top, effective, changes.files.clone()));
     Ok(json!(changes))
 }
 
@@ -243,20 +286,21 @@ fn host_file_diff(run: HostRun, key: (&str, &str), base: &BaseRef, path: &str) -
     if !gitinfo::lexically_safe(path) {
         return Err("path is not a repository-relative path".into());
     }
-    let (top, file) = {
+    let (top, effective, file) = {
         let map = listed();
-        let (top, files) = map.get(&(key.0.to_owned(), key.1.to_owned(), base.clone())).ok_or("list the changes first")?;
+        let (top, effective, files) = map.get(&(key.0.to_owned(), key.1.to_owned(), base.clone())).ok_or("list the changes first")?;
         let file = files.iter().find(|f| f.path == path || f.orig_path.as_deref() == Some(path)).ok_or("path is not among the changed files")?;
-        (top.clone(), file.clone())
+        (top.clone(), effective.clone(), file.clone())
     };
     let shown = gitinfo::FileDiff { path: file.path.clone(), status: file.status.clone(), ..Default::default() };
-    match run_file_diff(run, &top, base, &file) {
+    match run_file_diff(run, &top, &effective, &file) {
         // A diff the host answers past the size bound is shown as too large, as the local cap does.
         Err(e) if over_size_limit(&e) => Ok(json!(gitinfo::FileDiff { too_large: true, ..shown })),
         out => Ok(json!(diff::fill_diff(shown, out?.stdout))),
     }
 }
 
+/// `base` is the listing's resolved base, so a tracked file costs one host call.
 fn run_file_diff(run: HostRun, top: &str, base: &BaseRef, file: &CompareFile) -> Result<HostOut, String> {
     if file.status == "?" {
         // Not known to git yet: diff against nothing. Exit 1 means "differs", not failure.
@@ -266,7 +310,7 @@ fn run_file_diff(run: HostRun, top: &str, base: &BaseRef, file: &CompareFile) ->
         }
         return Ok(out);
     }
-    let args = diff::tracked_diff_args(&host_base(run, top, base)?, file);
+    let args = diff::tracked_diff_args(base, file);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let out = git_in(run, top, &args)?;
     if !out.success {
@@ -292,31 +336,26 @@ fn blame_error(error: String) -> String {
 }
 
 fn host_blame_lines(run: HostRun, rev: &str, path: &str) -> Result<BTreeMap<u32, blame::BlameLine>, String> {
-    let top = toplevel(run).map_err(blame_error)?;
-    if rev == WORKTREE {
-        let spec = format!("HEAD:{path}");
-        if !git_in(run, &top, &["cat-file", "-e", spec.as_str()]).map_err(blame_error)?.success {
-            // A working file git does not track at HEAD: every line is uncommitted, with no `git blame`.
-            let args = ["-c", LINE_COUNT_SCRIPT, "sh", top.as_str(), path].map(String::from);
-            let out = run("sh", &args[..], TIMEOUT, &[]).map_err(blame_error)?;
-            if !out.success {
-                return Err(format!("cannot read {path}"));
-            }
-            let count: u32 = out.stdout.trim().parse().map_err(|_| format!("cannot read {path}"))?;
-            return Ok((1..=count).map(|n| (n, blame::uncommitted())).collect());
+    let script = host_script(BLAME_BODY);
+    let args = ["-c", script.as_str(), "sh", rev, path].map(String::from);
+    let out = run("sh", &args[..], TIMEOUT, &[]).map_err(blame_error)?;
+    let sections = script_sections(&out.stdout);
+    if !matches!(sections.get("top"), Some(&(0, top)) if !top.trim().is_empty()) {
+        return Err("not a git repository".into());
+    }
+    if let Some(&(code, count)) = sections.get("count") {
+        // A working file git does not track at HEAD: every line is uncommitted, with no `git blame`.
+        let unreadable = || format!("cannot read {path}");
+        let lines: u32 = if code == 0 { count.trim().parse().map_err(|_| unreadable())? } else { return Err(unreadable()) };
+        return Ok((1..=lines).map(|n| (n, blame::uncommitted())).collect());
+    }
+    match sections.get("blame") {
+        Some(&(0, text)) => Ok(blame::parse_porcelain(text)),
+        _ => {
+            let why = out.stderr.lines().next().unwrap_or("").trim();
+            Err(if why.is_empty() { "git blame failed".into() } else { format!("git blame failed: {why}") })
         }
     }
-    let mut args = vec!["blame", "--porcelain"];
-    if rev != WORKTREE {
-        args.push(rev);
-    }
-    args.extend(["--", path]);
-    let out = git_in(run, &top, &args).map_err(blame_error)?;
-    if !out.success {
-        let why = out.stderr.lines().next().unwrap_or("").trim();
-        return Err(if why.is_empty() { "git blame failed".into() } else { format!("git blame failed: {why}") });
-    }
-    Ok(blame::parse_porcelain(&out.stdout))
 }
 
 fn host_blame(run: HostRun, rev: &str, path: &str) -> Result<Value, String> {
@@ -420,7 +459,7 @@ mod tests {
 mod compare_tests {
     use super::*;
     #[cfg(unix)]
-    use crate::gitcompare::fixture::GitFixture;
+    use crate::gitcompare::{fixture::GitFixture, BaseKind};
     use std::cell::RefCell;
 
     fn ok(stdout: &str) -> Result<HostOut, String> {
@@ -586,18 +625,32 @@ mod compare_tests {
         json!({"kind": "branch", "fromRev": "abc1234", "toRev": "WORKTREE"})
     }
 
+    /// What a host prints for `LIST_BODY` / `BLAME_BODY`: the sections the scripts frame.
+    fn sections(parts: &[(&str, i32, &str)]) -> String {
+        parts.iter().map(|(name, code, data)| format!("{data}\x00\x00keryx:{name}:{code}\x00")).collect()
+    }
+
+    /// The end of the command line of the listing script for a base (`sh -c <script> sh FROM TO MAX`).
+    fn listing_tail(from: &str, to: &str) -> String {
+        format!(" sh {from} {to} {}", gitinfo::MAX_CHANGES)
+    }
+
+    fn is_script(line: &str, tail: &str) -> bool {
+        line.starts_with("sh -c ") && line.ends_with(tail)
+    }
+
     fn listing_host() -> Host {
-        Host::new(|line, input| {
+        Host::new(|line, _| {
             const DIFF: &str = "git -C /srv/repo diff";
             match line {
-                "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-                "git -C /srv/repo diff -z -M --no-color --no-ext-diff --name-status abc1234 --" => ok("M\0a.rs\0R100\0old.rs\0new.rs\0"),
-                "git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat abc1234 --" => ok("1\t2\ta.rs\0-\t-\t\0old.rs\0new.rs\0"),
-                "git -C /srv/repo ls-files --others --exclude-standard -z" => ok("c.txt\0"),
-                l if l.starts_with("sh -c ") => {
-                    assert_eq!(input, "c.txt\n");
-                    ok("3\t0\tc.txt\0")
-                }
+                l if is_script(l, &listing_tail("abc1234", "WORKTREE")) => ok(&sections(&[
+                    ("top", 0, "/srv/repo"),
+                    ("from", 0, "abc1234"),
+                    ("names", 0, "M\x00a.rs\x00R100\x00old.rs\x00new.rs\x00"),
+                    ("nums", 0, "1\t2\ta.rs\x00-\t-\t\x00old.rs\x00new.rs\x00"),
+                    ("others", 0, "c.txt\x00"),
+                    ("counts", 0, "3\t0\tc.txt\x00"),
+                ])),
                 "git -C /srv/repo diff --no-index --no-color --no-ext-diff -- /dev/null c.txt" => {
                     Ok(HostOut { success: false, code: Some(1), stdout: "+new file\n".into(), stderr: String::new() })
                 }
@@ -605,6 +658,14 @@ mod compare_tests {
                 _ => exit(1, ""),
             }
         })
+    }
+
+    #[test]
+    fn git_compare_ssh_listing_is_one_host_call() {
+        let host = listing_host();
+        host.call(("ssh-one-call", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap();
+        assert_eq!(host.calls().len(), 1, "{:?}", host.calls());
+        assert!(host.calls()[0].starts_with("sh -c "));
     }
 
     #[test]
@@ -684,9 +745,7 @@ mod compare_tests {
     #[test]
     fn git_compare_ssh_blame_parses_the_host_porcelain_and_marks_uncommitted_lines() {
         let host = Host::new(|line, _| match line {
-            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-            "git -C /srv/repo cat-file -e HEAD:a.rs" => ok(""),
-            "git -C /srv/repo blame --porcelain -- a.rs" | "git -C /srv/repo blame --porcelain abcd1234 -- a.rs" => ok(&porcelain()),
+            l if is_script(l, " sh WORKTREE a.rs") || is_script(l, " sh abcd1234 a.rs") => ok(&sections(&[("top", 0, "/srv/repo"), ("blame", 0, &porcelain())])),
             _ => exit(1, ""),
         });
         let worktree = host.call(("h", "/p"), "git_blame", json!({"rev": "WORKTREE", "path": "a.rs"})).unwrap();
@@ -696,35 +755,32 @@ mod compare_tests {
         assert_eq!(worktree["lines"]["2"]["committed"], false);
         let at_rev = host.call(("h", "/p"), "git_blame", json!({"rev": "abcd1234", "path": "a.rs"})).unwrap();
         assert_eq!(at_rev["rev"], "abcd1234");
-        // A revision is blamed without the HEAD probe that only WORKTREE needs.
-        assert!(!host.calls().iter().any(|c| c.contains("abcd1234") && c.contains("cat-file")));
+        // One host call per blame: the toplevel and HEAD probes run inside the script.
+        assert_eq!(host.calls().len(), 2, "{:?}", host.calls());
     }
 
     #[test]
     fn git_compare_ssh_blame_of_an_untracked_working_file_is_all_uncommitted() {
         let host = Host::new(|line, _| match line {
-            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-            "git -C /srv/repo cat-file -e HEAD:new.rs" => exit(128, "fatal: path 'new.rs' does not exist in 'HEAD'"),
-            l if l.starts_with("sh -c ") && l.ends_with(" sh /srv/repo new.rs") => ok("3\n"),
+            l if is_script(l, " sh WORKTREE new.rs") => ok(&sections(&[("top", 0, "/srv/repo"), ("count", 0, "3\n")])),
             _ => exit(1, ""),
         });
         let value = host.call(("h", "/p"), "git_blame", json!({"rev": "WORKTREE", "path": "new.rs"})).unwrap();
         let parsed: blame::BlameLines = serde_json::from_value(value).unwrap();
         assert_eq!(parsed.lines.keys().copied().collect::<Vec<_>>(), [1, 2, 3]);
         assert!(parsed.lines.values().all(|l| !l.committed));
-        assert!(!host.calls().iter().any(|c| c.contains("blame --porcelain")));
+        assert_eq!(host.calls().len(), 1);
     }
 
     #[test]
     fn git_compare_ssh_blame_timeout_is_timed_out_not_an_error() {
-        let host = Host::new(|line, _| match line {
-            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-            l if l.contains("blame") => Err("SSH operation on h timed out after 18 s.".into()),
-            _ => ok(""),
-        });
+        let host = Host::new(|_, _| Err("SSH operation on h timed out after 18 s.".into()));
         let value = host.call(("h", "/p"), "git_blame", json!({"rev": "HEAD", "path": "a.rs"})).unwrap();
         assert_eq!(value, json!({"rev": "HEAD", "lines": {}, "timedOut": true}));
-        let failing = Host::new(|line, _| if line.contains("blame") { exit(128, "fatal: no such path a.rs in HEAD\n") } else { ok("/srv/repo\n") });
+        let failing = Host::new(|_, _| {
+            let stdout = sections(&[("top", 0, "/srv/repo"), ("blame", 128, "")]);
+            Ok(HostOut { success: true, code: Some(0), stdout, stderr: "fatal: no such path a.rs in HEAD\n".into() })
+        });
         let err = failing.call(("h", "/p"), "git_blame", json!({"rev": "HEAD", "path": "a.rs"})).unwrap_err();
         assert_eq!(err, "git blame failed: fatal: no such path a.rs in HEAD");
     }
@@ -742,7 +798,7 @@ mod compare_tests {
             let err = host.call(("h", "/p"), "git_compare_bases", json!({})).unwrap_err();
             assert!(err.contains("git could not run on the SSH host"), "{code}: {err}");
         }
-        let host = Host::new(|line, _| if line == "git rev-parse --show-toplevel" { exit(127, "python3: not found") } else { exit(1, "") });
+        let host = Host::new(|line, _| if line.starts_with("sh -c ") { exit(127, "python3: not found") } else { exit(1, "") });
         let err = host.call(("h", "/p"), "git_compare_changes", json!({"base": branch_base()})).unwrap_err();
         assert!(err.contains("could not run on the SSH host"), "{err}");
         // A real git answer keeps its exit code as data.
@@ -764,30 +820,42 @@ mod compare_tests {
     fn git_compare_ssh_unborn_head_is_listed_against_the_empty_tree() {
         const EMPTY: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
         let host = Host::new(|line, _| match line {
-            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-            "git -C /srv/repo rev-parse --verify -q HEAD" => exit(1, ""),
-            "git -C /srv/repo hash-object -t tree /dev/null" => ok(&format!("{EMPTY}\n")),
-            l if l == format!("git -C /srv/repo diff -z -M --no-color --no-ext-diff --name-status {EMPTY} --") => ok("A\0a.rs\0"),
-            l if l == format!("git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat {EMPTY} --") => ok("1\t0\ta.rs\0"),
-            "git -C /srv/repo ls-files --others --exclude-standard -z" => ok(""),
+            l if is_script(l, &listing_tail("HEAD", "WORKTREE")) => ok(&sections(&[
+                ("top", 0, "/srv/repo"),
+                ("from", 0, EMPTY),
+                ("names", 0, "A\x00a.rs\x00"),
+                ("nums", 0, "1\t0\ta.rs\x00"),
+                ("others", 0, ""),
+            ])),
+            l if l.starts_with(&format!("git -C /srv/repo diff -M --no-color --no-ext-diff {EMPTY} -- ")) => ok("empty-tree diff\n"),
             _ => exit(1, ""),
         });
         let local = json!({"kind": "local", "fromRev": "HEAD", "toRev": "WORKTREE"});
-        let value = host.call(("ssh-unborn", "/p"), "git_compare_changes", json!({"base": local})).unwrap();
+        let key = ("ssh-unborn", "/p");
+        let value = host.call(key, "git_compare_changes", json!({"base": local.clone()})).unwrap();
         let changes: CompareChanges = serde_json::from_value(value).unwrap();
         assert_eq!(changes.files, vec![CompareFile { path: "a.rs".into(), status: "A".into(), added: 1, ..CompareFile::default() }]);
+        assert_eq!(host.calls().len(), 1, "{:?}", host.calls());
+        // The file diff reuses the resolved base: no HEAD probe on the host.
+        let shown = host.call(key, "git_compare_file_diff", json!({"base": local, "path": "a.rs"})).unwrap();
+        assert_eq!(shown["text"], "empty-tree diff\n");
+        assert_eq!(host.calls().len(), 2, "{:?}", host.calls());
+        assert!(!host.calls().iter().any(|c| c.contains("rev-parse --verify")));
     }
 
     #[test]
     fn git_compare_ssh_a_diff_or_blame_over_the_size_bound_is_not_a_raw_error() {
         const OVER: &str = "Remote response exceeds the desktop size limit.";
         let host = Host::new(|line, _| match line {
-            "git rev-parse --show-toplevel" => ok("/srv/repo\n"),
-            "git -C /srv/repo diff -z -M --no-color --no-ext-diff --name-status abc1234 --" => ok("M\0a.rs\0"),
-            "git -C /srv/repo diff -z -M --no-color --no-ext-diff --numstat abc1234 --" => ok("1\t2\ta.rs\0"),
-            "git -C /srv/repo ls-files --others --exclude-standard -z" => ok(""),
-            "git -C /srv/repo cat-file -e HEAD:a.rs" => ok(""),
-            l if l.contains(" blame ") || l.contains(" diff -M ") => Err(OVER.into()),
+            l if is_script(l, &listing_tail("abc1234", "WORKTREE")) => ok(&sections(&[
+                ("top", 0, "/srv/repo"),
+                ("from", 0, "abc1234"),
+                ("names", 0, "M\x00a.rs\x00"),
+                ("nums", 0, "1\t2\ta.rs\x00"),
+                ("others", 0, ""),
+            ])),
+            l if is_script(l, " sh WORKTREE a.rs") => Err(OVER.into()),
+            l if l.contains(" diff -M ") => Err(OVER.into()),
             _ => exit(1, ""),
         });
         let key = ("ssh-over-bound", "/p");
@@ -805,18 +873,17 @@ mod compare_tests {
         assert!(host.call(("h", "/p"), "git_compare_nothing", json!({})).is_err());
     }
 
-    /// A host that is this machine: the real program, with `input` on its stdin.
+    /// A host that is this machine, started in `dir`: the folder an SSH project is opened in.
     #[cfg(unix)]
-    fn real_program(program: &str, args: &[String], _timeout: Duration, input: &[u8]) -> Result<HostOut, String> {
+    fn real_in(dir: Option<&std::path::Path>, program: &str, args: &[String], _timeout: Duration, input: &[u8]) -> Result<HostOut, String> {
         use std::io::Write;
         use std::process::{Command, Stdio};
-        let mut child = Command::new(program)
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| e.to_string())?;
+        let mut command = Command::new(program);
+        command.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+        if let Some(dir) = dir {
+            command.current_dir(dir);
+        }
+        let mut child = command.spawn().map_err(|e| e.to_string())?;
         child.stdin.take().expect("piped stdin").write_all(input).map_err(|e| e.to_string())?;
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         Ok(HostOut {
@@ -829,27 +896,51 @@ mod compare_tests {
 
     #[cfg(unix)]
     #[test]
-    fn git_compare_ssh_untracked_script_counts_every_listed_path_including_the_last() {
+    fn git_compare_ssh_list_script_counts_every_untracked_path_including_the_last_in_one_call() {
         let fx = GitFixture::builder().build();
         fx.write("first.txt", b"1\n2\n3\n");
         fx.write("last.txt", b"x\ny\n");
-        let top = fx.work_dir().to_str().unwrap();
-        let counts = untracked_counts(&real_program, top, &["first.txt", "last.txt"]);
-        assert_eq!(counts.get("first.txt"), Some(&(3, false)), "{counts:?}");
-        assert_eq!(counts.get("last.txt"), Some(&(2, false)), "{counts:?}");
+        let calls = RefCell::new(0);
+        let run = |program: &str, args: &[String], timeout: Duration, input: &[u8]| {
+            *calls.borrow_mut() += 1;
+            real_in(Some(fx.work_dir()), program, args, timeout, input)
+        };
+        let base = BaseRef { kind: BaseKind::Local, from_rev: "HEAD".into(), to_rev: WORKTREE.into() };
+        let (top, effective, changes) = host_list(&run, &base).unwrap();
+        assert_eq!(*calls.borrow(), 1, "one host call per listing");
+        assert!(!top.is_empty());
+        assert_eq!(effective, base);
+        let seen = |p: &str| changes.files.iter().find(|f| f.path == p).map(|f| (f.status.clone(), f.added));
+        assert_eq!(seen("first.txt"), Some(("?".to_owned(), 3)), "{:?}", changes.files);
+        assert_eq!(seen("last.txt"), Some(("?".to_owned(), 2)), "{:?}", changes.files);
     }
 
     #[cfg(unix)]
     #[test]
-    fn git_compare_ssh_line_count_script_reads_dash_and_assignment_like_names() {
+    fn git_compare_ssh_list_script_resolves_an_unborn_head_in_the_same_call() {
+        let fx = GitFixture::builder().unborn().build();
+        fx.write("a.txt", b"1\n");
+        let calls = RefCell::new(0);
+        let run = |program: &str, args: &[String], timeout: Duration, input: &[u8]| {
+            *calls.borrow_mut() += 1;
+            real_in(Some(fx.work_dir()), program, args, timeout, input)
+        };
+        let base = BaseRef { kind: BaseKind::Local, from_rev: "HEAD".into(), to_rev: WORKTREE.into() };
+        let (_, effective, changes) = host_list(&run, &base).unwrap();
+        assert_eq!(*calls.borrow(), 1);
+        assert_ne!(effective.from_rev, "HEAD");
+        assert!(changes.files.iter().any(|f| f.path == "a.txt"), "{:?}", changes.files);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_blame_script_reads_dash_and_assignment_like_names_of_untracked_files() {
         let fx = GitFixture::builder().build();
-        let top = fx.work_dir().to_str().unwrap();
         for name in ["-", "a=b"] {
             fx.write(name, b"1\n2\n");
-            let args = ["-c", LINE_COUNT_SCRIPT, "sh", top, name].map(String::from);
-            let out = real_program("sh", &args, TIMEOUT, &[]).unwrap();
-            assert!(out.success, "{name}: {}", out.stderr);
-            assert_eq!(out.stdout.trim(), "2", "{name}");
+            let run = |program: &str, args: &[String], timeout: Duration, input: &[u8]| real_in(Some(fx.work_dir()), program, args, timeout, input);
+            let lines = host_blame_lines(&run, WORKTREE, name).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(lines.keys().copied().collect::<Vec<_>>(), [1, 2], "{name}");
         }
     }
 }
