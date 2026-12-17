@@ -25,6 +25,7 @@ import {
   removeCustomCompatProvider,
 } from "../lib/provider-config";
 import { catalogAllows, extraRequestHeaders } from "../lib/oauth/catalog";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { OPENAI_COMPAT_PROVIDERS, type OpenAiCompatProvider } from "../lib/provider-registry";
 import {
   accountCredentialEnv,
@@ -296,7 +297,7 @@ export function connectionProviderByName(
   env: Record<string, string | undefined> = process.env,
 ): OpenAiCompatProvider | undefined {
   const type = providerTypeOf(name, dir);
-  if (type === "openai-codex") return name === type ? OPENAI_CODEX_PICKER : asAccountEntry(OPENAI_CODEX_PICKER, name, dir);
+  if (type === OPENAI_CODEX_TYPE) return name === type ? OPENAI_CODEX_PICKER : asAccountEntry(OPENAI_CODEX_PICKER, name, dir);
   const registered = providerByName(name, dir, env);
   if (registered === undefined && type === "anthropic") {
     return name === type ? ANTHROPIC_PICKER : asAccountEntry(ANTHROPIC_PICKER, name, dir);
@@ -317,7 +318,7 @@ export function connectionProviderByName(
  * custom names, and refusing to create one is the surfaces' job.
  */
 export function customCompatProviders(dir?: string): OpenAiCompatProvider[] {
-  const builtinNames = new Set([...OPENAI_COMPAT_PROVIDERS.map((p) => p.name), "openai-codex"]);
+  const builtinNames = new Set([...OPENAI_COMPAT_PROVIDERS.map((p) => p.name), OPENAI_CODEX_TYPE]);
   const accountIds = new Set(listProviderAccounts(dir).map((account) => account.id));
   return loadCustomCompatProviders(dir)
     .filter((p) => !builtinNames.has(p.name) && !accountIds.has(p.name))
@@ -722,7 +723,7 @@ export async function resolveModelsForPicker(
   opts?: { timeoutMs?: number; configDir?: string },
 ): Promise<ModelsResolveResult> {
   const type = providerTypeOf(provider.name, opts?.configDir);
-  if (type === "openai-codex") return fetchOpenAiCodexModels(fetchFn, { ...opts, ...codexAccountOption(provider.name, type) });
+  if (type === OPENAI_CODEX_TYPE) return fetchOpenAiCodexModels(fetchFn, { ...opts, ...codexAccountOption(provider.name, type) });
   const compat = providerByName(provider.name, opts?.configDir);
   // A further account reads only its own credential, never the first account's.
   const credentials = accountCredentialEnv(provider.name, envWithSavedApiKeys(env, opts?.configDir), opts?.configDir);
@@ -1004,7 +1005,7 @@ export async function testProviderConnection(
 ): Promise<ModelsResolveResult> {
   const dir = profiles?.dir;
   const type = providerTypeOf(provider.name, dir);
-  if (type === "openai-codex") return fetchOpenAiCodexModels(fetchFn, {
+  if (type === OPENAI_CODEX_TYPE) return fetchOpenAiCodexModels(fetchFn, {
     refreshCatalogVersion: true,
     ...(dir !== undefined ? { configDir: dir } : {}),
     ...codexAccountOption(provider.name, type),
@@ -1285,7 +1286,7 @@ export function configuredProviders(
     })
     .filter((provider) => isProviderPlatformSupported(provider))
     .map((provider) => ({ name: provider.name, models: provider.models }))
-    .concat(loadOAuthGrant("openai-codex", dir) === undefined ? [] : [{ name: "openai-codex", models: [...OPENAI_CODEX_PICKER.models] }])
+    .concat(loadOAuthGrant(OPENAI_CODEX_TYPE, dir) === undefined ? [] : [{ name: OPENAI_CODEX_TYPE, models: [...OPENAI_CODEX_PICKER.models] }])
     .concat(configuredFurtherAccounts(dir));
 }
 
@@ -1297,7 +1298,7 @@ export function configuredProviders(
 function configuredFurtherAccounts(dir?: string): Array<{ name: string; models: string[] }> {
   const out: Array<{ name: string; models: string[] }> = [];
   for (const account of listFurtherAccounts(dir)) {
-    const entry = account.type === "openai-codex" ? connectionProviderByName(account.id, dir) : providerByName(account.id, dir);
+    const entry = account.type === OPENAI_CODEX_TYPE ? connectionProviderByName(account.id, dir) : providerByName(account.id, dir);
     if (entry === undefined || !isProviderPlatformSupported(entry)) continue;
     if (furtherAccountHasCredential(account.id, dir)) out.push({ name: account.id, models: [...entry.models] });
   }

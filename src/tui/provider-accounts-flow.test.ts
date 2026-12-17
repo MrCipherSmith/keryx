@@ -232,6 +232,23 @@ describe("lazyNewAccount: a record written for a device login goes with a kill o
     });
   }
 
+  // TST-R6-W7-F-002: every test above injects `terminate`; the default ends the process with the signal itself.
+  test("by default the guard removes the record, then re-sends the signal to this process", () => {
+    const kill = spyOn(process, "kill").mockImplementation((() => true) as typeof process.kill);
+    const before = listenersOf("SIGTERM");
+    const account = lazyNewAccount("openai-codex", "openai-codex-2", {}, dir);
+    try {
+      account.create();
+      addedListener("SIGTERM", before)();
+      expect(accountIds()).toEqual([]);
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(kill).toHaveBeenCalledWith(process.pid, "SIGTERM");
+    } finally {
+      account.settle();
+      kill.mockRestore();
+    }
+  });
+
   test("an account created with its verified key needs no guard", () => {
     const before = listenersOf("SIGTERM");
     const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir, { terminate: () => {} });
@@ -253,6 +270,23 @@ describe("finishAddAccount", () => {
     const outcome = finishAddAccount(account, { result: ready(["m1", "m2"]) }, LABEL, "deepseek-2");
     expect(outcome).toMatchObject({ kind: "connected", label: LABEL, modelCount: 2 });
     expect(accountIds()).toEqual(["deepseek-2"]);
+  });
+
+  // TST-R6-W7-F-001: only a keyless (device login) record is guarded, so only it can be settled.
+  test("a kept device-login account is settled: its signal guard is removed, the record stays", () => {
+    const before = { term: [...process.listeners("SIGTERM")], hup: [...process.listeners("SIGHUP")] };
+    const account = lazyNewAccount("openai-codex", "openai-codex-2", {}, dir, { terminate: () => {} });
+    try {
+      account.create(); // a device login: a record, no key, guarded
+      expect(process.listeners("SIGTERM")).toHaveLength(before.term.length + 1);
+      const outcome = finishAddAccount(account, { result: ready(["m1"]) }, LABEL, "openai-codex-2");
+      expect(outcome).toMatchObject({ kind: "connected", modelCount: 1 });
+      expect(accountIds()).toEqual(["openai-codex-2"]);
+      expect(process.listeners("SIGTERM")).toEqual(before.term);
+      expect(process.listeners("SIGHUP")).toEqual(before.hup);
+    } finally {
+      account.settle();
+    }
   });
 
   test("a ready sequence whose record was never written discards and reports not connected", () => {

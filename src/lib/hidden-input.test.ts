@@ -115,6 +115,49 @@ describe("readHiddenLine", () => {
     terminal.type("Af\r");
     expect(await pending).toBe("abcdef");
   });
+
+  test("a lone Esc does not swallow Enter, a newline or Ctrl+D: each still submits", async () => {
+    for (const end of ["\r", "\n", "\u0004"]) {
+      const terminal = fakeTerminal();
+      const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+      terminal.type(`ab\u001b${end}`);
+      expect(await pending).toBe("ab");
+    }
+  });
+
+  test("a lone Esc does not swallow Ctrl+C: it still cancels", async () => {
+    const terminal = fakeTerminal();
+    const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+    terminal.type("ab\u001b");
+    terminal.type("\u0003");
+    const error = await pending.then(() => undefined, (rejected: unknown) => rejected as Error);
+    expect(error?.message).toBe("cancelled");
+    expect(terminal.state()).toEqual({ raw: false, listeners: 0, paused: true });
+  });
+
+  test("a lone Esc does not swallow Backspace: it still edits", async () => {
+    for (const key of ["\u007f", "\b"]) {
+      const terminal = fakeTerminal();
+      const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+      terminal.type(`abc\u001b${key}\r`);
+      expect(await pending).toBe("ab");
+    }
+  });
+
+  test("Alt+key (Esc then an ordinary character) drops the pair, so the character is not part of the secret", async () => {
+    const terminal = fakeTerminal();
+    const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+    terminal.type("a\u001bxb\u001b");
+    terminal.type("yc\r");
+    expect(await pending).toBe("abc");
+  });
+
+  test("Backspace removes one whole code point, not half of a surrogate pair", async () => {
+    const terminal = fakeTerminal();
+    const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+    terminal.type("a\u{1F600}\u007fb\u{1F600}\u{1D11E}\u007f\r");
+    expect(await pending).toBe("ab\u{1F600}");
+  });
 });
 
 describe("the two secret prompts share the reader (ARC-R3-W5-F-001)", () => {

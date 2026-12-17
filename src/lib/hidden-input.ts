@@ -50,12 +50,20 @@ export function readHiddenLine(options: HiddenLineOptions): Promise<string> {
     const onData = (chunk: Buffer): void => {
       for (const char of chunk.toString("utf8")) {
         if (escape === "esc") {
-          if (char === "[") escape = "csi";
-          else if (char === "O") escape = "ss3";
-          else escape = "none"; // Alt+key: the pair is dropped
-          continue;
-        }
-        if (escape === "csi") {
+          if (char === "[") {
+            escape = "csi";
+            continue;
+          }
+          if (char === "O") {
+            escape = "ss3";
+            continue;
+          }
+          escape = "none";
+          // A lone Esc must not swallow the key after it: Enter, Ctrl+C, Ctrl+D and
+          // Backspace still act. Any other character is Alt+key (a terminal sends
+          // Esc + key), and that pair is dropped.
+          if (char !== "\r" && char !== "\n" && char !== "\u0003" && char !== "\u0004" && char !== "\u007f" && char !== "\b") continue;
+        } else if (escape === "csi") {
           // Parameter and intermediate bytes continue; a final byte (0x40-0x7e) ends it.
           if (char >= "@" && char <= "~") escape = "none";
           continue;
@@ -70,7 +78,7 @@ export function readHiddenLine(options: HiddenLineOptions): Promise<string> {
         }
         if (char === "\r" || char === "\n" || char === "\u0004") return finish();
         if (char === "\u0003") return finish(new Error("cancelled"));
-        if (char === "\u007f" || char === "\b") text = text.slice(0, -1);
+        if (char === "\u007f" || char === "\b") text = Array.from(text).slice(0, -1).join("");
         else text += char;
       }
     };

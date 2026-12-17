@@ -38,4 +38,20 @@ describe("withAccountAliases: the read rule for an account that owns a profile",
     await refreshModelProfiles(account, [only], {}, { dir });
     expect(ownRows(dir, account).map((profile) => profile.modelId)).toEqual([only]);
   });
+
+  // TST-R6-W5-F-001: the alias filter is the account's TYPE, so a further account never picks up
+  // another provider's profiles.
+  test("a further account is aliased only to its own type's profiles, never another provider's", () => {
+    const dir = tempDir();
+    const account = addProviderAccount("anthropic", {}, dir);
+    const all = Object.values(loadModelProfiles(dir));
+    const typeModels = all.filter((profile) => profile.providerId === "anthropic").map((profile) => profile.modelId);
+    expect(all.some((profile) => profile.providerId !== "anthropic" && profile.providerId !== account)).toBe(true);
+    expect(typeModels.length).toBeGreaterThan(0);
+    expect(
+      ownRows(dir, account)
+        .map((profile) => profile.modelId)
+        .sort(),
+    ).toEqual([...typeModels].sort());
+  });
 });
