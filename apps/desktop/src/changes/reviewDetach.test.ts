@@ -95,7 +95,7 @@ test("review_detach: a line comment round-trips as the host forwards it, and wha
 
 test("review_detach: the owner adds a forwarded comment of its own project only", () => {
   const added: LineComment[] = [];
-  const handle = commentHandler("/work/app", (c) => added.push(c));
+  const handle = commentHandler("/work/app", (c) => void added.push(c));
   handle({ cwd: "/work/other", comment: COMMENT });
   handle({ cwd: "/work/app", comment: { nonsense: true } });
   handle(COMMENT);
