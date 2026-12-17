@@ -41,6 +41,26 @@ export interface AssistantStatusView {
 
 export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
 
+/** `keryx assistant history --json`: the relayed requests, newest first. */
+export interface AssistantHistoryEntry {
+  id: string;
+  at: string;
+  project: string;
+  projectPath: string;
+  session: string | null;
+  what: string;
+  tool: string;
+  outcome: "waiting" | "allowed" | "denied" | "dismissed" | "answered" | "settled" | "expired" | "undelivered" | "closed";
+  answeredBy: "you" | null;
+  via: "Telegram" | "assistant chat" | "session" | null;
+  answerText: string | null;
+  revoked: boolean;
+}
+export interface AssistantHistoryView {
+  entries: AssistantHistoryEntry[];
+}
+export const assistantHistory = () => invoke<AssistantHistoryView>("assistant_history");
+
 // ---- the assistant chat's own keryx (flow 541, T10) ------------------------------------------------------------
 //
 // One `keryx acp --profile assistant` process for the whole app, on a host channel apart from project sessions (see

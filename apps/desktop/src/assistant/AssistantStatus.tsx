@@ -4,6 +4,7 @@ import { Badge, Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
 import { absoluteTime, errMessage, relativeTime } from "../lib/format";
 import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
+import { AssistantHistory, type AssistantHistoryProps } from "./AssistantHistory";
 
 const POLL_MS = 5000;
 
@@ -23,14 +24,17 @@ export interface AssistantStatusProps {
   visible?: boolean;
   /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
   onOpenSettings?: () => void;
+  /** Reads the history; the platform call unless a test or host gives its own. */
+  loadHistory?: AssistantHistoryProps["load"];
 }
 
 /**
  * The side section beside the assistant chat: whether the operator assistant process runs, its Telegram state, the
- * live sessions it sees (with the sources it covers) and the requests waiting for an answer. Read on open, every
+ * live sessions it sees (with the sources it covers), the requests waiting for an answer and the history of the
+ * relayed ones. Read on open, every
  * `pollMs` while the window is visible, and on Refresh. Process control and settings live in Settings → Assistant.
  */
-export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true, onOpenSettings }: AssistantStatusProps) {
+export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true, onOpenSettings, loadHistory }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
@@ -164,6 +168,7 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
                 </ul>
               )}
             </section>
+            <AssistantHistory readAt={status} {...(loadHistory ? { load: loadHistory } : {})} />
           </>
         ) : null}
       </div>

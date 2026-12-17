@@ -20,6 +20,7 @@ import { BrandMark } from "../components/BrandMark";
 import { Icon } from "../components/Icon";
 import { Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
+import { AssistantTelegramPointer } from "../assistant/AssistantTelegramPointer";
 
 const SOURCES: Array<{ id: KeryxSource; label: string; help: string }> = [
   { id: "auto", label: "Automatic", help: "keryx on your PATH (an npm install, updated with npm i -g), else the keryx inside this app (recommended)." },
@@ -432,6 +433,7 @@ export function SettingsView({ onBack, agentVersion, integrations, projects, rou
           <div {...panel("integrations")}>
             <h2 className="settings-panel-title">Integrations</h2>
             {integrations}
+            {tab === "integrations" && assistant && telegramIntegration ? <AssistantTelegramPointer onOpen={() => setTab("assistant")} /> : null}
             {tab === "integrations" ? telegramIntegration : null}
             {tab === "integrations" ? <VoiceIntegration /> : null}
           </div>

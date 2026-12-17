@@ -3,7 +3,7 @@
 // The assistant is one background process per machine (src/assistant/process.ts). This file is only
 // the thin verb layer over it:
 //
-//   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
+//   start | stop | status [--json] | pending [--json] | history [--json] | revoke <id> --reason <why>
 //   telegram set-token | telegram set-chat <chatId> <userId,...> [--expected-chat <id> --expected-users <list>]
 //   telegram set-users <userId,...> [--expected-users <list>] | telegram set-topic <name> [--expected-topic <name>]
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
@@ -26,6 +26,7 @@
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { revokeDecision } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
@@ -128,6 +129,12 @@ function runPending(args: string[]): void {
   rejectUnknownFlags(args, JSON_FLAGS, "assistant pending", { valueFlags: [HIDDEN_DIR_FLAG] });
   const rows = buildPendingView(dirOf(args));
   console.log(args.includes("--json") ? JSON.stringify(rows, null, 2) : renderPendingText(rows).trimEnd());
+}
+
+function runHistory(args: string[]): void {
+  rejectUnknownFlags(args, JSON_FLAGS, "assistant history", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const view = buildHistoryView(dirOf(args));
+  console.log(args.includes("--json") ? JSON.stringify(view) : renderHistoryText(view).trimEnd());
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -675,6 +682,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "stop") return runStop(rest);
   if (command === "status") return runStatus(rest);
   if (command === "pending") return runPending(rest);
+  if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
@@ -698,6 +706,7 @@ Usage:
   keryx assistant stop
   keryx assistant status [--json]
   keryx assistant pending [--json]
+  keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -719,6 +728,9 @@ by force. status shows whether it runs, whether its Telegram bot is set up and t
 set to, which session sources it covers, the sessions it sees and what is pending. pending lists the requests
 waiting for an answer. --json prints exactly what the Shell /assistant command and the
 Desktop panel read.
+
+history lists the last requests the assistant relayed, newest first: project, what was asked,
+how it ended and where it was answered.
 
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.

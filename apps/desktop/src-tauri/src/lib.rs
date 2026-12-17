@@ -150,6 +150,7 @@ pub fn run() {
             telegram_channel::telegram_channel_status,
             telegram_channel::telegram_channel_action,
             assistant::assistant_status,
+            assistant::assistant_history,
             assistant::assistant_settings,
             assistant_chat::assistant_acp_start,
             assistant_chat::assistant_acp_send,

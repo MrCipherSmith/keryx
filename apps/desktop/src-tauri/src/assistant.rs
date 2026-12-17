@@ -3,6 +3,7 @@
 //!
 //! - `assistant_status`: the read-only `status --json` reader the Assistant view polls. No input, no
 //!   credentials, and its errors carry no process output.
+//! - `assistant_history`: the same reader for `history --json`, the requests relayed and how each ended.
 //! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
 //!   `config set|set-chat-model|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
 //!   the argv from a fixed table ([`settings_call`]); free text never becomes a flag. Every write but the token's
@@ -53,6 +54,11 @@ fn run(subcommand: &'static str) -> Result<Value, String> {
 #[tauri::command]
 pub async fn assistant_status() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| run("status")).await.map_err(|_| "The assistant status reader failed.".to_string())?
+}
+
+#[tauri::command]
+pub async fn assistant_history() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run("history")).await.map_err(|_| "The assistant history reader failed.".to_string())?
 }
 
 // ---- settings verbs ----
