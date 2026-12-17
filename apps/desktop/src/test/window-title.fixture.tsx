@@ -213,7 +213,7 @@ try {
   await click("Release notes", ".session-item");
   assert.match(host.querySelector('[role="dialog"]')?.textContent ?? "", /Release notes.+Switch to the window that holds it/);
   await until("New session — project");
-  assert.deepEqual(loads, ["saved", "planning", "saved", "saved"]);
+  assert.deepEqual(loads, ["saved", "planning", "unknown-session", "saved", "saved"]);
   assert.equal(newSessions, 1);
 
   sessionInOtherWindow = false;
