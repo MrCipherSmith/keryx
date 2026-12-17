@@ -480,7 +480,8 @@ export const reviewCanComment = () => invoke<boolean>("review_can_comment");
 export const reviewComment = (comment: ReviewComment) => invoke<void>("review_comment", { comment });
 
 /** From a project view: whether it added the comment its detached window forwarded (told to that window). */
-export const reviewCommentResult = (accepted: boolean, reason: string | null) => invoke<void>("review_comment_result", { accepted, reason });
+export const reviewCommentResult = (accepted: boolean, reason: string | null, id: string | null = null) =>
+  invoke<void>("review_comment_result", { accepted, reason, id });
 
 /** In the detached window: the owner's answer to the comment it forwarded last (`decodeCommentResult`). */
 export const onReviewCommentResult = (handler: (payload: unknown) => void): Promise<Unlisten> =>

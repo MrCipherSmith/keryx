@@ -252,7 +252,7 @@ test("review_detach: a comment the owner refuses keeps its text in the form and 
   // Delivered to the owner, not yet answered: the form and its text stay.
   expect(owner.sent).toHaveLength(1);
   expect(host.querySelector<HTMLTextAreaElement>(".changes-comment textarea")?.value).toBe("keep this text");
-  await act(async () => owner.result({ accepted: false, reason: "The session cannot take a comment now." }));
+  await act(async () => owner.result({ accepted: false, reason: "The session cannot take a comment now.", id: owner.sent[0]?.id }));
   await flush();
   expect(host.querySelector("[role='alert']")?.textContent).toContain("cannot take a comment now");
   expect(host.querySelector<HTMLTextAreaElement>(".changes-comment textarea")?.value).toBe("keep this text");
@@ -260,7 +260,26 @@ test("review_detach: a comment the owner refuses keeps its text in the form and 
   const form = host.querySelector<HTMLFormElement>(".changes-comment")!;
   await act(async () => void form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })));
   await flush();
+  await act(async () => owner.result({ accepted: true, reason: null, id: owner.sent[1]?.id }));
+  await flush();
+  expect(host.querySelector(".changes-comment")).toBeNull();
+});
+
+test("review_detach: each forwarded comment has an id, and an answer with another id does not settle it", async () => {
+  const owner = stubLink(true, true);
+  await act(async () => {
+    root.render(React.createElement(DetachedReview, { place: LOCAL_PLACE, api: api([]), watchTheme: noTheme, link: owner.link, close: async () => {} }));
+  });
+  await flush();
+  await commentOnOldLine("wait for my id");
+  const id = owner.sent[0]?.id;
+  expect(typeof id).toBe("string");
+  // A late answer for an older request, and an answer with no id: neither closes the form.
+  await act(async () => owner.result({ accepted: true, reason: null, id: "an-older-request" }));
   await act(async () => owner.result({ accepted: true, reason: null }));
+  await flush();
+  expect(host.querySelector(".changes-comment")).not.toBeNull();
+  await act(async () => owner.result({ accepted: true, reason: null, id }));
   await flush();
   expect(host.querySelector(".changes-comment")).toBeNull();
 });

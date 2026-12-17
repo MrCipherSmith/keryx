@@ -56,7 +56,11 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
   const [canComment, setCanComment] = useState(false);
   const [ownerGone, setOwnerGone] = useState(false);
   // The comment waiting for the owner's answer: its text stays in the form until that answer says it was added.
-  const pending = useRef<{ resolve: (r: CommentResult) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  // Each forwarded comment has a request id, and only the owner's answer with that id counts. A comment the window gave
+  // up on keeps its id here: sending the same comment again reuses it, so the owner adds it once even if the first send
+  // lands late, and an answer for an older id never settles a newer request.
+  const pending = useRef<{ id: string; resolve: (r: CommentResult) => void; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const givenUp = useRef<{ key: string; id: string } | null>(null);
   useEffect(() => watchTheme(), [watchTheme]);
 
   // The owner's comment state and its turn ends. Listening comes first, then the question: a change between is not lost.
@@ -77,9 +81,11 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
             link.onCommentResult((payload) => {
               const waiting = pending.current;
               if (!live || !waiting) return;
+              const result = decodeCommentResult(payload);
+              if (result.id !== waiting.id) return;
               pending.current = null;
               clearTimeout(waiting.timer);
-              waiting.resolve(decodeCommentResult(payload));
+              waiting.resolve(result);
             }),
           ]
         : []),
@@ -125,27 +131,31 @@ export function DetachedReview({ place, reattach = reviewReattach, close = revie
   // its text, and a refusal (or no answer) is shown here and ends with the owner's state asked again.
   const comment = (c: LineComment): boolean | Promise<boolean> => {
     if (!canComment || pending.current) return false;
+    const key = JSON.stringify(c);
+    const id = givenUp.current?.key === key ? givenUp.current.id : crypto.randomUUID();
     const answered = link.onCommentResult
       ? new Promise<CommentResult>((resolve) => {
           const timer = setTimeout(() => {
             pending.current = null;
-            resolve({ accepted: false, reason: "The project window did not answer." });
+            givenUp.current = { key, id };
+            resolve({ accepted: false, reason: "The project window did not answer.", id });
           }, ANSWER_MS);
-          pending.current = { resolve, timer };
+          pending.current = { id, resolve, timer };
         })
       : null;
     const drop = () => {
       if (pending.current) clearTimeout(pending.current.timer);
       pending.current = null;
     };
-    return link.comment({ cwd: initial.cwd, comment: c }).then(
-      (): CommentResult | Promise<CommentResult> => answered ?? { accepted: true, reason: null },
+    return link.comment({ cwd: initial.cwd, comment: c, id }).then(
+      (): CommentResult | Promise<CommentResult> => answered ?? { accepted: true, reason: null, id },
       (e): CommentResult => {
         drop();
-        return { accepted: false, reason: errMessage(e) };
+        return { accepted: false, reason: errMessage(e), id };
       },
     ).then((r) => {
       if (r.accepted) {
+        if (givenUp.current?.id === id) givenUp.current = null;
         setError(null);
         return true;
       }

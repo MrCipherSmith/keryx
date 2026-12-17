@@ -4,6 +4,7 @@ import type { LineComment } from "../session/lineComments";
 import {
   DETACHED_REVIEW_GLOBAL,
   commentHandler,
+  decodeCommentResult,
   decodeLineComment,
   decodeReviewPlace,
   hunkPositionOf,
@@ -101,6 +102,31 @@ test("review_detach: the owner adds a forwarded comment of its own project only"
   handle(null);
   handle({ cwd: "/work/app", comment: COMMENT });
   expect(added).toEqual([COMMENT]);
+});
+
+test("review_detach: a comment id already added is not added again, and is answered again", () => {
+  const added: Array<[string, string | null]> = [];
+  const answered: string[] = [];
+  const handle = commentHandler("/work/app", (c, id) => void added.push([c.text, id]), (id) => answered.push(id));
+  handle({ cwd: "/work/app", comment: COMMENT, id: "r-1" });
+  handle({ cwd: "/work/app", comment: COMMENT, id: "r-1" });
+  handle({ cwd: "/work/app", comment: COMMENT, id: "r-2" });
+  expect(added).toEqual([[COMMENT.text, "r-1"], [COMMENT.text, "r-2"]]);
+  expect(answered).toEqual(["r-1"]);
+});
+
+test("review_detach: a refused comment id is tried again on a retry", () => {
+  let takes = 0;
+  const handle = commentHandler("/work/app", () => ++takes > 1);
+  handle({ cwd: "/work/app", comment: COMMENT, id: "r-1" });
+  handle({ cwd: "/work/app", comment: COMMENT, id: "r-1" });
+  expect(takes).toBe(2);
+});
+
+test("review_detach: an answer carries the id of its request", () => {
+  expect(decodeCommentResult({ accepted: true, id: "r-1" })).toEqual({ accepted: true, reason: null, id: "r-1" });
+  expect(decodeCommentResult({ accepted: false, reason: "busy" })).toEqual({ accepted: false, reason: "busy", id: null });
+  expect(decodeCommentResult(null)).toEqual({ accepted: false, reason: null, id: null });
 });
 
 // ---- the reducer reopens at the place ----
