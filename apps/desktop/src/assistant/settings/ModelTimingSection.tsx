@@ -10,7 +10,7 @@ const TIER_LABEL: Readonly<Record<string, string>> = { light: "Light", standard:
 const FIELDS: ReadonlyArray<{ key: AssistantConfigKey; label: string; help: string }> = [
   { key: "tiers.triage", label: "Triage tier", help: "The routing tier that sorts each request. Default: Light." },
   { key: "tiers.judgement", label: "Judgement tier", help: "The routing tier that suggests an answer. Default: Standard." },
-  { key: "deadlineSeconds", label: "Deadline (seconds)", help: "How long a session waits for the assistant. Default: 120, at most 3600." },
+  { key: "deadlineSeconds", label: "Deadline (seconds)", help: "How long a session waits for the assistant. 0 (the default) is no deadline; at most 3600." },
 ];
 
 type Values = Record<AssistantConfigKey, string>;
@@ -134,7 +134,7 @@ export function ModelTimingSection({ api, config, loaded, readConfig }: {
           {FIELDS.map(({ key, label, help }) => (
             <SettingsField key={key} label={label} hint={hint(key, help)} error={errors[key]}>
               {(control) => key === "deadlineSeconds" ? (
-                <input {...control} type="number" inputMode="numeric" min={1} max={3600} placeholder={keeps(key) ? saved[key] : undefined} value={draft[key]} disabled={saving}
+                <input {...control} type="number" inputMode="numeric" min={0} max={3600} placeholder={keeps(key) ? saved[key] : undefined} value={draft[key]} disabled={saving}
                   onChange={(event) => edit(key, event.currentTarget.value)} />
               ) : (
                 <select {...control} className="select-compact" value={draft[key]} disabled={saving} onChange={(event) => edit(key, event.currentTarget.value)}>

@@ -15,13 +15,15 @@
 //   - A request that carries a credential-shaped string is refused at the door (`secret-in-request`),
 //     so the assistant and its model never see it and the session keeps the request with its human
 //     legs. Redaction is checked, not applied: a silently rewritten command would show the operator
-//     something other than what the session would run.
+//     something other than what the session would run. One thing is not read as such a string: a
+//     digit-only folder name in the session's own project path, which the phone detector would
+//     otherwise match (`/private/tmp/claude-502/s/906515792823/…`).
 //
 // Limits: this module classifies and decides nothing. T5 creates and lists rows; answering arrives
 // in later tasks. Duplicate detection is a check followed by an atomic write, so two submits of one
 // id at the same instant can both pass it; ids are minted by the asking session and are unique.
 
-import { redactSensitiveText } from "../security/service";
+import { detectPii, detectSecrets, redactSensitiveText } from "../security/service";
 import {
   isRequestId,
   listRequestIds,
@@ -40,6 +42,30 @@ export type SubmitResult =
   | { ok: true }
   | { ok: false; reason: "invalid-id" | "invalid-request" | "secret-in-request" | "duplicate" | "write-failed" };
 
+/** Whether the only thing the detectors see in this folder name is a phone number. */
+function readsOnlyAsPhone(segment: string): boolean {
+  const probe = `/${segment}/`;
+  return detectSecrets(probe).length === 0 && detectPii(probe).every((match) => match.policyId === "pii.phone");
+}
+
+/**
+ * The text the secret gate reads: the request JSON with the digit-only folder names of the session's own
+ * project path blanked, wherever that path (up to the folder) appears. A number anywhere else is still read.
+ */
+function gateText(text: string, project: string): string {
+  const segments = project.split("/");
+  let gated = text;
+  // Deepest first: blanking a parent would stop the longer prefix from matching.
+  for (let index = segments.length - 1; index >= 0; index -= 1) {
+    const segment = segments[index] ?? "";
+    if (!/^\d+$/.test(segment) || !readsOnlyAsPhone(segment)) continue;
+    const parent = JSON.stringify(segments.slice(0, index).join("/") + "/").slice(1, -1);
+    const prefix = `${parent}${segment}`;
+    gated = gated.replace(new RegExp(`${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.+-])`, "g"), () => `${parent}_`);
+  }
+  return gated;
+}
+
 /** Put a request in the inbox. The row is `pending` until something resolves it. */
 export function submitRequest(request: AssistantRequest, dir?: string): SubmitResult {
   if (!isRequestId(request.id)) return { ok: false, reason: "invalid-id" };
@@ -51,7 +77,8 @@ export function submitRequest(request: AssistantRequest, dir?: string): SubmitRe
     return { ok: false, reason: "invalid-request" };
   }
   if (Buffer.byteLength(text, "utf8") > REQUEST_MAX_BYTES) return { ok: false, reason: "invalid-request" };
-  if (redactSensitiveText(text) !== text) return { ok: false, reason: "secret-in-request" };
+  const gated = gateText(text, request.project);
+  if (redactSensitiveText(gated) !== gated) return { ok: false, reason: "secret-in-request" };
   try {
     return writeRequest(request, dir) ? { ok: true } : { ok: false, reason: "duplicate" };
   } catch {
