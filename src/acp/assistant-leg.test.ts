@@ -377,7 +377,8 @@ describe("each verb on each kind, pressed in Telegram", () => {
       const raced = start(ask, pendingDesktop());
       const pressed = await pressThrough(api, "allow");
       expect(pressed.offered).toEqual(["allow", "deny", "other"]);
-      expect(api.sent[0]?.text).toContain("<b>Answered</b>: allowed by you: a: Concise");
+      expect(api.sent[0]?.text).toContain("✅ <b>Allowed</b>");
+      expect(api.sent[0]?.text).toContain("<i>allowed by you: a: Concise</i>");
       expect(await raced).toEqual({ from: "assistant", answer: "a" });
       expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "allow" } }]);
     });
