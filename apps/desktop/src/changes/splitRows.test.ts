@@ -90,4 +90,36 @@ describe("saveChangesReview", () => {
     );
     expect(stored).toEqual({ layout: "unified", wrap: true, blame: false });
   });
+
+  test("two quick saves of different fields both persist: the second re-reads after the first wrote", async () => {
+    let host = { ...DEFAULT_CHANGES_REVIEW };
+    const load = async () => {
+      const snapshot = { ...host };
+      await Promise.resolve();
+      return { changesReview: snapshot };
+    };
+    const save = async (next: typeof host) => {
+      await Promise.resolve();
+      host = next;
+      return { changesReview: next };
+    };
+    const first = saveChangesReview(DEFAULT_CHANGES_REVIEW, { wrap: true }, save, load);
+    const second = saveChangesReview(DEFAULT_CHANGES_REVIEW, { layout: "split" }, save, load);
+    await Promise.all([first, second]);
+    expect(host).toEqual({ layout: "split", wrap: true, blame: false });
+    expect(await second).toEqual({ layout: "split", wrap: true, blame: false });
+  });
+
+  test("a failed save does not block the one behind it", async () => {
+    const failing = saveChangesReview(DEFAULT_CHANGES_REVIEW, { wrap: true }, async () => {
+      throw new Error("disk full");
+    });
+    const next = saveChangesReview(DEFAULT_CHANGES_REVIEW, { blame: true }, async (n) => ({ changesReview: n }));
+    let failed = false;
+    await failing.catch(() => {
+      failed = true;
+    });
+    expect(failed).toBe(true);
+    expect(await next).toEqual({ layout: "unified", wrap: false, blame: true });
+  });
 });

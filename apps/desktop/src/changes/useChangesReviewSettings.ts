@@ -20,6 +20,8 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
   depsRef.current = deps;
   /** The user changed an option: a late load must not overwrite it. */
   const touched = useRef(false);
+  /** The last value the host answered with; a failed save puts the screen back to it. */
+  const confirmed = useRef(settings);
   /** Saves are answered in any order; only the newest one's answer is applied. */
   const saveSeq = useRef(0);
 
@@ -29,6 +31,7 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
       (s) => {
         if (alive && !touched.current && s.changesReview) {
           current.current = s.changesReview;
+          confirmed.current = s.changesReview;
           setSettings(s.changesReview);
         }
       },
@@ -49,11 +52,17 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
     // Only the changed fields go on top of the host's current value, so another window's change is kept.
     saveChangesReview(base, patch, depsRef.current.save, depsRef.current.load).then(
       (stored) => {
+        confirmed.current = stored;
         if (saveSeq.current !== mine) return;
         current.current = stored;
         setSettings(stored);
       },
-      () => {},
+      () => {
+        // The newest save failed: drop the optimistic value instead of showing a setting that was not saved.
+        if (saveSeq.current !== mine) return;
+        current.current = confirmed.current;
+        setSettings(confirmed.current);
+      },
     );
   }, []);
 
