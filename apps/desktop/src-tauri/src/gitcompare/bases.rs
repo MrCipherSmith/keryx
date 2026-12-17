@@ -57,7 +57,8 @@ pub struct PrBase {
     /// `baseRefName` from `gh pr view`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub base_ref: Option<String>,
-    /// The merge-base of `origin/<baseRef>` and the head commit: the old side of the PR diff.
+    /// The merge-base of the base tip and the head commit: the old side of the PR diff. The base tip
+    /// is `baseRefOid` from `gh` when that commit is local, else `origin/<baseRef>`.
     /// Absent while the head is missing locally (beyond spec §6; additive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub merge_base: Option<String>,
@@ -67,6 +68,12 @@ pub struct PrBase {
     /// The head commit is present but differs from the local `HEAD`: the diff carries a divergence mark.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub differs_from_local_head: Option<bool>,
+    /// `true`: `gh` reports a base tip that is not in the local repository, so `merge_base` comes from
+    /// the local `origin/<baseRef>`, which may be behind it and list base-branch commits as PR changes;
+    /// the diff carries a staleness mark. `false`: computed against the reported tip. Absent when
+    /// `gh` did not report one (beyond spec §6; additive).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_stale: Option<bool>,
     /// Why the base is unavailable, e.g. `gh` missing or signed out (beyond spec §6; additive).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
@@ -86,7 +93,7 @@ pub struct CompareBases {
 /// absent ref, no common ancestor), `Err` when git could not run or timed out.
 pub(crate) type GitRead = Result<Option<String>, String>;
 
-/// The open pull request `gh pr view --json number,headRefOid,baseRefName,state` links to the branch.
+/// The open pull request `gh pr view --json number,headRefOid,baseRefOid,baseRefName,state` links to the branch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkedPr {
     pub number: u64,
@@ -94,6 +101,8 @@ pub(crate) struct LinkedPr {
     pub head_oid: String,
     /// The branch the PR merges into, e.g. `main`.
     pub base_ref: String,
+    /// Lower-case hex object id of the base branch tip as `gh` knows it, when it reported one.
+    pub base_oid: Option<String>,
 }
 
 /// What the PR source answered. It is asked on every `git_compare_bases`, so the head and base
@@ -193,7 +202,7 @@ fn branch_target(git: &mut impl FnMut(&[&str]) -> GitRead) -> Result<Option<(Str
 }
 
 fn pr_base(git: &mut impl FnMut(&[&str]) -> GitRead, head: Option<&str>, lookup: PrLookup) -> Result<PrBase, String> {
-    let LinkedPr { number, head_oid, base_ref } = match lookup {
+    let LinkedPr { number, head_oid, base_ref, base_oid } = match lookup {
         PrLookup::Linked(linked) => linked,
         PrLookup::NotLinked => return Ok(unavailable_pr(NO_PR.into())),
         PrLookup::NotOpen(state) => return Ok(unavailable_pr(format!("the linked pull request is {state}"))),
@@ -214,12 +223,28 @@ fn pr_base(git: &mut impl FnMut(&[&str]) -> GitRead, head: Option<&str>, lookup:
     }
     base.head_missing_locally = Some(false);
     base.differs_from_local_head = Some(!head.is_some_and(|h| h.eq_ignore_ascii_case(&head_oid)));
+    // The base tip gh reports is what GitHub diffs against; the local `origin/<baseRef>` may be behind
+    // it. Use the reported tip when it is local, else fall back to the ref and mark the result stale.
+    let reported = match base_oid.as_deref() {
+        Some(oid) => git(&["cat-file", "-e", format!("{oid}^{{commit}}").as_str()])?.is_some(),
+        None => false,
+    };
     let base_commit = format!("refs/remotes/origin/{base_ref}^{{commit}}");
-    if git(&["rev-parse", "--verify", "-q", base_commit.as_str()])?.is_none() {
-        base.reason = Some(format!("origin/{base_ref} is not in the local repository; run `git fetch origin {base_ref}` to compare"));
-        return Ok(base);
-    }
-    let Some(merge_base) = git(&["merge-base", base_commit.as_str(), head_oid.as_str()])? else {
+    let target = match base_oid.as_deref().filter(|_| reported) {
+        Some(oid) => {
+            base.base_stale = Some(false);
+            oid.to_owned()
+        }
+        None => {
+            if git(&["rev-parse", "--verify", "-q", base_commit.as_str()])?.is_none() {
+                base.reason = Some(format!("origin/{base_ref} is not in the local repository; run `git fetch origin {base_ref}` to compare"));
+                return Ok(base);
+            }
+            base.base_stale = base_oid.is_some().then_some(true);
+            base_commit
+        }
+    };
+    let Some(merge_base) = git(&["merge-base", target.as_str(), head_oid.as_str()])? else {
         base.reason = Some(format!("the pull request head shares no history with origin/{base_ref}"));
         return Ok(base);
     };
@@ -236,7 +261,7 @@ fn unavailable_pr(reason: String) -> PrBase {
     PrBase { reason: Some(reason), ..PrBase::default() }
 }
 
-/// Parses `gh pr view --json number,headRefOid,baseRefName,state`: an open PR is `Linked`, a
+/// Parses `gh pr view --json number,headRefOid,baseRefOid,baseRefName,state`: an open PR is `Linked`, a
 /// merged or closed one `NotOpen`. An unknown state, or values that would not be safe to hand to
 /// git (an object id that is not hex, a branch name git refuses), yield `None`.
 pub(crate) fn parse_pr_view(json: &str) -> Option<PrLookup> {
@@ -250,7 +275,8 @@ pub(crate) fn parse_pr_view(json: &str) -> Option<PrLookup> {
     let number = v.get("number")?.as_u64()?;
     let head_oid = v.get("headRefOid")?.as_str()?.to_ascii_lowercase();
     let base_ref = v.get("baseRefName")?.as_str()?.to_owned();
-    (is_object_id(&head_oid) && is_branch_name(&base_ref)).then_some(PrLookup::Linked(LinkedPr { number, head_oid, base_ref }))
+    let base_oid = v.get("baseRefOid").and_then(Value::as_str).map(str::to_ascii_lowercase).filter(|o| is_object_id(o));
+    (is_object_id(&head_oid) && is_branch_name(&base_ref)).then_some(PrLookup::Linked(LinkedPr { number, head_oid, base_ref, base_oid }))
 }
 
 /// Turns one `gh pr view` run into a lookup: no PR for the branch, signed out, or another failure.
@@ -291,7 +317,7 @@ fn gh_pr_lookup(dir: &Path, path_env: Option<&str>) -> PrLookup {
         return PrLookup::Unavailable(GH_MISSING.into());
     };
     let mut cmd = Command::new(bin);
-    cmd.args(["pr", "view", "--json", "number,headRefOid,baseRefName,state"])
+    cmd.args(["pr", "view", "--json", "number,headRefOid,baseRefOid,baseRefName,state"])
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -347,7 +373,11 @@ mod tests {
     }
 
     fn linked(number: u64, head: &str, base: &str) -> impl FnOnce() -> PrLookup {
-        let pr = LinkedPr { number, head_oid: head.to_owned(), base_ref: base.to_owned() };
+        linked_tip(number, head, base, None)
+    }
+
+    fn linked_tip(number: u64, head: &str, base: &str, tip: Option<&str>) -> impl FnOnce() -> PrLookup {
+        let pr = LinkedPr { number, head_oid: head.to_owned(), base_ref: base.to_owned(), base_oid: tip.map(str::to_owned) };
         move || PrLookup::Linked(pr)
     }
 
@@ -457,6 +487,7 @@ mod tests {
                 merge_base: Some(fx.base_sha().into()),
                 head_missing_locally: Some(false),
                 differs_from_local_head: Some(true),
+                base_stale: None,
                 reason: None,
             }
         );
@@ -520,6 +551,46 @@ mod tests {
         assert_eq!((b.pr.number, b.pr.head_missing_locally), (Some(4), Some(false)));
         assert!(b.pr.reason.as_deref().unwrap_or_default().contains("origin/release"), "{:?}", b.pr.reason);
         assert_eq!(b.suggested, None);
+    }
+
+    // A stale local origin/<base> must not set the PR's old side: gh's base tip wins when it is local.
+    #[test]
+    fn git_compare_bases_pr_merge_base_uses_the_reported_base_tip_over_a_stale_origin_ref() {
+        let fx = GitFixture::builder().build();
+        let origin = fx.origin_dir().to_path_buf();
+        let tree = fx.git_in(&origin, &["rev-parse", "main^{tree}"]).trim().to_owned();
+        // The base branch moved on at the origin; the PR forks from the moved tip.
+        let moved = fx.git_in(&origin, &["commit-tree", tree.as_str(), "-p", "main", "-m", "base moved"]).trim().to_owned();
+        let head = fx.git_in(&origin, &["commit-tree", tree.as_str(), "-p", moved.as_str(), "-m", "pr head"]).trim().to_owned();
+        fx.git_in(&origin, &["update-ref", "refs/heads/main", moved.as_str()]);
+        fx.git_in(&origin, &["update-ref", "refs/pull/9/head", head.as_str()]);
+        fx.git(&["fetch", "-q", "origin", "refs/pull/9/head"]);
+        assert_eq!(fx.rev("refs/remotes/origin/main"), fx.base_sha(), "origin/main stays behind");
+
+        let b = bases(fx.work_dir(), linked_tip(9, &head, "main", Some(&moved)));
+        assert!(b.pr.available);
+        assert_eq!(b.pr.merge_base.as_deref(), Some(moved.as_str()));
+        assert_eq!(b.pr.base_stale, Some(false));
+        assert_eq!(serde_json::to_value(&b.pr).unwrap()["baseStale"], false);
+    }
+
+    // The reported base tip is not local: fall back to origin/<base> and mark the result stale.
+    #[test]
+    fn git_compare_bases_pr_marks_a_stale_base_when_the_reported_tip_is_not_local() {
+        let fx = GitFixture::builder().with_pr_head(6).build();
+        let head = fx.pr_head_sha().expect("pr head").to_owned();
+        let origin = fx.origin_dir().to_path_buf();
+        let tree = fx.git_in(&origin, &["rev-parse", "main^{tree}"]).trim().to_owned();
+        let tip = fx.git_in(&origin, &["commit-tree", tree.as_str(), "-p", "main", "-m", "unfetched base tip"]).trim().to_owned();
+        assert!(!fx.has_ref(&format!("{tip}^{{commit}}")));
+
+        let b = bases(fx.work_dir(), linked_tip(6, &head, "main", Some(&tip)));
+        assert!(b.pr.available);
+        assert_eq!(b.pr.merge_base.as_deref(), Some(fx.base_sha()));
+        assert_eq!(b.pr.base_stale, Some(true));
+        assert_eq!(serde_json::to_value(&b.pr).unwrap()["baseStale"], true);
+        // No reported tip: nothing to compare with, so no mark.
+        assert_eq!(bases(fx.work_dir(), linked(6, &head, "main")).pr.base_stale, None);
     }
 
     // Owner decision 2026-12-16: only an open PR is a base; a merged or closed one is a quiet "no PR".
@@ -601,7 +672,13 @@ mod tests {
         let pr = |state: &str| format!(r#"{{"number":12,"headRefOid":"{upper}","baseRefName":"release/1.x","state":"{state}"}}"#);
         assert_eq!(
             classify_pr_view(true, &pr("OPEN"), ""),
-            PrLookup::Linked(LinkedPr { number: 12, head_oid: oid.clone(), base_ref: "release/1.x".into() })
+            PrLookup::Linked(LinkedPr { number: 12, head_oid: oid.clone(), base_ref: "release/1.x".into(), base_oid: None })
+        );
+        let tip = "b".repeat(40);
+        let with_tip = format!(r#"{{"number":12,"headRefOid":"{oid}","baseRefOid":"{}","baseRefName":"main","state":"OPEN"}}"#, tip.to_uppercase());
+        assert_eq!(
+            classify_pr_view(true, &with_tip, ""),
+            PrLookup::Linked(LinkedPr { number: 12, head_oid: oid.clone(), base_ref: "main".into(), base_oid: Some(tip) })
         );
         assert_eq!(classify_pr_view(true, &pr("MERGED"), ""), PrLookup::NotOpen("merged"));
         assert_eq!(classify_pr_view(true, &pr("CLOSED"), ""), PrLookup::NotOpen("closed"));
