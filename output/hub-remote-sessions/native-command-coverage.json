@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "781e335a729bb934bbf3ef9875c3b58e9f458915159f26d4423e4870e866716d"
+      "receiptDigest": "d3c046f3cf5e055cc2edc50ac1a05c55c43dd5372084f5c73a049bb8962c7980"
     },
     {
       "variantId": "setup.init",
@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5c2ffad7626b5803fac685e6723e1d76cc604640aebe0f147e06817ae7694db2"
+      "receiptDigest": "17b4e1814bdfa6eed4a5c7d61180802a3b4c1c5f6eeccbdd2aafd1fcf7ebf2c0"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "56b6d0e3f15752adbbfca1774378b57ae93f61b42aa46fab3ef104f251242783"
+      "receiptDigest": "bd7e22001952c18d30c14921251a2879f8dac265f9e81df2987f856311c5e273"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "81f32a2aa63c4ea8674ce2a7d91583931f0a0b9468f160bad8a2d697779acefc"
+      "receiptDigest": "134a0b1d649b076b6c2059e433a8b0c6c8c38ba3780d085a942ef301adcc8428"
     },
     {
       "variantId": "ac.cached",
@@ -14847,7 +14847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c4c3e08a8fd5df8d396740ba30d1ca5692fcfde131e7738b2fd06a28cbdb6af6"
+      "receiptDigest": "e6da9bddfb70cac369a2b6acc1de8bd8dda30e20eddfcf17e4aad5d25f320b06"
     },
     {
       "variantId": "bus.-name-text",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "fafcc9cdc755ee56205b60b1c462aabb0dd1c503ef29d8bf113f3fb36f82e047"
+      "receiptDigest": "5afaac8e33e5c1108dcac384ac060f795297e460756f715c21edf42e5853bb2e"
     },
     {
       "variantId": "add-ref.folder",

@@ -563,7 +563,10 @@ The assistant chat is one conversation above your projects. Open it from the
 welcome screen. It runs `keryx acp --profile assistant` in its own workspace,
 `~/.keryx/assistant`. It can list projects and live sessions and, after you
 allow it, send text to a project session. Its approvals can also reach you in
-Telegram through the assistant's own bot. Settings → Assistant holds the
+Telegram through the assistant's own bot. So can the permission requests and
+questions of your project sessions, which is on by default once that bot is set
+up: their text then leaves the machine, and Settings → Assistant turns it off.
+Settings → Assistant holds the
 bot, the chat's model and the rights editor. See
 [Use the assistant chat in Desktop](guides/assistant-chat.md).
 

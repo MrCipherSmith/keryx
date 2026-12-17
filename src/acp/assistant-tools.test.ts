@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { listMirror } from "../assistant/chat-mailbox";
 import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { registerProject, type ProjectEntry } from "../lib/project-registry";
@@ -1026,6 +1027,31 @@ describe("flow 542 T10 — F-024: a text the assistant sends is marked as from t
       expect(await listedTitle(h, sessionId)).toStartWith("Reply with the single word");
     } finally {
       await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("the assistant chat mirrored to Telegram", () => {
+  test("a turn leaves the operator's words and the reply in the outbox; a shell-profile turn leaves nothing", async () => {
+    const { configDir } = machine();
+    for (const profile of ["assistant", "shell"] as const) {
+      const dir = tempDir("keryx-assistant-mirror-");
+      const harness = shellHarness({
+        rounds: [textRound("All green.")],
+        serverOptions: {
+          profile,
+          assistantWorkspace: path.join(tempDir("keryx-assistant-ws-"), "assistant"),
+          shellConfigDir: configDir,
+          assistantSessionFeed: feedSeams(),
+          assistant: { env: {}, dir, relayAvailable: () => true },
+        },
+      });
+      await harness.initialize();
+      const { sessionId } = await harness.newSession();
+      await driveTurn(harness, sessionId, "run the tests");
+      expect(listMirror(dir).map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(
+        profile === "assistant" ? ["you: run the tests", "assistant: All green."] : [],
+      );
     }
   }, TIMEOUT_MS);
 });

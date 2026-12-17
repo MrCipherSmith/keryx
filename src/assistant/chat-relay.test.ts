@@ -141,10 +141,10 @@ function allowOrDenyRecorded(): unknown[] {
 }
 
 describe("the server's seam for the assistant profile", () => {
-  test("the assistant profile gets the relay seam without KERYX_ASSISTANT; the shell profile does not", () => {
+  test("the assistant profile gets the relay seam without KERYX_ASSISTANT; the shell profile carries no asker", () => {
     expect(assistantSeamOptionsFor("assistant", { env: {}, dir }).asker).toBe("assistant-chat");
     expect(createAssistantSeam(assistantSeamOptionsFor("assistant", { env: {}, dir }))).toBeDefined();
-    expect(createAssistantSeam(assistantSeamOptionsFor("shell", { env: {}, dir }))).toBeUndefined();
+    expect(createAssistantSeam(assistantSeamOptionsFor("editor", { env: {}, dir }))).toBeUndefined();
     expect(assistantSeamOptionsFor("shell", { env: {}, dir }).asker).toBeUndefined();
   });
 });
@@ -180,8 +180,9 @@ describe("AC5: relayed to the assistant topic without a model call, never answer
     expect(report.sent).toEqual([row.id]);
     expect(spy.calls()).toBe(0);
     const text = api.sent[0]?.text ?? "";
-    expect(text).toContain("<b>Class</b>: self-request");
-    expect(text).toContain("<b>Suggested answer</b>: none.");
+    expect(text).toContain("<i>self-request · ");
+    expect(text.startsWith("<b>Assistant chat</b>")).toBe(true);
+    expect(text).not.toContain("Suggested answer");
     expect(text).toContain("<pre>bun test src/assistant</pre>");
     expect(text).toContain("assistant's own chat");
     expect(readEscalation(row.id, dir)).toMatchObject({ reason: "assistant-chat", model: null });

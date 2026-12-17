@@ -3,7 +3,7 @@
 // The assistant is one background process per machine (src/assistant/process.ts). This file is only
 // the thin verb layer over it:
 //
-//   start | stop | status [--json] | pending [--json] | revoke <id> --reason <why>
+//   start | stop | status [--json] | pending [--json] | history [--json] | revoke <id> --reason <why>
 //   telegram set-token | telegram set-chat <chatId> <userId,...> [--expected-chat <id> --expected-users <list>]
 //   telegram set-users <userId,...> [--expected-users <list>] | telegram set-topic <name> [--expected-topic <name>]
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
@@ -27,6 +27,7 @@ import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
+import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { revokeDecision } from "../assistant/journal";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
@@ -129,6 +130,12 @@ function runPending(args: string[]): void {
   rejectUnknownFlags(args, JSON_FLAGS, "assistant pending", { valueFlags: [HIDDEN_DIR_FLAG] });
   const rows = buildPendingView(dirOf(args));
   console.log(args.includes("--json") ? JSON.stringify(rows, null, 2) : renderPendingText(rows).trimEnd());
+}
+
+function runHistory(args: string[]): void {
+  rejectUnknownFlags(args, JSON_FLAGS, "assistant history", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const view = buildHistoryView(dirOf(args));
+  console.log(args.includes("--json") ? JSON.stringify(view) : renderHistoryText(view).trimEnd());
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -392,6 +399,7 @@ export type ConfigShowView =
       source: "defaults" | "file";
       config: {
         deadlineSeconds: number;
+        relayDesktopSessions: boolean;
         tiers: AssistantConfig["tiers"];
         breaker: AssistantConfig["breaker"];
         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
@@ -416,6 +424,7 @@ function configShowView(dir: string | undefined): ConfigShowView {
     source: loaded.source,
     config: {
       deadlineSeconds: config.deadlineSeconds,
+      relayDesktopSessions: config.relayDesktopSessions,
       tiers: { ...config.tiers },
       breaker: { ...config.breaker },
       telegram: {
@@ -434,6 +443,7 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
   return [
     view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
     `deadlineSeconds: ${config.deadlineSeconds}${config.deadlineSeconds === 0 ? " (no deadline)" : ""}`,
+    `relayDesktopSessions: ${config.relayDesktopSessions}`,
     `tiers.triage: ${config.tiers.triage}`,
     `tiers.judgement: ${config.tiers.judgement}`,
     `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
@@ -654,6 +664,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "stop") return runStop(rest);
   if (command === "status") return runStatus(rest);
   if (command === "pending") return runPending(rest);
+  if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
@@ -677,6 +688,7 @@ Usage:
   keryx assistant stop
   keryx assistant status [--json]
   keryx assistant pending [--json]
+  keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -688,7 +700,8 @@ Usage:
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
 
-The assistant watches the requests that opted-in sessions hand it (set KERYX_ASSISTANT=1 for
+The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
+default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
 the session). It never answers on its own in this release: every request goes to you in its
 own Telegram topic with a suggested answer, and a session whose request is not answered in time
 falls back to its usual prompts.
@@ -699,13 +712,16 @@ set to, which session sources it covers, the sessions it sees and what is pendin
 waiting for an answer. --json prints exactly what the Shell /assistant command and the
 Desktop panel read.
 
+history lists the last requests the assistant relayed, newest first: project, what was asked,
+how it ended and where it was answered.
+
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
 the supergroup id and the Telegram user ids whose button presses count; nobody else can answer.
-telegram set-users replaces only the user ids; telegram set-topic names the assistant's topic.
+telegram set-users replaces only the user ids; telegram set-topic names the machine's own topic (each project has one of its own).
 
 config set changes one setting of config.json: ${SETTABLE_CONFIG_KEYS.join(", ")}. The value is
 checked exactly as the assistant checks the file; an unknown key or a bad value is refused by name

@@ -93,11 +93,23 @@ An approval from the assistant chat appears as a card in the chat. When the back
 
 - There is no deadline by default (`deadlineSeconds` 0): the request stays answerable in Telegram until you answer it there or in the chat, or the session settles it (a cancel, the end of the turn). If the session process dies, the assistant closes the request and takes the buttons away.
 - You can set a deadline with `keryx assistant config set deadlineSeconds <seconds>` (at most 3600; 0 removes it). When it runs out, the Telegram message shows "Expired" without buttons, and the chat card stays the only place to answer. The deadline never allows or denies anything.
+- A closed request is cut to one line in Telegram: project, request and outcome, with no buttons. This also happens when a session settles it on its own card or cancels it.
 - If the assistant process is stopped, or its Telegram bot is not set up, only the chat card is used.
 - The assistant never answers its own chat's approvals. This holds under any rights file.
 - These approvals use the assistant's own bot, never the `keryx serve` bot.
 
 To set up the bot, see the next section.
+
+## The chat in Telegram
+
+While the background assistant runs with Telegram set up, the chat is mirrored into the machine topic of its group: what you type in the app, and the assistant's reply, split into several messages when long (a very long reply ends with "the rest is in the app"). Secrets are redacted first, as for other outgoing text. **The chat's text then leaves the machine for Telegram.** Stop the assistant process, or start the app with `KERYX_ASSISTANT=0`, to stop that.
+
+It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. It runs under the chat's current permission mode, and approvals come with buttons as usual.
+
+- Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later.
+- While a turn runs, the message joins the chat's queue.
+- Messages starting with `/` are refused. Messages in project topics are not read.
+- The bot must be able to read group messages: turn privacy mode off with BotFather, or make the bot an administrator.
 
 ## Configure it in Settings → Assistant
 
@@ -105,7 +117,7 @@ Open **Settings** and choose the **Assistant** tab. It works without a project o
 
 ### Process
 
-Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions and pending requests, and points here.
+Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions, pending requests and **History** (each relayed request with its outcome and where it was answered; `keryx assistant history` prints the same list), and points here.
 
 The chat works without this process. You need it only to relay approvals to Telegram and to handle requests from other sessions.
 
@@ -113,8 +125,14 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 - **Token.** It shows only whether a token is set. Desktop hands a new token to keryx on standard input and never shows it again.
 - **Chat id and allowed users.** The supergroup (forum) for the assistant's topic, and the Telegram user ids whose presses and replies count. Nobody else can answer.
-- **Topic name.** Default is `<hostname> assistant`.
+- **Topic name.** The machine topic, for the assistant's own chat and anything without a project; default is `<hostname> assistant`. Every project has a topic of its own, named after its folder, created on first use and recreated if you delete it in Telegram. Worktrees of one repository share it. Press buttons and reply to **Other answer** in any of these topics.
 - **Last connection error,** if any: `token-invalid`, `proxy-blocked`, `tls-untrusted` or `network-down`.
+
+### Requests from app sessions
+
+**Send requests from app sessions to Telegram** is on by default. While the assistant runs with Telegram set up, a permission request or question from a project session in Keryx Desktop is also posted to the assistant's topic. The card in the app stays and the first answer wins.
+
+With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
 
 ### Model and timing
 

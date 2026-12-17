@@ -10,7 +10,7 @@ import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { checkTelegramHtml } from "../remote/format-html";
 import type { AnswerOutcome } from "./answer-provider";
-import { awaitResolution, requestStatus, submitRequest } from "./broker";
+import { awaitResolution, requestStatus, submitRequest, resolveRequest } from "./broker";
 import { callbackData, DETAIL_MAX, escalatePending, parseCallbackData, readEscalation, renderEscalation, SEND_MARGIN_MS } from "./escalation";
 import { assistantInboxDir } from "./paths";
 import { listDecisions } from "./journal";
@@ -33,7 +33,7 @@ function deps(provider = stubProvider(), now = T0 + 30_000) {
 }
 
 describe("the escalation message", () => {
-  test("posts one message in the machine topic with the parts in order and the permission's two buttons", async () => {
+  test("posts one message in the project's topic with the parts in order and the permission's two buttons", async () => {
     submitRequest(request("r1", { tool: "shell_exec", args: "bun test src/a.test.ts", project: "/work/app", sessionName: "refactor" }), dir);
     const report = await escalatePending(deps());
     expect(report.sent).toEqual(["r1"]);
@@ -42,20 +42,21 @@ describe("the escalation message", () => {
     const message = api.sent[0];
     expect(message?.parseMode).toBe("HTML");
     const topic = api.topics()[0];
-    expect(topic?.name).toBe("testhost assistant");
+    expect(topic?.name).toBe("app");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
 
     const text = message?.text ?? "";
-    const positions = ["Request", "Project", "Why you are asked", "Suggested answer"].map((label) => text.indexOf(`<b>${label}</b>`));
+    // Project and session title first, then the request, then why, and the technical line last.
+    const parts = ["<b>app</b> · refactor", "<pre>bun test src/a.test.ts</pre>", "<b>Why you are asked</b>", "<b>Suggested answer</b>", "<i>read-only-tool · /work/app</i>"];
+    const positions = parts.map((part) => text.indexOf(part));
     expect(positions.every((position) => position >= 0)).toBe(true);
     expect([...positions].sort((a, b) => a - b)).toEqual(positions);
-    expect(text).toContain("shell_exec: bun test src/a.test.ts");
-    expect(text).toContain("/work/app");
-    expect(text).toContain("refactor");
+    expect(text.startsWith(parts[0] as string)).toBe(true);
+    expect(text.endsWith(parts.at(-1) as string)).toBe(true);
     expect(text).toContain("The assistant only suggests answers; you decide.");
     expect(text).toContain("allow. reads one file in the project");
+    expect(text).not.toContain("r1");
 
-    expect(text).toContain("<b>Class</b>: read-only-tool");
     // A permission offers no Other: an own text means nothing to a permission.
     expect(message?.inlineKeyboard).toEqual([
       [
@@ -64,6 +65,39 @@ describe("the escalation message", () => {
       ],
     ]);
     expect(readEscalation("r1", dir)?.verbs).toEqual(["allow", "deny"]);
+  });
+
+  test("a command sent as JSON arguments is shown as the command, other arguments apart", () => {
+    const rendered = renderEscalation(request("r1", { tool: "shell_exec", args: JSON.stringify({ command: "git push\norigin main", timeoutMs: 5 }) }), { reason: "suggest-only" });
+    expect(rendered.text).toContain("Wants to run a command\n<pre>git push\norigin main</pre>\nOther arguments:\n<pre>timeoutMs: 5</pre>");
+    expect(rendered.text).not.toContain('"command"');
+    expect(rendered.verbs).toContain("allow");
+  });
+
+  test("a hidden character inside a JSON escape is still marked and loses Allow", () => {
+    const rendered = renderEscalation(request("r1", { tool: "shell_exec", args: '{"command":"echo \\u202eabc"}' }), { reason: "suggest-only" });
+    expect(rendered.hiddenChars).toBe(true);
+    expect(rendered.text).toContain("⟦U+202E⟧");
+    expect(rendered.verbs).not.toContain("allow");
+  });
+
+  test("an agent worktree is named by its repository and worktree", () => {
+    const rendered = renderEscalation(request("r1", { project: "/home/op/keryx/.claude/worktrees/fix-login" }), { reason: "suggest-only" });
+    expect(rendered.text.startsWith("<b>keryx (fix-login)</b>")).toBe(true);
+  });
+
+  test("a session that settled while the message was on its way has its message closed at once", async () => {
+    submitRequest(request("r1"), dir);
+    const provider = stubProvider({ kind: "escalate", reason: "suggest-only" });
+    const send = api.sendMessage.bind(api);
+    api.sendMessage = async (params) => {
+      const sent = await send(params);
+      resolveRequest("r1", { status: "dropped", reason: "settled-by-session" }, dir);
+      return sent;
+    };
+    await escalatePending(deps(provider));
+    expect(api.sent[0]?.text).toBe("<b>app</b> · src/a.ts — <b>Closed</b>: settled in the session (answered there or cancelled)");
+    expect(readEscalation("r1", dir)?.closedAt).toBeDefined();
   });
 
   test("no answer reaches the session before a button is pressed", async () => {
@@ -79,7 +113,7 @@ describe("the escalation message", () => {
     const report = await escalatePending(deps(provider));
     expect(report.sent).toEqual(["r1"]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
-    expect(api.sent[0]?.text).toContain("none.");
+    expect(api.sent[0]?.text).not.toContain("Suggested answer");
   });
 
   test("a request with no suggestion says so, and says why the operator is asked", async () => {
@@ -87,7 +121,7 @@ describe("the escalation message", () => {
     await escalatePending(deps(stubProvider({ kind: "escalate", reason: "floor-class" })));
     const text = api.sent[0]?.text ?? "";
     expect(text).toContain("This kind of request is never answered by the assistant.");
-    expect(text).toContain("<b>Suggested answer</b>: none.");
+    expect(text).not.toContain("Suggested answer");
   });
 
   test("a provider that throws still gets the request to the operator", async () => {
@@ -354,7 +388,7 @@ describe("the model is held to the row's remaining time (logic F-002)", () => {
     const report = await escalatePending(deps(slow, now));
     expect(report.sent).toEqual(["r1"]);
     expect(api.sent[0]?.text).toContain("Too little time was left");
-    expect(api.sent[0]?.text).toContain("<b>Suggested answer</b>: none.");
+    expect(api.sent[0]?.text).not.toContain("Suggested answer");
   });
 
   test("a deadline that passes while the model thinks drops the row instead of posting it", async () => {

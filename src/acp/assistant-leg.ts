@@ -7,7 +7,8 @@
 // from, next to the desktop and Telegram legs. It says nothing at a deadline or on any failure, and the
 // human legs carry on exactly as they did.
 //
-// Opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
+// Desktop app sessions (the `shell` profile) are also relayed by the `relayDesktopSessions` setting.
+// Otherwise opt-in is a flag, `KERYX_ASSISTANT=1`, read ONCE when the server starts (one ACP server serves one
 // client connection, so this is per connection and, in practice, per session). A session without it
 // gets `createAssistantSeam() === undefined`: the server builds no leg, makes no call into the
 // assistant and touches no file of it. The race is then the code that was there before.
@@ -21,8 +22,8 @@
 // answer the session acts on. Anything else is not claimed.
 //
 // A row the session settled elsewhere is closed `dropped` here and journaled (`journalDropped`), like
-// every other way a row leaves the assistant's hands; the assistant takes the buttons away on the next
-// press. The session is the only writer that knows the race settled, so the drop is written here.
+// every other way a row leaves the assistant's hands; the assistant takes the buttons away on its next
+// poll. The session is the only writer that knows the race settled, so the drop is written here.
 //
 // The relay (flow 541, R22). A session of the `assistant` profile is the assistant's own chat. The server
 // builds its seam with `asker: "assistant-chat"` (`assistantSeamOptionsFor`), which needs no
@@ -40,7 +41,9 @@ import { askViaAssistant } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
+import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
+import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
@@ -68,18 +71,30 @@ export interface AcpAssistantOptions {
    * assistant's own chat. Builds the relay seam without the flag; every row carries this asker.
    */
   readonly asker?: AssistantAsker;
+  /**
+   * Set by the server for the `shell` profile (the desktop app): without the flag its requests are relayed when the
+   * `relayDesktopSessions` setting is on and the relay can reach the operator, both read per request.
+   */
+  readonly desktop?: true;
   /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
   readonly relayAvailable?: () => boolean;
 }
 
-/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay. */
+/** The seam options the server uses for a connection of `profile`: the assistant profile is the relay, `shell` is the desktop app. */
 export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssistantOptions = {}): AcpAssistantOptions {
-  return profile === "assistant" ? { ...options, asker: ASSISTANT_CHAT_ASKER } : options;
+  if (profile === "assistant") return { ...options, asker: ASSISTANT_CHAT_ASKER };
+  return profile === "shell" ? { ...options, desktop: true } : options;
 }
 
 export function assistantOptedIn(env: Record<string, string | undefined>): boolean {
   const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
   return value === "1" || value === "true" || value === "on";
+}
+
+/** `KERYX_ASSISTANT=0`: this process relays nothing, whatever the setting says. */
+export function assistantOptedOut(env: Record<string, string | undefined>): boolean {
+  const value = env[ASSISTANT_ENV_FLAG]?.trim().toLowerCase();
+  return value === "0" || value === "false" || value === "off";
 }
 
 let turnCounter = 0;
@@ -99,7 +114,7 @@ export function stateRefOf(sessionId: string, turn: object | undefined): string 
 export interface ApprovalLegContext {
   sessionId: string;
   project: string;
-  sessionName?: string;
+  sessionName?: string | undefined;
   tool: string;
   input: string;
   meta?: ApprovalMeta;
@@ -112,7 +127,7 @@ export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "all
 export interface AskLegContext {
   sessionId: string;
   project: string;
-  sessionName?: string;
+  sessionName?: string | undefined;
   request: AskUserRequest;
   stateRef: string;
 }
@@ -120,6 +135,18 @@ export interface AskLegContext {
 export interface AssistantSeam {
   approvalLeg(context: ApprovalLegContext): ApprovalLeg;
   askLeg(context: AskLegContext): (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
+}
+
+/** Titles a session has before it is named; they say nothing to the operator. */
+const UNNAMED_TITLES: ReadonlySet<string> = new Set(["", "New session", "Untitled session", "Untitled"]);
+
+/**
+ * The session title as the row's display name. A title holding something secret-shaped is left out: the
+ * broker refuses a whole row that does, and the request matters more than its name.
+ */
+function sessionNameField(title: string | undefined): { sessionName?: string } {
+  const name = clip(title?.trim() ?? "", 200);
+  return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
 }
 
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
@@ -131,16 +158,30 @@ function clip(text: string, max: number): string {
   return text.length > max ? text.slice(0, max) : text;
 }
 
-/** The seam for a session that opted in (or is the assistant's own chat), `undefined` otherwise. Reads the flag once. */
+/** A config that cannot be used sends nothing. */
+function desktopRelayOn(dir: string | undefined): boolean {
+  const loaded = loadAssistantConfig(dir);
+  return loaded.ok && loaded.config.relayDesktopSessions;
+}
+
+/**
+ * The seam for a session that opted in, is the assistant's own chat, or belongs to the desktop app; `undefined`
+ * otherwise. Reads the flag once.
+ */
 export function createAssistantSeam(options: AcpAssistantOptions = {}): AssistantSeam | undefined {
   const env = options.env ?? process.env;
   const asker = options.asker;
-  if (asker === undefined && !assistantOptedIn(env)) return undefined;
+  const flagged = assistantOptedIn(env);
+  if (asker === undefined && !flagged && (options.desktop !== true || assistantOptedOut(env))) return undefined;
   const relayAvailable = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
-  /** The relay says nothing when nobody can answer it in Telegram; an opted-in session's leg always runs. */
+  /**
+   * The relay says nothing when nobody can answer it in Telegram, and a desktop session also when the setting is off;
+   * a flagged session's leg always runs.
+   */
   const relayUnavailable = (): boolean => {
-    if (asker === undefined) return false;
+    if (asker === undefined && flagged) return false;
     try {
+      if (asker === undefined && !desktopRelayOn(options.dir)) return true;
       return !relayAvailable();
     } catch {
       return true;
@@ -196,7 +237,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           reason: clip(context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
-          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...sessionNameField(context.sessionName),
           ...askerField,
         };
         void askViaAssistant(request, { ...base, signal }).then((result) => {
@@ -250,7 +291,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
-          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...sessionNameField(context.sessionName),
           ...askerField,
         };
         const pending = askViaAssistant(request, { ...base, signal });

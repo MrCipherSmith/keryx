@@ -135,18 +135,20 @@ describe("a press that must change nothing", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
     expect(noticeTexts()).toEqual(["Already dropped."]);
     expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
-    expect(api.message(messageId)?.text).toContain("settled-by-session");
+    expect(api.message(messageId)?.text).toBe("<b>app</b> · src/a.ts — <b>Closed</b>: settled in the session (answered there or cancelled)");
     expect(operatorAnswers()).toHaveLength(0);
   });
 
-  test("F-093: a sweep never edits the message of an ordinary session row the session settled", async () => {
+  test("a sweep takes the buttons away from a row the session settled, once, with no press", async () => {
     const { messageId } = await post(api, dir);
-    resolveRequest("r1", { status: "dropped", reason: "answered-in-chat" }, dir);
+    resolveRequest("r1", { status: "dropped", reason: "settled-by-session" }, dir);
     const h = handler();
-    for (let sweep = 0; sweep < 3; sweep += 1) expect((await h.sweep()).settledInChat).toEqual([]);
-    // Only a press takes the buttons away from such a row; the sweep owns the assistant chat's own rows alone.
-    expect(api.edits).toHaveLength(0);
-    expect(api.message(messageId)?.inlineKeyboard).toBeDefined();
+    expect((await h.sweep()).settledInChat).toEqual(["r1"]);
+    expect((await h.sweep()).settledInChat).toEqual([]);
+    expect(api.edits).toHaveLength(1);
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+    expect(api.message(messageId)?.text).toContain("<b>Closed</b>: settled in the session");
+    expect(operatorAnswers()).toHaveLength(0);
   });
 
   test("a user who is not on the allowlist changes nothing", async () => {

@@ -79,6 +79,10 @@ export interface AssistantChatOptions {
 const BUSY_RETRY_MS = 2000;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
+/** A message written in the assistant's Telegram topic (`KERYX_ACP_EXTENSION_METHODS.assistantIncoming`). */
+const INCOMING_METHOD = "_keryx/assistant/incoming";
+/** One handed over later than this is not sent: the operator no longer expects it to run. */
+const INCOMING_MAX_AGE_MS = 10 * 60_000;
 /** The composer's hold while New chat waits for keryx's new session. */
 const NEW_CHAT_STARTING = "Starting a new chat… Send once it opens.";
 
@@ -107,6 +111,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const dialogs = dialogsRef.current;
   const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
   const sendSequence = useRef(0);
+  /** `submit` and "the chat is loaded", for a message that arrives from Telegram. */
+  const incoming = useRef<{ submit: (text: string) => boolean; ready: boolean }>({ submit: () => false, ready: false });
   /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
   const connectRef = useRef<((banner?: string) => Promise<void>) | null>(null);
 
@@ -244,6 +250,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (dedupe) {
         if (seenRequests.has(key)) return Promise.resolve(NO_REPLY);
         seenRequests.add(key);
+      }
+      if (method === INCOMING_METHOD) {
+        const { text, at } = (params ?? {}) as { text?: unknown; at?: unknown };
+        if (typeof text !== "string" || typeof at !== "string" || Date.now() - Date.parse(at) > INCOMING_MAX_AGE_MS) {
+          return Promise.reject(new RpcError(-32602, "that message is too old or malformed"));
+        }
+        // Not loaded yet: keryx keeps it and asks again.
+        return Promise.resolve({ accepted: current() && incoming.current.ready && incoming.current.submit(text) });
       }
       return method === SEND_TO_PROJECT_METHOD
         ? answerSendToProject(params, id, host.sendToProject)
@@ -575,6 +589,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (!client) return Promise.reject(new Error("the assistant chat is not running"));
     return client.request<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap);
   }, []);
+  incoming.current = { submit, ready: status.kind === "ready" };
 
   const state = useMemo(() => shownView(win), [win]);
   const shownDialogs = useMemo(

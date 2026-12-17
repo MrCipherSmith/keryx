@@ -8,17 +8,39 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - Keryx Desktop: the assistant chat has the voice controls of a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+- **The desktop assistant chat is in Telegram too.** What you type and what the assistant replies are posted to the
+  machine topic, and a message an allowed user writes in that topic is sent into the same chat, shown in the app and
+  answered in the topic. **The chat's text then leaves the machine for Telegram**, redacted like other outgoing text;
+  stopping the background assistant or `KERYX_ASSISTANT=0` turns it off. Keryx Desktop must be running with the chat
+  opened; otherwise the bot says so and queues nothing.
+- **Keryx Desktop sessions can now be answered from Telegram.** Their permission requests and questions are handed
+  to the assistant and posted to its Telegram topic; the card in the app stays, and the first answer wins. **Request
+  text (the command or question, the project and session names) now leaves this machine for Telegram** (and for the
+  model that writes the suggestion) whenever the assistant is running with Telegram set up. The setting is on by
+  default. Turn it off in Settings → Assistant → "Send requests from app sessions to Telegram", with `keryx assistant
+  config set relayDesktopSessions false`, or with `KERYX_ASSISTANT=0` in the environment of the app.
+- `keryx assistant history [--json]`: the last requests the assistant relayed, newest first — project, session title, the command or question, how it ended and where it was answered.
+- Keryx Desktop, Assistant view: a **History** section in the status column shows the same list.
+- Keryx Desktop, Settings → Integrations: a card above Telegram names the assistant's own bot, shows its state and opens Settings → Assistant.
 
 ### Changed
 
 - The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
   is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
   means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
+- **The assistant keeps one Telegram topic per project.** A relayed request is posted to a topic named after its
+  project, created on first use and recreated if deleted in Telegram. Worktrees of one repository share it. The
+  machine topic stays for the assistant's own chat and for anything without a project. Buttons and "Other answer"
+  replies work in every topic. The bot needs the right to manage topics, as before.
+- The assistant's Telegram message starts with the project and the session title, shows the command or path without JSON wrapping (other arguments in their own block), and ends with the class and full path; the request id and session id are no longer shown. A closed request is cut to one line: project, request, outcome.
 
 ### Fixed
 
 - Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
 - Desktop review: two quick clicks on Detach open one review window, not two, and a base picked while the bases were still loading no longer switches in later after that base was reported unavailable.
+- A request settled in the session (desktop card, chat card, cancel) has its Telegram message edited on the assistant's next poll, so its buttons no longer stay until pressed.
+- ACP sessions pass their title to the assistant, so it no longer names a session by its id.
+- Keryx Desktop: the Assistant status column no longer cuts off badges and labels at narrow widths with large text.
 - A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
   no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
   auto-review and review-layers refresh.

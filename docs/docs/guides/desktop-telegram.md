@@ -12,7 +12,7 @@ KERYX_DESKTOP_TELEGRAM_PREVIEW=1 /Applications/Keryx.app/Contents/MacOS/keryx-de
 
 Adjust the path if you installed Keryx Desktop in another location.
 
-This bot is not the operator assistant's bot. The assistant has a bot and topic of its own, set up in Settings → Assistant; see [Use the assistant chat in Desktop](assistant-chat.md).
+This bot is not the operator assistant's bot. The assistant has a bot and topic of its own, set up in Settings → Assistant; see [Use the assistant chat in Desktop](assistant-chat.md). Settings → Integrations shows that bot's state in a card above Telegram.
 
 ## 1. Start the local service
 
