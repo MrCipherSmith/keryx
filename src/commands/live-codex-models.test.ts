@@ -161,6 +161,11 @@ test("withLiveCodexModels fetches and merges in the config dir it is given (LOG-
   const { dir, second } = twoSignedInAccounts();
   const rows = [{ name: "openai-codex", models: ["old"] }, { name: second, models: ["old"] }, { name: "anthropic" }];
   const saved = process.env["NODE_ENV"];
+  const savedData = process.env["XDG_DATA_HOME"];
+  // The ambient config dir is a fresh empty one, so no grant on the developer's machine (or left by another test) is read.
+  const ambient = mkdtempSync(path.join(tmpdir(), "keryx-live-codex-ambient-"));
+  roots.push(ambient);
+  process.env["XDG_DATA_HOME"] = ambient;
   // The default grant check is off under test; this is the production path.
   process.env["NODE_ENV"] = "production";
   try {
@@ -177,6 +182,8 @@ test("withLiveCodexModels fetches and merges in the config dir it is given (LOG-
   } finally {
     if (saved === undefined) delete process.env["NODE_ENV"];
     else process.env["NODE_ENV"] = saved;
+    if (savedData === undefined) delete process.env["XDG_DATA_HOME"];
+    else process.env["XDG_DATA_HOME"] = savedData;
   }
 });
 
