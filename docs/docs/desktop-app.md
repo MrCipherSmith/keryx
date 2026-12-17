@@ -93,6 +93,15 @@ If an earlier Keryx release activated your routing settings for this project
 only, the dialog shows the migration command. Global saving becomes available
 after you explicitly adopt or replace those settings.
 
+You can connect several accounts of one provider type, for example two ChatGPT
+subscriptions or two DeepSeek keys. In the provider list, use **Add another
+account**, give it a name, and pick the account from the Composer's provider
+chip. Each account has **Rename**, **Reconnect** and **Disconnect**. The first
+account of a type keeps its plain id, so existing routing keeps working. An
+account added later is `<type>-<n>`. The same accounts are managed with
+`keryx providers add|rename` and `keryx auth login --new`; see the
+[CLI reference](cli-reference.md).
+
 ## Set up GitHub for a project
 
 1. Open **Settings → Integrations**, then select **Connect account** under
@@ -570,6 +579,12 @@ Settings → Assistant holds the
 bot, the chat's model and the rights editor. See
 [Use the assistant chat in Desktop](guides/assistant-chat.md).
 
+What you type in the assistant chat and its replies are also posted to the
+assistant's Telegram topic, and a message written in that topic (or in a
+project's topic, or as a voice note) comes back into the chat with a Telegram
+mark. The chat has the same voice controls as a project session. See the guide
+for what leaves the machine.
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves
@@ -617,6 +632,10 @@ huggingface.co with macOS's `curl`, which trusts the system certificates, and
 Kesha still checks each file against its pinned hash. The pause-detection model
 is placed in Kesha's cache the same way. This installer is not yet tried in the
 running application.
+
+The assistant chat uses the same controls: dictation into its composer, reading
+its replies aloud, and the speaker button under each reply. In the assistant's
+Telegram topics, a voice message is transcribed with `kesha` too.
 
 ### Open a pull request or issue from a session
 
