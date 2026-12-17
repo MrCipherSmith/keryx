@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { formatLineComments, lineCommentRange, textWithLineComments, type LineComment } from "./lineComments";
+import { formatLineComments, lineCommentLocation, lineCommentRange, textWithLineComments, type LineComment } from "./lineComments";
 import { buildUserPrompt, userPromptContext } from "./userPrompt";
 
 const A: LineComment = { path: "src/a.ts", startLine: 12, endLine: 14, side: "new", text: "Rename this" };
@@ -12,6 +12,26 @@ test("comments are one plain text block in the exact agreed form", () => {
   expect(formatLineComments([])).toBe("");
   expect(lineCommentRange(A)).toBe("src/a.ts:12-14");
   expect(lineCommentRange(B)).toBe("src/b.ts:40");
+});
+
+const OLD_REV: LineComment = { path: "src/c.ts", startLine: 9, endLine: 9, side: "old", text: "Gone", rev: "1a2b3c4" };
+const OLD_REV_RANGE: LineComment = { ...OLD_REV, endLine: 12 };
+const NEW_REV: LineComment = { path: "src/d.ts", startLine: 12, endLine: 12, side: "new", text: "Added", rev: "1a2b3c4" };
+
+test("a comment with rev names the revision on its side", () => {
+  expect(lineCommentLocation(OLD_REV)).toBe("src/c.ts:9 (old @ 1a2b3c4)");
+  expect(lineCommentLocation(OLD_REV_RANGE)).toBe("src/c.ts:9-12 (old @ 1a2b3c4)");
+  expect(lineCommentLocation(NEW_REV)).toBe("src/d.ts:12 (new @ 1a2b3c4)");
+  expect(formatLineComments([OLD_REV, OLD_REV_RANGE, NEW_REV])).toBe(
+    "Line comments:\n- src/c.ts:9 (old @ 1a2b3c4): Gone\n- src/c.ts:9-12 (old @ 1a2b3c4): Gone\n- src/d.ts:12 (new @ 1a2b3c4): Added",
+  );
+  expect(lineCommentRange(OLD_REV)).toBe("src/c.ts:9");
+});
+
+test("a comment without rev keeps the plain side label", () => {
+  const plain: LineComment = { ...OLD_REV, rev: undefined };
+  expect(lineCommentLocation(plain)).toBe("src/c.ts:9 (old)");
+  expect(formatLineComments([plain])).toBe("Line comments:\n- src/c.ts:9 (old): Gone");
 });
 
 test("the block is appended to the user's text, or stands alone when there is none", () => {

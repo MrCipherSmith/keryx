@@ -5,6 +5,7 @@ import { highlightToHtml, languageForPath } from "../components/highlight";
 import { projectFileRead, projectFiles, type ProjectFileContent, type ProjectFiles } from "../platform/commands";
 import { useWorktreeRefresh } from "./useWorktreeRefresh";
 import { buildTree, limitLines, visibleRows } from "./fileTree";
+import { onOpenFileRequest } from "./openFileBus";
 
 const MAX_LINES = 2000;
 const SEARCH_DELAY_MS = 150;
@@ -115,6 +116,9 @@ function ProjectFilesPanel({ cwd, visible, api = REAL_API }: FilesPanelProps) {
     setTabs((list) => (list.some((tab) => tab.path === path) ? list : [...list, { state: "loading", path }]));
     setActive(path);
   };
+
+  // A file asked for from elsewhere (the review view's "Affected" block) opens in its own tab.
+  useEffect(() => onOpenFileRequest((path) => { if (alive.current) open(path); }), []);
 
   const close = (path: string) => {
     const at = tabs.findIndex((tab) => tab.path === path);

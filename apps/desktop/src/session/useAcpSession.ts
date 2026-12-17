@@ -6,6 +6,7 @@ import type { SideEntry } from "./SideQuestionsPanel";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { PREPARE_REVIEW_METHOD, type ReviewDraftHints } from "../../../../src/acp/review-draft";
 import { AcpClient, AcpRequestTimeout, RpcError } from "../acp/client";
+import { isUnknownSession } from "./nextToCheck";
 import { CLIENT_INFO, isBusyRefusal, isProfileUsageExit, stopReasonNotice } from "./clientRules";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
 import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
@@ -19,7 +20,7 @@ import {
   toTasks,
   type LoginChallenge,
 } from "../acp/providers";
-import { acpStart, acpTransport, acpStop, listenBridge, versionCheck } from "../platform/commands";
+import { acpStart, acpTransport, acpStop, listenBridge, sessionForgotten, versionCheck } from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { buildUserPrompt, type UserPromptContext } from "./userPrompt";
 import { closePanelSession, discardPanelMcpScope, onPtyExit, panelMcpServers, ptyOpenRun, ptyTail } from "../platform/panels";
@@ -745,6 +746,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       onIssueQuestions?: (resumed: boolean) => void;
       holdForCaller?: boolean;
       onLeaseRefusal?: () => void;
+      /** keryx answered unknown session: the session is gone (any other failure leaves it in place). */
+      onGone?: () => void;
     } = {}): Promise<boolean> => {
       const l = live.current;
       const { issueScope, onIssueQuestions } = opts;
@@ -789,7 +792,10 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         if (isLeaseError(e)) {
           if (opts.onLeaseRefusal) opts.onLeaseRefusal();
           else setFatal({ kind: "leased", sessionId });
-        } else dispatch({ t: "banner", level: "error", text: `Could not load the session: ${errMessage(e)}` });
+        } else {
+          if (isUnknownSession(e)) opts.onGone?.();
+          dispatch({ t: "banner", level: "error", text: `Could not load the session: ${errMessage(e)}` });
+        }
         return false;
       }
     },
@@ -1177,7 +1183,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * queued prompts wait for that turn; a caller that then sends none ends the hold with `releaseHold`.
    */
   const loadSession = useCallback(
-    async (id: string, options?: { holdForCaller?: boolean }) => {
+    async (id: string, options?: { holdForCaller?: boolean; onGone?: () => void }) => {
       const l = live.current;
       const client = l.client;
       if (!client || !l.usable) return false;
@@ -1189,7 +1195,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         // A local switch sends no request; tell keryx so its idle cap counts this session as in use.
         client.notify(SESSION_SHOWN, { sessionId: id });
       }
-      return openLoad(client, l.gen, id, { holdForCaller: options?.holdForCaller === true });
+      return openLoad(client, l.gen, id, { holdForCaller: options?.holdForCaller === true, onGone: options?.onGone });
     },
     [openLoad, dispatch],
   );
@@ -1515,6 +1521,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         console.warn("Could not close the trashed session's panel tabs:", errMessage(error));
       });
       clearPicks(cwd, undefined, sessionId);
+      // A trashed session is never shown again: its "Not viewed" mark would pin the ⌘J walk.
+      void sessionForgotten(sessionId).catch(() => {});
       if (l.client !== client) return true;
       l.reg.release(sessionId);
       hubShareCommands.drop(sessionId);

@@ -2,6 +2,16 @@
 
 import { version as buildVersion } from "../../src-tauri/tauri.conf.json";
 import type { Transport } from "../acp/client";
+import type { BaseRef, BlameLines, CompareBases, CompareChanges, FetchPrHead } from "../changes/types";
+import {
+  REVIEW_COMMENT_EVENT,
+  REVIEW_COMMENT_RESULT_EVENT,
+  REVIEW_OWNER_STATE_EVENT,
+  REVIEW_REATTACH_EVENT,
+  REVIEW_TURN_ENDED_EVENT,
+  type ReviewComment,
+  type ReviewPlace,
+} from "../changes/reviewDetach";
 import { backend, invoke, isTauri, listen, type Unlisten } from "./backend";
 
 export type KeryxSource = "auto" | "bundled" | "path" | "custom";
@@ -19,6 +29,19 @@ export interface Settings {
   removedProjects?: string[];
   browserEngine?: BrowserEngineSetting;
   browserProfile?: BrowserProfileSetting;
+  /** The change review's view options; the host fills the defaults for older settings files.
+   *  Saved only by `settingsSetChangesReview`: `settingsSet` keeps the stored value. */
+  changesReview?: ChangesReviewSettings;
+}
+
+/** The change review's view options (keryx-desktop-change-review spec §4). */
+export interface ChangesReviewSettings {
+  /** `split` shows as unified while the diff area is narrower than 960 px. Default `unified`. */
+  layout: "unified" | "split";
+  /** Wrap long diff lines. Default false. */
+  wrap: boolean;
+  /** Show the authors column. Default false. */
+  blame: boolean;
 }
 
 export interface StartInfo {
@@ -64,6 +87,9 @@ export const listLocalFolders = (path?: string) =>
 export const acpStop = () => invoke<void>("acp_stop");
 export const settingsGet = () => invoke<Settings>("settings_get");
 export const settingsSet = (settings: Settings) => invoke<Settings>("settings_set", { settings });
+/** Save the change review's view options alone; `settingsSet` keeps the stored ones. */
+export const settingsSetChangesReview = (changesReview: ChangesReviewSettings) =>
+  invoke<Settings>("settings_set_changes_review", { changesReview });
 export const settingsRestoreProject = (project: string) => invoke<Settings>("settings_restore_project", { project });
 export const settingsAddRecent = (project: string) => invoke<Settings>("settings_add_recent", { project });
 export interface TelegramServeStatus {
@@ -358,6 +384,26 @@ export const gitChanges = (cwd: string) => invoke<{ files: ChangedFile[]; trunca
 /** The diff of one file the last `gitChanges` returned (the host refuses any other path). */
 export const gitFileDiff = (cwd: string, path: string) => invoke<FileDiff>("git_file_diff", { cwd, path });
 
+// ---- change review (docs/requirements/keryx-desktop-change-review/specification.md §5.2) ----
+
+/** The bases the checkout can be compared against, and the one rule R2 suggests. */
+export const gitCompareBases = (cwd: string) => invoke<CompareBases>("git_compare_bases", { cwd });
+
+/** The files that differ between the two revisions of `base`. */
+export const gitCompareChanges = (cwd: string, base: BaseRef) =>
+  invoke<CompareChanges>("git_compare_changes", { cwd, base });
+
+/** The diff of one file the last `gitCompareChanges` of the same base returned (the host refuses any other path). */
+export const gitCompareFileDiff = (cwd: string, base: BaseRef, path: string) =>
+  invoke<FileDiff>("git_compare_file_diff", { cwd, base, path });
+
+/** Who last changed each line of `path` at `rev`: a revision, or `WORKTREE` for the working copy. */
+export const gitBlame = (cwd: string, rev: string, path: string) => invoke<BlameLines>("git_blame", { cwd, rev, path });
+
+/** Fetch only the head ref of pull request `prNumber`; run on the user's request only. */
+export const gitFetchPrHead = (cwd: string, prNumber: number) =>
+  invoke<FetchPrHead>("git_fetch_pr_head", { cwd, prNumber });
+
 /** The current checkout's GitHub origin, as owner/repo; null when unknown. */
 export const gitRepository = (cwd: string) => invoke<string | null>("git_repository", { cwd });
 
@@ -377,3 +423,87 @@ export interface PrInfo {
 
 /** `null` when there is no open PR, or `gh` is missing, signed out, offline or slow. */
 export const prInfo = (cwd: string) => invoke<PrInfo | null>("pr_info", { cwd });
+
+// ---- "Next to check" and "Not viewed" (keryx-desktop-change-review R8) ----
+
+/** Why `attentionNext` offers a session. */
+export type AttentionReason = "waiting" | "notViewed";
+
+/** The session "Next to check" chose, across all windows. */
+export interface AttentionTarget {
+  /** Native project identity (`ssh:<host>:<path>` for an SSH project). */
+  project: string;
+  sessionId: string;
+  title: string;
+  reason: AttentionReason;
+  /** True: this view shows the project and opens the session itself. False: the host brought the window holding it forward. */
+  here: boolean;
+}
+
+/** Waiting sessions first, then "Not viewed" ones oldest first; null when there is nothing to check. */
+export const attentionNext = () => invoke<AttentionTarget | null>("attention_next");
+
+/** This view now shows session `sessionId`: the host clears its "Not viewed" mark. */
+export const sessionShown = (sessionId: string) => invoke<void>("session_shown", { sessionId });
+
+/** Session `sessionId` of this view's project no longer exists (trashed) or could not be shown: the host drops its "Not viewed" mark. */
+export const sessionForgotten = (sessionId: string) => invoke<void>("session_forgotten", { sessionId });
+
+/** A session carrying the "Not viewed" mark. */
+export interface NotViewedSession {
+  /** Native project identity (`ssh:<host>:<path>` for an SSH project). */
+  project: string;
+  sessionId: string;
+}
+
+/** Every "Not viewed" session across all windows, oldest first. Re-read on each `projects://state` broadcast. */
+export const notViewedList = () => invoke<NotViewedSession[]>("not_viewed_list");
+
+// ---- detached review window (keryx-desktop-change-review R9) ----
+
+/** Open this project view's review in a window of its own at `state` (the label of its window; a view that already has
+ *  one gets it brought forward instead); the window closes with the project.
+ *  `canComment`: the view's session takes line comments now (the window's comments come back to it). */
+export const reviewDetach = (state: ReviewPlace, canComment: boolean) => invoke<string>("review_detach", { state, canComment });
+
+/** From the detached review window: reopen the review in its project's window at `state`, then close this window. */
+export const reviewReattach = (state: ReviewPlace) => invoke<void>("review_reattach", { state });
+
+/** Close the detached review window without reattaching. */
+export const reviewClose = () => invoke<void>("review_close");
+
+/** The project view's side of "Reattach": the payload is the place to reopen the review at (`decodeReviewPlace`). */
+export const onReviewReattach = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_REATTACH_EVENT, handler) : Promise.resolve(() => {});
+
+/** From the detached review window: whether its owner's session takes line comments now; rejects when the owner is gone. */
+export const reviewCanComment = () => invoke<boolean>("review_can_comment");
+
+/** From the detached review window: add a line comment to its owner's composer. */
+export const reviewComment = (comment: ReviewComment) => invoke<void>("review_comment", { comment });
+
+/** From a project view: whether it added the comment its detached window forwarded (told to that window). */
+export const reviewCommentResult = (accepted: boolean, reason: string | null, id: string | null = null) =>
+  invoke<void>("review_comment_result", { accepted, reason, id });
+
+/** In the detached window: the owner's answer to the comment it forwarded last (`decodeCommentResult`). */
+export const onReviewCommentResult = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_COMMENT_RESULT_EVENT, handler) : Promise.resolve(() => {});
+
+/** From a project view: whether its session takes line comments now (told to its detached review windows). */
+export const reviewOwnerState = (canComment: boolean) => invoke<void>("review_owner_state", { canComment });
+
+/** From a project view: a turn ended in it; its detached review windows re-read their changes. */
+export const reviewTurnEnded = () => invoke<void>("review_turn_ended");
+
+/** The project view's side of a comment made in its detached window: the payload is a `ReviewComment` (`commentHandler`). */
+export const onReviewComment = (handler: (payload: unknown) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_COMMENT_EVENT, handler) : Promise.resolve(() => {});
+
+/** In the detached window: the owner's session starts or stops taking line comments. */
+export const onReviewOwnerState = (handler: (canComment: boolean) => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_OWNER_STATE_EVENT, (payload) => handler(payload === true)) : Promise.resolve(() => {});
+
+/** In the detached window: a turn ended in the owner. */
+export const onReviewTurnEnded = (handler: () => void): Promise<Unlisten> =>
+  isTauri() ? listen<unknown>(REVIEW_TURN_ENDED_EVENT, () => handler()) : Promise.resolve(() => {});

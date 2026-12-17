@@ -9,6 +9,7 @@ pub mod files;
 mod folder_picker;
 pub mod fs;
 pub mod images;
+pub mod gitcompare;
 pub mod gitinfo;
 pub mod issues;
 pub mod locator;
@@ -20,6 +21,7 @@ pub mod process;
 pub mod projects;
 pub mod pullrequest;
 pub mod review;
+pub mod review_window;
 pub mod pty;
 pub mod settings;
 pub mod telegram_serve;
@@ -173,6 +175,7 @@ pub fn run() {
             bridge::acp_stop,
             settings::settings_get,
             settings::settings_set,
+            settings::settings_set_changes_review,
             settings::settings_add_recent,
             settings::settings_restore_project,
             bridge::version_check,
@@ -191,6 +194,18 @@ pub fn run() {
             projects::project_request_background_close,
             projects::project_remove,
             projects::project_take_settings,
+            projects::attention_next,
+            projects::session_shown,
+            projects::not_viewed_list,
+            projects::session_forgotten,
+            review_window::review_detach,
+            review_window::review_reattach,
+            review_window::review_close,
+            review_window::review_can_comment,
+            review_window::review_comment,
+            review_window::review_comment_result,
+            review_window::review_owner_state,
+            review_window::review_turn_ended,
             flows::flows_create,
             flows::flows_list,
             flows::flows_get,
@@ -202,6 +217,11 @@ pub fn run() {
             files::project_file_read,
             gitinfo::git_changes,
             gitinfo::git_file_diff,
+            gitcompare::bases::git_compare_bases,
+            gitcompare::diff::git_compare_changes,
+            gitcompare::diff::git_compare_file_diff,
+            gitcompare::blame::git_blame,
+            gitcompare::fetch::git_fetch_pr_head,
             pullrequest::pr_info,
             review::github_accounts,
             review::ssh_github_repositories,

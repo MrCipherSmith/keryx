@@ -159,8 +159,10 @@ try {
   await until("Flows — project");
   await React.act(async () => window.dispatchEvent(new Event("focus")));
   await until("Flows — project");
+  // A session this window does not hold is not "gone": the host's open is loaded and shown like the same-window path.
   await React.act(async () => { await emit("projects://open-session", "unknown-session"); });
-  await until("Flows — project");
+  assert.equal(loads.at(-1), "unknown-session");
+  await until("New session — project");
   await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
   await until("Release notes — project");
   const approval = document.querySelector('[role="dialog"]');
@@ -211,7 +213,7 @@ try {
   await click("Release notes", ".session-item");
   assert.match(host.querySelector('[role="dialog"]')?.textContent ?? "", /Release notes.+Switch to the window that holds it/);
   await until("New session — project");
-  assert.deepEqual(loads, ["saved", "planning", "saved", "saved"]);
+  assert.deepEqual(loads, ["saved", "planning", "unknown-session", "saved", "saved"]);
   assert.equal(newSessions, 1);
 
   sessionInOtherWindow = false;

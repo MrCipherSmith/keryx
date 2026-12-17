@@ -1,0 +1,204 @@
+# Flow Journal
+
+- 2026-12-16T12:17:01.550Z - flow created
+- 2026-12-16T12:18:37.113Z - task-done: T1: Collect remaining context
+- 2026-12-16T12:18:37.455Z - task-done: T2: Implement per plan
+- 2026-12-16T12:18:37.793Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-16T12:18:38.211Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-16T12:18:38.555Z - task-added: T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)
+- 2026-12-16T12:18:38.874Z - task-added: T6: T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)
+- 2026-12-16T12:18:39.223Z - task-added: T7: T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)
+- 2026-12-16T12:18:39.541Z - task-added: T8: A1 Git test fixtures for gitcompare (Middle)
+- 2026-12-16T12:18:39.863Z - task-added: T9: A2 git_compare_bases with PR head/base re-read (Strong)
+- 2026-12-16T12:18:40.193Z - task-added: T10: A3 git_compare_changes and git_compare_file_diff (Middle)
+- 2026-12-16T12:18:40.544Z - task-added: T11: A4 git_blame with WORKTREE rules and timeout (Middle)
+- 2026-12-16T12:18:40.902Z - task-added: T12: A5 git_fetch_pr_head (Light)
+- 2026-12-16T12:18:41.233Z - task-added: T13: A6 SSH match arms for the five commands (Middle)
+- 2026-12-16T12:18:41.694Z - task-added: T14: B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)
+- 2026-12-16T12:18:42.086Z - task-added: T15: B2 Changed-files tree (Light)
+- 2026-12-16T12:18:42.461Z - task-added: T16: B3 Hunk navigation model and keys (Middle)
+- 2026-12-16T12:18:42.799Z - task-added: T17: B4 Side-by-side rows, layout and wrap toggles (Middle)
+- 2026-12-16T12:18:43.089Z - task-added: T18: B5 LineComment rev formatting (Light)
+- 2026-12-16T12:18:43.383Z - task-added: T19: B6 Blame gutter UI (Light)
+- 2026-12-16T12:18:43.659Z - task-added: T20: C1 Ask-about-change builder and routing (Middle)
+- 2026-12-16T12:18:44.104Z - task-added: T21: C2 Affected panel from catalog and neighbors (Middle)
+- 2026-12-16T12:18:44.382Z - task-added: T22: N1 Not-viewed state and attention_next in Rust (Strong)
+- 2026-12-16T12:18:44.691Z - task-added: T23: N2 Not-viewed mark, Cmd-J and palette in UI (Middle)
+- 2026-12-16T12:18:45.022Z - task-added: T24: I1 Wire review view to real commands (Middle)
+- 2026-12-16T12:18:45.309Z - task-added: T25: I2 Wave review R1-R5 (Strong)
+- 2026-12-16T12:18:45.649Z - task-added: T26: I3 Owner acceptance R1-R5 in built app
+- 2026-12-16T12:18:45.987Z - task-added: T27: I4 Wire Ask and Affected into the view (Middle)
+- 2026-12-16T12:18:46.343Z - task-added: T28: E1 Detached review window (Strong)
+- 2026-12-16T12:18:46.657Z - task-added: T29: I5 Wave review R6-R9 (Strong)
+- 2026-12-16T12:18:47.027Z - task-added: T30: I6 Owner acceptance R6-R9 in built app
+- 2026-12-16T12:18:47.408Z - task-added: T31: Z1 User docs in docs/docs/desktop-app.md (Light)
+- 2026-12-16T12:18:47.743Z - task-added: T32: Z2 Package status and roadmap update (Light)
+- 2026-12-16T12:18:48.089Z - task-added: T33: Final PR integration branch to main: review loop, merge on owner command
+- 2026-12-16T12:19:22.873Z - frozen: 18 criteria; checksum recorded
+- 2026-12-16T12:19:23.326Z - started
+- 2026-12-16T12:20:45.707Z - task-attempt: T5: started (attempt 1) — 543-T5 wave 0 dispatch
+- 2026-12-16T12:20:45.949Z - task-attempt: T6: started (attempt 1) — 543-T6 wave 0 dispatch
+- 2026-12-16T12:20:46.189Z - task-attempt: T7: started (attempt 1) — 543-T7 wave 0 dispatch
+
+### Orchestrator notes — init and wave 0
+
+- Owner answered (question card, this session):
+  - D1–D5: accept all proposals;
+  - scope: R1–R9 without keryx core;
+  - lane PRs: the orchestrator merges them into the integration branch after green CI on the final head and a clean review;
+  - execution metrics: yes.
+- Context comes from the requirements package. No context-collector or brainstorm dispatch: the approach and the alternatives were already decided there.
+- Scaffold tasks T1–T4 are skipped, replaced by T5–T33. The map is in tasks.md.
+- Integration branch `fix-/rex-keryx-comparison-65c3b9` pushed at 6bd5359a8.
+- Wave 0 dispatched in parallel:
+  - T5 (Light, read-only audit);
+  - T6 (Strong, worktree `cr-t6`, branch `cr/T6-contracts-skeleton`);
+  - T7 (Middle, worktree `cr-t7`, branch `cr/T7-diff-renderer`).
+- Workers run no tests: CI only.
+
+### T5 shortcut audit (Light, DONE_WITH_CONCERNS)
+
+- ⌘⇧D, ⌘J, F7, ⇧F7, ⌥⌘↓ and ⌥⌘↑ are all free in Keryx code.
+- Existing bindings: ⌘1–4, ⌘K, ⌘, ⌘N, ⌘O, ⌘F (boards), Ctrl+\`, ⌘⇧B, ⌘⇧C. Native menu accelerators: ⌘Q, ⌘K, Ctrl+\`, ⌘⇧B (`lib.rs:92-102`).
+- Recommendations for B1, B3 and N2:
+  - register the keys in the window capture-phase listener next to `AppShell.tsx:137-147`, gated on overlays;
+  - skip events whose target is inside the terminal container (D3);
+  - add the keys to `isAppShortcut` in `panels/chromeInput.ts:70-75`, so the embedded browser leaves them to the app;
+  - do not use Tauri menu accelerators, which fire before the terminal and the page.
+- Unverified: macOS system bindings for F7 (a media key by default) and ⌥⌘↑/↓, Tauri default menus, and xterm's handling of meta and alt chords. The ⌥⌘↓/↑ fallback covers the F7 media-key case.
+- T7 PR: https://github.com/MrCipherSmith/keryx/pull/1564. Worker DONE_WITH_CONCERNS: nothing run (by design); it did not open the resolved-context rules. Bound to this session with Auto-fix on.
+- CI on #1564 failed in "Core tests (1/4)": `src/flow/verify-exec-files.test.ts` requires the test files named in frozen exec criteria to exist, and flow 543 names seven that the lanes have not written yet. The T7 code is not at fault. Fix on the integration branch:
+  - list the seven files under `KNOWN_MISSING` for flow 543;
+  - **lane contract:** the PR that adds one of these test files removes it from `KNOWN_MISSING` in the same PR, otherwise the "known-missing list holds only files that are still missing" test fails.
+- T6 focused review (Strong): no blockers; 2 major seam gaps and 2 minor settings issues. All fixed in fix round 1 (a3b998cbc):
+  - pub(crate) git runner and limits;
+  - `not_viewed_list` read surface;
+  - `settings_set_changes_review`, with the Settings form keeping the stored value;
+  - lenient `layout` parsing.
+- Owner merges into `main` in parallel and asked to keep the feature branch close to it. The feature branch is synced by **merging** `origin/main` into it, not by rebasing: a rebase would force-push a shared branch (agent-conduct rule 3) and orphan the open lane PRs. It is synced on every orchestrator wake-up.
+  - First sync: 37 commits from main, merged cleanly at 958d5a861. No overlap with lane hotspot files.
+- Wave 1 started early (owner asked about idle time): lanes are cut from the T6 head (1fc45d8ac) before #1566 merged; A2–A5 are cut from T8. Tasks are closed with `flow task done` at the boundary commit (accepted result); a plan checkbox is ticked when the PR merges.
+- PRs so far: #1567 T18, #1568 T15, #1569 T20, #1570 T16, #1571 T8, #1572 T21, #1573 T12, #1574 T11, #1575 T10, #1576 T22.
+- CI runner saturation: 12 PRs each ran the full `ci.yml`, and #1564/#1566 sat queued. 30 runs on the stacked lane branches were cancelled on purpose; their results would be stale anyway.
+  - After #1566 merges, each lane branch gets the integration branch merged in and pushed, which re-runs CI.
+  - Auto-fix events about cancelled checks on those PRs are expected and are not failures.
+- T9 behavior_changes (needs_operator) — owner answered on a question card, 2026-12-16:
+  1. local/branch always selectable, even with 0 changes or 0 ahead — keep;
+  2. PR head missing locally → available with Fetch; origin/<base> missing → unavailable with reason — keep;
+  3. only OPEN PRs count as a PR base — changed in T9 fix round (gh `state`, merged/closed → unavailable with a quiet reason);
+  4. quiet "no pull request is linked" reason — keep.
+- #1568 (T15) CI caught `toBeDefined` (not in Desktop's Matchers type; Desktop tsc checks tests). Fixed (d5e097ac6). Later briefs list allowed matchers.
+- T14 follow-up for I1: the PR base `fromRev` must be `pr.mergeBase` (added by T9), not `baseRef`.
+- #1564 (T7) merged into the integration branch at 768918201.
+- #1566 (T6) merged after one rerun of a cancelled `opentui native (darwin-arm64)` job (runner-side, not code). Integration branch at a126a08ca.
+- Owner asked to combine the remaining lanes into fewer PRs (CI queueing). Batch 1 stays individual: #1571 T8, #1567 T18, #1568 T15, #1569 T20.
+  - Combined lane A = #1584 (T9–T13; carries T8 until #1571 merges).
+  - Combined UI = #1587 (T14, T16, T17, T19, T21, T22, T23).
+  - Superseded PRs were closed with a pointer: #1573, #1574, #1575, #1581 → #1584; #1570, #1572, #1576–#1580 → #1587.
+  - Conflicts resolved by the orchestrator: App.tsx palette deps (both `nextToCheckAct` and `paletteReview` kept) and flow 543 `KNOWN_MISSING` (entries recomputed from the files present).
+- #1587 desktop check failed: `changes/reviewMode.ts` and `changes/ReviewMode.tsx` collide on case-insensitive macOS, so `./reviewMode` resolved to ReviewMode.tsx itself and every App-loading test broke. The reducer was renamed to `reviewState.ts` (3ef75bd15); the frozen test name `reviewMode.test.ts` is kept. The I1 worker was told to apply the same rename.
+  - Lesson for briefs: never add a module whose name differs only by case from a sibling.
+- Merge queue (background) merges #1571 → #1567 → #1568 → #1569 → #1584 → #1587 as each turns green.
+- Wave review T25 ran before merge, so fixes land before more CI cycles. Two Opus reviewers worked read-only on the PR heads.
+  - **Rust #1584:** 1 blocker, 3 major, 4 minor.
+    - Blocker F1: dead `not_implemented` fails clippy.
+    - Major F2: the SSH untracked script skips the last path.
+    - Major F3: the local fetch runs under the 3 s git timeout.
+    - Major F4: SSH login and exec failures pose as git answers.
+    - Fix round dispatched in cr-t13.
+  - **UI #1587/#1588/#1589:** 4 major, 10 minor.
+    - F1: Esc from the composer stops the turn instead of closing the review.
+    - F2: a turn-end re-read drops the open comment or Ask form.
+    - F3: a session switch leaves the review open and restores the wrong scroll.
+    - F4: new-side PR comments carry no rev.
+    - The fix round is applied on the top branch cr-t27 (#1589). #1587/#1588 may merge with the minor issues, which #1589 fixes on the integration branch right after; nothing reaches main in between.
+- E1 (T28) is in PR #1590. Owner answered E1's behaviour questions on a question card:
+  - forward line comments from the detached window to the owner composer — change;
+  - Reattach brings the owner forward — keep;
+  - a view that owns a detached review is never evicted — keep;
+  - also refresh the detached window on the owner's turn end — change.
+  - The E1 fix round merges cr/T27 and implements the two changes.
+- #1588 failed `tsc` on `toBeLessThan` (affectedPanel.test.ts from T21). Fixed in cr-ui (3686d4d68) and merged up the stack; the ReviewMode.tsx conflict was resolved with the I1 version.
+- UI review fix round committed on cr-t27 (dd1627fb1) and pushed with the stack merged (cd4af4a1c). F13 diverged: marks are bounded at 200 instead of dropped on trash, because the host has no trash signal.
+- The merge queue stopped on #1571: GitHub cancelled its macOS jobs (runner-side). The cancelled jobs were rerun and the queue restarted for #1571 → … → #1589.
+- E1 fix round committed (041ac2cdd): it merged cr/T27 and added comment forwarding and turn-end refresh.
+- `ReviewFixes.dom.test.tsx` used `afterEach`, which the bun:test type shim lacks. Fixed in cr-t27 (3e4966fc6) and merged into cr-t28 (4d40cad59).
+  - Lesson for briefs: import from bun:test only describe/test/beforeAll/afterAll/beforeEach/expect/setSystemTime/mock.
+- Wave review I5 (Opus) on cr-t28 found no blocker, 1 major and 6 minor.
+  - F1: the capture-phase Esc swallowed the composer's Esc (menu dismiss, stop turn).
+  - Orchestrator decision on Esc:
+    - an open composer menu takes Esc first;
+    - otherwise Esc from the composer closes an open review and does not stop the turn, so a second Esc stops it;
+    - other text fields outside the view keep their Esc.
+  - F2–F7: duplicate detach, a lost forwarded comment, a stale can_comment, a gh call on every focus, the kept selection checking line numbers only, and lifecycle test gaps.
+  - Fix round 2 dispatched in cr-t28.
+- T31 user docs committed on cr/T31-user-docs (03333873c). PR to open after #1590 merges.
+- I5 fix round 2 committed on cr-t28 (a0376eb1a). Wave reviews T25 and T29 closed.
+- Merge-gate refinement, from evidence in `.github/workflows/ci.yml`: only "typecheck, tests, standard" is a required check, and the macOS legs ("opentui native (…)", "macOS real-host legs …") are informational. The free tier's macOS concurrency ceiling cancels them repeatedly.
+  - The orchestrator's queue still blocks on any FAILURE and on any other CANCELLED check, `desktop check` included (cancelled `desktop check` jobs are rerun).
+  - It no longer blocks on a CANCELLED informational macOS leg.
+- #1589 failed "a manual Desktop review resumes the same provider turn…" in `client matrix (runtime)`. This is a core keryx test unrelated to the change (timeout at 7.7 s); it is treated as flaky and gets one rerun.
+- Per-PR review policy:
+  - each lane PR gets one focused reviewer pass (or an orchestrator read for small refactors);
+  - the full `review-orchestrator` fan-out runs at the wave reviews (T25, T29) and on the final PR to main (T33), to keep spend proportional.
+- 2026-12-16T12:23:50.224Z - task-done: T5: T0.2 Shortcut audit for Cmd-Shift-D, Cmd-J, F7, Opt-Cmd-arrows (Light)
+- 2026-12-16T12:34:31.740Z - task-attempt: T6: started (attempt 2) — fix round 1: seam gaps from focused review (shared git runner/limits, not-viewed read surface, narrow settings setter, lenient layout)
+- 2026-12-16T12:44:52.404Z - task-attempt: T8: started (attempt 1) — 543-T8 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:52.870Z - task-attempt: T15: started (attempt 1) — 543-T15 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:53.344Z - task-attempt: T16: started (attempt 1) — 543-T16 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:53.833Z - task-attempt: T18: started (attempt 1) — 543-T18 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:54.293Z - task-attempt: T20: started (attempt 1) — 543-T20 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:54.773Z - task-attempt: T21: started (attempt 1) — 543-T21 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:44:55.266Z - task-attempt: T22: started (attempt 1) — 543-T22 wave 1, cut from cr/T6 head 1fc45d8ac before T6 merged
+- 2026-12-16T12:49:57.532Z - task-attempt: T9: started (attempt 1) — 543-T9 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:06.854Z - task-attempt: T10: started (attempt 1) — 543-T10 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:16.089Z - task-attempt: T11: started (attempt 1) — 543-T11 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:25.264Z - task-attempt: T12: started (attempt 1) — 543-T12 stacked on cr/T8 3da3f004a
+- 2026-12-16T12:50:25.501Z - task-done: T8: A1 Git test fixtures for gitcompare (Middle)
+- 2026-12-16T12:51:36.097Z - task-done: T6: T0.3 Contracts and skeleton: types, command stubs, registration, SSH arm stubs, settings, TS wrappers, LineComment.rev (Strong)
+- 2026-12-16T12:51:36.387Z - task-done: T7: T0.4 Shared diff-row renderer extracted from ChangesPanel (Middle)
+- 2026-12-16T12:51:36.667Z - task-done: T15: B2 Changed-files tree (Light)
+- 2026-12-16T12:51:36.927Z - task-done: T16: B3 Hunk navigation model and keys (Middle)
+- 2026-12-16T12:51:37.215Z - task-done: T18: B5 LineComment rev formatting (Light)
+- 2026-12-16T12:51:37.484Z - task-done: T20: C1 Ask-about-change builder and routing (Middle)
+- 2026-12-16T12:51:37.760Z - task-done: T21: C2 Affected panel from catalog and neighbors (Middle)
+- 2026-12-16T12:53:21.573Z - task-done: T12: A5 git_fetch_pr_head (Light)
+- 2026-12-16T12:53:36.136Z - task-done: T11: A4 git_blame with WORKTREE rules and timeout (Middle)
+- 2026-12-16T12:54:08.781Z - task-done: T10: A3 git_compare_changes and git_compare_file_diff (Middle)
+- 2026-12-16T12:55:29.776Z - task-done: T22: N1 Not-viewed state and attention_next in Rust (Strong)
+- 2026-12-16T12:55:40.363Z - task-attempt: T23: started (attempt 1) — 543-T23 stacked on cr/T22
+- 2026-12-16T13:00:50.186Z - task-done: T23: N2 Not-viewed mark, Cmd-J and palette in UI (Middle)
+- 2026-12-16T13:01:21.705Z - task-attempt: T14: started (attempt 1) — 543-T14 on cr/T6 + cr/T7
+- 2026-12-16T13:01:31.904Z - task-attempt: T17: started (attempt 1) — 543-T17 on cr/T6 + cr/T7
+- 2026-12-16T13:01:42.705Z - task-attempt: T19: started (attempt 1) — 543-T19 on cr/T6 + cr/T7
+- 2026-12-16T13:15:19.558Z - task-done: T14: B1 Review mode shell: Cmd-Shift-D/Esc, header, slots (Middle)
+- 2026-12-16T13:15:19.819Z - task-done: T17: B4 Side-by-side rows, layout and wrap toggles (Middle)
+- 2026-12-16T13:15:20.071Z - task-done: T19: B6 Blame gutter UI (Light)
+- 2026-12-16T13:16:30.317Z - task-done: T9: A2 git_compare_bases with PR head/base re-read (Strong)
+- 2026-12-16T13:16:41.949Z - task-attempt: T13: started (attempt 1) — 543-T13 on T9+T10+T11+T12
+- 2026-12-16T13:24:51.020Z - task-done: T13: A6 SSH match arms for the five commands (Middle)
+- 2026-12-16T15:44:24.290Z - task-attempt: T24: started (attempt 1) — 543-T24 on all lanes combined
+- 2026-12-16T15:54:27.261Z - task-done: T24: I1 Wire review view to real commands (Middle)
+- 2026-12-16T15:54:45.665Z - task-attempt: T27: started (attempt 1) — 543-T27 stacked on cr/T24
+- 2026-12-16T15:54:55.879Z - task-attempt: T28: started (attempt 1) — 543-T28 stacked on cr/T24
+- 2026-12-16T16:00:21.519Z - task-done: T27: I4 Wire Ask and Affected into the view (Middle)
+- 2026-12-16T16:01:01.099Z - task-attempt: T25: started (attempt 1) — wave review pre-merge: two Opus reviewers on #1584 and #1587+#1588+#1589 heads
+- 2026-12-16T16:05:17.657Z - task-attempt: T13: started (attempt 2) — fix round 1 for #1584 from wave review: F1 dead code, F2 SSH untracked last path, F3 fetch timeout, F4 SSH host failures, F5-F8 minors
+- 2026-12-16T16:07:32.832Z - task-attempt: T27: started (attempt 2) — UI wave-review fix round (F1-F14) on top of the stack in cr-t27 (#1589)
+- 2026-12-16T16:11:14.910Z - task-done: T28: E1 Detached review window (Strong)
+- 2026-12-16T17:15:39.522Z - task-attempt: T28: started (attempt 2) — fix round: merge cr/T27 (UI review fixes) + owner decisions (comments forwarded to owner composer; refresh on owner turn end)
+- 2026-12-16T17:25:27.642Z - task-done: T28: E1 Detached review window (Strong)
+- 2026-12-16T17:25:58.408Z - task-attempt: T29: started (attempt 1) — wave review R6-R9 on cr/T28 head 041ac2cdd
+- 2026-12-16T17:25:58.654Z - task-attempt: T31: started (attempt 1) — user docs drafted on cr/T28
+- 2026-12-16T17:28:18.886Z - task-done: T31: Z1 User docs in docs/docs/desktop-app.md (Light)
+- 2026-12-16T17:33:23.406Z - task-attempt: T28: started (attempt 3) — fix round 2 from wave review I5 (F1 Esc policy, F2-F7) on cr-t28
+- 2026-12-16T17:38:14.244Z - task-done: T25: I2 Wave review R1-R5 (Strong)
+- 2026-12-16T17:38:14.492Z - task-done: T29: I5 Wave review R6-R9 (Strong)
+
+- 2026-12-17: `gitcompare::fetch::tests::git_compare_fetch_brings_the_pr_head_commit_in` failed deterministically (it surfaced on #1590 once a desktop check finally ran to the end): `with_pr_head` commits in the clone, so the head was never absent before the fetch, and a bare full sha always verifies under `rev-parse --verify`. Fixed on cr/T13-ssh-arms (60b0ac823) by building the head on the origin only, as the bases test already does. #1587-#1590 do not carry the Rust lane; they pick the fix up when the feature branch is merged into them after #1584 lands. The queue now runs only through #1584 (#1571 desktop check was cancelled at the macOS ceiling and was rerun).
+- 2026-12-17: #1584's first complete desktop check found that the lib tests did not compile: in `ssh_workspace/panels.rs` `Host::call` the `guarded(&run)` temporary in the tail expression outlived `run` (E0597, from the Rust review fixes, which no run had reached before). Fixed with a named guard (dcef82829), and the elided `HostRun<'_>` lifetime warning was fixed too, since clippy runs with -D warnings. Lesson: a lane's desktop check that the macOS ceiling cancels has not checked anything. Do not treat the Rust lane as compiled until one run of it finishes.
+- 2026-12-17: #1587's desktop check failed 7 App tests for one reason: the App fixtures answer `not_viewed_list` with null, and `notViewedIds` called `.filter` on it. Fixed in the client (4e2911dbb): an answer that is not a list marks nothing, since a host without the command answers the same way. The test covers null and undefined. Merged into the stacked lanes T24/T27/T28. #1584 cargo test passes; its clippy octal_escapes error is fixed (b26d9dd89). The merge queue now reruns infrastructure flakes once (team-hub Docker Hub token, a cancelled desktop check) and runs only through #1584, because the UI lanes need the feature branch merged in again after it.
+- 2026-12-17: Synced with main (42 commits, including the CI optimization #1583) by merging, not rebasing, since force-pushing a shared branch is not allowed. Merged main into the feature branch (bd6ad3793), then the feature branch into all six open lanes. The only conflict was T28 `projects.rs`: main had replaced `shows()` with `own_view()` and added `over_cap`'s `keep` argument. Kept both sides: T28's review-window methods with main's `own_view`, and both eviction filters (`keep` and `owns_any`). T28's own test was moved to the three-argument `over_cap` (7de8e6042). The other lanes had no calls broken by main's signature changes. The merge queue now runs the whole chain #1567 -> #1590, because the UI lanes already carry the fixed Rust lane.
+- 2026-12-17: Owner chose to get the acceptance build from CI. Added a dry-run-only `upload-artifact` step to `desktop-release.yml`: artifact `keryx-desktop-<sha>` holds the app tarball, dmg and SHA256SUMS and is kept 7 days. Releases are unchanged and dry runs still see no signing secrets. Drafted `built-app-acceptance.md` (T26/T30, AC17/AC18) with 11 checks taken from the PRD release criteria and AC17. The dry run starts on the feature branch once #1588-#1594 are merged, so the build carries the whole feature.
+- 2026-12-17: #1588 stopped on core `Tests (1/5)`. The failure was `src/acp/assistant-leg.test.ts:294` ("the desktop answering first wins...") with a 2 s `waitFor` timeout. A Sonnet agent diagnosed it (first CI fix handed off under the owner's delegate-to-Sonnet rule), and the orchestrator verified: T24 touches only apps/desktop/src, and the log shows that one test failing. It is flaky and not this lane's; the failed jobs were rerun. If it recurs, harden that test's fixed waitFor (core, outside flow 543 scope).
+- 2026-12-17: All 12 flow 543 PRs (#1564, #1566, #1567, #1568, #1569, #1571, #1584, #1587, #1588, #1589, #1590, #1594) are merged into the integration branch. The acceptance dry-run build of desktop-release.yml on e89da5c13 succeeded (run 49918482091). Artifact `keryx-desktop-e89da5c13da103973672ebb17198078e794fd93d`: 217540257 bytes, expires 2026-12-23. This is the first run of the new upload step, and it works. Owner acceptance (T26/T30) now runs on this build.

@@ -11,7 +11,8 @@ use std::time::Duration;
 use tauri::{Manager, State, Webview};
 use crate::panels::PanelRoots;
 
-const GIT_TIMEOUT: Duration = Duration::from_secs(3);
+/// The time limit of one git child; shared with `gitcompare`.
+pub(crate) const GIT_TIMEOUT: Duration = Duration::from_secs(3);
 /// A status listing far larger than this is cut; the counts it reports stay lower bounds.
 const OUTPUT_CAP: usize = 1024 * 1024;
 
@@ -181,10 +182,10 @@ pub async fn git_repository(state: State<'_, AppState>, roots: State<'_, PanelRo
 
 // ---- Changes tab: changed files and one file's diff -------------------------------------------
 
-/// Entries beyond this are dropped and `truncated` is set.
-const MAX_CHANGES: usize = 2000;
-/// A diff larger than this is reported as `tooLarge` instead of being sent.
-const DIFF_CAP: usize = 1024 * 1024;
+/// Entries beyond this are dropped and `truncated` is set. Shared with `gitcompare`.
+pub(crate) const MAX_CHANGES: usize = 2000;
+/// A diff larger than this is reported as `tooLarge` instead of being sent. Shared with `gitcompare`.
+pub(crate) const DIFF_CAP: usize = 1024 * 1024;
 /// Room for `MAX_CHANGES` long paths in the porcelain listing.
 const STATUS_CAP: usize = 8 * 1024 * 1024;
 
@@ -287,7 +288,7 @@ fn listed() -> std::sync::MutexGuard<'static, std::collections::HashMap<std::pat
     LISTED.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
 }
 
-fn git_command(args: &[&str], dir: &Path, path_env: Option<&str>) -> Command {
+pub(crate) fn git_command(args: &[&str], dir: &Path, path_env: Option<&str>) -> Command {
     let mut cmd = Command::new("git");
     cmd.args(args).current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0");
     if let Some(p) = path_env {
@@ -296,7 +297,9 @@ fn git_command(args: &[&str], dir: &Path, path_env: Option<&str>) -> Command {
     cmd
 }
 
-fn run_git(args: &[&str], dir: &Path, path_env: Option<&str>, cap: usize) -> Result<child::Output, String> {
+/// One bounded git child in `dir` (`GIT_TIMEOUT`, stdout capped at `cap`, no optional locks). A
+/// timeout is `Err("git timed out")`; a non-zero exit is `Ok` with that status. Shared with `gitcompare`.
+pub(crate) fn run_git(args: &[&str], dir: &Path, path_env: Option<&str>, cap: usize) -> Result<child::Output, String> {
     child::run_bounded(git_command(args, dir, path_env), GIT_TIMEOUT, cap).map_err(|e| match e {
         child::RunError::Timeout => "git timed out".to_string(),
         child::RunError::Spawn(_) => "git is not available".to_string(),

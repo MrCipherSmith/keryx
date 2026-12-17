@@ -15,9 +15,11 @@ import { partitionSubagents, runningSubagents, statusLabel, type Subagent } from
 import { branchState, childHandle } from "./children";
 import { TierBadge } from "./ChildPanel";
 import { lostText, type SessionMark } from "./reducer";
+import { NOT_VIEWED_LABEL, showsNotViewed } from "./nextToCheck";
 import { HUB_GROUP_LABEL, HubSessionsGroup, matchingHubRows, useHubRows, type HubSessionsAccess } from "./HubSessionsGroup";
 
 const NO_KIDS: readonly Subagent[] = [];
+const NO_IDS: ReadonlySet<string> = new Set();
 import { countViews, depthOf, groupSessions, sessionListTitle, sessionListTooltip, type SidebarView } from "./sessionGroups";
 
 interface Props {
@@ -48,10 +50,12 @@ interface Props {
   onTrash: (id: string) => Promise<boolean>;
   /** The sessions stored on the Team Hub, when the window can ask keryx for them. */
   hub?: HubSessionsAccess;
+  /** Sessions of this project that hold the "Not viewed" mark (R8). */
+  notViewed?: ReadonlySet<string>;
 }
 
 /** What the sidebar says about a session: working, waiting for you, or loading. */
-function Mark({ mark, loading }: { mark: SessionMark | undefined; loading: boolean }) {
+function Mark({ mark, loading, notViewed = false }: { mark: SessionMark | undefined; loading: boolean; notViewed?: boolean }) {
   const running = mark?.running ?? 0;
   return (
     <>
@@ -60,12 +64,12 @@ function Mark({ mark, loading }: { mark: SessionMark | undefined; loading: boole
           {running}
         </span>
       ) : null}
-      <StateMark mark={mark} loading={loading} />
+      <StateMark mark={mark} loading={loading} notViewed={notViewed} />
     </>
   );
 }
 
-function StateMark({ mark, loading }: { mark: SessionMark | undefined; loading: boolean }) {
+function StateMark({ mark, loading, notViewed }: { mark: SessionMark | undefined; loading: boolean; notViewed: boolean }) {
   if (mark?.waiting) {
     return (
       <span
@@ -85,6 +89,17 @@ function StateMark({ mark, loading }: { mark: SessionMark | undefined; loading: 
         aria-label={loading ? "Opening" : "Working"}
       >
         <Spinner size={11} />
+      </span>
+    );
+  }
+  if (notViewed) {
+    return (
+      <span
+        className="session-item-mark is-not-viewed"
+        title={NOT_VIEWED_LABEL}
+        aria-label={NOT_VIEWED_LABEL}
+      >
+        <span className="session-item-dot" aria-hidden="true" />
       </span>
     );
   }
@@ -114,6 +129,7 @@ export const SessionSidebar = memo(function SessionSidebar({
   onSetFlags,
   onTrash,
   hub,
+  notViewed,
 }: Props) {
   const [q, setQ] = useState("");
   const [view, setView] = useState<SidebarView>("active");
@@ -312,7 +328,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                     <span className="session-item-title truncate">
                       {mark.title?.trim() || "New session"}
                     </span>
-                    <Mark mark={mark} loading={loading.has(sid)} />
+                    <Mark mark={mark} loading={loading.has(sid)} notViewed={showsNotViewed(sid, notViewed ?? NO_IDS, mark.waiting === true, currentId)} />
                     <span className="session-item-time">now</span>
                   </button>
                   {moreButton(sid, mark.title?.trim() || "New session")}
@@ -370,6 +386,7 @@ export const SessionSidebar = memo(function SessionSidebar({
                           <Mark
                             mark={mark}
                             loading={loading.has(s.sessionId)}
+                            notViewed={showsNotViewed(s.sessionId, notViewed ?? NO_IDS, mark?.waiting === true, currentId)}
                           />
                           <span className="session-item-time" title={absoluteTime(s.updatedAt)}>
                             {relativeTime(s.updatedAt)}
