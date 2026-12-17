@@ -406,6 +406,7 @@ import {
   addAccountRow,
   addAccountRowType,
   canRenameAccount,
+  finishAddAccount,
   hasConnectCredential,
   heldApiKey,
   lazyNewAccount,
@@ -416,6 +417,7 @@ import {
   stepConnectRowAction,
   type AccountIndex,
   type ConnectRowAction,
+  type AddAccountResult,
   type LazyNewAccount,
 } from "./provider-accounts-flow";
 import {
@@ -3867,6 +3869,26 @@ interface ConnectSequenceDeps {
   configDir?: string;
 }
 
+/** How a connect sequence runs. */
+interface ConnectSequenceOptions {
+  /**
+   * True when the operator may enter a key or edit the endpoint; false only for picking an
+   * already-connected provider, where neither is asked.
+   */
+  setup: boolean;
+  /**
+   * The Add tab's [Connect] (flow 471): a provider that needs a key and still has none after the
+   * key step (the operator skipped it) is not connected, so the sequence stops with a notice.
+   * The startup and chat-shell wizard leave this off: skipping there keeps the curated models.
+   */
+  requireKey?: boolean;
+  /**
+   * A NEW account that does not exist yet (flow 542, SEC-R2-W1-F-001): its key is checked live with
+   * the type's own probe at the endpoint it will have, and the record, key and endpoint are written
+   * only when that check passes. Left out for every other connect.
+   */
+  newAccount?: LazyNewAccount;
+}
 /**
  * One provider's connect sequence, shared by the startup/chat-shell wizard loop
  * (startup, chat shell) and the `/connect` dialog's Add tab: base URL, then
@@ -3889,20 +3911,9 @@ async function runProviderConnectSequence(
   target: StepTarget,
   prov: DetectedProvider,
   deps: ConnectSequenceDeps,
-  setup: boolean,
-  /**
-   * The Add tab's [Connect] (flow 471): a provider that needs a key and still has none after the
-   * key step (the operator skipped it) is not connected, so the sequence stops with a notice.
-   * The startup and chat-shell wizard leave this off: skipping there keeps the curated models.
-   */
-  requireKey = false,
-  /**
-   * A NEW account that does not exist yet (flow 542, SEC-R2-W1-F-001): its key is checked live with
-   * the type's own probe at the endpoint it will have, and the record, key and endpoint are written
-   * only when that check passes. Left out for every other connect.
-   */
-  newAccount?: LazyNewAccount,
+  options: ConnectSequenceOptions,
 ): Promise<ConnectSequenceResult> {
+  const { setup, requireKey = false, newAccount } = options;
   // Picking a connected provider never edits the endpoint or collects a key.
   // Copilot's API host comes from the token exchange (`endpoints.api`),
   // not from typing api.githubcopilot.com — that origin 404s on /v1/models.
@@ -4109,12 +4120,6 @@ function promptAccountNameStep(
   });
 }
 
-/** How adding another account ended (flow 542). Only `connected` leaves the account behind. */
-type AddAccountResult =
-  | { kind: "back"; notice?: string }
-  | { kind: "connected"; row: DetectedProvider; label: string; modelCount: number }
-  | { kind: "failed"; text: string };
-
 /**
  * The Add tab's "another account" (flow 542): ask for a name (prefilled with
  * the id it gets; a refusal is shown and asked again), then run the ordinary
@@ -4157,45 +4162,13 @@ async function runAddAccountSequence(
     let result: ConnectSequenceResult | undefined;
     let threw: { error: unknown } | undefined;
     try {
-      result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, suggested, label), deps, true, true, account);
+      result = await runProviderConnectSequence(otui, target, newAccountRow(typeRow, suggested, label), deps, { setup: true, requireKey: true, newAccount: account });
     } catch (error) {
       threw = { error };
     }
-    if (result !== undefined && result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0 && account.created()) {
-      account.settle();
-      const row = { ...result.provider, models: result.models.models };
-      return { kind: "connected", row, label, modelCount: result.models.models.length };
-    }
-    // Anything else keeps nothing: a record written by a device login goes again.
-    const leftover = account.discard();
-    if (threw !== undefined) {
-      // The dialog reports the error. When the removal failed as well, the account is
-      // still there (possibly with its grant or endpoint): say so, as the ACP surface
-      // does. Only `keryx providers remove <id>` clears it — the Connected tab never lists
-      // a credential-less account and the Add tab offers no Disconnect.
-      // An account-layer refusal is worded for the operator (a taken id, an endpoint that did not save): shown as worded.
-      const refused = threw.error instanceof ProviderAccountError ? threw.error.message : undefined;
-      if (leftover === undefined) {
-        if (refused === undefined) throw threw.error;
-        return { kind: "failed", text: `${label}: ${refused}` };
-      }
-      return {
-        kind: "failed",
-        text: `${label}: ${refused === undefined ? "could not finish" : refused}, and ${leftover} (keryx providers remove ${suggested} clears it)`,
-      };
-    }
-    if (result === undefined) return { kind: "failed", text: `${label}: not connected` };
-    let outcome: AddAccountResult;
-    if (result.kind === "back") {
-      outcome = { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) };
-    } else {
-      const text = result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned`;
-      outcome = { kind: "failed", text };
-    }
-    return leftover === undefined ? outcome : { kind: "failed", text: `${label}: not connected, and ${leftover}` };
+    return finishAddAccount(account, { ...(result !== undefined ? { result } : {}), ...(threw !== undefined ? { threw } : {}) }, label, suggested);
   }
 }
-
 /** Rename account `provider` from the Connected tab; resolves the notice to show, or `undefined` on Esc. */
 async function runRenameAccountSequence(
   otui: OpenTui,
@@ -4350,7 +4323,7 @@ async function runProvidersModal(
         continue;
       }
       if (action.kind === "pick") {
-        const ready = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, false);
+        const ready = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, { setup: false });
         if (ready.kind === "ready") {
           const selection = await pickModelForProvider(otui, target, ready, action.provider.name);
           if (selection !== undefined) return selection;
@@ -4360,7 +4333,7 @@ async function runProvidersModal(
         continue;
       }
       if (action.kind === "connect") {
-        const result = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, true, true);
+        const result = await runProviderConnectSequence(otui, target, labelledRow(action.provider), deps, { setup: true, requireKey: true });
         focusName = action.provider.name;
         if (result.kind === "back") {
           tab = "add";
@@ -4471,7 +4444,7 @@ export function selectProviderModelInTui(
           continue; // Esc inside the wizard or after a save → re-pick the provider
         }
 
-        const ready = await runProviderConnectSequence(otui, rOrChrome, prov, deps, true);
+        const ready = await runProviderConnectSequence(otui, rOrChrome, prov, deps, { setup: true });
         if (ready.kind === "back") continue;
         const selection = await pickModelForProvider(otui, rOrChrome, ready, prov.name);
         if (selection === undefined) continue; // Esc at the model step → re-pick the provider

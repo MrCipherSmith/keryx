@@ -17,6 +17,7 @@
 // providers API and the CLI — an account's own credential, a custom
 // provider's refused names, the locked endpoints — come from
 // `src/lib/provider-account-rules.ts`.
+import { modelsFailureLine, type ModelsResolveResult } from "../commands/providers";
 import type { DetectedProvider } from "../commands/select";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { furtherAccountCredential, removeNewAccount } from "../lib/provider-account-rules";
@@ -27,7 +28,6 @@ import {
   listProviderAccounts,
   ProviderAccountError,
   providerEnvKeys,
-  removeProviderAccount,
   renameProviderAccount,
   setProviderAccountKey,
 } from "../lib/provider-accounts";
@@ -247,8 +247,12 @@ export function lazyNewAccount(
       const added = addProviderAccount(type, { ...name, ...(apiKey !== undefined ? { apiKey } : {}) }, dir);
       if (added !== id) {
         // Another process added an account meanwhile: this record is not the one the dialog labelled.
-        removeProviderAccount(added, dir);
-        throw new ProviderAccountError(`the new account got the id ${added} instead of ${id}: try again`);
+        // The stray record already holds the key: a failed removal is named with the id left behind.
+        const stray = removeNewAccount(added, dir);
+        throw new ProviderAccountError(
+          `the new account got the id ${added} instead of ${id}: try again` +
+            (stray === undefined ? "" : `, and ${stray} (keryx providers remove ${added} clears it)`),
+        );
       }
       written = true;
       if (apiKey === undefined) guard();
@@ -258,6 +262,61 @@ export function lazyNewAccount(
     discard,
     settle,
   };
+}
+
+/** How adding another account ended (flow 542). Only `connected` leaves the account behind. */
+export type AddAccountResult =
+  | { kind: "back"; notice?: string }
+  | { kind: "connected"; row: DetectedProvider; label: string; modelCount: number }
+  | { kind: "failed"; text: string };
+
+/** Where the connect sequence for a new account stopped (the part of its result this mapping reads). */
+export type AddAccountSequenceResult =
+  | { kind: "back"; notice?: string }
+  | { kind: "ready"; provider: DetectedProvider; models: ModelsResolveResult };
+
+/**
+ * What a finished connect sequence means for a new account (AC9: a failed add
+ * leaves nothing behind). The account is kept only when the sequence is ready,
+ * its model check passed with at least one model, and the record exists;
+ * anything else discards it. `threw` is what the sequence threw: an account-layer
+ * refusal is worded for the operator, any other error is rethrown after the
+ * discard. A removal that fails too is named with the id left behind.
+ */
+export function finishAddAccount(
+  account: Pick<LazyNewAccount, "created" | "settle" | "discard">,
+  sequence: { result?: AddAccountSequenceResult; threw?: { error: unknown } },
+  label: string,
+  suggestedId: string,
+): AddAccountResult {
+  const { result, threw } = sequence;
+  if (result !== undefined && result.kind === "ready" && result.models.failure === undefined && result.models.models.length > 0 && account.created()) {
+    account.settle();
+    return { kind: "connected", row: { ...result.provider, models: result.models.models }, label, modelCount: result.models.models.length };
+  }
+  // Anything else keeps nothing: a record written by a device login goes again.
+  const leftover = account.discard();
+  if (threw !== undefined) {
+    // Only `keryx providers remove <id>` clears a leftover: the Connected tab never lists
+    // a credential-less account and the Add tab offers no Disconnect.
+    const refused = threw.error instanceof ProviderAccountError ? threw.error.message : undefined;
+    if (leftover === undefined) {
+      if (refused === undefined) throw threw.error;
+      return { kind: "failed", text: `${label}: ${refused}` };
+    }
+    return {
+      kind: "failed",
+      text: `${label}: ${refused === undefined ? "could not finish" : refused}, and ${leftover} (keryx providers remove ${suggestedId} clears it)`,
+    };
+  }
+  if (result === undefined) return { kind: "failed", text: `${label}: not connected` };
+  let outcome: AddAccountResult;
+  if (result.kind === "back") {
+    outcome = { kind: "back", ...(result.notice !== undefined ? { notice: `${label}: ${result.notice}` } : {}) };
+  } else {
+    outcome = { kind: "failed", text: result.models.failure !== undefined ? modelsFailureLine(label, result.models.failure) : `${label}: no models returned` };
+  }
+  return leftover === undefined ? outcome : { kind: "failed", text: `${label}: not connected, and ${leftover}` };
 }
 
 /** Rename account `id`; a refusal comes back as worded and nothing changes. */

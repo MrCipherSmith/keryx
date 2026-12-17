@@ -3287,8 +3287,8 @@ describe("flow 163 AC8 — the TUI module tree never triggers the wrap-up compos
 // makeAgentDeps jobRegistry session-scope") to thread ONE session-scoped
 // `jobRegistry` across all three. This file's job is the OTHER half: the
 // real session-exit trigger this file owns (`/exit`, `r.destroy()` — there
-// is no `process.on(SIGINT/SIGTERM)` handler in this codebase, confirmed by
-// grep, so `/exit` IS the graceful-exit path for AC7) must call the
+// is no `process.on(SIGINT/SIGTERM)` handler in this codebase except the
+// record guard of a new account's device login (see the audit below), so `/exit` IS the graceful-exit path for AC7) must call the
 // `sweepBackgroundJobs` hook `makeAgentDeps` now returns on `AgentDeps`
 // (mirrors the already-existing `deps.resetSubagentBudget?.()` optional-hook
 // call-site precedent, used elsewhere in this same file).
@@ -3335,14 +3335,28 @@ describe("flow 173 F-002/AC7/AC9 — background-job sweep fires at every real ex
   // when a human should revisit this whole block's coverage. Scans every
   // production file under src/tui/ (not just tui-shell.ts) so a handler added
   // to a NEW file after the god-file split still trips this guard.
-  test("no process-level SIGINT/SIGTERM handler exists anywhere under src/tui/ — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
+  // The one allowed exception: a new account's device login guards its credential-less record
+  // against SIGTERM/SIGHUP (provider-accounts-flow.ts, RECORD_GUARD_SIGNALS). The guard removes the
+  // record and re-sends the signal, so it ends nothing by itself and is no graceful-exit trigger.
+  const SIGNAL_HANDLER = /process\.(on|once)\(\s*(["'](SIGINT|SIGTERM|SIGHUP)["']|signal\b)/;
+  const ALLOWED_SIGNAL_GUARD = "provider-accounts-flow.ts";
+  test("no process-level SIGINT/SIGTERM/SIGHUP handler exists anywhere under src/tui/ except the new-account record guard — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
     const tuiFiles = listSourceFiles(join(import.meta.dir));
     expect(tuiFiles.length).toBeGreaterThan(0);
     for (const file of tuiFiles) {
-      expect(readFileSync(file, "utf8")).not.toMatch(/process\.on\(\s*["'](SIGINT|SIGTERM)["']/);
+      if (file.endsWith(ALLOWED_SIGNAL_GUARD)) continue;
+      expect(readFileSync(file, "utf8")).not.toMatch(SIGNAL_HANDLER);
     }
   });
-
+  test("the one allowed signal handler is the record guard: SIGTERM and SIGHUP only, never SIGINT, and it re-sends the signal", () => {
+    const source = readFileSync(join(import.meta.dir, ALLOWED_SIGNAL_GUARD), "utf8");
+    // The audit above sees this handler (so a change of the pattern cannot hide it) ...
+    expect(source).toMatch(SIGNAL_HANDLER);
+    // ... and it stays this narrow.
+    expect(source).toContain('const RECORD_GUARD_SIGNALS = ["SIGTERM", "SIGHUP"] as const;');
+    expect(source).not.toContain("SIGINT");
+    expect(source).toContain("terminate(signal)");
+  });
   // Flow 415: wiring audits only. Executable barrier/failure/timeout checks
   // live in session/shell-finalizer.test.ts; exit sequencing in shell-exit.test.ts.
   test("both command exits await the shared preservation barrier", () => {

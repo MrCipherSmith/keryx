@@ -16,7 +16,7 @@ import { saveOAuthGrant } from "../lib/oauth/grants";
 import * as openUrlLayer from "../lib/oauth/open-url";
 import * as accountLayer from "../lib/provider-accounts";
 import { addProviderAccount, listProviderAccounts, setProviderAccountKey } from "../lib/provider-accounts";
-import { customProviderAccountRefusal, withNewProviderAccount } from "../lib/provider-account-rules";
+import { customProviderAccountRefusal, removeNewAccount, withNewProviderAccount } from "../lib/provider-account-rules";
 import { saveCustomCompatProvider } from "../lib/provider-config";
 import * as shellConfigLayer from "../lib/shell-config";
 import { loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "../lib/shell-config";
@@ -842,9 +842,17 @@ describe("Add tab — another account of a connected provider", () => {
     }
   });
 
-  /** A frame's text with the box border and scrollbar glyphs dropped and every run of whitespace collapsed, so a notice that wrapped inside the box reads as one line whatever the terminal width. */
+  /**
+   * A frame's text with the box border and scrollbar glyphs dropped and every run of whitespace
+   * collapsed, so a notice that wrapped inside the box reads as one line whatever the terminal
+   * width. A break right after a hyphen of an id (`deepseek-` / `2`) is joined again too: where it
+   * falls depends on the length of the temp dir's path in the same notice.
+   */
   function unwrapped(frame: string): string {
-    return frame.replace(/[\u2500-\u259f]/g, " ").replace(/\s+/g, " ");
+    return frame
+      .replace(/[\u2500-\u259f]/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/(\w)- (?=\w)/g, "$1-");
   }
 
   /** Run the add flow up to the key step of a new DeepSeek account named `typed` (the suggested id when omitted). */
@@ -893,6 +901,47 @@ describe("Add tab — another account of a connected provider", () => {
     }
   });
 
+  // TST-R4-W8-F-002: the same notice through a seam that works on every host (root, win32), not only a locked directory.
+  otuiTest("a throw while adding, with a removal that fails at the account layer, names the account left behind", async () => {
+    const otui = requireOtui();
+    const h = await mountChrome(otui);
+    saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, configDir);
+    const { fetchFn } = keyedFetch();
+    const endpointSpy = spyOn(shellConfigLayer, "saveProviderBaseUrl").mockImplementation(() => {
+      throw new TypeError("unexpected");
+    });
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new accountLayer.ProviderAccountError("could not remove deepseek-2: auth.json kept changing or could not be written");
+    });
+    try {
+      const pending = selectProviderModelInTui(otui.core, h.chrome, [DEEPSEEK], { onlyConnected: true, fetch: fetchFn, env: {}, configDir });
+      await reachKeyStep(h);
+      await h.mockInput.typeText(SECOND_KEY);
+      h.mockInput.pressEnter();
+      const notice = await waitFor(h, (f) => f.includes("could not finish, and could not remove"));
+      const text = unwrapped(notice);
+      expect(text).toContain("deepseek-2 (DeepSeek): could not finish, and could not remove deepseek-2");
+      expect(text).toContain("providers remove deepseek-2 clears it");
+      expect(removeSpy).toHaveBeenCalledWith("deepseek-2", configDir);
+      await pressEscape(h);
+      expect(await pending).toBeUndefined();
+    } finally {
+      removeSpy.mockRestore();
+      endpointSpy.mockRestore();
+      h.destroy();
+    }
+  });
+  // TST-R4-W8-F-001: the positive control for the spy below — it does see the removal the rules module makes.
+  test("the removal spy sees removeNewAccount's call (control for the back-out test below)", () => {
+    const id = addProviderAccount("deepseek", {}, configDir);
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount");
+    try {
+      expect(removeNewAccount(id, configDir)).toBeUndefined();
+      expect(removeSpy).toHaveBeenCalledWith(id, configDir);
+    } finally {
+      removeSpy.mockRestore();
+    }
+  });
   otuiTest("backing out of the key step creates nothing, so there is nothing for a removal to fail on", async () => {
     const otui = requireOtui();
     const h = await mountChrome(otui);
@@ -1308,9 +1357,11 @@ describe("Connected tab — account rows", () => {
     const h = await mountChrome(otui);
     // The shell's own factory reads the DEFAULT config dir: point it at a temp one for this test.
     const savedXdg = process.env.XDG_DATA_HOME;
+    const savedAppData = process.env.APPDATA; // the config dir's root on win32
     const savedFetch = globalThis.fetch;
     const xdgRoot = mkdtempSync(join(tmpdir(), "keryx-connect-accounts-xdg-"));
     process.env.XDG_DATA_HOME = xdgRoot;
+    process.env.APPDATA = xdgRoot;
     rmSync(configDir, { recursive: true, force: true });
     configDir = join(xdgRoot, "keryx");
     mkdirSync(configDir, { recursive: true });
@@ -1365,6 +1416,8 @@ describe("Connected tab — account rows", () => {
       globalThis.fetch = savedFetch;
       if (savedXdg === undefined) delete process.env.XDG_DATA_HOME;
       else process.env.XDG_DATA_HOME = savedXdg;
+      if (savedAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = savedAppData;
       rmSync(xdgRoot, { recursive: true, force: true });
       h.destroy();
     }

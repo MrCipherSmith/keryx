@@ -10,7 +10,7 @@ import * as accountLayer from "../lib/provider-accounts";
 import { addProviderAccount, listProviderAccounts, ProviderAccountError } from "../lib/provider-accounts";
 import * as shellConfigLayer from "../lib/shell-config";
 import { loadShellConfig, saveApiKey } from "../lib/shell-config";
-import { lazyNewAccount } from "./provider-accounts-flow";
+import { finishAddAccount, lazyNewAccount } from "./provider-accounts-flow";
 
 const FIRST_KEY = "test-only-first-key";
 const NEW_KEY = "test-only-new-key";
@@ -109,6 +109,23 @@ describe("lazyNewAccount: creating once, and the id the account gets", () => {
     expect(JSON.stringify(loadShellConfig(dir))).not.toContain(NEW_KEY);
     expect(account.discard()).toBeUndefined();
     expect(accountIds()).toEqual(["deepseek-2"]); // the competing account is never touched
+  });
+
+  // ARC-R4-W2-F-001: a stray record that cannot be removed is named, with the id to clear.
+  test("a competing account whose stray record cannot be removed is named with its id", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    expect(addProviderAccount("deepseek", { name: "other" }, dir)).toBe("deepseek-2");
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove deepseek-3: read-only");
+    });
+    try {
+      expect(() => account.create(NEW_KEY)).toThrow(
+        "the new account got the id deepseek-3 instead of deepseek-2: try again, and could not remove deepseek-3: read-only (keryx providers remove deepseek-3 clears it)",
+      );
+      expect(account.created()).toBe(false);
+    } finally {
+      removeSpy.mockRestore();
+    }
   });
 
   test("create() then create(key) keeps one record and sets the verified key on it", () => {
@@ -220,5 +237,90 @@ describe("lazyNewAccount: a record written for a device login goes with a kill o
     const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir, { terminate: () => {} });
     account.create(NEW_KEY);
     expect(listenersOf("SIGTERM")).toEqual(before);
+  });
+});
+
+// ARC-R4-W10-F-001: what a finished connect sequence means for the new account, without a terminal.
+describe("finishAddAccount", () => {
+  const LABEL = "work (DeepSeek)";
+  const row = { name: "deepseek-2", label: LABEL, models: [] };
+  const ready = (models: string[], failure?: unknown) =>
+    ({ kind: "ready", provider: row, models: { models, ...(failure !== undefined ? { failure } : {}) } }) as never;
+
+  test("a ready sequence with models and a written record keeps the account (settled, not discarded)", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create(NEW_KEY);
+    const outcome = finishAddAccount(account, { result: ready(["m1", "m2"]) }, LABEL, "deepseek-2");
+    expect(outcome).toMatchObject({ kind: "connected", label: LABEL, modelCount: 2 });
+    expect(accountIds()).toEqual(["deepseek-2"]);
+  });
+
+  test("a ready sequence whose record was never written discards and reports not connected", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    expect(finishAddAccount(account, { result: ready(["m1"]) }, LABEL, "deepseek-2")).toEqual({ kind: "failed", text: `${LABEL}: no models returned` });
+  });
+
+  test("no models removes the record again", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create(NEW_KEY);
+    expect(finishAddAccount(account, { result: ready([]) }, LABEL, "deepseek-2")).toEqual({ kind: "failed", text: `${LABEL}: no models returned` });
+    expect(accountIds()).toEqual([]);
+  });
+
+  test("backing out removes the record and carries the notice", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create();
+    const outcome = finishAddAccount(account, { result: { kind: "back", notice: "no key entered" } }, LABEL, "deepseek-2");
+    expect(outcome).toEqual({ kind: "back", notice: `${LABEL}: no key entered` });
+    expect(accountIds()).toEqual([]);
+  });
+
+  test("a removal that fails on top of a failure names the account left behind", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create();
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove deepseek-2: read-only");
+    });
+    try {
+      expect(finishAddAccount(account, { result: { kind: "back" } }, LABEL, "deepseek-2")).toEqual({
+        kind: "failed",
+        text: `${LABEL}: not connected, and could not remove deepseek-2: read-only`,
+      });
+    } finally {
+      removeSpy.mockRestore();
+    }
+    expect(account.discard()).toBeUndefined();
+  });
+
+  test("an account-layer refusal is shown as worded; any other throw is rethrown after the discard", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create();
+    expect(finishAddAccount(account, { threw: { error: new ProviderAccountError("the endpoint could not be saved") } }, LABEL, "deepseek-2")).toEqual({
+      kind: "failed",
+      text: `${LABEL}: the endpoint could not be saved`,
+    });
+    expect(accountIds()).toEqual([]);
+    const other = lazyNewAccount("deepseek", "deepseek-3", {}, dir); // an id is never reused
+    other.create();
+    const boom = new TypeError("unexpected");
+    expect(() => finishAddAccount(other, { threw: { error: boom } }, LABEL, "deepseek-3")).toThrow(boom);
+    expect(accountIds()).toEqual([]);
+  });
+
+  test("a throw whose removal fails too names the id to clear", () => {
+    const account = lazyNewAccount("deepseek", "deepseek-2", {}, dir);
+    account.create();
+    const removeSpy = spyOn(accountLayer, "removeProviderAccount").mockImplementation(() => {
+      throw new ProviderAccountError("could not remove deepseek-2: read-only");
+    });
+    try {
+      expect(finishAddAccount(account, { threw: { error: new TypeError("x") } }, LABEL, "deepseek-2")).toEqual({
+        kind: "failed",
+        text: `${LABEL}: could not finish, and could not remove deepseek-2: read-only (keryx providers remove deepseek-2 clears it)`,
+      });
+    } finally {
+      removeSpy.mockRestore();
+    }
+    account.discard();
   });
 });
