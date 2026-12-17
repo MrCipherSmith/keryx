@@ -76,9 +76,16 @@ printf '%s' "$top"; m top "$rc"
 test "$rc" -eq 0 && test -n "$top" && cd "$top" || exit 0
 "##;
 const SECTION_MARK: &str = "\x00\x00keryx:";
+/// The most untracked files the listing script counts lines of (`$3`), so a big untracked set costs a
+/// bounded number of host processes. A file past it is listed with 0 added lines: the count is best effort.
+const COUNT_FILES: usize = 200;
 /// The listing in one call. `$1` old side, `$2` new side (both validated by `diff::check_base`), `$3`
 /// the most untracked files to count. Prints the resolved old side, both diff listings, and for the
-/// working tree the untracked paths and their added lines (counted by git itself).
+/// working tree the untracked paths and their added lines (counted by git itself). The counting is
+/// best effort and bounded inside the script (files, bytes per file and in all, seconds), so it cannot
+/// push the call past its timeout: a count cut short leaves the listing whole, with 0 counts. It reads
+/// the one `ls-files` answer, counts only regular files that are not symlinks, and skips a name with a
+/// newline or a path leaving the worktree (the line reader would split such a name into fragments).
 const LIST_BODY: &str = r##"from=$1
 rc=0
 if test "$1" = HEAD && ! g rev-parse --verify -q HEAD >/dev/null 2>&1; then
@@ -90,10 +97,29 @@ to=; test "$2" = WORKTREE || to=$2
 g diff -z -M --no-color --no-ext-diff --name-status "$from" ${to:+"$to"} --; m names "$?"
 g diff -z -M --no-color --no-ext-diff --numstat "$from" ${to:+"$to"} --; m nums "$?"
 test "$2" = WORKTREE || exit 0
-g ls-files --others --exclude-standard -z; m others "$?"
-g ls-files --others --exclude-standard -z | tr '\000' '\n' | head -n "$3" | while IFS= read -r f; do
-  g diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
-done
+tmp=$(mktemp 2>/dev/null) || tmp=
+if test -n "$tmp"; then
+  g ls-files --others --exclude-standard -z >"$tmp"; rc=$?
+  cat "$tmp"
+else
+  g ls-files --others --exclude-standard -z; rc=$?
+fi
+m others "$rc"
+if test -n "$tmp"; then
+  if test "$rc" -eq 0; then
+    sep=$(printf '\001'); end=$(( $(date +%s) + 6 )); n=0; total=0
+    tr '\000\n' '\n\001' <"$tmp" | while IFS= read -r f; do
+      test "$n" -lt "$3" && test "$total" -lt 16777216 && test "$(date +%s)" -lt "$end" || break
+      case "$f" in ""|*"$sep"*|/*|..|../*|*/..|*/../*) continue;; esac
+      test -f "$f" && ! test -L "$f" || continue
+      size=$(( $(wc -c <"$f") )) || continue
+      test "$size" -le 1048576 || continue
+      n=$((n + 1)); total=$((total + size))
+      g diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
+    done
+  fi
+  rm -f "$tmp"
+fi
 m counts 0
 exit 0"##;
 /// A blame in one call: `$1` the revision (or `WORKTREE`), `$2` the path. A working file git does not
@@ -168,7 +194,7 @@ fn git_in(run: HostRun, top: &str, args: &[&str]) -> Result<HostOut, String> {
 
 
 fn gh_pr_lookup(run: HostRun) -> bases::PrLookup {
-    let args = ["pr", "view", "--json", "number,headRefOid,baseRefName,state"].map(String::from);
+    let args = ["pr", "view", "--json", bases::PR_VIEW_FIELDS].map(String::from);
     match run("gh", &args[..], TIMEOUT, &[]) {
         Err(e) => bases::PrLookup::Unavailable(format!("gh could not run: {e}")),
         Ok(out) if !out.success && gh_not_found(&out.stderr) => bases::PrLookup::Unavailable(GH_MISSING.into()),
@@ -213,7 +239,7 @@ fn host_script(body: &str) -> String {
 fn host_list(run: HostRun, base: &BaseRef) -> Result<(String, BaseRef, CompareChanges), String> {
     diff::check_base(base)?;
     let script = host_script(LIST_BODY);
-    let max = gitinfo::MAX_CHANGES.to_string();
+    let max = COUNT_FILES.to_string();
     let args = ["-c", script.as_str(), "sh", base.from_rev.as_str(), base.to_rev.as_str(), max.as_str()].map(String::from);
     let out = run("sh", &args[..], TIMEOUT, &[])?;
     let sections = script_sections(&out.stdout);
@@ -575,7 +601,42 @@ mod compare_tests {
         assert_eq!(bases["pr"]["headRev"], head);
         assert_eq!(bases["pr"]["mergeBase"], hex('c'));
         assert_eq!(bases["pr"]["differsFromLocalHead"], true);
-        assert!(host.calls().iter().any(|c| c == "gh pr view --json number,headRefOid,baseRefName,state"));
+        assert!(host.calls().iter().any(|c| c == &format!("gh pr view --json {}", bases::PR_VIEW_FIELDS)));
+        assert!(bases::PR_VIEW_FIELDS.split(',').any(|f| f == "baseRefOid"));
+    }
+
+    /// A host whose open PR reports a base tip; it holds `origin/main` and the PR head,
+    /// and the base tip only when `has_base_tip`.
+    fn pr_base_host(has_base_tip: bool) -> Host {
+        let view = format!(
+            r#"{{"number":7,"headRefOid":"{}","baseRefOid":"{}","baseRefName":"main","state":"OPEN"}}"#,
+            hex('d'),
+            hex('f')
+        );
+        Host::new(move |line, _| {
+            if line.starts_with("gh ") {
+                return ok(&view);
+            }
+            if let Some(reply) = branch_repo(line) {
+                return reply;
+            }
+            match line {
+                l if l == format!("git cat-file -e {}^{{commit}}", hex('d')) => ok(""),
+                l if l == format!("git cat-file -e {}^{{commit}}", hex('f')) && has_base_tip => ok(""),
+                "git rev-parse --verify -q refs/remotes/origin/main^{commit}" => ok(&format!("{}\n", hex('e'))),
+                l if l.starts_with("git merge-base ") => ok(&format!("{}\n", hex('c'))),
+                _ => exit(1, ""),
+            }
+        })
+    }
+
+    #[test]
+    fn git_compare_ssh_bases_marks_a_pr_base_outdated_when_the_host_lacks_the_base_tip() {
+        let stale = pr_base_host(false).call(("h", "/p"), "git_compare_bases", json!({})).unwrap();
+        assert_eq!(stale["pr"]["available"], true);
+        assert_eq!(stale["pr"]["baseStale"], true);
+        let fresh = pr_base_host(true).call(("h", "/p"), "git_compare_bases", json!({})).unwrap();
+        assert_eq!(fresh["pr"]["baseStale"], false);
     }
 
     #[test]
@@ -632,7 +693,7 @@ mod compare_tests {
 
     /// The end of the command line of the listing script for a base (`sh -c <script> sh FROM TO MAX`).
     fn listing_tail(from: &str, to: &str) -> String {
-        format!(" sh {from} {to} {}", gitinfo::MAX_CHANGES)
+        format!(" sh {from} {to} {COUNT_FILES}")
     }
 
     fn is_script(line: &str, tail: &str) -> bool {
@@ -917,6 +978,43 @@ mod compare_tests {
         let seen = |p: &str| changes.files.iter().find(|f| f.path == p).map(|f| (f.status.clone(), f.added));
         assert_eq!(seen("first.txt"), Some(("?".to_owned(), 3)), "{:?}", changes.files);
         assert_eq!(seen("last.txt"), Some(("?".to_owned(), 2)), "{:?}", changes.files);
+    }
+
+    /// The listing of the fixture's working tree through the real script, as an SSH host would run it.
+    #[cfg(unix)]
+    fn listed_files(fx: &GitFixture) -> Vec<CompareFile> {
+        let run = |program: &str, args: &[String], timeout: Duration, input: &[u8]| real_in(Some(fx.work_dir()), program, args, timeout, input);
+        let base = BaseRef { kind: BaseKind::Local, from_rev: "HEAD".into(), to_rev: WORKTREE.into() };
+        host_list(&run, &base).unwrap().2.files
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_list_script_counts_at_most_the_bound_and_still_lists_every_untracked_file() {
+        let fx = GitFixture::builder().build();
+        let total = COUNT_FILES + 3;
+        for i in 0..total {
+            fx.write(&format!("many/f{i:03}.txt"), b"x\n");
+        }
+        let files = listed_files(&fx);
+        let untracked: Vec<&CompareFile> = files.iter().filter(|f| f.path.starts_with("many/")).collect();
+        assert_eq!(untracked.len(), total, "every file is listed");
+        assert_eq!(untracked.iter().filter(|f| f.added == 1).count(), COUNT_FILES, "only the first COUNT_FILES are counted");
+        assert!(untracked.iter().all(|f| f.status == "?"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn git_compare_ssh_list_script_does_not_count_a_symlink_or_a_file_leaving_the_worktree() {
+        let fx = GitFixture::builder().build();
+        let outside = fx.root().join("outside.txt");
+        std::fs::write(&outside, b"1\n2\n3\n").unwrap();
+        std::os::unix::fs::symlink(&outside, fx.work_dir().join("link.txt")).unwrap();
+        fx.write("plain.txt", b"1\n2\n");
+        let files = listed_files(&fx);
+        let added = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.added);
+        assert_eq!(added("plain.txt"), Some(2), "{files:?}");
+        assert_eq!(added("link.txt"), Some(0), "a symlink is listed but not counted: {files:?}");
     }
 
     #[cfg(unix)]

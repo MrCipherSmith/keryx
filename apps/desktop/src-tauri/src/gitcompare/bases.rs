@@ -124,6 +124,8 @@ const DETACHED: &str = "HEAD is detached: there is no branch to find a pull requ
 const NO_COMMITS: &str = "the branch has no commits yet";
 const NO_UPSTREAM: &str = "the branch has no upstream and origin/HEAD is not set";
 const GH_MISSING: &str = "gh is not installed";
+/// The `gh pr view --json` fields `parse_pr_view` reads, asked for by the local and the SSH runner alike.
+pub(crate) const PR_VIEW_FIELDS: &str = "number,headRefOid,baseRefOid,baseRefName,state";
 const GH_SIGNED_OUT: &str = "gh is not signed in: run `gh auth login`";
 /// The same deadline the composer footer gives `gh` (`pullrequest.rs`).
 const GH_DEADLINE: Duration = Duration::from_secs(8);
@@ -317,7 +319,7 @@ fn gh_pr_lookup(dir: &Path, path_env: Option<&str>) -> PrLookup {
         return PrLookup::Unavailable(GH_MISSING.into());
     };
     let mut cmd = Command::new(bin);
-    cmd.args(["pr", "view", "--json", "number,headRefOid,baseRefOid,baseRefName,state"])
+    cmd.args(["pr", "view", "--json", PR_VIEW_FIELDS])
         .current_dir(dir)
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
