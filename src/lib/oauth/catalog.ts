@@ -5,6 +5,7 @@
 
 import type { OAuthGrantMethod } from "./grants";
 // Leaf over auth.json; no cycle.
+import { OPENAI_CODEX_TYPE } from "../codex-type";
 import { accountRecord, isFurtherRecord, providerTypeOf } from "../provider-account-records";
 
 export type AuthMethodKind = "none" | "api-key" | "device-code" | "oauth-pkce-loopback" | "cloud-credentials";
@@ -87,7 +88,7 @@ export const PROVIDER_AUTH_CATALOG: readonly ProviderAuthCatalog[] = [
     methods: ["api-key"],
   },
   {
-    provider: "openai-codex",
+    provider: OPENAI_CODEX_TYPE,
     label: "ChatGPT / Codex subscription",
     methods: ["device-code"],
   },
@@ -138,7 +139,7 @@ export function deviceCodeMethodLabel(provider: string, dir?: string): string {
   const type = authCatalogEntry(provider, dir)?.provider ?? provider;
   if (type === "grok") return "SuperGrok Subscription";
   if (type === "github-copilot") return "Login with GitHub Copilot";
-  if (type === "openai-codex") return "ChatGPT Plus/Pro (headless)";
+  if (type === OPENAI_CODEX_TYPE) return "ChatGPT Plus/Pro (headless)";
   return "Device authorization";
 }
 

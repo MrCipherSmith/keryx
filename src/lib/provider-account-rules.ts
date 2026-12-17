@@ -4,6 +4,7 @@
 //
 // The account store itself (records, ids, names, keys) is
 // `./provider-accounts`; this module only composes its exports.
+import { OPENAI_CODEX_TYPE } from "./codex-type";
 import { loadOAuthGrant } from "./oauth/grants";
 import {
   addProviderAccount,
@@ -20,7 +21,7 @@ import {
  * exchange (Copilot's `endpoints.api`): no surface lets the operator save an
  * endpoint for them, so an account's credential is only ever sent to the vendor.
  */
-const ENDPOINT_LOCKED_TYPES: ReadonlySet<string> = new Set(["github-copilot", "openai", "openai-codex"]);
+const ENDPOINT_LOCKED_TYPES: ReadonlySet<string> = new Set(["github-copilot", "openai", OPENAI_CODEX_TYPE]);
 
 /** Whether provider TYPE `type` has a vendor-fixed endpoint. Callers pass an account's type, never its id. */
 export function isEndpointLockedType(type: string): boolean {
