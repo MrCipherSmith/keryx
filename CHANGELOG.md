@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
+
 ## [0.6.1] - 2026-12-17
 
 **Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1. The headline is the assistant chat follow-ups: text sent to a project is marked as the assistant's, late answers reach the chat as a system note, chat-model and rights edits are safer, and every non-read-only tool asks the operator after `sessions_list`. Guide: `docs/docs/guides/assistant-chat.md`.

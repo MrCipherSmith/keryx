@@ -82,20 +82,23 @@ export function ChangedTree({ files, selectedPath, onSelect }: ChangedTreeProps)
           if (!file) return null;
           const letter = file.status === "?" ? "U" : file.status;
           const selected = file.path === selectedPath;
+          const added = file.uncounted ? "line count skipped" : `${file.added} added`;
           return (
             <li key={node.path}>
               <button
                 type="button"
                 className={`changes-file${selected ? " is-active" : ""}`}
                 aria-current={selected ? "true" : undefined}
-                aria-label={`${file.path}, ${STATUS_TITLE[file.status]}, ${file.added} added, ${file.removed} removed`}
+                aria-label={`${file.path}, ${STATUS_TITLE[file.status]}, ${added}, ${file.removed} removed`}
                 style={indent}
                 title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
                 onClick={() => onSelect(file.path)}
               >
                 <span className={`changes-status changes-status-${letter}`}>{letter}</span>
                 <span className="changes-path truncate">{node.name}</span>
-                <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ok)" }}>+{file.added}</span>
+                <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ok)" }} title={file.uncounted ? "Line count skipped (file too large or too many untracked files)" : undefined}>
+                  {file.uncounted ? "+?" : `+${file.added}`}
+                </span>
                 <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--danger)" }}>−{file.removed}</span>
               </button>
             </li>

@@ -58,6 +58,8 @@ export interface CompareFile {
   added: number;
   removed: number;
   binary: boolean;
+  /** The lines of this untracked file were not counted (a size, count or time bound), so `added` is unknown, not 0. */
+  uncounted?: boolean;
 }
 
 export interface CompareChanges {

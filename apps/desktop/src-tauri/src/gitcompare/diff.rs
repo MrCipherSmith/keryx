@@ -54,6 +54,14 @@ pub struct CompareFile {
     /// Removed lines; 0 for a binary file.
     pub removed: u32,
     pub binary: bool,
+    /// The lines of this untracked file were not counted (over a bound, past the deadline, a
+    /// symlink or unreadable), so `added` is 0 as "unknown", not as "empty".
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub uncounted: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -184,15 +192,16 @@ pub(crate) fn parse_numstat(text: &str) -> HashMap<String, (u32, u32, bool)> {
 }
 
 /// Added lines and binary flag of an untracked file (git has no numbers for it yet). A file over
-/// `UNTRACKED_SCAN`, or one that would overrun `budget`, is not read: it gets `(0, false)`.
-fn untracked_stats(top: &Path, rel: &str, budget: &mut UntrackedBudget) -> (u32, bool) {
+/// `UNTRACKED_SCAN`, or one that would overrun `budget`, is not read: it gets `(0, false, true)`.
+/// Returns `(added, binary, uncounted)`.
+fn untracked_stats(top: &Path, rel: &str, budget: &mut UntrackedBudget) -> (u32, bool, bool) {
     use std::io::Read;
     let path = top.join(rel);
-    let Ok(meta) = std::fs::symlink_metadata(&path) else { return (0, false) };
+    let Ok(meta) = std::fs::symlink_metadata(&path) else { return (0, false, true) };
     if !meta.is_file() || meta.len() > UNTRACKED_SCAN || meta.len() > budget.bytes_left || budget.timed_out() {
-        return (0, false);
+        return (0, false, true);
     }
-    let Ok(mut file) = std::fs::File::open(&path) else { return (0, false) };
+    let Ok(mut file) = std::fs::File::open(&path) else { return (0, false, true) };
     let mut chunk = [0u8; 64 * 1024];
     let (mut lines, mut seen, mut last) = (0usize, 0usize, None::<u8>);
     loop {
@@ -200,24 +209,24 @@ fn untracked_stats(top: &Path, rel: &str, budget: &mut UntrackedBudget) -> (u32,
             Ok(0) => break,
             Ok(n) => n,
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => return (0, false),
+            Err(_) => return (0, false, true),
         };
         let part = &chunk[..n];
         budget.bytes_left = budget.bytes_left.saturating_sub(n as u64);
         if seen < BINARY_PROBE && part[..n.min(BINARY_PROBE - seen)].contains(&0) {
-            return (0, true);
+            return (0, true, false);
         }
         seen += n;
         lines += part.iter().filter(|&&b| b == b'\n').count();
         last = part.last().copied();
         if seen as u64 > UNTRACKED_SCAN || budget.timed_out() {
-            return (0, false);
+            return (0, false, true);
         }
     }
     if last.is_some_and(|b| b != b'\n') {
         lines += 1;
     }
-    (u32::try_from(lines).unwrap_or(u32::MAX), false)
+    (u32::try_from(lines).unwrap_or(u32::MAX), false, false)
 }
 
 fn toplevel(root: &Path, path_env: Option<&str>) -> Result<PathBuf, String> {
@@ -263,8 +272,8 @@ fn list(root: &Path, base: &BaseRef, path_env: Option<&str>) -> Result<(PathBuf,
                 truncated = true;
                 break;
             }
-            let (added, binary) = untracked_stats(&top, path, &mut budget);
-            files.push(CompareFile { path: path.to_string(), status: "?".into(), added, binary, ..CompareFile::default() });
+            let (added, binary, uncounted) = untracked_stats(&top, path, &mut budget);
+            files.push(CompareFile { path: path.to_string(), status: "?".into(), added, binary, uncounted, ..CompareFile::default() });
         }
     }
     Ok((top, CompareChanges { base: base.clone(), files, truncated }))
@@ -380,7 +389,7 @@ mod tests {
         let changes = CompareChanges {
             base: BaseRef { kind: BaseKind::Local, from_rev: "HEAD".into(), to_rev: WORKTREE.into() },
             files: vec![
-                CompareFile { path: "to.ts".into(), orig_path: Some("from.ts".into()), status: "R".into(), added: 1, removed: 2, binary: false },
+                CompareFile { path: "to.ts".into(), orig_path: Some("from.ts".into()), status: "R".into(), added: 1, removed: 2, binary: false, uncounted: false },
                 CompareFile { path: "img.png".into(), status: "A".into(), binary: true, ..CompareFile::default() },
             ],
             truncated: false,
@@ -408,16 +417,22 @@ mod tests {
         std::fs::write(dir.path().join("bin"), b"ab\x00cd").unwrap();
         // Room for one 6-byte file only: the second is listed without a count.
         let mut budget = UntrackedBudget::new(10, std::time::Duration::from_secs(60));
-        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut budget), (3, false));
-        assert_eq!(untracked_stats(dir.path(), "b.txt", &mut budget), (0, false));
+        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut budget), (3, false, false));
+        assert_eq!(untracked_stats(dir.path(), "b.txt", &mut budget), (0, false, true));
         // The 5-byte binary file no longer fits in the 4 bytes left, so it is not probed either.
-        assert_eq!(untracked_stats(dir.path(), "bin", &mut budget), (0, false));
+        assert_eq!(untracked_stats(dir.path(), "bin", &mut budget), (0, false, true));
         // An expired deadline reads nothing even with bytes left.
         let mut late = UntrackedBudget::new(1 << 20, std::time::Duration::ZERO);
-        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut late), (0, false));
+        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut late), (0, false, true));
         assert_eq!(late.bytes_left, 1 << 20);
         let mut fresh = UntrackedBudget::new(1 << 20, std::time::Duration::from_secs(60));
-        assert_eq!(untracked_stats(dir.path(), "bin", &mut fresh), (0, true));
+        assert_eq!(untracked_stats(dir.path(), "bin", &mut fresh), (0, true, false));
+        // An empty file is counted (0 lines), not skipped; a file over the per-file scan limit is skipped.
+        std::fs::write(dir.path().join("empty"), "").unwrap();
+        assert_eq!(untracked_stats(dir.path(), "empty", &mut fresh), (0, false, false));
+        let big = std::fs::File::create(dir.path().join("big")).unwrap();
+        big.set_len(UNTRACKED_SCAN + 1).unwrap();
+        assert_eq!(untracked_stats(dir.path(), "big", &mut fresh), (0, false, true));
     }
 
     fn base(kind: BaseKind, from: &str, to: &str) -> BaseRef {

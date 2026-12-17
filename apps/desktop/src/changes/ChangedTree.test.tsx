@@ -35,10 +35,10 @@ const FILES: CompareFile[] = [
   file("src/components/new.ts", { status: "?", added: 5, removed: 0 }),
 ];
 
-async function mount(opts: { selectedPath?: string | null; onSelect?: (path: string) => void } = {}) {
+async function mount(opts: { selectedPath?: string | null; onSelect?: (path: string) => void; files?: CompareFile[] } = {}) {
   await act(async () => {
     root.render(React.createElement(ChangedTree, {
-      files: FILES,
+      files: opts.files ?? FILES,
       selectedPath: opts.selectedPath ?? null,
       onSelect: opts.onSelect ?? (() => {}),
     }));
@@ -94,6 +94,23 @@ test("each file shows its status letter, with untracked as U, and its added and 
   expect(untracked.querySelector(".changes-status")!.textContent).toBe("U");
   expect(untracked.querySelector(".changes-status-U")).not.toBeNull();
   expect(untracked.textContent).toContain("+5");
+});
+
+test("an untracked file whose lines were not counted shows +? and says so, while an empty counted one shows +0", async () => {
+  await mount({
+    files: [
+      file("big.log", { status: "?", added: 0, removed: 0, uncounted: true }),
+      file("empty.txt", { status: "?", added: 0, removed: 0 }),
+    ],
+  });
+  const skipped = fileRow("big.log")!;
+  expect(skipped.textContent).toContain("+?");
+  expect(skipped.textContent).not.toContain("+0");
+  expect(skipped.getAttribute("aria-label")).toContain("line count skipped");
+  expect(skipped.getAttribute("aria-label")).not.toContain("0 added");
+  const empty = fileRow("empty.txt")!;
+  expect(empty.textContent).toContain("+0");
+  expect(empty.getAttribute("aria-label")).toContain("0 added");
 });
 
 test("selecting a file calls onSelect with its full path and marks the selected row", async () => {
