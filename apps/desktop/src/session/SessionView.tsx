@@ -25,8 +25,7 @@ import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
 import { SubagentArchive } from "./SubagentArchive";
-import { lastTurn, Transcript, type ReviewCardSlot, type TurnEnd } from "./Transcript";
-import { TurnFooter } from "./TurnFooter";
+import { Transcript, type ReviewCardSlot } from "./Transcript";
 import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
@@ -51,7 +50,7 @@ import { TELEGRAM_SESSION } from "./telegramSession";
 import { HubShareControl, HubShareNotice } from "./HubShareControl";
 import { HubRestoreQuestion } from "./HubRestoreQuestion";
 import { SessionSyncNotice, SessionSyncStatus } from "./SessionSyncStatus";
-import { useVoice } from "./useVoice";
+import { useReplyVoice } from "./useReplyVoice";
 import { hasExtension, VOICE_RECAP } from "../acp/providers";
 
 type Session = ReturnType<typeof useAcpSession>;
@@ -258,66 +257,19 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   };
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
-  const voice = useVoice({
-    onText: (text) => handle()?.insertText(text),
-    onNotice: (level, title, body) => toast({ level, title, ...(body ? { body } : {}) }),
-  });
   // What is read is a recap the session's own model writes, where this keryx can make one.
   const rpc = s.rpc;
-  const canRecap = hasExtension(s.extensions, VOICE_RECAP);
-  // Each turn's recap, once written: shown under the turn, and read again without asking the model twice.
-  const [recaps, setRecaps] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const recapKey = (sessionId: string, turnKey: number) => `${sessionId}:${turnKey}`;
-  const recapOf = (sessionId: string | null, turnKey?: number) => {
-    if (!canRecap || !sessionId) return undefined;
-    const key = turnKey === undefined ? null : recapKey(sessionId, turnKey);
-    return (text: string) => {
-      const known = key ? recaps.get(key) : undefined;
-      if (known) return Promise.resolve(known);
-      return rpc<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => {
-        if (key && r.recap.trim()) setRecaps((m) => new Map(m).set(key, r.recap.trim()));
-        return r.recap;
-      });
-    };
-  };
-  const speakTurn = (t: TurnEnd) => {
-    if (t.reply) voice.speak(t.reply, recapOf(state.sessionId, t.key), t.key);
-  };
-  // With "read replies aloud" on, a turn that ends in the session on screen is read at once; otherwise each turn's
-  // row has a button. Switching sessions or replaying one is not a turn ending.
-  const turn = useRef({ sessionId: state.sessionId, busy: state.busy });
-  useEffect(() => {
-    const before = turn.current;
-    turn.current = { sessionId: state.sessionId, busy: state.busy };
-    if (before.sessionId !== state.sessionId || !before.busy || state.busy || state.replaying) return;
-    if (!prefs.speakReplies || !voice.status?.speech) return;
-    const last = lastTurn(state.items);
-    if (last) speakTurn(last);
-  }, [state.sessionId, state.busy]);
-  // Turning it on reads the reply already on screen: the button answers at once, not at the next turn's end.
-  const toggleSpeakReplies = () => {
-    const on = !prefs.speakReplies;
-    setPrefs({ speakReplies: on });
-    const last = on && !state.busy ? lastTurn(state.items) : null;
-    if (last) speakTurn(last);
-  };
-  const renderTurnEnd = (t: TurnEnd) => {
-    const playing = voice.speakingKey === t.key;
-    const recap = state.sessionId ? recaps.get(recapKey(state.sessionId, t.key)) : undefined;
-    return (
-      <TurnFooter
-        key={`turn-end-${t.key}`}
-        reply={t.reply}
-        usage={t.openerId === null ? undefined : state.turnUsage?.[t.openerId]}
-        recap={recap}
-        voice={voice.status?.speech ? {
-          state: playing ? (voice.recapping ? "preparing" : "playing") : "idle",
-          onPlay: () => speakTurn(t),
-          onStop: voice.stopSpeaking,
-        } : undefined}
-      />
-    );
-  };
+  const { composerVoice, renderTurnEnd } = useReplyVoice({
+    sessionId: state.sessionId,
+    items: state.items,
+    busy: state.busy,
+    replaying: state.replaying,
+    turnUsage: state.turnUsage,
+    recap: hasExtension(s.extensions, VOICE_RECAP)
+      ? (sessionId, text) => rpc<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap)
+      : undefined,
+    insertText: (text) => handle()?.insertText(text),
+  });
   const [repo, setRepo] = useState<{ cwd: string; name: string | null } | null>(null);
   // Only a real answer is remembered: a rejection (for example "busy") is retried with jitter and, if it never
   // succeeds, the repository simply stays unknown rather than being cached as "no GitHub remote".
@@ -656,10 +608,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             usage={state.usage}
             onCompact={() => void run("/compact")}
             onDetails={() => openSideGroup("session", "overview")}
-            voice={voice.status ? {
-              ...(voice.status.dictation ? { dictation: { state: voice.dictation, seconds: voice.seconds, onToggle: voice.toggleDictation } } : {}),
-              ...(voice.status.speech ? { speech: { enabled: prefs.speakReplies, speaking: voice.speaking, preparing: voice.recapping, onToggle: toggleSpeakReplies, onStop: voice.stopSpeaking } } : {}),
-            } : undefined}
+            voice={composerVoice}
           />
           <UsageFooter githubAccount={githubAccount} onAccountClick={onProjectSettings} usage={state.usage} checkout={checkout} />
         </div>
