@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { askViaAssistant, createAssistantProvider, type AssistantProviderDeps } from "./answer-provider";
 import { requestStatus, submitRequest } from "./broker";
+import { listDecisions } from "./journal";
 import { assistantInboxDir, assistantRightsPath, ensureAssistantDir } from "./paths";
 import type { AssistantRequest } from "./types";
 
@@ -126,6 +127,30 @@ describe("the session side falls back to the human", () => {
   test("a request that carries a credential is refused at the door and stays with the human", async () => {
     const leaky = { ...request, id: "leaky", args: { command: "curl -H 'Authorization: Bearer sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA' x" } };
     expect(await askViaAssistant(leaky, { ...deps, dir })).toMatchObject({ kind: "fall-back-to-human", reason: "secret-in-request" });
+  });
+  test("a digit-only folder in the project path is not a secret", async () => {
+    const project = "/private/tmp/claude-502/s/906515792823/scratchpad/qa/tg-project";
+    const ordinary = { ...request, id: "digits", project, args: { command: `ls ${project}/src /private/tmp/claude-502/s/906515792823/other` } };
+    expect(await askViaAssistant(ordinary, { ...deps, dir })).toEqual({ kind: "fall-back-to-human", reason: "deadline" });
+    expect(requestStatus("digits", dir)).toMatchObject({ status: "pending" });
+    expect(listDecisions(dir)).toEqual([]);
+  });
+  test("the same number outside the project path, and a secret or card inside it, are still refused", async () => {
+    const cases = [
+      { ...request, id: "number", project: "/work/906515792823/app", args: { note: "call 906515792823" } },
+      { ...request, id: "otherpath", project: "/work/906515792823/app", args: { path: "/elsewhere/906515792823" } },
+      { ...request, id: "key", project: "/work/sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/app" },
+      { ...request, id: "card", project: "/work/4111111111111111/app" },
+    ];
+    for (const leaky of cases) expect(await askViaAssistant(leaky, { ...deps, dir })).toEqual({ kind: "fall-back-to-human", reason: "secret-in-request" });
+  });
+  test("a refused request leaves a journal line with the reason and without the secret", async () => {
+    const secret = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const leaky = { ...request, id: "leaky", project: `/work/${secret}`, args: { command: `echo ${secret}` } };
+    await askViaAssistant(leaky, { ...deps, dir });
+    const decisions = listDecisions(dir);
+    expect(decisions).toMatchObject([{ requestId: "leaky", sessionId: "s1", outcome: "undelivered", decidedBy: "assistant", note: "not relayed: the assistant inbox refused the request (secret-in-request)" }]);
+    expect(JSON.stringify(decisions)).not.toContain(secret);
   });
   test("a broken inbox falls back instead of throwing", async () => {
     const result = await askViaAssistant({ ...request, id: "bad id!" }, { ...deps, dir });
