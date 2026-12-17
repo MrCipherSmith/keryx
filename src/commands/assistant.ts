@@ -433,7 +433,7 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
   const ids = config.telegram.allowedUserIds;
   return [
     view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
-    `deadlineSeconds: ${config.deadlineSeconds}`,
+    `deadlineSeconds: ${config.deadlineSeconds}${config.deadlineSeconds === 0 ? " (no deadline)" : ""}`,
     `tiers.triage: ${config.tiers.triage}`,
     `tiers.judgement: ${config.tiers.judgement}`,
     `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,

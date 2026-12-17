@@ -9,6 +9,7 @@ import { chunkModeOf, chunkRunBlocker, estimateChunkRun, recordChunkEstimate, re
 import type { LayersFile } from "../review/layers";
 import { layersSummaryLine } from "../review/layers-view";
 import type { ReviewDepthRow } from "./review-panel";
+import { selfEntryArgs } from "../lib/self-invocation";
 
 export type ReviewLayersActions = {
   refreshLayers(row: ReviewDepthRow): Promise<string>;
@@ -22,7 +23,7 @@ const REFRESH_TIMEOUT_MS = 15 * 60_000;
 
 /** The argument vector of the child that refreshes one package's layers. */
 export function layersRefreshArgv(entry: string, packageDir: string): string[] {
-  return [...SAFE_BUN_SPAWN_ARGS, entry, "review", "layers", "refresh", "--package", packageDir, "--force", "--json"];
+  return [...selfEntryArgs(entry, SAFE_BUN_SPAWN_ARGS), "review", "layers", "refresh", "--package", packageDir, "--force", "--json"];
 }
 
 const liveChildren = new Set<ChildProcess>();

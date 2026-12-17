@@ -24,6 +24,7 @@ import { onThemeChange, type TextRole } from "./theme";
 import { guardedThemeRepaint, isRenderableGone } from "./theme-repaint";
 import { dimChunk, roleChunk } from "./theme-text";
 import { clearTranscriptChildren } from "./transcript-blocks";
+import { selfEntryArgs } from "../lib/self-invocation";
 
 type OpenTui = typeof import("@opentui/core");
 
@@ -297,7 +298,7 @@ export interface AutoReviewDeps {
 }
 
 function defaultStart(spec: AutoReviewStartSpec): number | undefined {
-  const child = nodeSpawn(process.execPath, [process.argv[1] ?? "", ...spec.args], {
+  const child = nodeSpawn(process.execPath, [...selfEntryArgs(process.argv[1]), ...spec.args], {
     cwd: spec.cwd,
     detached: true,
     stdio: "ignore",

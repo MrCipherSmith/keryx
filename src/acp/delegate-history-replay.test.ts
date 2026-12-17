@@ -112,3 +112,21 @@ test("a replayed native child keeps its parent turn, recorded date and failure s
   const frames = h.frames.map(f => f.params?.update).filter(update => update && "toolCallId" in update && update.toolCallId === "native");
   expect(frames).toMatchObject([{ _meta: { keryx: { parentTurn: 2, recordedAt: ts } } }, { status: "failed" }]);
 });
+
+test("a replayed call that failed or was refused stays failed, whatever the tool", async () => {
+  const h = harness();
+  const session = stored(h, [
+    { role: "user", content: "send it" },
+    { role: "assistant", content: "", toolCalls: [{ id: "refused", name: "project_session_send", arguments: "{}" }, { id: "ran", name: "projects_list", arguments: "{}" }] },
+    { role: "tool", toolCallId: "refused", content: "not approved by the user; not executed", isError: true },
+    { role: "tool", toolCallId: "ran", content: "[]" },
+  ]);
+  await h.initialize();
+  const id = h.request("session/load", { sessionId: session.summary.id, cwd: h.projectDir, mcpServers: [] });
+  expect((await h.waitFor((frame) => frame.id === id)).error).toBeUndefined();
+  const statuses = h.frames
+    .map((f) => f.params?.update as { sessionUpdate?: string; toolCallId?: string; status?: string } | undefined)
+    .filter((update) => update?.sessionUpdate === "tool_call_update")
+    .map((update) => [update?.toolCallId, update?.status]);
+  expect(statuses).toEqual([["refused", "failed"], ["ran", "completed"]]);
+});

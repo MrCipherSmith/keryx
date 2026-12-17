@@ -207,7 +207,7 @@
         },
         {
           "path": "src/tui/autoreview-surface.ts",
-          "sha256": "6d01824bed6985355254a3d0179992576ee103ef9aa40c52c6d238a2f25acd5e",
+          "sha256": "7769d2b2919825ff8e56b0e0f26d5680da45d478910001c8590661ab3e6743bd",
           "anchor": "line:1"
         },
         {
@@ -13999,7 +13999,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8f12ca44526abcf4af06bd44717c3100e5d670eb274becdca9a2059001395c35"
+      "receiptDigest": "2b81fc7f85b9088d6b578336713c8173f9d0171add76a8eed9bf76a84c9111b8"
     },
     {
       "variantId": "autoreview.ls",
@@ -14007,7 +14007,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f38841faf96e0629a31637569b1cd781e35f233b12aacba424c8fdcf2e6b5dd0"
+      "receiptDigest": "2a0d6df9daa8d3c36ce2a9f912583ac26a04bb890ecee2714c40e5d98f4ea444"
     },
     {
       "variantId": "autoreview.start-budget-minutes-budget-tokens",
@@ -14015,7 +14015,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "d2bd2305b0c2c20f626a9684aa9bc2d9fc41c4daa803c5e8c69656911a065188"
+      "receiptDigest": "5d977021edb67b4c8b6d4816039b819f77b4251d2a6519d054915f56dca1d887"
     },
     {
       "variantId": "autoreview.stop",
@@ -14023,7 +14023,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "3e27679bc9433aa69596a8bfaece8b5268c86cfc2cbd0a8cdc996a6b27001f4b"
+      "receiptDigest": "9a884314e78e429ab792b6b5e23292ab63449204402066af09bee42bb56f85db"
     },
     {
       "variantId": "autoreview.arbiter",
@@ -14031,7 +14031,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3c70523a3eefcee34a15a79799e13e75d1841f702cee4dcb622ab2582121b417"
+      "receiptDigest": "dabfb8aa09067dd0b475860adbac03ec2bbda28a1be0ede95f7545cc79069b0e"
     },
     {
       "variantId": "autoreview.start",
@@ -14039,7 +14039,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "61f845bf3dccf0f9d1fdb19db997daba72af980ebd3fc127a93ca21fe8eb5a6c"
+      "receiptDigest": "d7b5f8c6a3ae581a76cabf954e0e21aedcdcafc1ae5fe34ba4ad9859ed74f4f5"
     },
     {
       "variantId": "approvals.list",
@@ -15287,7 +15287,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "3aaff6489b5393d85e9aa8f663d570701a99a2a0f7ae6296a634a0a21f4a0526"
+      "receiptDigest": "d9e4ba558db35e5bbf0bdaca0c076a4ed9f2a98a9b4d3e0b9bd497d826cd8138"
     },
     {
       "variantId": "decisions.navigate",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f355b651ae7c269a9d6355a2cc7e95ff4056a2883f6c0ef367c391acbc9d5ffb"
+      "receiptDigest": "fafcc9cdc755ee56205b60b1c462aabb0dd1c503ef29d8bf113f3fb36f82e047"
     },
     {
       "variantId": "add-ref.folder",

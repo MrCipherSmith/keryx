@@ -17,8 +17,9 @@ import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantConfigPath } from "./paths";
 import { ASSISTANT_TIERS, type AssistantConfig, type AssistantTier } from "./types";
 
-export const DEFAULT_DEADLINE_SECONDS = 120;
-/** A session never waits longer than this for the assistant, whatever the file says. */
+/** 0 is no deadline: a relayed request stays answerable until it is answered or its session settles it. */
+export const DEFAULT_DEADLINE_SECONDS = 0;
+/** The longest finite deadline that can be set. */
 export const MAX_DEADLINE_SECONDS = 3600;
 
 export function defaultAssistantConfig(): AssistantConfig {
@@ -39,7 +40,12 @@ export function defaultAssistantConfig(): AssistantConfig {
  */
 export function currentDeadlineMs(dir?: string): number {
   const config = loadAssistantConfig(dir);
-  return (config.ok ? config.config.deadlineSeconds : DEFAULT_DEADLINE_SECONDS) * 1000;
+  return deadlineMsOf(config.ok ? config.config.deadlineSeconds : DEFAULT_DEADLINE_SECONDS);
+}
+
+/** `deadlineSeconds` in ms; no deadline (0) is `Infinity`, so every "past its deadline" comparison is false. */
+export function deadlineMsOf(seconds: number): number {
+  return seconds === 0 ? Number.POSITIVE_INFINITY : seconds * 1000;
 }
 
 /** Longest `chat.provider` / `chat.model` value. */
@@ -100,9 +106,11 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (top !== undefined) return invalid(top);
 
   if (raw.deadlineSeconds !== undefined) {
-    const parsed = positiveInt(raw.deadlineSeconds, "deadlineSeconds", MAX_DEADLINE_SECONDS);
-    if (!parsed.ok) return invalid(parsed.reason);
-    config.deadlineSeconds = parsed.value;
+    const seconds = raw.deadlineSeconds;
+    if (typeof seconds !== "number" || !Number.isSafeInteger(seconds) || seconds < 0 || seconds > MAX_DEADLINE_SECONDS) {
+      return invalid(`deadlineSeconds must be a whole number from 0 (no deadline) to ${MAX_DEADLINE_SECONDS}`);
+    }
+    config.deadlineSeconds = seconds;
   }
 
   if (raw.telegram !== undefined) {
