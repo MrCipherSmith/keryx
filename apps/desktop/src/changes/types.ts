@@ -39,6 +39,9 @@ export interface CompareBases {
     headMissingLocally?: boolean;
     /** The commit is present but the local HEAD differs: the diff is shown with a divergence mark. */
     differsFromLocalHead?: boolean;
+    /** `true`: the base tip `gh` reports is not local, so `mergeBase` comes from a possibly outdated
+     *  `origin/<baseRef>` and the diff may list base-branch commits as PR changes (additive). */
+    baseStale?: boolean;
     /** Why the base is unavailable, e.g. `gh` missing or signed out (beyond spec §6; additive). */
     reason?: string;
   };

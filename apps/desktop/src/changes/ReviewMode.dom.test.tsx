@@ -129,6 +129,15 @@ test("AC3: a PR whose head differs from the local HEAD shows the divergence mark
   expect(host.querySelector("[data-testid=pr-diverges]")).toBeNull();
 });
 
+test("a PR whose base tip is not local shows the stale-base mark, only on the PR base", async () => {
+  const f = fake({ bases: bases({ suggested: "pr", pr: { ...READY_PR, baseStale: true } }) });
+  await mount(f);
+  expect(host.querySelector("[data-testid=pr-base-stale]") !== null).toBeTrue();
+  await click(buttonText("Local"));
+  await flush();
+  expect(host.querySelector("[data-testid=pr-base-stale]")).toBeNull();
+});
+
 async function commentOnOldLine(added: LineComment[]) {
   await click(host.querySelector<HTMLButtonElement>("[aria-label=\"Comment on old line 2\"]")!);
   const form = host.querySelector<HTMLFormElement>(".changes-comment")!;

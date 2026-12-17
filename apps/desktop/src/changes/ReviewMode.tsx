@@ -358,6 +358,15 @@ export function ReviewMode({
             differs from local HEAD
           </span>
         ) : null}
+        {state.base?.kind === "pr" && bases?.pr.baseStale ? (
+          <span
+            className="review-diverges"
+            data-testid="pr-base-stale"
+            title={`The pull request's base branch is newer than the local origin/${bases.pr.baseRef ?? "base"}: the file list may include base-branch changes. Run git fetch origin ${bases.pr.baseRef ?? ""} and refresh.`}
+          >
+            base may be outdated
+          </span>
+        ) : null}
         <span className="grow" />
         {busy ? <Spinner size={13} /> : null}
         {onDetach ? (
