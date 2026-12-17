@@ -5,8 +5,16 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-17
+
+**Keryx Desktop 0.4.2** bundles Keryx CLI 0.6.2. The headline is the assistant chat in Telegram (both ways, project topics, voice, reactions, quieter cards), several accounts per provider type, and the full-width review of agent changes in Desktop. Guide: `docs/docs/guides/assistant-chat.md`.
+
 ### Added
 
+### Added
+
+- **Several accounts per provider type.** Connect two ChatGPT subscriptions, two DeepSeek keys and so on, each with a name, and switch between them without reconnecting. The first account of a type keeps the plain type id and works as before, with no migration; further accounts are `<type>-<n>` (`openai-codex-2`) with a record in `auth.json` `providerAccounts`. A further account's key lives only on its record, never in the environment, and with no credential of its own it never falls back to the first account's key. New: `keryx providers add <type> [--name] [--key-stdin]`, `keryx providers rename <id> <name>`, `keryx auth login <type> --new [--name]`, and account ids in `auth login|logout|status`, `providers list|status|test|remove`. Keryx Desktop shows a row per account with Rename, Reconnect and Disconnect, an "Add another account" action and the account name on the Composer's provider chip; the TUI `/connect` has "+ Another <Type> account". The `keryx external` block list blocks every account of a listed type. A rejected key, or a cancelled or failed login, leaves no account behind. (#1546)
+- Keryx Desktop: **Review changes**, a full-width review of the agent's changes in place of the transcript (⌘⇧D, Esc to return). Three bases (local, branch, PR) with a suggested default, a file tree, F7/⇧F7 change navigation, unified or side-by-side diff, an opt-in blame column, line comments that carry their side and revision, "Ask" on a selection, an "Affected" panel from the code graph, a "Not viewed" mark on sessions with ⌘J to jump to the next, a detachable review window, and SSH projects reviewed on the host. (#1596)
 - The assistant's Telegram messages start with an icon and a bold header (👤 You, 🤖 Assistant, 🔐 Allow?, ❓ Question); long details and the tail of a long reply fold into an expandable quote; Allow and Deny buttons are green and red, a short shell command gets a 📋 Copy button, and a closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
 - Voice messages in the assistant's Telegram topics are transcribed locally with `kesha` and handled like text; a turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote).
 - A message in a project's Telegram topic reaches the assistant chat with that project named as the target, so it can send the work there or start a new session. A taken message gets 👀, and 👍 once the app has accepted it.

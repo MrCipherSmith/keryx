@@ -108,8 +108,19 @@ It works the other way too. A message an allowed user writes in that topic is se
 
 - Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later.
 - While a turn runs, the message joins the chat's queue.
-- Messages starting with `/` are refused. Messages in project topics are not read.
+- Messages starting with `/` are refused. The General topic is not read.
 - The bot must be able to read group messages: turn privacy mode off with BotFather, or make the bot an administrator.
+
+### Project topics, voice and reactions
+
+The assistant's Telegram messages start with an icon and a bold header: 👤 You, 🔐 Allow?, ❓ Question. Its own replies carry no header, because the bot's name says who speaks. Long details and the tail of a long reply fold into an expandable quote. Allow is green and Deny is red; a short shell command also gets a 📋 Copy button. A closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
+
+- **Project topics.** A message an allowed user writes in a project's topic reaches the assistant chat with that project named as the target. The assistant can then send the work to that project's sessions or start a new session there. A message that was taken gets 👀, and 👍 once the app has accepted it.
+- **Context on a request card.** A request relayed from a session shows, folded, what that session's turn was asked to do ("Working on"): one short line, redacted. This text leaves the machine for Telegram with the rest of the card, but is not sent to the model.
+- **Voice in.** A voice or audio message (up to 20 MB) is transcribed locally with the optional `kesha` tool, shown as a folded transcript and handled like text.
+- **Voice out.** A turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote). The model is told this, so it does not say it cannot reply by voice.
+- **In the app.** A message that came from Telegram shows a Telegram mark, the topic name and, for a voice note, a mic. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+- A project gets its topic as soon as one of its sessions is opened in the desktop app, not only at its first request. Temporary folders are left out.
 
 ## Configure it in Settings → Assistant
 
