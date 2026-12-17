@@ -394,6 +394,17 @@ impl Inner {
         Ok(project)
     }
 
+    /// Register detached review window `label` for project view `owner` unless the view already has one
+    /// (open or still being opened), in which case that window's label is returned. The check and the
+    /// registration happen in this one call, so concurrent Detach commands cannot both reserve.
+    fn reserve_review(&mut self, owner: &str, label: &str, can_comment: bool) -> Result<crate::review_window::Reservation, String> {
+        use crate::review_window::Reservation;
+        if let Some(existing) = self.reviews.owned_by(owner).into_iter().next() {
+            return Ok(Reservation::Existing(existing));
+        }
+        self.attach_review(owner, label, can_comment).map(Reservation::Reserved)
+    }
+
     /// View `label` registered `cwd` after showing something else (`moved`) or the same project again: a view that now
     /// shows another project (or none) no longer owns the review windows of the old one. Returns their labels, taken
     /// out of the registry, to close.
@@ -727,9 +738,10 @@ impl ProjectWindows {
         self.inner.lock().unwrap().cwd_of(view)
     }
 
-    /// Register detached review window `label` for project view `owner`; returns the project it shows.
-    pub(crate) fn attach_review(&self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
-        self.inner.lock().unwrap().attach_review(owner, label, can_comment)
+    /// Reserve detached review window `label` for project view `owner`, or answer the window it already
+    /// has; one lock for both (see `Inner::reserve_review`).
+    pub(crate) fn reserve_review(&self, owner: &str, label: &str, can_comment: bool) -> Result<crate::review_window::Reservation, String> {
+        self.inner.lock().unwrap().reserve_review(owner, label, can_comment)
     }
 
     /// Record whether project view `owner`'s session takes line comments now; returns the labels of
@@ -2154,6 +2166,24 @@ mod tests {
         assert!(!i.reviews.owns_any("a"));
         assert!(i.reviews.owns_any("b"), "another view's window stays");
         assert!(i.take_reviews_if_moved("a", true).is_empty());
+    }
+
+    #[test]
+    fn review_detach_second_reservation_gets_the_first_window_and_a_failed_open_releases_it() {
+        use crate::review_window::Reservation;
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.reserve_review("a", "review-1", false), Ok(Reservation::Reserved("/a".to_string())));
+        // The first window is still being opened (pending): a second Detach of the same view is told of it.
+        assert_eq!(i.reserve_review("a", "review-2", true), Ok(Reservation::Existing("review-1".to_string())));
+        assert_eq!(i.reviews.owned_by("a"), strings(&["review-1"]), "no second window is registered");
+        // Another view is not affected.
+        assert_eq!(i.reserve_review("b", "review-3", false), Ok(Reservation::Reserved("/b".to_string())));
+        // The open failed and the reservation was forgotten: the view can detach again.
+        i.reviews.remove("review-1");
+        assert_eq!(i.reserve_review("a", "review-4", false), Ok(Reservation::Reserved("/a".to_string())));
+        // A view that cannot detach reserves nothing.
+        assert!(i.reserve_review("review-4", "review-5", false).is_err());
+        assert_eq!(i.reviews.owned_by("a"), strings(&["review-4"]));
     }
 
     #[test]
