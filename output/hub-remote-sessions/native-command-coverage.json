@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "cb17530e0c4a01cc7ea1fcb6d3e3463963b5120c4364ec38189331a0b285e7e1"
+      "receiptDigest": "96a43d595af99a035ac10664d29bb3e61b87cb644f363b294dc5fad5819e8111"
     },
     {
       "variantId": "add-ref.folder",
