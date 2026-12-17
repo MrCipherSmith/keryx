@@ -658,9 +658,8 @@ describe("replies are sent as replies", () => {
   const TARGET = { chatId: TELEGRAM.chatId, messageId: 4_321 };
 
   test("the reply to a message of the topic answers that message, its voice note and quote too", async () => {
-    queueAccepted(dir, TARGET, T0);
-    queueMirror(dir, "assistant", "Two tests fail in the cart module, both from the new price rounding.", T0);
-    queueVoice(dir, "Two cart tests fail because of the rounding change.", undefined, T0);
+    queueMirror(dir, "assistant", "Two tests fail in the cart module, both from the new price rounding.", T0, undefined, { reply: TARGET });
+    queueVoice(dir, "Two cart tests fail because of the rounding change.", undefined, T0, { reply: TARGET, replyText: "Two tests fail in the cart module, both from the new price rounding." });
     await flush();
     expect(api.sent.at(-1)?.replyToMessageId).toBe(TARGET.messageId);
 
@@ -672,30 +671,46 @@ describe("replies are sent as replies", () => {
   });
 
   test("a recap that only repeats the reply is not quoted a second time", async () => {
-    queueAccepted(dir, TARGET, T0);
-    queueMirror(dir, "assistant", "Two tests fail in the cart module.", T0);
-    queueVoice(dir, "Two tests fail in the cart module.", undefined, T0);
-    expect(listVoice(dir)[0]).toMatchObject({ quote: false });
+    queueVoice(dir, "Two tests fail in the cart module.", undefined, T0, { reply: TARGET, replyText: "**Two tests** fail in the cart module." });
+    expect(listVoice(dir)[0]).toMatchObject({ quote: false, replyTo: TARGET.messageId });
   });
 
   test("the reply to a message typed in the app answers its 'You · in the app' message", async () => {
-    queueMirror(dir, "you", "run the tests", T0);
-    queueMirror(dir, "assistant", "All green.", T0);
+    const key = queueMirror(dir, "you", "run the tests", T0);
+    expect(key).toBeString();
+    queueMirror(dir, "assistant", "All green.", T0, undefined, { reply: { key: key as string } });
+    queueVoice(dir, "All tests pass.", undefined, T0, { reply: { key: key as string } });
     await flush();
     const youMessage = api.sent[0];
     expect(youMessage?.text).toContain("You");
     expect(youMessage?.replyToMessageId).toBeUndefined();
     expect(api.sent[1]?.replyToMessageId).toBe(youMessage?.messageId);
+    await flushVoice({ bot: api, telegram: TELEGRAM, dir, now: () => T0, voice: { run: sayRunner() } });
+    expect(api.sentVoices[0]?.replyToMessageId).toBe(youMessage?.messageId);
   });
 
-  test("turns are matched in order, and a turn without a reply uses up its line", async () => {
-    queueAccepted(dir, TARGET, T0);
-    queueAccepted(dir, { chatId: TARGET.chatId, messageId: 4_400 }, T0);
-    queueMirror(dir, "assistant", "", T0);
-    queueMirror(dir, "assistant", "second answer", T0);
+  test("each reply answers its own turn's message, whatever order the turns end in", async () => {
+    // The old matching took turns first in, first out: a turn that ended early (or a follow-up turn) took another's line.
+    queueMirror(dir, "assistant", "second answer", T0, undefined, { reply: { chatId: TARGET.chatId, messageId: 4_400 } });
+    queueMirror(dir, "assistant", "first answer", T0, undefined, { reply: TARGET });
+    queueMirror(dir, "assistant", "a relayed project reply", T0);
     await flush();
-    expect(api.sent).toHaveLength(1);
-    expect(api.sent[0]?.replyToMessageId).toBe(4_400);
+    expect(api.sent.map((message) => [message.text, message.replyToMessageId])).toEqual([
+      ["second answer", 4_400],
+      ["first answer", TARGET.messageId],
+      ["a relayed project reply", undefined],
+    ]);
+  });
+
+  test("a reply waits while its turn's status message is not posted", async () => {
+    queueMirror(dir, "assistant", "held", T0, undefined, { reply: TARGET, turnId: "turn-1" });
+    let hold = true;
+    const deps = { bot: api, telegram: TELEGRAM, dir, now: () => T0, holdTurn: (turnId: string) => turnId === "turn-1" && hold };
+    expect(await flushMirror(deps)).toBe(0);
+    expect(api.sent).toEqual([]);
+    hold = false;
+    expect(await flushMirror(deps)).toBe(1);
+    expect(api.sent[0]?.replyToMessageId).toBe(TARGET.messageId);
   });
 
   test("a note, and a reply with no known turn, are sent as before", async () => {
@@ -706,8 +721,7 @@ describe("replies are sent as replies", () => {
   });
 
   test("only the first part of a long reply answers the message", async () => {
-    queueAccepted(dir, TARGET, T0);
-    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0);
+    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0, undefined, { reply: TARGET });
     await flush();
     expect(api.sent.length).toBeGreaterThan(1);
     expect(api.sent.map((message) => message.replyToMessageId)).toEqual([TARGET.messageId, ...api.sent.slice(1).map(() => undefined)]);
@@ -720,5 +734,14 @@ describe("replies are sent as replies", () => {
     writeFileSync(file, `${JSON.stringify({ kind: "assistant", text: "old entry", at: new Date(T0).toISOString() })}\n`);
     expect(await flush()).toBe(1);
     expect(sentTexts()).toEqual(["old entry"]);
+  });
+
+  test("an entry queued with the old reply fields still answers its message", async () => {
+    const box = path.join(assistantDirPath(dir), "chat-outbox");
+    queueMirror(dir, "assistant", "placeholder", T0);
+    const file = path.join(box, readdirSync(box)[0] as string);
+    writeFileSync(file, `${JSON.stringify({ kind: "assistant", text: "old reply", at: new Date(T0).toISOString(), replyTo: TARGET.messageId, replyChat: TARGET.chatId })}\n`);
+    expect(await flush()).toBe(1);
+    expect(api.sent[0]?.replyToMessageId).toBe(TARGET.messageId);
   });
 });

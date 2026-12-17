@@ -8,6 +8,10 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - The assistant's Telegram messages start with an icon and a bold header (👤 You, 🤖 Assistant, 🔐 Allow?, ❓ Question); long details and the tail of a long reply fold into an expandable quote; Allow and Deny buttons are green and red, a short shell command gets a 📋 Copy button, and a closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
+- When the assistant sends a task to a project session, that session's reply comes back to the assistant as a follow-up turn and is passed on to you in the chat and in Telegram; a failed, stopped or closed session turn comes back as a short note instead of silence.
+- The assistant's Telegram replies, voice notes and recaps are threaded as replies to your message (or to its "You · in the app" copy) instead of quoting the topic root, and a spoken recap that only repeats the reply is not quoted again.
+- The assistant chat starts in trust mode; a mode you pick is remembered. A turn that holds untrusted content still asks.
+- Each assistant-chat turn mirrored to Telegram gets a live status message, pinned while it runs and sent as a reply to your message: elapsed time, output tokens, whether it is thinking, running a tool or writing, and its last steps (`$ gh pr list`, `Read a.ts`, the first line of its reasoning), ending as ✅, ❌ or ⏹ with the time, tokens and tool count above the reply.
 - Voice messages in the assistant's Telegram topics are transcribed locally with `kesha` and handled like text; a turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote).
 - A message in a project's Telegram topic reaches the assistant chat with that project named as the target, so it can send the work there or start a new session. A taken message gets 👀, and 👍 once the app has accepted it.
 - Keryx Desktop: the assistant chat has the voice controls of a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.

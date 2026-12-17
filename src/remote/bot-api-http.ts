@@ -334,6 +334,16 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       }
       return bytes;
     },
+    async pinChatMessage(params) {
+      await call<boolean>("pinChatMessage", {
+        chat_id: params.chatId,
+        message_id: params.messageId,
+        disable_notification: params.disableNotification ?? true,
+      });
+    },
+    async unpinChatMessage(params) {
+      await call<boolean>("unpinChatMessage", { chat_id: params.chatId, message_id: params.messageId });
+    },
     async sendChatAction(params) {
       const body: Record<string, unknown> = { chat_id: params.chatId, action: params.action };
       if (params.messageThreadId !== undefined) {

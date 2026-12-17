@@ -3511,6 +3511,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
     const turnMark = sessionTurnMarker();
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
+    /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
+    let turnReturned = false;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -3556,8 +3558,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       };
       const turnUpdates = (id: string, update: AcpSessionUpdate): void => {
         sendUpdate(id, update);
-        if (update.sessionUpdate === "tool_call") chatTurn?.boundary();
+        if (update.sessionUpdate === "tool_call") chatTurn?.tool(update.name ?? update.title, update.rawInput);
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) chatTurn?.text(update.content.text);
+        else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") chatTurn?.thought(update.content.text);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
         if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) trackHubPreview(turn, hubShares.state(id) !== "off", { text: update.content.text });
@@ -3618,6 +3621,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         let turnUsage: TokenTally = NO_TOKENS;
         const contextWindow = agentContextWindow(deps) ?? 0;
         io.onUsage = (usage) => {
+          chatTurn?.usage(usage.outputTokens ?? 0);
           turnUsage = addUsage(turnUsage, usage);
           const session = addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage);
           sessionUsage.set(sessionId, session);
@@ -3748,6 +3752,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // `finishReasonToStopReason` alone would read as `end_turn`. (An abort
       // during a `submit_result` wrap-up returns `"interrupted"`, which already
       // maps to `cancelled`.)
+      turnReturned = true;
       return {
         stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason),
         ...(timedOut || pendingIssuePreparation !== undefined ? { _meta: { keryx: { ...storedAnswer._meta?.keryx,
@@ -3756,7 +3761,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
-      chatTurn?.finish(turn.cancelled);
+      chatTurn?.finish(turn.cancelled, !turnReturned);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
       // Released on EVERY exit path — a normal finish, a thrown error, and a
