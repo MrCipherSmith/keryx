@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -33,9 +33,15 @@ import {
   shellConfigPath,
 } from "./shell-config";
 
+const roots: string[] = [];
 function tempDir(): string {
-  return mkdtempSync(path.join(tmpdir(), "keryx-accounts-"));
+  const root = mkdtempSync(path.join(tmpdir(), "keryx-accounts-"));
+  roots.push(root);
+  return root;
 }
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 const SECOND_KEY = "sk-second-account-key";
 const FIRST_KEY = "sk-first-account-key";
@@ -361,6 +367,30 @@ describe("name validation", () => {
     }
     expect(() => addProviderAccount("deepseek", { name: "Work​" }, dir)).toThrow(/invisible formatting character/);
     expect(listProviderAccounts(dir).map((account) => account.name)).toEqual(["Work"]);
+  });
+
+  test("refuses a line or paragraph separator (U+2028, U+2029), which would split a list row", () => {
+    const dir = tempDir();
+    for (const name of ["Work\u2028Two", "Work\u2029Two"]) {
+      const result = validateAccountName(name, dir);
+      expect(result.ok).toBe(false);
+      expect(result.ok ? "" : result.reason).toContain("separator");
+    }
+    expect(() => addProviderAccount("deepseek", { name: "Work\u2028Two" }, dir)).toThrow(/separator/);
+  });
+
+  test("names that differ only in Unicode normalisation are one name; the stored form is NFC", () => {
+    const dir = tempDir();
+    const nfd = "Cafe\u0301";
+    const nfc = "Caf\u00e9";
+    expect(validateAccountName(nfd, dir)).toEqual({ ok: true, name: nfc });
+    const id = addProviderAccount("deepseek", { name: nfd }, dir);
+    expect(listProviderAccounts(dir).map((account) => account.name)).toEqual([nfc]);
+    expect(validateAccountName(nfc, dir).ok).toBe(false);
+    expect(validateAccountName(nfd, dir).ok).toBe(false);
+    expect(() => addProviderAccount("groq", { name: nfc.toUpperCase() }, dir)).toThrow(/already used by/);
+    // The account itself may keep its own name in either form.
+    expect(validateAccountName(nfd, dir, id)).toEqual({ ok: true, name: nfc });
   });
 
   test("an account may keep or re-case its own name and id", () => {

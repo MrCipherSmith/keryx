@@ -4,8 +4,8 @@
 // lives, and neither the account layer nor the modules that only need an id's
 // type import `src/commands/providers.ts` (the import cycle of review finding
 // ARC-W1-F-005). Temp config dirs only.
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -22,9 +22,15 @@ import { oauthEnvKeyFor, saveOAuthGrant } from "./oauth/grants";
 import { OPENAI_COMPAT_PROVIDERS } from "./provider-registry";
 import { OPENAI_COMPAT_PROVIDERS as REEXPORTED_REGISTRY } from "../commands/providers";
 
+const roots: string[] = [];
 function tempDir(): string {
-  return mkdtempSync(path.join(tmpdir(), "keryx-accounts-layering-"));
+  const root = mkdtempSync(path.join(tmpdir(), "keryx-accounts-layering-"));
+  roots.push(root);
+  return root;
 }
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 
 describe("isFurtherAccount / listFurtherAccounts", () => {
   test("a stored account of another type is a further account; the first account, renamed or not, is not", () => {

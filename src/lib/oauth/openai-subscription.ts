@@ -3,6 +3,7 @@ import { keryxConfigDir } from "../config-dir";
 import { withFileLock } from "../fs";
 import { isFurtherAccount } from "../provider-account-records";
 import type { OAuthFetch } from "./device-code";
+import { OPENAI_CODEX_TYPE } from "../codex-type";
 import { loadOAuthGrant, saveOAuthGrantIf, type OAuthGrant } from "./grants";
 import { OPENAI_CODEX_CLIENT_ID, OPENAI_CODEX_ISSUER } from "./openai-codex";
 import { codexTokenMetadata } from "./openai-token";
@@ -15,7 +16,7 @@ export interface OpenAiCodexGrantInput {
   now?: () => number;
   forceRefresh?: boolean;
 }
-const FIRST_ACCOUNT = "openai-codex";
+const FIRST_ACCOUNT = OPENAI_CODEX_TYPE;
 /** An account id is a provider id (`openai-codex-2`); it also names a lock file, so nothing else is accepted. */
 const ACCOUNT_ID = /^[a-z0-9][a-z0-9._-]*$/i;
 /** In-flight refreshes, keyed by config dir AND account: two accounts never share one. */

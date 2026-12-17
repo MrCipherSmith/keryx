@@ -1,5 +1,5 @@
 import { isFurtherAccount, providerTypeOf } from "../provider-account-records";
-import { catalogRefusal, deviceCodeMethodLabel, GITHUB_COPILOT_DEVICE, XAI_GROK_DEVICE, authCatalogEntry } from "./catalog";
+import { catalogRefusal, deviceCodeMethodLabel, authCatalogEntry, type DeviceCodeEndpoints } from "./catalog";
 import { exchangeGithubTokenForCopilot } from "./copilot";
 import {
   DeviceCodeError,
@@ -11,6 +11,7 @@ import {
   type DeviceTokenSet,
 } from "./device-code";
 import {
+  canonicalGrantId,
   deleteOAuthGrant,
   grantFromTokens,
   grantNeedsRefresh,
@@ -189,9 +190,9 @@ async function loginCodex(input: DeviceLoginInput): Promise<CodexTokenSet> {
 }
 
 /** The RFC 8628 endpoints of a device-code type; refuses any type that has none (never defaults to xAI). */
-function deviceEndpointsFor(type: string): typeof GITHUB_COPILOT_DEVICE {
-  if (type === "github-copilot") return GITHUB_COPILOT_DEVICE;
-  if (type === "grok") return XAI_GROK_DEVICE;
+function deviceEndpointsFor(type: string): DeviceCodeEndpoints {
+  const endpoints = authCatalogEntry(type)?.device;
+  if (endpoints !== undefined) return endpoints;
   throw new DeviceCodeError("failed", `no device-code token endpoint is defined for provider type ${type}`);
 }
 
@@ -206,8 +207,7 @@ export async function refreshProviderGrant(
   http: { fetch: import("./device-code").OAuthFetch; signal?: AbortSignal; now?: () => number },
   dir?: string,
 ): Promise<OAuthGrant | undefined> {
-  // `openai` is the legacy key of the first ChatGPT account.
-  const account = provider === "openai" ? CODEX_TYPE : provider;
+  const account = canonicalGrantId(provider);
   const type = providerTypeOf(account, dir);
   if (type === CODEX_TYPE) {
     if (loadOAuthGrant(account, dir) === undefined) return undefined;
@@ -318,7 +318,7 @@ function grantStoredMeanwhile(
 }
 
 /** Provider types whose stored grant a session refreshes before building a provider from it. */
-const SESSION_REFRESHED_GRANTS: readonly string[] = ["grok", "github-copilot", "openai-codex"];
+const SESSION_REFRESHED_GRANTS: readonly string[] = ["grok", "github-copilot", CODEX_TYPE];
 
 /**
  * The ids a default refresh run covers: the first account of each refreshed type,
@@ -385,5 +385,5 @@ export async function refreshSavedGrants(
 
 /** Delete `provider`'s grant — that id's only; `openai` is the first ChatGPT account's legacy name. */
 export function logoutProvider(provider: string, dir?: string): void {
-  deleteOAuthGrant(provider === "openai" ? CODEX_TYPE : provider, dir);
+  deleteOAuthGrant(canonicalGrantId(provider), dir);
 }

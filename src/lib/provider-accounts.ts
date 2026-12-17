@@ -63,7 +63,7 @@ const NATIVE_ENV_KEYS: Readonly<Record<string, readonly string[]>> = {
   anthropic: ["ANTHROPIC_API_KEY"],
   openai: ["OPENAI_API_KEY"],
   gemini: ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
-  "openai-codex": [],
+  [CODEX_TYPE]: [],
 };
 
 /** Built-in providers that have no credential to tell two accounts apart. */
@@ -158,10 +158,10 @@ export function allocateAccountId(
     const index = record.type === type ? accountIndex(id, type) : Number.POSITIVE_INFINITY;
     if (Number.isSafeInteger(index) && index < Number.MAX_SAFE_INTEGER && index > highest) highest = index;
   }
-  const names = new Set(Object.values(accounts).map((record) => record.name.toLowerCase()));
+  const names = new Set(Object.values(accounts).map((record) => nameKey(record.name)));
   for (let n = Math.max(2, highest + 1); ; n += 1) {
     const candidate = `${type}-${n}`;
-    if (ownAccountRecord(accounts, candidate) === undefined && !reserved.has(candidate) && !names.has(candidate.toLowerCase())) {
+    if (ownAccountRecord(accounts, candidate) === undefined && !reserved.has(candidate) && !names.has(nameKey(candidate))) {
       return candidate;
     }
   }
@@ -183,22 +183,32 @@ function hasControlCharacter(value: string): boolean {
  */
 const FORMAT_CHARACTER = /\p{Cf}/u;
 
+/** U+2028 and U+2029 are neither control nor format characters, yet end a line in many renderers (LOG-R4-W10-F-001). */
+const LINE_SEPARATOR = /[\p{Zl}\p{Zp}]/u;
+
+/**
+ * The form a name is stored and compared in: NFC, so "é" and "e" + U+0301, which
+ * render alike, are one name (LOG-R4-W10-F-002); the comparison is case-insensitive.
+ */
+const nameKey = (name: string): string => name.normalize("NFC").toLowerCase();
+
 /** Pure form of {@link validateAccountName} over an already loaded account map. */
 function checkAccountName(
   name: string,
   accounts: Readonly<Record<string, ProviderAccountRecord>>,
   exceptId: string | undefined,
 ): AccountNameCheck {
-  const trimmed = name.trim();
+  const trimmed = name.trim().normalize("NFC");
   if (trimmed.length === 0) return { ok: false, reason: "account name is empty" };
   if ([...trimmed].length > MAX_ACCOUNT_NAME_LENGTH) {
     return { ok: false, reason: `account name is longer than ${MAX_ACCOUNT_NAME_LENGTH} characters` };
   }
   if (hasControlCharacter(trimmed)) return { ok: false, reason: "account name contains a control character" };
   if (FORMAT_CHARACTER.test(trimmed)) return { ok: false, reason: "account name contains an invisible formatting character" };
-  const lower = trimmed.toLowerCase();
+  if (LINE_SEPARATOR.test(trimmed)) return { ok: false, reason: "account name contains a line or paragraph separator" };
+  const lower = nameKey(trimmed);
   for (const [id, record] of Object.entries(accounts)) {
-    if (id !== exceptId && record.name.toLowerCase() === lower) {
+    if (id !== exceptId && nameKey(record.name) === lower) {
       return { ok: false, reason: `account name "${trimmed}" is already used by ${id}` };
     }
   }

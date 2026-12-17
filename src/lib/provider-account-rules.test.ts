@@ -1,7 +1,7 @@
 // The provider-account rules the ACP providers API, the TUI `/connect` dialog
 // and the review worker share (flow 542 review round). Temp config dirs only.
-import { describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, renameSync, symlinkSync } from "node:fs";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveOAuthGrant } from "./oauth/grants";
@@ -17,7 +17,15 @@ import {
 } from "./provider-account-rules";
 import { loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "./shell-config";
 
-const tempDir = (): string => mkdtempSync(path.join(tmpdir(), "keryx-account-rules-"));
+const roots: string[] = [];
+const tempDir = (): string => {
+  const root = mkdtempSync(path.join(tmpdir(), "keryx-account-rules-"));
+  roots.push(root);
+  return root;
+};
+afterEach(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
 const grant = (access: string) => ({ method: "device-code" as const, access, obtainedAt: "2026-12-16T00:00:00.000Z" });
 
 describe("isEndpointLockedType", () => {

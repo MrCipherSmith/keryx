@@ -32,6 +32,15 @@ const ACCESS_TOKEN_REFRESH_SKEW_MS = 120_000;
 const LEGACY_CODEX_KEY = "openai";
 
 /**
+ * The id a grant operation acts on: the legacy key `openai` is the first ChatGPT
+ * account (`openai-codex`); any other id is itself. `openai` is also the API-key
+ * provider's type, so this is the one place that reads it as the ChatGPT account.
+ */
+export function canonicalGrantId(provider: string): string {
+  return provider === LEGACY_CODEX_KEY ? CODEX_TYPE : provider;
+}
+
+/**
  * Whether `provider` is the FIRST `openai-codex` account in `config`, the only
  * one the legacy `openai` key belongs to. The one body of this rule: the loader,
  * the guarded write and the delete all decide it here, over a config they hold.

@@ -22,7 +22,8 @@ afterEach(() => {
 });
 
 // A root process writes into a 0o500 directory anyway: nothing to prove there.
-describe.skipIf(process.getuid?.() === 0)("setProviderAccountKey when auth.json cannot be written", () => {
+// Windows has no POSIX modes to freeze a directory with.
+describe.skipIf(process.getuid?.() === 0 || process.platform === "win32")("setProviderAccountKey when auth.json cannot be written", () => {
   test("throws a ProviderAccountError naming the file, and the key is not held afterwards", () => {
     saveApiKey("DEEPSEEK_API_KEY", FIRST_KEY, dir);
     const id = addProviderAccount("deepseek", {}, dir);
@@ -35,17 +36,20 @@ describe.skipIf(process.getuid?.() === 0)("setProviderAccountKey when auth.json 
     symlinkSync(join(frozen, "auth.json"), file);
     chmodSync(frozen, 0o500);
 
+    // Restored in finally: a failed assertion must not leave a directory afterEach cannot remove.
     let thrown: unknown;
     try {
-      setProviderAccountKey(id, SECOND_KEY, dir);
-    } catch (error) {
-      thrown = error;
+      try {
+        setProviderAccountKey(id, SECOND_KEY, dir);
+      } catch (error) {
+        thrown = error;
+      }
+      expect(thrown).toBeInstanceOf(ProviderAccountError);
+      expect((thrown as Error).message).toContain(`could not save the new key of ${id}`);
+      expect((thrown as Error).message).toContain("auth.json");
+    } finally {
+      chmodSync(frozen, 0o700);
     }
-
-    expect(thrown).toBeInstanceOf(ProviderAccountError);
-    expect((thrown as Error).message).toContain(`could not save the new key of ${id}`);
-    expect((thrown as Error).message).toContain("auth.json");
-    chmodSync(frozen, 0o700);
     expect(accountApiKey(id, dir)).toBeUndefined();
     expect(loadShellConfig(dir).apiKeys).toEqual({ DEEPSEEK_API_KEY: FIRST_KEY });
   });
