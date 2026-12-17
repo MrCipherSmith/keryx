@@ -146,6 +146,10 @@ async function buildCatalogEntry(
     };
   }
   if (registry === undefined) {
+    // A gemini account signs in only with an API key (no OAuth grant exists), so one with
+    // no key of its own is excluded like a key-less anthropic account: it would build the
+    // offline FakeProvider and answer nothing.
+    if (type === "gemini" && !(credentials.GEMINI_API_KEY || credentials.GOOGLE_API_KEY)) return undefined;
     // Native providers without an implemented listing use curated picker rows.
     return {
       name: detected.name,

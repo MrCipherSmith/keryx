@@ -733,4 +733,14 @@ describe("provider accounts in the catalogue", () => {
     expect(catalog.providers.anthropic?.status).toBe("ok");
     expect(seen.filter((row) => row.apiKey === FIRST)).toHaveLength(1);
   });
+
+  test("a key-less gemini account is excluded; one with its own key keeps a curated entry", async () => {
+    const dir = tempDir();
+    const keyless = addProviderAccount("gemini", {}, dir);
+    const keyed = addProviderAccount("gemini", { apiKey: SECOND }, dir);
+    const catalog = await catalogFor(dir, { GEMINI_API_KEY: FIRST }, []);
+    expect(catalog.providers.gemini?.status).toBe("not-supported");
+    expect(catalog.providers[keyless]).toBeUndefined();
+    expect(catalog.providers[keyed]).toMatchObject({ name: keyed, status: "not-supported" });
+  });
 });
