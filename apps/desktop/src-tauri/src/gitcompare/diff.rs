@@ -14,8 +14,30 @@ use tauri::{Manager, State, Webview};
 
 /// Room for `MAX_CHANGES` long paths in one `git diff` listing.
 const LIST_CAP: usize = 8 * 1024 * 1024;
-/// How much of an untracked file is read to count its lines.
+/// The largest untracked file whose lines are counted; a bigger one lists with no line count.
 const UNTRACKED_SCAN: u64 = 8 * 1024 * 1024;
+/// Bytes of untracked files read to count lines in one listing; past it the rest list with no count.
+const UNTRACKED_BUDGET_BYTES: u64 = 64 * 1024 * 1024;
+/// Wall-clock time the untracked line counting of one listing may take (as one git child may).
+const UNTRACKED_BUDGET_TIME: std::time::Duration = std::time::Duration::from_secs(3);
+/// Leading bytes of a file searched for NUL to call it binary.
+const BINARY_PROBE: usize = 8000;
+
+/// What is left of a listing's untracked-file counting allowance.
+struct UntrackedBudget {
+    bytes_left: u64,
+    deadline: std::time::Instant,
+}
+
+impl UntrackedBudget {
+    fn new(bytes: u64, time: std::time::Duration) -> Self {
+        Self { bytes_left: bytes, deadline: std::time::Instant::now() + time }
+    }
+
+    fn timed_out(&self) -> bool {
+        std::time::Instant::now() >= self.deadline
+    }
+}
 
 /// One changed file of a base.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -161,24 +183,38 @@ pub(crate) fn parse_numstat(text: &str) -> HashMap<String, (u32, u32, bool)> {
     stats
 }
 
-/// Added lines and binary flag of an untracked file (git has no numbers for it yet).
-fn untracked_stats(top: &Path, rel: &str) -> (u32, bool) {
+/// Added lines and binary flag of an untracked file (git has no numbers for it yet). A file over
+/// `UNTRACKED_SCAN`, or one that would overrun `budget`, is not read: it gets `(0, false)`.
+fn untracked_stats(top: &Path, rel: &str, budget: &mut UntrackedBudget) -> (u32, bool) {
     use std::io::Read;
     let path = top.join(rel);
     let Ok(meta) = std::fs::symlink_metadata(&path) else { return (0, false) };
-    if !meta.is_file() {
+    if !meta.is_file() || meta.len() > UNTRACKED_SCAN || meta.len() > budget.bytes_left || budget.timed_out() {
         return (0, false);
     }
-    let mut buf = Vec::new();
-    let Ok(file) = std::fs::File::open(&path) else { return (0, false) };
-    if file.take(UNTRACKED_SCAN).read_to_end(&mut buf).is_err() {
-        return (0, false);
+    let Ok(mut file) = std::fs::File::open(&path) else { return (0, false) };
+    let mut chunk = [0u8; 64 * 1024];
+    let (mut lines, mut seen, mut last) = (0usize, 0usize, None::<u8>);
+    loop {
+        let n = match file.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return (0, false),
+        };
+        let part = &chunk[..n];
+        budget.bytes_left = budget.bytes_left.saturating_sub(n as u64);
+        if seen < BINARY_PROBE && part[..n.min(BINARY_PROBE - seen)].contains(&0) {
+            return (0, true);
+        }
+        seen += n;
+        lines += part.iter().filter(|&&b| b == b'\n').count();
+        last = part.last().copied();
+        if seen as u64 > UNTRACKED_SCAN || budget.timed_out() {
+            return (0, false);
+        }
     }
-    if buf[..buf.len().min(8000)].contains(&0) {
-        return (0, true);
-    }
-    let mut lines = buf.iter().filter(|&&b| b == b'\n').count();
-    if buf.last().is_some_and(|&b| b != b'\n') {
+    if last.is_some_and(|b| b != b'\n') {
         lines += 1;
     }
     (u32::try_from(lines).unwrap_or(u32::MAX), false)
@@ -221,12 +257,13 @@ fn list(root: &Path, base: &BaseRef, path_env: Option<&str>) -> Result<(PathBuf,
         if !others.status.success() {
             return Err("git ls-files failed".into());
         }
+        let mut budget = UntrackedBudget::new(UNTRACKED_BUDGET_BYTES, UNTRACKED_BUDGET_TIME);
         for path in others.stdout.split('\0').filter(|p| !p.is_empty() && lexically_safe(p)) {
             if files.len() >= MAX_CHANGES {
                 truncated = true;
                 break;
             }
-            let (added, binary) = untracked_stats(&top, path);
+            let (added, binary) = untracked_stats(&top, path, &mut budget);
             files.push(CompareFile { path: path.to_string(), status: "?".into(), added, binary, ..CompareFile::default() });
         }
     }
@@ -361,6 +398,26 @@ mod tests {
             })
         );
         assert_eq!(serde_json::from_value::<CompareChanges>(json).unwrap(), changes);
+    }
+
+    #[test]
+    fn untracked_stats_stops_reading_once_the_budget_is_spent() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "1\n2\n3\n").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "1\n2\n3\n").unwrap();
+        std::fs::write(dir.path().join("bin"), b"ab\x00cd").unwrap();
+        // Room for one 6-byte file only: the second is listed without a count.
+        let mut budget = UntrackedBudget::new(10, std::time::Duration::from_secs(60));
+        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut budget), (3, false));
+        assert_eq!(untracked_stats(dir.path(), "b.txt", &mut budget), (0, false));
+        // The 5-byte binary file no longer fits in the 4 bytes left, so it is not probed either.
+        assert_eq!(untracked_stats(dir.path(), "bin", &mut budget), (0, false));
+        // An expired deadline reads nothing even with bytes left.
+        let mut late = UntrackedBudget::new(1 << 20, std::time::Duration::ZERO);
+        assert_eq!(untracked_stats(dir.path(), "a.txt", &mut late), (0, false));
+        assert_eq!(late.bytes_left, 1 << 20);
+        let mut fresh = UntrackedBudget::new(1 << 20, std::time::Duration::from_secs(60));
+        assert_eq!(untracked_stats(dir.path(), "bin", &mut fresh), (0, true));
     }
 
     fn base(kind: BaseKind, from: &str, to: &str) -> BaseRef {
