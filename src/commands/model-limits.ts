@@ -400,7 +400,7 @@ export async function loadSessionLimits(input: LoadSessionLimitsInput): Promise<
   const model = input.model.trim();
   // An account decides by its type and reads only its own credential.
   const type = providerTypeOf(provider, input.configDir);
-  const env = accountCredentialEnv(provider, envWithSavedApiKeys(input.env ?? process.env), input.configDir);
+  const env = accountCredentialEnv(provider, envWithSavedApiKeys(input.env ?? process.env, input.configDir), input.configDir);
   const compat = providerByName(provider, input.configDir);
 
   const limitsPromise: Promise<Pick<ModelLimits, "contextWindow" | "contextSource" | "rateLimit">> =

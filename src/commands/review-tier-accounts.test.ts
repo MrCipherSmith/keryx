@@ -8,8 +8,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import { replaceRoutingLayer } from "../harness/routing/settings";
+import { externalProvidersConfigPath } from "../lib/external-providers";
+import { writeUserExternalSetting } from "../lib/external-switch";
 import { addProviderAccount } from "../lib/provider-accounts";
-import { reviewCommand, tierCatalog } from "./review";
+import { childModelAuthorized, reviewCommand, tierCatalog } from "./review";
 
 const ORIGINAL_CWD = process.cwd();
 const REAL_XDG = process.env.XDG_DATA_HOME;
@@ -105,4 +107,55 @@ test("without a catalogue file the tier catalogue is detected in the same config
   const parsed = JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; routing: { decision: { status: string } } };
   expect(parsed.routing.decision.status).toBe("selected");
   expect(parsed.model).toMatchObject({ provider: account, model: "deepseek-chat" });
+});
+
+// TST-R4-W1-F-001: the config dir is what the external policy and the child classifier read.
+async function planFromExternalDir(setup: (dir: string, account: string) => Promise<void>): Promise<{ model: Record<string, unknown>; routing: { decision: { status: string } } }> {
+  const dir = path.join(ROOT, "config");
+  const account = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
+  await setModelProfileField(account, "deepseek-chat", { field: "contextLength", value: 100_000 }, dir);
+  await setModelProfileField("ollama", "llama3.2", { field: "contextLength", value: 100_000 });
+  await replaceRoutingLayer("user", { cwd: ROOT }, {
+    schemaVersion: 2,
+    categories: { review: { mode: "model", target: { providerId: account, modelId: "deepseek-chat" } } },
+  });
+  await writeFile(
+    path.join(ROOT, "catalog.json"),
+    JSON.stringify([{ name: "ollama", models: ["llama3.2"] }, { name: account, models: ["deepseek-chat"] }]),
+    "utf8",
+  );
+  await setup(dir, account);
+  await reviewCommand(
+    ["tier", "--session-provider", "ollama", "--session-model", "llama3.2", "--catalog", "catalog.json", "--json"],
+    { configDir: dir },
+  );
+  return JSON.parse(logs.join("\n")) as { model: Record<string, unknown>; routing: { decision: { status: string } } };
+}
+
+test("`review tier` reads the external setting and the type-based block list from the config dir (TST-R4-W1-F-001)", async () => {
+  // external is off in the dir and its default block list names deepseek: an account of that type is refused.
+  const blocked = await planFromExternalDir(async (dir) => {
+    writeUserExternalSetting("off", dir);
+  });
+  expect(blocked.routing.decision.status).not.toBe("selected");
+});
+
+test("`review tier` takes the block list from the config dir, not the default one (TST-R4-W1-F-001)", async () => {
+  const allowed = await planFromExternalDir(async (dir) => {
+    writeUserExternalSetting("off", dir);
+    await writeFile(externalProvidersConfigPath(dir), JSON.stringify({ version: 1, providers: [], modelPatterns: [], notes: "" }), "utf8");
+  });
+  expect(allowed.routing.decision.status).toBe("selected");
+  expect(allowed.model).toMatchObject({ model: "deepseek-chat" });
+});
+
+test("childModelAuthorized classifies an account's provider in the config dir it is given (TST-R4-W1-F-001)", () => {
+  const dir = path.join(ROOT, "config");
+  const account = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
+  const session = { providerId: "ollama", modelId: "llama3.2" };
+  const target = { providerId: account, modelId: "deepseek-chat" };
+  const listed = new Set(["ollama", account]);
+
+  expect(childModelAuthorized(session, listed, target, dir)).toBe(true);
+  expect(childModelAuthorized(session, listed, target)).toBe(false);
 });

@@ -1924,9 +1924,9 @@ async function resolveReviewRouting(
   }
   const baseline = { providerId: session.providerId, modelId: session.modelId };
   const parentConnected = connectedPredicateFrom(catalog, baseline);
-  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig);
+  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig, configDir);
   const externalPolicyAllowed = (providerId: string, modelId: string): boolean => external.value === "on"
-    || (!isProviderIdExternal(providerId, externalConfig) && !isModelIdExternal(modelId, externalConfig));
+    || (!isProviderIdExternal(providerId, externalConfig, configDir) && !isModelIdExternal(modelId, externalConfig));
   const targetsByKey = new Map<string, ModelRef>();
   for (const provider of catalog) {
     for (const modelId of provider.models) {
@@ -1939,7 +1939,7 @@ async function resolveReviewRouting(
   const providerFacts = inspectProviderRoutingFacts(targets, (target) => makeRoutingProvider(
     target.providerId,
     target.modelId,
-    { fetch, env },
+    { fetch, env, ...(configDir === undefined ? {} : { configDir }) },
   ).describe());
   const listed = new Set(catalog.map(provider => provider.name));
   const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env, configDir);

@@ -237,6 +237,16 @@ export function providerReportsUsage(provider: string, dir?: string): boolean {
   return providerByName(provider, dir)?.streamUsage === true;
 }
 
+/** The one provider construction every dispatch path shares; `dir` is the config dir an account id is resolved in (the user dir when omitted). */
+function buildDispatchProvider(dispatch: Pick<TriggerDispatch, "provider" | "model" | "baseUrl">, dir?: string): ProviderPort {
+  return makeProvider(dispatch.provider, dispatch.model, {
+    fetch: globalThis.fetch,
+    env: envWithSavedApiKeys(process.env, dir),
+    ...(dir !== undefined ? { configDir: dir } : {}),
+    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
+  });
+}
+
 /** `provider !== "fake"` and construction fell back to the offline `FakeProvider` — the one credential problem both `defaultMakeProvider` and `providerHasUsableCredential` report. */
 function credentialProblem(providerName: string, provider: ProviderPort): string | undefined {
   if (provider instanceof FakeProvider && providerName !== "fake") {
@@ -260,13 +270,9 @@ function credentialProblem(providerName: string, provider: ProviderPort): string
  */
 export function providerHasUsableCredential(
   dispatch: Pick<TriggerDispatch, "provider" | "model" | "baseUrl">,
+  dir?: string,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  const env = envWithSavedApiKeys(process.env);
-  const provider = makeProvider(dispatch.provider, dispatch.model, {
-    fetch: globalThis.fetch,
-    env,
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
-  });
+  const provider = buildDispatchProvider(dispatch, dir);
   const reason = credentialProblem(dispatch.provider, provider);
   return reason === undefined ? { ok: true } : { ok: false, reason };
 }
@@ -281,13 +287,8 @@ function routingDecisionFailure(decision: Exclude<RoutingDecision, { readonly st
  * credential only. A provider that does not report token usage is allowed — the run's cost is then
  * reported as "cost unknown" (owner decision 2026-11-18: cost is reported, never a gate).
  */
-export function makeScheduleProvider(dispatch: TriggerDispatch): ProviderPort | { error: string; code?: DispatchRefusalCode } {
-  const env = envWithSavedApiKeys(process.env);
-  const provider = makeProvider(dispatch.provider, dispatch.model, {
-    fetch: globalThis.fetch,
-    env,
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
-  });
+export function makeScheduleProvider(dispatch: TriggerDispatch, dir?: string): ProviderPort | { error: string; code?: DispatchRefusalCode } {
+  const provider = buildDispatchProvider(dispatch, dir);
   const reason = credentialProblem(dispatch.provider, provider);
   if (reason !== undefined) return { error: reason };
   return provider;
@@ -309,13 +310,7 @@ export function defaultMakeProvider(dispatch: TriggerDispatch, dir?: string): Pr
         "provider whose registry entry sets streamUsage.",
     };
   }
-  const env = envWithSavedApiKeys(process.env, dir);
-  const provider = makeProvider(dispatch.provider, dispatch.model, {
-    fetch: globalThis.fetch,
-    env,
-    ...(dir !== undefined ? { configDir: dir } : {}),
-    ...(dispatch.baseUrl !== undefined ? { baseUrl: dispatch.baseUrl } : {}),
-  });
+  const provider = buildDispatchProvider(dispatch, dir);
   const reason = credentialProblem(dispatch.provider, provider);
   if (reason !== undefined) return { error: reason };
   return provider;
