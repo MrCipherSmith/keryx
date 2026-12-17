@@ -428,6 +428,28 @@ test("AC9: opening the view again (from the rail) takes the chat back; a hidden 
   await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
 });
 
+test("AC9: a project view brought to the front takes the chat back by itself; a hidden assistant view does not", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => text(a.el).includes("open in another window"));
+  // The assistant is not the selected view there: focus leaves the chat where it is.
+  await a.render(false);
+  await React.act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await settle();
+  expect(fake.owner).toBe("project-2");
+  await a.render(true);
+  await waitFor(ready(a));
+  await b.render(true);
+  await waitFor(() => text(b.el).includes("open in another window"));
+  await React.act(async () => { window.dispatchEvent(new window.Event("focus")); });
+  await waitFor(ready(b));
+  expect(fake.owner).toBe("project-2");
+  expect(fake.processes).toBe(1);
+});
+
 test("AC9: an approval card shows in the chat and its answer goes to keryx; a card left pending is handed to the next view", async () => {
   const fake = new FakeAssistant();
   const a = await mount(fake, "project-1");
