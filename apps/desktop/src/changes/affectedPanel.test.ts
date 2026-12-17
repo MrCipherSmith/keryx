@@ -6,7 +6,7 @@ import type {
 } from "../../../../src/integrations/metaproject-explorer-contract";
 import { AffectedPanel } from "./AffectedPanel";
 import {
-  MAX_NEIGHBOR_REQUESTS, fileNodeId, loadAffected, loadAffectedCatalog, type AffectedCatalog, type AffectedClient,
+  CALLERS_CONCURRENCY, MAX_NEIGHBOR_REQUESTS, POOL_RETRY_MS, fileNodeId, loadAffected, loadAffectedCatalog, type AffectedCatalog, type AffectedClient,
 } from "./affected";
 
 type Neighbors = Extract<MetaprojectRequest, { action: "neighbors" }>;
@@ -148,4 +148,63 @@ test("many changed symbols are capped at the request budget", async () => {
   const result = await loadAffected(client, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [{ start: 1, end: 30 }] });
   expect(requests.length).toBe(MAX_NEIGHBOR_REQUESTS);
   expect(result.symbols.filter((symbol) => symbol.callers !== null)).toHaveLength(MAX_NEIGHBOR_REQUESTS - 2);
+});
+
+test("callers load through a bounded pool below the host's read pool", async () => {
+  const symbols = Array.from({ length: 12 }, (_, i) => symbolNode(`s${i}`, i + 1));
+  const { client } = fakeClient(symbols);
+  let inFlight = 0;
+  let peak = 0;
+  const inner = client.neighbors;
+  const bounded: AffectedClient = {
+    ...client,
+    neighbors: async (request) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      try { return await inner(request); } finally { inFlight -= 1; }
+    },
+  };
+  const result = await loadAffected(bounded, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [] });
+  expect(peak).toBeLessThanOrEqual(CALLERS_CONCURRENCY);
+  expect(peak).toBeLessThan(8);
+  expect(result.symbols.every((symbol) => symbol.callers !== null && symbol.callersFailed !== true)).toBe(true);
+});
+
+test("a read refused because the host pool is full is retried once", async () => {
+  const { client } = fakeClient([symbolNode("a", 1)]);
+  const inner = client.neighbors;
+  let refused = 0;
+  const flaky: AffectedClient = {
+    ...client,
+    neighbors: async (request) => {
+      if (request.kinds[0] === "calls" && refused === 0) {
+        refused += 1;
+        throw new Error("unavailable: Too many Review reads are running. Retry shortly.");
+      }
+      return inner(request);
+    },
+  };
+  const result = await loadAffected(flaky, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [] });
+  expect(POOL_RETRY_MS).toBeLessThan(1000);
+  expect(refused).toBe(1);
+  expect(result.symbols[0]!.callersFailed).toBeUndefined();
+  expect(result.symbols[0]!.callers).toHaveLength(1);
+});
+
+test("a superseded load stops issuing requests", async () => {
+  const symbols = Array.from({ length: 10 }, (_, i) => symbolNode(`s${i}`, i + 1));
+  const { client, requests } = fakeClient(symbols);
+  let stale = false;
+  const inner = client.neighbors;
+  const watched: AffectedClient = {
+    ...client,
+    neighbors: async (request) => {
+      const r = await inner(request);
+      if (request.kinds[0] === "defines") stale = true;
+      return r;
+    },
+  };
+  await loadAffected(watched, { graph: "ready", hasSymbolLayer: true }, { path: FILE, changedRanges: [], isStale: () => stale });
+  expect(requests.filter((request) => request.kinds[0] === "calls")).toHaveLength(0);
 });
