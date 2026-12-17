@@ -199,6 +199,20 @@ describe("startAssistant and stopAssistant", () => {
     expect(calls[0]?.detached).toBe(true);
   });
 
+  test("start from a compiled binary does not pass the embedded entry module as a command", async () => {
+    const calls: Array<readonly string[]> = [];
+    await startAssistant({
+      dir,
+      entry: "/$bunfs/root/keryx",
+      isAlive: () => false,
+      spawn: (_command, args) => {
+        calls.push(args);
+        return { pid: 31337, unref: () => undefined };
+      },
+    });
+    expect(calls).toEqual([["assistant", "run", "--dir", dir]]);
+  });
+
   test("start does not spawn a second process when one is running", async () => {
     ensureAssistantDir(dir);
     writeOwnerOnlyFileAtomic(assistantPidPath(dir), "555\n");

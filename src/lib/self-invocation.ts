@@ -16,6 +16,14 @@ export function isCompiledBinaryEntry(entry: string): boolean {
   return entry.startsWith("/$bunfs/") || /^[A-Za-z]:[\\/]~BUN[\\/]/.test(entry);
 }
 
+/**
+ * What precedes keryx's own words when this process starts itself with `process.execPath`: the runtime flags and the
+ * entry script under `bun <entry>`, nothing in a compiled binary (the executable is keryx).
+ */
+export function selfEntryArgs(entry: string | undefined, runtimeFlags: readonly string[] = []): string[] {
+  return entry === undefined || entry === "" || isCompiledBinaryEntry(entry) ? [] : [...runtimeFlags, entry];
+}
+
 /** Assets installed beside the native macOS Desktop sidecar, independent of the project being reviewed. */
 export function desktopResourceDirectory(entry = process.argv[1] ?? "", executable = process.execPath): string | undefined {
   const bin = path.dirname(executable);

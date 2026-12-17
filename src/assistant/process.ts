@@ -45,6 +45,7 @@ import {
   type TelegramLoopState,
 } from "./telegram-runtime";
 import type { AssistantRequest } from "./types";
+import { selfEntryArgs } from "../lib/self-invocation";
 
 // The relay probe and the pid and state files live in ./telegram-runtime, which a chat session can import
 // without the runner; they stay importable from here for the callers that already do.
@@ -399,7 +400,7 @@ export async function startAssistant(options: StartAssistantOptions = {}): Promi
   if (existing !== null) return { ok: false, reason: "already-running", pid: existing };
 
   const entry = options.entry ?? process.argv[1];
-  const args = [...(entry === undefined ? [] : [entry]), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
+  const args = [...selfEntryArgs(entry), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
   let child: SpawnedChild;
   try {
     child = (options.spawn ?? defaultSpawn)(process.execPath, args, { detached: true, stdio: "ignore", env: process.env });

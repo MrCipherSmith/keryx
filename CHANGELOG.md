@@ -5,6 +5,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
+  no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
+  auto-review and review-layers refresh.
+- A reopened ACP session shows a refused or failed tool call as failed, not as completed.
+- Keryx Desktop: bringing a project to the front takes the assistant chat back instead of leaving its last state
+  with "open in another window".
+
 ## [0.6.1] - 2026-12-17
 
 **Keryx Desktop 0.4.1** bundles Keryx CLI 0.6.1. The headline is the assistant chat follow-ups: text sent to a project is marked as the assistant's, late answers reach the chat as a system note, chat-model and rights edits are safer, and every non-read-only tool asks the operator after `sessions_list`. Guide: `docs/docs/guides/assistant-chat.md`.

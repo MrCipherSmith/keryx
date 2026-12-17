@@ -3915,13 +3915,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    *                  `pending` until the matching `tool` message (below)
    *                  updates it — it is never left there if one exists.
    *   `tool`      -> `tool_call_update` for the call it answers
-   *                  (`toolCallId`), status `completed`. A `NormalizedMessage`
-   *                  keeps no separate success/failure marker once persisted
-   *                  (only the text content, which may itself say "not
-   *                  executed" or similar) — `completed` is the honest
-   *                  approximation available from stored history; a message
-   *                  with no matching prior `tool_call` (a transcript hand-
-   *                  edited or from a schema this replay does not expect)
+   *                  (`toolCallId`), status `failed` when the stored message is
+   *                  marked `isError` (a refused or broken call) and
+   *                  `completed` otherwise; a message with no matching prior
+   *                  `tool_call` (a transcript hand-edited or from a schema
+   *                  this replay does not expect)
    *                  still gets a fresh `tool_call`/`tool_call_update` pair
    *                  rather than being dropped.
    *   `system`    -> DROPPED. F-9: system has no ACP chunk home at all, and
@@ -3940,7 +3938,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    */
   function replayHistory(sessionId: string, history: readonly NormalizedMessage[]): void {
     let parentTurn = 0;
-    const spawnCalls = new Set<string>();
     for (const message of history) {
       if (message.role === "system") {
         if (isRestoredSystemLine(message)) {
@@ -4004,7 +4001,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(message.content) });
         }
         for (const call of message.toolCalls ?? []) {
-          if (call.name === "spawn_subagent") spawnCalls.add(call.id);
           sendUpdate(sessionId, {
             sessionUpdate: "tool_call",
             toolCallId: call.id,
@@ -4023,7 +4019,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sendUpdate(sessionId, {
         sessionUpdate: "tool_call_update",
         toolCallId,
-        status: spawnCalls.delete(toolCallId) && message.isError ? "failed" : "completed",
+        status: message.isError === true ? "failed" : "completed",
         content: [{ type: "content", content: textBlock(message.content) }],
         rawOutput: message.content,
       });
