@@ -97,6 +97,11 @@ export interface AssistantRequest {
    * the ask and the post never answers a row its session already gave up on. Absent on rows written before it.
    */
   deadlineMs?: number;
+  /**
+   * The process that waits for the answer, stamped when it asks. Once it is gone nobody can use an answer, and the
+   * assistant closes the row. Absent on rows written before it.
+   */
+  askerPid?: number;
 }
 
 /** The deadline a row is judged by: the shorter of the one its session waits with (when stamped) and `liveMs`. */

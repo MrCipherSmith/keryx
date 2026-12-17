@@ -66,6 +66,9 @@ export function requestProblems(value: unknown): string[] {
   if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {
     problems.push("deadlineMs is not a positive whole number");
   }
+  if (value.askerPid !== undefined && (typeof value.askerPid !== "number" || !Number.isSafeInteger(value.askerPid) || value.askerPid <= 0)) {
+    problems.push("askerPid is not a process id");
+  }
   return problems;
 }
 

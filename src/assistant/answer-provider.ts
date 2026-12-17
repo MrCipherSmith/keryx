@@ -22,8 +22,10 @@
 // the row does not carry what the permission layer knew (its `ApprovalMeta`).
 
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
-import { awaitResolution, submitRequest } from "./broker";
+import { redactSensitiveText } from "../security/service";
+import { awaitResolution, submitRequest, type SubmitResult } from "./broker";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
+import { journalUndelivered } from "./journal";
 import { buildProposalPrompt } from "./input-minimisation";
 import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
@@ -197,6 +199,27 @@ export type AskViaAssistantResult =
 
 export const DEFAULT_POLL_MS = 500;
 
+/**
+ * A request the inbox refused never reaches the operator, so it leaves a journal line saying why. The line
+ * carries the reason and the request's identity, never its arguments; the project path is redacted.
+ */
+function journalRefusal(request: AssistantRequest, reason: Extract<SubmitResult, { ok: false }>["reason"], dir: string | undefined): void {
+  try {
+    journalUndelivered(
+      {
+        request: { id: request.id, sessionId: redactSensitiveText(request.sessionId), project: redactSensitiveText(request.project), class: request.class },
+        ruleMatched: null,
+        rightsVersion: null,
+        model: null,
+        note: `not relayed: the assistant inbox refused the request (${reason})`,
+      },
+      dir,
+    );
+  } catch {
+    // The journal cannot be written; the session's own human legs still decide.
+  }
+}
+
 export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
   if (!deps.optedIn) return { kind: "not-opted-in" };
   try {
@@ -204,9 +227,17 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
     const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
     // The row carries the deadline this session waits with, so the assistant never answers it after the session
     // gave up, whatever config.json says by the time the row is posted (review r2 F-020).
-    const stamped: AssistantRequest = Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { ...request, deadlineMs } : request;
+    // No deadline is not stamped. The pid lets the assistant close the row if this process dies while it waits.
+    const stamped: AssistantRequest = {
+      ...request,
+      askerPid: process.pid,
+      ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
+    };
     const submitted = submitRequest(stamped, deps.dir);
-    if (!submitted.ok) return { kind: "fall-back-to-human", reason: submitted.reason };
+    if (!submitted.ok) {
+      journalRefusal(request, submitted.reason, deps.dir);
+      return { kind: "fall-back-to-human", reason: submitted.reason };
+    }
     const outcome = await awaitResolution(request.id, {
       deadlineMs,
       pollMs: deps.pollMs ?? DEFAULT_POLL_MS,

@@ -48,6 +48,8 @@ import { isNotModified } from "../remote/format-html";
 import { isBotApiError, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
 import { listPending, requestStatus, resolveRequest } from "./broker";
+import { dropOrphaned, isOrphaned } from "./stale";
+import { processIsAlive } from "./telegram-runtime";
 import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
@@ -108,6 +110,8 @@ export interface CallbackDeps {
    * called on every press and sweep (production: config.json read live, as the sessions read it).
    */
   deadlineMs: number | (() => number);
+  /** Test seam: whether the process waiting for a row still runs. */
+  isAlive?: (pid: number) => boolean;
   /** Test seam: the clock, in milliseconds. */
   now?: () => number;
   /** How long an `other` prompt waits for the operator's text. */
@@ -125,7 +129,7 @@ export interface SweepReport {
 export interface CallbackHandler {
   /** Handle one batch of updates. Never throws. */
   handle(updates: BotUpdate[]): Promise<void>;
-  /** Close the rows whose deadline passed with no answer. Never throws. */
+  /** Close the rows whose deadline passed with no answer, or whose session is gone. Never throws. */
   sweep(): Promise<SweepReport>;
 }
 
@@ -145,6 +149,7 @@ function clip(text: string, max: number): string {
 
 export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const now = deps.now ?? Date.now;
+  const isAlive = deps.isAlive ?? processIsAlive;
   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
@@ -319,6 +324,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     return true;
   };
 
+  /** Close a posted row whose session process is gone, and take the buttons away. */
+  const closeOrphaned = async (request: AssistantRequest, record: EscalationRecord): Promise<boolean> => {
+    if (!dropOrphaned(request, deps.dir)) return false;
+    await editClosed(record, "Closed", "the session that asked is gone; nothing waits for this answer");
+    return true;
+  };
+
   /** The one place an operator answer is recorded. Every caller has already passed the checks above. */
   const commitAnswer = async (
     request: AssistantRequest,
@@ -391,6 +403,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       await notice(query.id, "Unknown request.");
       return;
     }
+    if (isOrphaned(read.request, isAlive)) {
+      await closeOrphaned(read.request, record);
+      await notice(query.id, "The session that asked is gone.");
+      return;
+    }
     if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
       await notice(query.id, "This request has expired.");
@@ -452,6 +469,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const status = requestStatus(waiting.requestId, deps.dir);
     const read = readRequest(waiting.requestId, deps.dir);
     if (!status.ok || status.status !== "pending" || !read.ok) return;
+    if (isOrphaned(read.request, isAlive)) {
+      await closeOrphaned(read.request, record);
+      return;
+    }
     if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
       return;
@@ -515,6 +536,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
                 settledChecked.add(request.id);
               }
             }
+          }
+          if (isOrphaned(request, isAlive)) {
+            const gone = readEscalation(request.id, deps.dir);
+            if (gone !== undefined && (await closeOrphaned(request, gone))) report.expired.push(request.id);
+            continue;
           }
           const recorded = recordedDeadlines.get(request.id);
           if (!isExpired(request, recorded === undefined ? {} : { deadlineMs: recorded }, deadlineNow)) continue;
