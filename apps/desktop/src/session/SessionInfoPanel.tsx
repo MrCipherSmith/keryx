@@ -7,7 +7,7 @@ import { Icon } from "../components/Icon";
 import { useToast } from "../components/Toasts";
 import type { SessionState, TokenPair } from "./reducer";
 import { modelOption } from "./useAcpSession";
-import { modelChoices, providerOf } from "./Composer";
+import { modelChoices, providerLabelOf, providerOf } from "./Composer";
 import { SessionAttention } from "./SessionAttention";
 import type { PendingAsk, PendingPermission } from "./dialogQueue";
 import { contextFill } from "./ContextMeter";
@@ -74,6 +74,8 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({ git, gitRefresh
   const modelId = model?.currentValue || null;
   const choice = useMemo(() => selectedChoice(model), [model]);
   const provider = choice && providerOf(choice);
+  // An account is shown under its name (as on the composer chip); the id stays in the tooltip.
+  const providerLabel = choice && providerLabelOf(choice);
   const thoughtLevel = state.configOptions.find(option => option.category === "thought_level" || option.id === "thought_level");
   const reportedEffort = model?._meta?.keryx?.reasoningEffort;
   const effort = optionName(thoughtLevel) ?? (typeof reportedEffort === "string" ? reportedEffort : undefined);
@@ -156,7 +158,7 @@ export const SessionInfoPanel = memo(function SessionInfoPanel({ git, gitRefresh
         <section className="info-section" aria-label="Agent">
           <div className="info-row">
             <span className="info-key">Provider</span>
-            <span className="info-val truncate" title={provider || undefined}>{provider || "—"}</span>
+            <span className="info-val truncate" title={provider || undefined}>{providerLabel || "—"}</span>
           </div>
           <div className="info-row">
             <span className="info-key">Model</span>

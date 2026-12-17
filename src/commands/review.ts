@@ -83,6 +83,7 @@ import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
 import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
 import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
@@ -212,7 +213,7 @@ import { detectProviders } from "./select";
 import { resolveCallerSession, type SessionSource } from "../lib/caller-session";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { readCallerCatalogue } from "../lib/caller-catalogue";
-import { providerClass, resolveChildModel } from "../harness/child/model";
+import { providerClassIn, resolveChildModel } from "../harness/child/model";
 import { shellChildReadOnlyProfile } from "../harness/policy/profiles";
 import {
   decideDispatchModel,
@@ -358,6 +359,7 @@ import {
   type ConformTarget,
 } from "../review/conform-report";
 import { hasCredential, runModelTurn } from "../harness/provider/single-turn";
+import { providerTypeOf } from "../lib/provider-accounts";
 
 // ---------------------------------------------------------------------------
 // Flags
@@ -688,6 +690,11 @@ function rejectReviewFlags(args: readonly string[], allowed: readonly string[], 
 /** Test seam: whether a person is at a terminal. Default: stdin and stdout are both TTYs. */
 export interface ReviewCommandSeams {
   tierCatalog?: typeof tierCatalog;
+  /**
+   * Test seam: the config dir `review tier` classifies accounts, reads credentials, profiles and the
+   * external policy in, end to end. Default: the user's config dir.
+   */
+  configDir?: string;
   isTerminal?: () => boolean;
   /** Test seam: reads a PR's state and head for `complete`. Default: the GitHub tracker adapter. */
   prLookup?: PrLookup;
@@ -955,7 +962,7 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "tier") {
-      await runTier(args.slice(1), seams?.tierCatalog);
+      await runTier(args.slice(1), seams?.tierCatalog, seams?.configDir);
       return;
     }
     if (command === "checkouts") {
@@ -1087,8 +1094,8 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     if (command === "plan") {
       // All tier lookups in this plan share one session and provider catalogue.
       let catalog: ReturnType<typeof tierCatalog> | undefined;
-      const planSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext) =>
-        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session) };
+      const planSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
+        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
       await runPlan(args.slice(1), { rejectUnknownFlags: rejectReviewFlags, run: (stepArgs) => captureReviewStep(stepArgs, planSeams) });
       return;
     }
@@ -1900,11 +1907,13 @@ async function resolveReviewRouting(
   planned?: ModelClass,
   /** `catalog` is the session host's own: a provider it lists is one the host can reach, as the dispatcher reads it. */
   hostCatalogue = false,
+  /** The config dir the plan classifies and reads credentials in; the user data dir when omitted. */
+  configDir?: string,
 ): Promise<RoutingDecisionReceipt> {
   const observedAt = new Date().toISOString();
-  const env = envWithSavedApiKeys();
-  const external = await resolveExternalSetting({ cwd });
-  const { config: externalConfig } = loadExternalProvidersConfig();
+  const env = envWithSavedApiKeys(process.env, configDir);
+  const external = await resolveExternalSetting({ cwd, ...(configDir === undefined ? {} : { dir: configDir }) });
+  const { config: externalConfig } = loadExternalProvidersConfig(configDir);
   if (session.providerId === "" || session.modelId === "") {
     // Routing measures every candidate against the caller's session model; without one the
     // snapshot is refused with a bare "baseline is invalid" that names neither cause nor fix.
@@ -1916,9 +1925,9 @@ async function resolveReviewRouting(
   }
   const baseline = { providerId: session.providerId, modelId: session.modelId };
   const parentConnected = connectedPredicateFrom(catalog, baseline);
-  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig);
+  const policyConnected = externalAllowedConnectedPredicate(parentConnected, external.value === "on", externalConfig, configDir);
   const externalPolicyAllowed = (providerId: string, modelId: string): boolean => external.value === "on"
-    || (!isProviderIdExternal(providerId, externalConfig) && !isModelIdExternal(modelId, externalConfig));
+    || (!isProviderIdExternal(providerId, externalConfig, configDir) && !isModelIdExternal(modelId, externalConfig));
   const targetsByKey = new Map<string, ModelRef>();
   for (const provider of catalog) {
     for (const modelId of provider.models) {
@@ -1931,20 +1940,20 @@ async function resolveReviewRouting(
   const providerFacts = inspectProviderRoutingFacts(targets, (target) => makeRoutingProvider(
     target.providerId,
     target.modelId,
-    { fetch, env },
+    { fetch, env, ...(configDir === undefined ? {} : { configDir }) },
   ).describe());
   const listed = new Set(catalog.map(provider => provider.name));
-  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env);
+  const credentialsAvailable = (target: ModelRef): boolean => hostCatalogue ? listed.has(target.providerId) : hasCredential(target.providerId, env, configDir);
   const policyAllowed = (target: ModelRef): boolean => externalPolicyAllowed(target.providerId, target.modelId);
   // Planning for a session's dispatcher: a model it would refuse a child is not offered here either.
-  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target);
+  const parentAllowed = (target: ModelRef): boolean => !hostCatalogue || childModelAuthorized(baseline, listed, target, configDir);
   const policyRevision = routingPolicyRevision(targets, (target) => ({
     credentialsAvailable: credentialsAvailable(target),
     policyAllowed: policyAllowed(target),
     parentAllowed: parentAllowed(target),
     cooldown: false,
   }));
-  const profiles = loadModelProfiles();
+  const profiles = loadModelProfiles(configDir);
   let request: RoutingRequest = {
     requestId: `review:${randomUUID()}`,
     category,
@@ -2024,9 +2033,10 @@ async function applyReviewRoutingCategory(
   category: "review" | "subagents" = "review",
   planned?: ModelClass,
   hostCatalogue = false,
+  configDir?: string,
 ): Promise<ReviewRoutingResult> {
   const resolve = (candidate?: DeskReviewModel) => resolveReviewRouting(
-    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue,
+    cwd, catalog, session, routingConfig, routingTask, routingRequirements, undefined, candidate, category, planned, hostCatalogue, configDir,
   );
   let receipt = await resolve(pool[0]);
   for (let i = 1; i < pool.length && receipt.decision.status !== "selected"; i++) receipt = await resolve(pool[i]);
@@ -2065,7 +2075,7 @@ async function applyReviewRoutingCategory(
   };
 }
 
-async function runTier(args: string[], discover = tierCatalog): Promise<void> {
+async function runTier(args: string[], discover = tierCatalog, configDir?: string): Promise<void> {
   if (args.includes("--help") || args.includes("-h")) {
     printTierHelp();
     return;
@@ -2076,7 +2086,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
   // The model printed here is the one the reviewer is expected to run on, so it is resolved from the category the
   // dispatcher will resolve for it. Flags that repeat the hosted session still come from that session.
   const category = reviewerDispatchCategory(source === "env" || resolveCallerSession().source === "env");
-  const catalog = await discover(args, session);
+  const catalog = await discover(args, session, configDir);
   const routingRoot = deskReviewRoutingRoot() ?? process.cwd();
   const settings = readRoutingSettings({ cwd: routingRoot });
   const routingConfig = normalizeRoutingConfig(settings.layers, ROUTING_NORMALIZATION);
@@ -2131,6 +2141,7 @@ async function runTier(args: string[], discover = tierCatalog): Promise<void> {
     category,
     plannedClass,
     discover === tierCatalog && readsHostCatalogue(args),
+    configDir,
   );
   // The class this decision asked for, when a class decided it. The reviewer's `spawn_subagent` call must carry the
   // same one: without it the dispatcher classifies the task text on its own and may pick another model.
@@ -2315,11 +2326,11 @@ export function sessionModelFromArgs(
  * every candidate (`resolveChildModel`), over the same inputs. The provider is one the host lists (the session's own
  * when it lists none), it is a provider keryx can classify, and the child's read-only policy permits its class.
  */
-export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef): boolean {
+export function childModelAuthorized(session: ModelRef, listedProviders: ReadonlySet<string>, target: ModelRef, configDir?: string): boolean {
   return resolveChildModel(
     session,
     { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
-    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass },
+    { allowedProviders: listedProviders.size > 0 ? listedProviders : new Set([session.providerId]), policy: shellChildReadOnlyProfile(), providerClass: providerClassIn(configDir) },
   ).ok;
 }
 
@@ -2333,7 +2344,7 @@ function readsHostCatalogue(args: string[], env: NodeJS.ProcessEnv = process.env
     && ((env.KERYX_REVIEW_SESSION_ID ?? "") !== "" || readCallerCatalogue(env) !== undefined);
 }
 
-async function tierCatalog(args: string[], session: SessionModelContext): Promise<readonly DiscoveredProvider[]> {
+export async function tierCatalog(args: string[], session: SessionModelContext, configDir?: string): Promise<readonly DiscoveredProvider[]> {
   const file = optionValue(args, "--catalog");
   if (file !== undefined) {
     // The two guards below name the flag, the file and the shape. These two
@@ -2389,17 +2400,17 @@ async function tierCatalog(args: string[], session: SessionModelContext): Promis
     return sessionRoutingCatalogue(await loadRoutingProviders(false), session.providerId)
       .map(row => ({ ...row, models: [...(row.models ?? [])] }));
   }
-  const env = envWithSavedApiKeys();
-  const detected = await detectProviders({ fetch, env });
-  const hasKey = typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.length > 0;
-  const catalog = detected.filter(d => d.name !== "anthropic" || hasKey);
+  const env = envWithSavedApiKeys(process.env, configDir);
+  const detected = await detectProviders({ fetch, env, ...(configDir === undefined ? {} : { configDir }) });
+  // Anthropic rows (the first account and every further one) only with their own key.
+  const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
   // A Desktop coordinator already authenticated on its own model. Its router
   // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && session.providerId === "openai-codex" &&
-      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env)) {
-    return await withLiveCodexModels([...catalog, { name: session.providerId }]);
+  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === OPENAI_CODEX_TYPE &&
+      !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
+    return await withLiveCodexModels([...catalog, { name: session.providerId }], undefined, configDir);
   }
-  return await withLiveCodexModels(catalog);
+  return await withLiveCodexModels(catalog, undefined, configDir);
 }
 
 /**

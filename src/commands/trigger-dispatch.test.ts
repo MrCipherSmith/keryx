@@ -11,7 +11,7 @@ import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runTriggerOnce, triggerCommand } from "./trigger";
-import { deniedUnattendedApproval, dispatchLockPath, providerReportsUsage, sandboxedHealthGate, triggerDispatchScratchParent, type HealthGateResult } from "./trigger-dispatch";
+import { defaultMakeProvider, deniedUnattendedApproval, dispatchLockPath, providerReportsUsage, sandboxedHealthGate, triggerDispatchScratchParent, type HealthGateResult } from "./trigger-dispatch";
 import type { ApproverProvenance } from "./agent";
 import { planUnattendedSandbox, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { evaluateTriggerBudget, reserveTriggerSpend } from "../trigger/run";
@@ -28,6 +28,8 @@ import { withFileLock } from "../lib/fs";
 import { getProjectPermissionMode, setProjectPermissionMode } from "../lib/permission-mode-config";
 import { loadShellPermissions, shellPermissionsPath } from "../lib/shell-permissions";
 import { acquireCwd, releaseCwd } from "../lib/test-cwd";
+import { addProviderAccount } from "../lib/provider-accounts";
+import { FakeProvider } from "../harness/provider/fake-provider";
 import { normalizeRoutingConfig, type NormalizedRoutingConfig } from "../harness/routing/config";
 import type { RoutingRequest } from "../harness/routing/routing-request";
 import { createRoutingSnapshot, type RoutingSnapshot } from "../harness/routing/snapshot";
@@ -1357,5 +1359,40 @@ describe("routing: unattended flow dispatch", () => {
     expect(provider.calls()).toBe(0);
     expect(record.dispatch?.refusal).toBe("routing-blocked");
     expect(record.detail).toContain(reason);
+  });
+});
+
+describe("an account id resolves in the dispatch's config dir (ARC-R3-W6-F-002)", () => {
+  async function accountDir(apiKey?: string): Promise<{ dir: string; id: string }> {
+    const dir = await mkdtemp(path.join(tmpdir(), "keryx-dispatch-accounts-"));
+    return { dir, id: addProviderAccount("anthropic", apiKey === undefined ? {} : { apiKey }, dir) };
+  }
+  const entry = (provider: string) => ({ provider, model: "m", permissionMode: "trust", baseUrl: undefined }) as unknown as Parameters<typeof defaultMakeProvider>[0];
+
+  test("the default provider of a dispatch builds a further account from its own key in the given dir", async () => {
+    const { dir, id } = await accountDir("sk-test-only-second");
+    try {
+      const built = defaultMakeProvider(entry(id), dir);
+      expect("error" in built).toBe(false);
+      expect(built instanceof FakeProvider).toBe(false);
+      // In the user dir that id is no account, and the type's usage rule cannot be told.
+      const unresolved = defaultMakeProvider(entry(id));
+      expect("error" in unresolved && unresolved.code).toBe("provider-usage-unknown");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a dispatch run resolves the entry's account in deps.routingConfigDir: no key there is a credential refusal, not an unknown-usage one", async () => {
+    const { dir, id } = await accountDir();
+    try {
+      await writeTriggers([dispatchEntry({ provider: id })]);
+      await run(scripted([]), { makeProvider: undefined, routingConfigDir: dir });
+      const record = await lastRecord();
+      expect(record.detail).toContain("no usable credential");
+      expect(record.detail).not.toContain("not known to report token usage");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -1,6 +1,7 @@
 import path from "node:path";
 import type { AgentIO } from "./agent";
 import { makeProvider } from "../harness/provider/make-provider";
+import { providerTypeOf } from "../lib/provider-accounts";
 import type { ProviderPort } from "../harness/provider/types";
 import { loadShellConfig } from "../lib/shell-config";
 import { createReviewAgentHost, type ReviewAgentHost, type ReviewAgentHostOptions } from "./review-agents-runtime/host";
@@ -112,7 +113,7 @@ export async function runReviewAgentsServeCommand(
     const provider = (deps.makeProvider ?? makeProvider)(providerName, modelId, {
       fetch: globalThis.fetch,
       configDir,
-      ...(providerName === "openai-codex" ? {} : { credentials }),
+      ...(providerTypeOf(providerName, configDir) === "openai-codex" ? {} : { credentials }),
       ...(saved.provider === providerName && saved.baseUrl !== undefined ? { baseUrl: saved.baseUrl } : {}),
     });
     if (["fake", "fake-provider"].includes(provider.describe().descriptor.providerId)) {

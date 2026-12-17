@@ -32,6 +32,7 @@ import {
   providerByName,
   resolveProviderBaseUrl,
   resolveModelsForPicker,
+  type OpenAiCompatProvider,
 } from "./providers";
 // Flow 327: the three curated lists moved to `./curated-model-lists.ts` so
 // `src/harness/routing/model-profile.ts`'s curated profile seed table (PRD
@@ -39,6 +40,8 @@ import {
 // file's own `../commands/providers` dependency. Re-imported here under the
 // same names so every other reference in this file is unchanged.
 import { ANTHROPIC_MODELS, GEMINI_MODELS } from "./curated-model-lists";
+import { accountCredentialEnv, listFurtherAccounts, providerTypeOf, type ProviderAccountSummary } from "../lib/provider-accounts";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 
 type ShellIO = {
   lines: AsyncIterable<string>;
@@ -180,21 +183,11 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     detected.push({ name: "ollama", models: ollamaModels, baseUrl });
   }
 
-  const anthropicKey = deps.env.ANTHROPIC_API_KEY;
-  void anthropicKey;
-  detected.push({
-    name: "anthropic",
-    label: "Anthropic",
-    envKey: "ANTHROPIC_API_KEY",
-    note: "Claude · API key",
-    models: [...ANTHROPIC_MODELS],
-  });
+  detected.push(anthropicRow("anthropic", "Anthropic"));
+  detected.push(codexRow(OPENAI_CODEX_PICKER.name, OPENAI_CODEX_PICKER.label));
 
-  detected.push({ name: OPENAI_CODEX_PICKER.name, label: OPENAI_CODEX_PICKER.label, models: [...OPENAI_CODEX_PICKER.models], note: "ChatGPT subscription · browser device login" });
-
-  const geminiKey = deps.env.GEMINI_API_KEY ?? deps.env.GOOGLE_API_KEY;
-  if (typeof geminiKey === "string" && geminiKey.length > 0) {
-    detected.push({ name: "gemini", models: [...GEMINI_MODELS] });
+  if (hasGeminiKey(deps.env)) {
+    detected.push(geminiRow("gemini"));
   }
 
   // Hosted OpenAI-compatible providers (OpenRouter, DeepSeek, Z.AI GLM, Cerebras,
@@ -206,20 +199,76 @@ export async function detectProviders(deps: DetectProvidersDeps): Promise<Detect
     if (!isProviderPlatformSupported(p, platform)) {
       continue;
     }
-    detected.push({
-      name: p.name,
-      models: [...p.models],
-      baseUrl: resolveProviderBaseUrl(p, deps.env),
-      label: p.label,
-      ...(p.chatPath !== undefined ? { chatPath: p.chatPath } : {}),
-      ...(p.modelsPath !== undefined ? { modelsPath: p.modelsPath } : {}),
-      ...(p.note !== undefined ? { note: p.note } : {}),
-      ...(p.envKey !== undefined ? { envKey: p.envKey } : {}),
-    });
+    detected.push(registryRow(p, resolveProviderBaseUrl(p, deps.env)));
+  }
+
+  for (const account of listFurtherAccounts(deps.configDir)) {
+    const row = accountRow(account, deps, platform);
+    if (row !== undefined) detected.push(row);
   }
 
   detected.push({ name: "fake", models: [...FAKE_MODELS] });
   return detected;
+}
+
+const CODEX_NOTE = "ChatGPT subscription · browser device login";
+
+// One builder per row kind, used for a type's first account and for every
+// further account of it alike, so the two rows differ only in name and label
+// (review finding ARC-W2-F-009).
+
+function anthropicRow(name: string, label: string): DetectedProvider {
+  return { name, label, envKey: "ANTHROPIC_API_KEY", note: "Claude · API key", models: [...ANTHROPIC_MODELS] };
+}
+
+function codexRow(name: string, label: string): DetectedProvider {
+  return { name, label, models: [...OPENAI_CODEX_PICKER.models], note: CODEX_NOTE };
+}
+
+/** The gemini row; `label` only for a further account (the built-in row has none). */
+function geminiRow(name: string, label?: string): DetectedProvider {
+  return { name, ...(label !== undefined ? { label } : {}), models: [...GEMINI_MODELS] };
+}
+
+/** Whether `env` holds a gemini key: `GEMINI_API_KEY`, else `GOOGLE_API_KEY`. */
+function hasGeminiKey(env: Readonly<Record<string, string | undefined>>): boolean {
+  const key = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+  return typeof key === "string" && key.length > 0;
+}
+
+/** A registry entry's row at `baseUrl`: the entry's own name and label, which for an account are its id and name. */
+function registryRow(p: OpenAiCompatProvider, baseUrl: string): DetectedProvider {
+  return {
+    name: p.name,
+    models: [...p.models],
+    baseUrl,
+    label: p.label,
+    ...(p.chatPath !== undefined ? { chatPath: p.chatPath } : {}),
+    ...(p.modelsPath !== undefined ? { modelsPath: p.modelsPath } : {}),
+    ...(p.note !== undefined ? { note: p.note } : {}),
+    ...(p.envKey !== undefined ? { envKey: p.envKey } : {}),
+  };
+}
+
+/**
+ * The picker row of a further account: its type's row under the account id and
+ * name. A registry type's row comes from {@link providerByName}, which already
+ * carries the account's name and the endpoint provider construction uses (the
+ * one saved for the account, else the type's default under its env override,
+ * resolved against `deps.env`). Every account is listed whether or not it
+ * holds a credential, gemini included (review finding LOG-W2-F-005): the
+ * operator created it, and a surface shows one without a credential as not
+ * signed in so it can be reconnected or removed. Only the built-in gemini row
+ * is key-gated. `undefined` for a type with no row here or one unsupported on
+ * this platform.
+ */
+function accountRow(account: ProviderAccountSummary, deps: DetectProvidersDeps, platform: string): DetectedProvider | undefined {
+  if (account.type === OPENAI_CODEX_TYPE) return codexRow(account.id, account.name);
+  if (account.type === "anthropic") return anthropicRow(account.id, account.name);
+  if (account.type === "gemini") return geminiRow(account.id, account.name);
+  const entry = providerByName(account.id, deps.configDir, deps.env);
+  if (entry === undefined || !isProviderPlatformSupported(entry, platform)) return undefined;
+  return registryRow(entry, entry.baseUrl);
 }
 
 /**
@@ -287,7 +336,7 @@ export interface PickProviderModelDeps {
 
 class SubscriptionSelectionError extends Error {}
 
-async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelDeps, fetchFn: typeof fetch): Promise<void> {
+async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelDeps, fetchFn: typeof fetch, account: string): Promise<void> {
   const controller = new AbortController();
   const cancel = (): void => controller.abort();
   const signal = deps.signal === undefined ? controller.signal : AbortSignal.any([controller.signal, deps.signal]);
@@ -295,7 +344,7 @@ async function loginSubscriptionInReadline(io: ShellIO, deps: PickProviderModelD
   try {
     io.write("Connect your ChatGPT subscription (Ctrl+C to cancel).\n");
     const result = await loginDeviceCode({
-      provider: "openai-codex",
+      provider: account,
       fetch: (url, init) => fetchFn(url, init),
       signal,
       ...(deps.configDir === undefined ? {} : { dir: deps.configDir }),
@@ -327,9 +376,25 @@ export async function pickProviderModel(
   const env = deps.env ?? process.env;
   // `detectProviders()` always lists anthropic so `/connect` can prompt for a key;
   // without one, selecting it would build an unusable FakeProvider. Drop it here
-  // unless a key is present.
-  const hasAnthropicKey = typeof env.ANTHROPIC_API_KEY === "string" && env.ANTHROPIC_API_KEY.length > 0;
-  const detected = allDetected.filter((d) => d.name !== "anthropic" || hasAnthropicKey);
+  // unless a key is present — for an account, its OWN key.
+  const typeOf = (name: string): string => providerTypeOf(name, deps.configDir);
+  const hasAnthropicKey = (name: string): boolean => {
+    const key = accountCredentialEnv(name, env, deps.configDir).ANTHROPIC_API_KEY;
+    return typeof key === "string" && key.length > 0;
+  };
+  // A further gemini account is listed with or without a key (accountRow), but picking one
+  // with none would build the same unusable offline provider: drop it the same way. Gemini
+  // has no sign-in other than a key, so a key-less further account cannot be used.
+  const hasGeminiAccountKey = (name: string): boolean => {
+    const key = accountCredentialEnv(name, env, deps.configDir).GEMINI_API_KEY;
+    return typeof key === "string" && key.length > 0;
+  };
+  const detected = allDetected.filter((d) => {
+    const type = typeOf(d.name);
+    if (type === "anthropic") return hasAnthropicKey(d.name);
+    if (type === "gemini" && d.name !== type) return hasGeminiAccountKey(d.name);
+    return true;
+  });
   if (detected.length === 0) throw new Error("No usable providers available; configure a provider credential first.");
   const iterator = io.lines[Symbol.asyncIterator]();
   const nextLine = async (): Promise<string | undefined> => {
@@ -376,24 +441,25 @@ export async function pickProviderModel(
     break;
   }
 
-  if (chosenProvider.name === "openai-codex" && loadOAuthGrant("openai-codex", deps.configDir) === undefined) {
-    await loginSubscriptionInReadline(io, deps, fetchFn);
+  const isCodex = typeOf(chosenProvider.name) === OPENAI_CODEX_TYPE;
+  if (isCodex && loadOAuthGrant(chosenProvider.name, deps.configDir) === undefined) {
+    await loginSubscriptionInReadline(io, deps, fetchFn, chosenProvider.name);
   }
   // Stage 2 — live model list when the network is up; curated offline fallback.
   io.write(`Fetching models for ${chosenProvider.name}…\n`);
   const modelOptions = deps.configDir === undefined ? {} : { configDir: deps.configDir };
   let resolved = await resolveModelsForPicker(fetchFn, chosenProvider, env, modelOptions);
-  if (chosenProvider.name === "openai-codex" && resolved.failure?.kind === "rejected") {
-    await loginSubscriptionInReadline(io, deps, fetchFn);
+  if (isCodex && resolved.failure?.kind === "rejected") {
+    await loginSubscriptionInReadline(io, deps, fetchFn, chosenProvider.name);
     resolved = await resolveModelsForPicker(fetchFn, chosenProvider, env, modelOptions);
   }
-  if (chosenProvider.name === "openai-codex" && (resolved.source !== "live" || resolved.models.length === 0)) {
-    throw new SubscriptionSelectionError("ChatGPT subscription models are unavailable. Try again or run `keryx auth login openai-codex`.");
+  if (isCodex && (resolved.source !== "live" || resolved.models.length === 0)) {
+    throw new SubscriptionSelectionError(`ChatGPT subscription models are unavailable. Try again or run \`keryx auth login ${chosenProvider.name}\`.`);
   }
   const models = resolved.models.length > 0 ? resolved.models : chosenProvider.models;
   if (resolved.source === "live") {
     io.write(`  (${models.length} model(s) from API)\n`);
-  } else if (providerByName(chosenProvider.name) !== undefined) {
+  } else if (providerByName(chosenProvider.name, deps.configDir) !== undefined) {
     io.write(`  (offline/API fallback · ${models.length} curated model(s))\n`);
   }
 

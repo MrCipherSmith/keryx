@@ -135,3 +135,16 @@ test("Agent follows the shown session's model, effort and permission mode, inclu
     Provider: "—", Model: "Opus 5.5", "Reasoning effort": "—", "Permission mode": "—",
   });
 });
+
+test("REG-R4-W3-F-001: an account's models show its name as the Provider, and the id in the tooltip", async () => {
+  const model = {
+    ...MODEL, currentValue: "deepseek-2/deepseek-chat",
+    options: [{ value: "deepseek-2/deepseek-chat", name: "deepseek-chat", description: "Work" }],
+  };
+  const state = { ...reducer.shownView(reducer.initialState), sessionId: ID, configOptions: [model] };
+  await act(async () => root.render(React.createElement(ToastProvider, null,
+    React.createElement(SessionInfoPanel, { git: null, state, permissions: [], asks: [], onShowSubagent: () => {}, cwd: "/work/app", projectName: "app" }))));
+  const val = [...host.querySelectorAll('[aria-label="Agent"] .info-row')].find(r => r.querySelector(".info-key")?.textContent === "Provider")!.querySelector(".info-val")!;
+  expect(val.textContent).toBe("Work");
+  expect(val.getAttribute("title")).toBe("deepseek-2");
+});
