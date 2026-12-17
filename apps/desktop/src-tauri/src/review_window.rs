@@ -179,6 +179,16 @@ pub(crate) struct Detached {
     pub can_comment: bool,
 }
 
+/// The outcome of reserving a review window for a project view (`ProjectWindows::reserve_review`).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Reservation {
+    /// The view had no review window: the label is now registered (pending until its window opens) and
+    /// the payload is the project the view shows. The caller opens the window, or forgets the label on failure.
+    Reserved(String),
+    /// The view already has this review window (open or still being opened): focus it instead.
+    Existing(String),
+}
+
 /// Detached review windows by label. Kept inside the project registry's lock (`projects::Inner`).
 #[derive(Debug, Default)]
 pub(crate) struct Registry(HashMap<String, Detached>);
@@ -300,17 +310,21 @@ pub async fn review_detach(app: AppHandle, webview: Webview, state: ReviewPlace,
     let place = state.checked()?;
     let owner = webview.label().to_owned();
     let windows = app.state::<ProjectWindows>();
-    // One review window per project view: a second Detach brings the first forward and answers with its label.
-    if let Some(existing) = windows.reviews_owned_by(&owner).into_iter().next() {
-        if let Some(window) = app.get_webview_window(&existing) {
-            let _ = window.unminimize();
-            let _ = window.set_focus();
-        }
-        return Ok(existing);
-    }
     let label = window_label(NEXT_WINDOW.fetch_add(1, Ordering::SeqCst) + 1);
-    // Registered before the window exists, so a project close that races the build still closes it.
-    let project = windows.attach_review(&owner, &label, can_comment.unwrap_or(false))?;
+    // One review window per project view, decided and registered under one lock so two Detach invokes
+    // cannot both pass. Registered before the window exists, so a project close that races the build
+    // still closes it.
+    let project = match windows.reserve_review(&owner, &label, can_comment.unwrap_or(false))? {
+        Reservation::Existing(existing) => {
+            // A second Detach brings the first forward and answers with its label.
+            if let Some(window) = app.get_webview_window(&existing) {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            return Ok(existing);
+        }
+        Reservation::Reserved(project) => project,
+    };
     let opened = share_root(&app, &owner, &label, &project, &place.cwd)
         .and_then(|()| open_window(&app, &label, &project, &place));
     if let Err(error) = opened {
