@@ -176,6 +176,12 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * nothing. Any other answer, an error or no answer is a tool error.
    */
   assistantSendToProject: "_keryx/assistant/send_to_project",
+  /**
+   * Agent → client request, assistant profile, only when the client advertised `_meta.keryx.assistantIncoming`:
+   * `{ id, text, at }`, a message an allowed user wrote in the assistant's Telegram topic. The client sends it into
+   * its chat like a typed message and answers `{ accepted: true }`, or `false` while it cannot yet.
+   */
+  assistantIncoming: "_keryx/assistant/incoming",
 } as const;
 
 /**
@@ -195,7 +201,7 @@ export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
  * shell profile's, plus `_keryx/assistant/send_to_project` for the assistant profile.
  */
 export function acpProfileExtensions(profile: AcpProfile): string[] {
-  return profile === "assistant" ? [...shellProfileExtensions(profile), KERYX_ACP_EXTENSION_METHODS.assistantSendToProject] : shellProfileExtensions(profile);
+  return profile === "assistant" ? [...shellProfileExtensions(profile), KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, KERYX_ACP_EXTENSION_METHODS.assistantIncoming] : shellProfileExtensions(profile);
 }
 
 function shellProfileExtensions(profile: AcpProfile): string[] {

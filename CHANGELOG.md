@@ -7,6 +7,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- **The desktop assistant chat is in Telegram too.** What you type and what the assistant replies are posted to the
+  machine topic, and a message an allowed user writes in that topic is sent into the same chat, shown in the app and
+  answered in the topic. **The chat's text then leaves the machine for Telegram**, redacted like other outgoing text;
+  stopping the background assistant or `KERYX_ASSISTANT=0` turns it off. Keryx Desktop must be running with the chat
+  opened; otherwise the bot says so and queues nothing.
 - **Keryx Desktop sessions can now be answered from Telegram.** Their permission requests and questions are handed
   to the assistant and posted to its Telegram topic; the card in the app stays, and the first answer wins. **Request
   text (the command or question, the project and session names) now leaves this machine for Telegram** (and for the

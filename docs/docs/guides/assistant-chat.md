@@ -99,6 +99,17 @@ An approval from the assistant chat appears as a card in the chat. When the back
 
 To set up the bot, see the next section.
 
+## The chat in Telegram
+
+While the background assistant runs with Telegram set up, the chat is mirrored into the machine topic of its group: what you type in the app, and the assistant's reply, split into several messages when long (a very long reply ends with "the rest is in the app"). Secrets are redacted first, as for other outgoing text. **The chat's text then leaves the machine for Telegram.** Stop the assistant process, or start the app with `KERYX_ASSISTANT=0`, to stop that.
+
+It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. It runs under the chat's current permission mode, and approvals come with buttons as usual.
+
+- Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later.
+- While a turn runs, the message joins the chat's queue.
+- Messages starting with `/` are refused. Messages in project topics are not read.
+- The bot must be able to read group messages: turn privacy mode off with BotFather, or make the bot an administrator.
+
 ## Configure it in Settings → Assistant
 
 Open **Settings** and choose the **Assistant** tab. It works without a project open, from a project window or from the welcome screen. Each section reads the saved values when the tab opens and shows what was saved after you press Save.

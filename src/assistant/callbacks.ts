@@ -70,8 +70,9 @@ import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
+import { chatListening, queueIncoming } from "./chat-mailbox";
 import { topicProject } from "./project-topics";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { ANSWERED_IN_CHAT_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
@@ -128,6 +129,8 @@ export interface CallbackHandler {
   /** Close the rows whose deadline passed with no answer. Never throws. */
   sweep(): Promise<SweepReport>;
 }
+
+const OTHER_PROMPT = "Reply here with your answer to:";
 
 interface AwaitingOther {
   requestId: string;
@@ -409,7 +412,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         const prompt = await sendToAssistantTopic(
           { bot: deps.bot, ...dirOption, telegram },
           {
-            text: `Reply here with your answer to: ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
+            text: `${OTHER_PROMPT} ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
           },
           topicProject(read.request),
@@ -430,6 +433,29 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     await notice(query.id, outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.");
   };
 
+  /**
+   * A message an allowed user wrote in the machine topic, with no "Other answer" waiting for it, goes to the app's
+   * assistant chat (chat-mailbox.ts). Messages anywhere else are not read.
+   */
+  const handleChatMessage = async (message: BotMessage, fromId: number, text: string): Promise<void> => {
+    const telegram = currentTelegram();
+    if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
+    if (message.message_thread_id === undefined || message.message_thread_id !== readAssistantTopicId(deps.dir, telegram)) return;
+    // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
+    if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
+    const refusal = text.startsWith("/")
+      ? "Commands are not run from Telegram. Write the request in words."
+      : !chatListening(deps.dir)
+        ? "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued."
+        : undefined;
+    try {
+      if (refusal === undefined) queueIncoming(deps.dir, text, now());
+      else await sendToAssistantTopic({ bot: deps.bot, ...dirOption, telegram }, { text: refusal });
+    } catch {
+      event("chat-message-failed", String(message.message_id));
+    }
+  };
+
   const handleMessage = async (message: BotMessage): Promise<void> => {
     const fromId = message.from?.id;
     const text = message.text?.trim();
@@ -437,7 +463,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     // Only a message in the topic the prompt went to counts as the reply.
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
-    if (waiting === undefined) return;
+    if (waiting === undefined) {
+      await handleChatMessage(message, fromId, text);
+      return;
+    }
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     if (waiting.expiresAt <= now()) {

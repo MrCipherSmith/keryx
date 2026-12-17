@@ -19,6 +19,7 @@ import { resolve as resolvePath } from "node:path";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
+import { createChatBridge } from "./assistant-chat-bridge";
 import { assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
@@ -520,6 +521,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   // Operator assistant (flow 540): undefined unless this connection opted in, read once here. The assistant
   // profile is the assistant's own chat (flow 541): its approvals always race a relay leg to the assistant's bot.
   const assistant = createAssistantSeam(assistantSeamOptionsFor(profile, options.assistant));
+  /** The assistant chat mirrored into its Telegram topic, both ways. */
+  const chatBridge = profile === "assistant" ? createChatBridge(options.assistant) : undefined;
 
   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
 
@@ -2275,6 +2278,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     initialized = true;
     clientCapabilities = capabilities;
+    if ((capabilities?._meta?.keryx as { assistantIncoming?: unknown } | undefined)?.assistantIncoming === true) {
+      chatBridge?.listen((message) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantIncoming, message));
+    }
     return {
       protocolVersion: negotiation.version,
       agentCapabilities: KERYX_AGENT_CAPABILITIES,
@@ -3369,6 +3375,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(hubText) });
     }
     let finishIssueActivity: (() => void) | undefined;
+    // The assistant chat only: a turn the operator started, from the app or from the Telegram topic.
+    const chatTurn = wake === undefined && terminalResults === undefined && !resumePreparation
+      ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text)
+      : undefined;
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
@@ -3419,6 +3429,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       };
       const turnUpdates = (id: string, update: AcpSessionUpdate): void => {
         sendUpdate(id, update);
+        if (update.sessionUpdate === "tool_call") chatTurn?.boundary();
+        else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) chatTurn?.text(update.content.text);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
         if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) trackHubPreview(turn, hubShares.state(id) !== "off", { text: update.content.text });
@@ -3617,6 +3629,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
+      chatTurn?.finish(turn.cancelled);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
       // Released on EVERY exit path — a normal finish, a thrown error, and a
@@ -4487,6 +4500,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     hubSessions?.close();
     sideQuestions.close();
     providers?.close();
+    chatBridge?.close();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only
     // boundary every session this process created actually has. The same
