@@ -326,6 +326,14 @@ describe("client commands", () => {
     expect(r.calls).toHaveLength(0);
   });
 
+  test("a bare /model opens the picker even when keryx advertises it as a text command", async () => {
+    const r = rig();
+    const commands = [{ name: "model", description: "", _meta: { keryx: { surface: "text" as const } } }];
+    await runCommandLine("/model", { ...r.deps, commands });
+    expect(r.log).toEqual(["model:"]);
+    expect(r.calls).toHaveLength(0);
+  });
+
   test("mode and model arguments resolve by id or name", () => {
     const modes = { currentModeId: "ask", availableModes: [{ id: "ask", name: "Ask" }, { id: "auto", name: "Auto" }] };
     expect(resolveMode(modes, "AUTO")).toBe("auto");

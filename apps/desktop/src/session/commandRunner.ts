@@ -119,7 +119,9 @@ export async function runCommandLine(line: string, deps: RunDeps, opts: RunOptio
   const name = command.name.toLowerCase();
   const routingDialog = name === "routing" && !parsed.args && meta.routingTiers
     && deps.hasCommandMethod && deps.client && deps.ui.openRouting;
-  switch (routingDialog ? "dialog" : commandSurface(command)) {
+  // Bare `/model` opens the searchable picker here; keryx would only print the list as text.
+  const picker = name === "model" && !parsed.args;
+  switch (routingDialog || picker ? "dialog" : commandSurface(command)) {
     case "client":
     case "dialog":
       return runClient(name, parsed.args, deps, card, refuse);

@@ -33,10 +33,12 @@ interface Props {
   label: string;
   width?: number;
   footer?: ReactNode;
+  /** Controls that stay put above the items (a search field); an element marked `data-menu-search` takes the focus. */
+  header?: ReactNode;
 }
 
 /** A keyboard-navigable popover menu anchored to a button. */
-export function Menu({ anchor, items, onClose, placement = "below", closeOnScroll = false, label, width = 280, footer }: Props) {
+export function Menu({ anchor, items, onClose, placement = "below", closeOnScroll = false, label, width = 280, footer, header }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: -9999, top: -9999 });
   useEscape(onClose);
@@ -63,6 +65,13 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
   // Focus the first (or checked) item once per opening: a changing item count must not take focus back.
   useLayoutEffect(() => {
     if (!anchor) return;
+    // With a search field the checked row is only scrolled into view: typing has to work at once.
+    const search = ref.current?.querySelector<HTMLElement>("[data-menu-search]");
+    if (search) {
+      search.focus();
+      ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
     const first =
       ref.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ??
       ref.current?.querySelector<HTMLElement>('[role^="menuitem"]:not([disabled])');
@@ -124,7 +133,10 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
       all[(i + 1) % all.length]?.focus();
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      all[(i - 1 + all.length) % all.length]?.focus();
+      all[i < 0 ? all.length - 1 : (i - 1 + all.length) % all.length]?.focus();
+    } else if (e.key === "Enter" && (e.target as HTMLElement).hasAttribute("data-menu-search")) {
+      e.preventDefault();
+      all[0]?.click();
     } else if (e.key === "Tab") {
       inside.current = false;
       onClose();
@@ -135,6 +147,7 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
     <div ref={ref} className="menu" role="menu" aria-label={label} style={{ ...pos, width }} onKeyDown={onKeyDown}
       onFocus={() => { inside.current = true; }}
       onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) inside.current = false; }}>
+      {header ? <div className="menu-top">{header}</div> : null}
       {items.map((it) => {
         if (it.kind === "separator") return <div key={it.id} className="menu-sep" role="separator" />;
         if (it.kind === "header") return <div key={it.id} className="menu-header">{it.label}</div>;

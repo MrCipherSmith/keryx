@@ -13,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfile, type AcpProfile } from "../acp/profile";
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
-import { acpModelChoice, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+import { acpModelChoice, acpModelValue, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
 import { providerAccountName } from "../lib/provider-accounts";
 import { loadAssistantConfig } from "../assistant/config";
 import { setAssistantChatModel } from "../assistant/config-write";
@@ -407,15 +407,17 @@ export function shellModelSource(
         ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
         ...(deps.probeBaseUrl !== undefined ? { baseUrl: deps.probeBaseUrl } : {}),
       }));
-  const modelsFor =
+  // `free` collects the wire values the listing itself marks free: the same response, no second request.
+  const modelsFor: (provider: DetectedProvider, free: Set<string>) => Promise<readonly string[]> =
     deps.modelsFor ??
-    (async (provider: DetectedProvider) =>
-      (
-        await resolveModelsForPicker(globalThis.fetch, provider, envWithSavedApiKeys(process.env, deps.configDir), {
-          timeoutMs: MODEL_LIST_TIMEOUT_MS,
-          ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
-        })
-      ).models);
+    (async (provider, free) => {
+      const result = await resolveModelsForPicker(globalThis.fetch, provider, envWithSavedApiKeys(process.env, deps.configDir), {
+        timeoutMs: MODEL_LIST_TIMEOUT_MS,
+        ...(deps.configDir !== undefined ? { configDir: deps.configDir } : {}),
+      });
+      for (const id of result.free ?? []) free.add(acpModelValue(provider.name, id));
+      return result.models;
+    });
   // An account's choices show its name as their provider; the value stays `<accountId>/<model>`.
   const labelled = (choice: AcpModelChoice): AcpModelChoice => withProviderLabel(choice, providerAccountName(choice.providerId, deps.configDir));
   const runnable = (provider: DetectedProvider): boolean => {
@@ -433,11 +435,12 @@ export function shellModelSource(
         models: [launch.modelId],
       };
       const providers = [launchEntry, ...detected.filter((entry) => entry.name !== launch.providerId && runnable(entry))];
+      const free = new Set<string>();
       const listed = await Promise.all(
         providers.map(async (entry) => {
           let models: readonly string[];
           try {
-            models = await modelsFor(entry);
+            models = await modelsFor(entry, free);
           } catch {
             models = entry.models;
           }
@@ -454,7 +457,7 @@ export function shellModelSource(
           choices.push(choice);
         }
       }
-      return choices;
+      return choices.map((choice) => (free.has(choice.value) ? { ...choice, free: true } : choice));
     },
     bind: async (choice) => {
       const refresh = deps.refreshGrants;

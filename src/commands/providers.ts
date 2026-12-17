@@ -47,6 +47,7 @@ import { formatAccountRow, providerAccountRef, withAccountRef } from "../lib/pro
 import { furtherAccountHasCredential } from "../lib/provider-account-rules";
 import { positionalArgs } from "../lib/positional-args";
 import {
+  isFreeVariantModelId,
   parseModelProfileFieldsFromBody,
   refreshModelProfiles,
   type ProfileRefreshSummary,
@@ -378,6 +379,8 @@ export interface ModelsResolveResult {
   source: ModelsResolveSource;
   /** Present exactly when `models` is empty and a live probe was attempted. */
   failure?: ModelsFailure;
+  /** Ids the same `/models` response prices at zero for input and output, or names `:free`. */
+  free?: string[];
 }
 
 /** Longest error body read from a failed `/models` probe before giving up on it. */
@@ -637,7 +640,11 @@ export async function fetchOpenAiCompatModelsDetailed(
         // Swallowed — see doc above.
       }
     }
-    return { models, source: "live" };
+    const priced = parseModelProfileFieldsFromBody(bounded.value);
+    const free = models.filter(
+      (id) => isFreeVariantModelId(id) || (priced[id]?.priceInputPerMillion === 0 && priced[id]?.priceOutputPerMillion === 0),
+    );
+    return { models, source: "live", ...(free.length > 0 ? { free } : {}) };
   } catch (err) {
     // An abort is the timeout above, not a network fault — say which.
     const aborted = controller.signal.aborted;
