@@ -1001,7 +1001,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       turn?.permissionRequestIds.add(id);
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
-    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", request, stateRef: stateRefOf(sessionId, turn) });
+    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", sessionName: registry.get(sessionId)?.handle.summary.title, request, stateRef: stateRefOf(sessionId, turn) });
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
@@ -1570,6 +1570,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
+        sessionName: registry.get(sessionId)?.handle.summary.title,
         tool: ask.approval.tool,
         input: ask.approval.input,
         ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),

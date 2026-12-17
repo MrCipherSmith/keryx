@@ -21,8 +21,8 @@
 // answer the session acts on. Anything else is not claimed.
 //
 // A row the session settled elsewhere is closed `dropped` here and journaled (`journalDropped`), like
-// every other way a row leaves the assistant's hands; the assistant takes the buttons away on the next
-// press. The session is the only writer that knows the race settled, so the drop is written here.
+// every other way a row leaves the assistant's hands; the assistant takes the buttons away on its next
+// poll. The session is the only writer that knows the race settled, so the drop is written here.
 //
 // The relay (flow 541, R22). A session of the `assistant` profile is the assistant's own chat. The server
 // builds its seam with `asker: "assistant-chat"` (`assistantSeamOptionsFor`), which needs no
@@ -41,6 +41,7 @@ import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { journalDropped } from "../assistant/journal";
+import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
@@ -99,7 +100,7 @@ export function stateRefOf(sessionId: string, turn: object | undefined): string 
 export interface ApprovalLegContext {
   sessionId: string;
   project: string;
-  sessionName?: string;
+  sessionName?: string | undefined;
   tool: string;
   input: string;
   meta?: ApprovalMeta;
@@ -112,7 +113,7 @@ export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "all
 export interface AskLegContext {
   sessionId: string;
   project: string;
-  sessionName?: string;
+  sessionName?: string | undefined;
   request: AskUserRequest;
   stateRef: string;
 }
@@ -120,6 +121,18 @@ export interface AskLegContext {
 export interface AssistantSeam {
   approvalLeg(context: ApprovalLegContext): ApprovalLeg;
   askLeg(context: AskLegContext): (signal: AbortSignal) => Promise<AskUserAnswer | undefined>;
+}
+
+/** Titles a session has before it is named; they say nothing to the operator. */
+const UNNAMED_TITLES: ReadonlySet<string> = new Set(["", "New session", "Untitled session", "Untitled"]);
+
+/**
+ * The session title as the row's display name. A title holding something secret-shaped is left out: the
+ * broker refuses a whole row that does, and the request matters more than its name.
+ */
+function sessionNameField(title: string | undefined): { sessionName?: string } {
+  const name = clip(title?.trim() ?? "", 200);
+  return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
 }
 
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
@@ -196,7 +209,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           reason: clip(context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
-          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...sessionNameField(context.sessionName),
           ...askerField,
         };
         void askViaAssistant(request, { ...base, signal }).then((result) => {
@@ -250,7 +263,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
-          ...(context.sessionName === undefined ? {} : { sessionName: context.sessionName }),
+          ...sessionNameField(context.sessionName),
           ...askerField,
         };
         const pending = askViaAssistant(request, { ...base, signal });

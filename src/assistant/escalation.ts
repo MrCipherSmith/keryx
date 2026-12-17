@@ -3,13 +3,15 @@
 // For every pending broker row that has not been posted yet, this step asks the AnswerProvider for its
 // suggestion and sends ONE message into the machine's assistant topic:
 //
-//   1 the request in one line, and its effective class
-//   2 project and session
-//   3 why the operator is being asked
-//   4 the suggested answer, with its reason
-//   5 the full request, redacted (for a question: the question and every option, the recommended one
-//     marked, and which option Allow selects)
+//   1 the project (folder name) and the session title
+//   2 what is wanted, and the full request, redacted: the command or path as it is, any other argument
+//     in a second block (for a question: the question and every option, the recommended one marked,
+//     and which option Allow selects)
+//   3 why the operator is being asked, and the suggested answer when there is one
+//   4 the technical line last: the effective class and the full project path
 //   then only the buttons the request kind can use (`answerVerbs`).
+//
+// Once a row is closed the message is cut to one line: project, request and outcome.
 //
 // The operator can never allow what they cannot see. The full request is shown up to `DETAIL_MAX`
 // characters; when anything is still cut, no Allow button is offered and the message says to answer at
@@ -62,8 +64,9 @@ import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
+import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
-import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
@@ -212,8 +215,10 @@ export interface EscalationRecord {
   threadId: number;
   messageId: number;
   sentAt: string;
-  /** The Telegram HTML as sent, so the final state can be the same text plus one line. */
+  /** The Telegram HTML as sent. */
   text: string;
+  /** The one line (HTML) the message is cut to once closed. Absent on older records, which keep `text`. */
+  headline?: string;
   /** Why the request came to the operator (the provider's reason). */
   reason: string;
   model: string | null;
@@ -270,6 +275,7 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (!isRecord(value) || value.requestId !== requestId) return undefined;
     if (typeof value.chatId !== "number" || typeof value.threadId !== "number" || typeof value.messageId !== "number") return undefined;
     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
+    if (value.headline !== undefined && typeof value.headline !== "string") return undefined;
     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
     if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
     if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
@@ -310,13 +316,14 @@ export function sessionClosure(status: ResolvedStatus, resolution: AssistantReso
   if (status === "dropped" && resolution?.reason === ANSWERED_IN_CHAT_REASON) {
     return { label: "Answered", closing: "answered in the assistant chat", notice: "Already answered in the chat." };
   }
-  return { label: "Closed", closing: resolution?.reason ?? status, notice: `Already ${status}.` };
+  const closing = resolution?.reason === SETTLED_BY_SESSION_REASON ? "settled in the session (answered there or cancelled)" : (resolution?.reason ?? status);
+  return { label: "Closed", closing, notice: `Already ${status}.` };
 }
 
 // ---------------------------------------------------------------------------------------------
 // The message.
 
-const REQUEST_LINE_MAX = 300;
+const SUMMARY_MAX = 120;
 const FIELD_MAX = 150;
 const REASON_MAX = 300;
 /**
@@ -332,26 +339,27 @@ function oneLine(text: string, max: number): string {
   return flat.length > max ? `${clipSafe(flat, max - 1)}…` : flat;
 }
 
-function argsSummary(args: unknown): string {
-  if (typeof args === "string") return args;
-  if (isRecord(args)) {
-    for (const key of ["command", "question", "path", "file_path", "url"]) {
-      const value = args[key];
-      if (typeof value === "string" && value.length > 0) return value;
-    }
-    try {
-      return JSON.stringify(args);
-    } catch {
-      return "";
-    }
-  }
-  return args === undefined || args === null ? "" : String(args);
+/** The request in one line: the command, path or question, else the tool. */
+export function requestSummary(request: Pick<AssistantRequest, "tool" | "args">, max: number = SUMMARY_MAX): string {
+  const { main } = readableArgs(request.args);
+  return oneLine(main.length > 0 ? main : request.tool, max);
 }
 
-/** The request in one line: the tool and the part of its arguments an operator reads. */
-export function requestLine(request: AssistantRequest): string {
-  const summary = argsSummary(request.args);
-  return oneLine(summary.length === 0 ? request.tool : `${request.tool}: ${summary}`, REQUEST_LINE_MAX);
+/** `<b>project</b> · what`: the line a closed message is cut to. */
+export function headlineOf(request: AssistantRequest): string {
+  return `<b>${escapeHtml(projectTitle(request))}</b> · ${escapeHtml(requestSummary(request))}`;
+}
+
+/** The project's folder name; the assistant's own chat is named as itself. */
+function projectTitle(request: AssistantRequest): string {
+  return isAssistantChatRequest(request) ? "Assistant chat" : oneLine(projectName(request.project), FIELD_MAX);
+}
+
+/** What the request wants, in words. */
+function wantText(request: AssistantRequest): string {
+  if (isAskRow(request)) return "Asks you a question";
+  if (request.tool === "shell_exec") return "Wants to run a command";
+  return `Wants to use ${oneLine(request.tool, FIELD_MAX)}`;
 }
 
 /** The reason line, in words. An unknown reason is shown as it is, redacted and clipped. */
@@ -387,27 +395,27 @@ function clipSafe(text: string, max: number): string {
 }
 
 /**
- * The full request as the operator reads it before allowing: every argument, whitespace kept. Each option
- * stays on its own line: a line break inside an id, label or description is shown as `⏎`, so option text
- * cannot draw an extra option line or a false "(recommended)" mark (SEC-R2-002). Not yet redacted or marked.
+ * The full request as the operator reads it before allowing: every argument, whitespace kept. `main` is the
+ * command, path or question; `rest` is every other argument, shown in its own block so the text of `main`
+ * cannot draw a false argument line. Each question option stays on its own line: a line break inside an id,
+ * label or description is shown as `⏎`, so option text cannot draw an extra option line or a false
+ * "(recommended)" mark (SEC-R2-002). Not yet redacted or marked.
  */
-function fullRequestText(request: AssistantRequest): string {
+function fullRequest(request: AssistantRequest): ReadableArgs {
   const ask = askArgsOf(request);
   if (ask !== undefined) {
     const options = ask.options.map((option) => {
       const description = option.description.trim().length === 0 ? "" : ` - ${flattenLines(option.description)}`;
       return `${flattenLines(option.id)}: ${flattenLines(option.label)}${option.recommended ? " (recommended)" : ""}${description}`;
     });
-    return [ask.question, "", "Options:", ...options, "", `Own answer allowed: ${ask.allowFreeform ? "yes" : "no"}`].join("\n");
+    return { main: [ask.question, "", "Options:", ...options, "", `Own answer allowed: ${ask.allowFreeform ? "yes" : "no"}`].join("\n"), rest: "" };
   }
-  const { args } = request;
-  if (typeof args === "string") return args;
-  if (args === undefined || args === null) return "";
-  try {
-    return JSON.stringify(args, null, 2) ?? String(args);
-  } catch {
-    return String(args);
-  }
+  return readableArgs(request.args);
+}
+
+function fullRequestText(request: AssistantRequest): string {
+  const { main, rest } = fullRequest(request);
+  return [main, rest].filter((part) => part.length > 0).join("\n");
 }
 
 export interface RenderedEscalation {
@@ -425,30 +433,35 @@ const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "Allow", deny: "Deny"
 
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
-  const session = request.sessionName !== undefined && request.sessionName.trim().length > 0 ? request.sessionName : request.sessionId;
-  const suggested =
-    view.suggestion === undefined
-      ? "none."
-      : `${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`;
+  const session = request.sessionName?.trim() ?? "";
   const raw = fullRequestText(request);
   const hiddenChars = hasHiddenChars(raw);
-  const full = markHidden(redactSensitiveText(raw));
+  const shownText = (text: string): string => markHidden(redactSensitiveText(text));
+  const full = shownText(raw);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
   const cutBySession = askArgsOf(request)?.truncated === true;
   const fitsHere = full.length <= DETAIL_MAX;
   const fullyShown = fitsHere && !cutBySession;
-  const shown = fitsHere ? full : `${clipSafe(full, DETAIL_MAX)}…`;
   const ask = isAskRow(request);
   // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here.
   const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || (fullyShown && !hiddenChars));
+  const block = (text: string): string => `<pre>${escapeHtml(text)}</pre>`;
+  const { main, rest } = fullRequest(request);
+  const blocks: string[] = [];
+  if (!fitsHere) blocks.push(block(`${clipSafe(full, DETAIL_MAX)}…`));
+  else if (full.length === 0) blocks.push(block(request.tool));
+  else {
+    if (main.length > 0) blocks.push(block(shownText(main)));
+    if (rest.length > 0) blocks.push("Other arguments:", block(shownText(rest)));
+  }
   const lines = [
-    `<b>Request</b>: ${escapeHtml(requestLine(request))}`,
-    `<b>Class</b>: ${escapeHtml(effectiveClass(request))}`,
-    `<b>Project</b>: ${escapeHtml(oneLine(request.project, FIELD_MAX))} | <b>Session</b>: ${escapeHtml(oneLine(session, FIELD_MAX))}`,
+    `<b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
+    escapeHtml(wantText(request)),
+    ...blocks,
     `<b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}`,
-    `<b>Suggested answer</b>: ${escapeHtml(suggested)}`,
-    `<b>Full request</b>:`,
-    `<pre>${escapeHtml(shown.length === 0 ? request.tool : shown)}</pre>`,
+    ...(view.suggestion === undefined
+      ? []
+      : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`]),
   ];
   if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
@@ -467,6 +480,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     }
     lines.push(`<b>Deny</b>: ${escapeHtml("dismisses the question.")} <b>Other answer</b>: ${escapeHtml("reply with an option id or label, or your own answer if the question takes one.")}`);
   }
+  lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(request.project, FIELD_MAX)}`)}</i>`);
   const row = (list: CallbackVerb[]) => list.map((verb) => ({ text: BUTTON_TEXT[verb], callback_data: callbackData(verb, request.id) }));
   const firstRow = row(verbs.filter((verb) => verb !== "other"));
   const inlineKeyboard: InlineKeyboard = [
@@ -476,9 +490,11 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
 }
 
-/** The posted text with one closing line and no buttons. `closing` is plain text; it is escaped here. */
-export function finalText(record: Pick<EscalationRecord, "text">, label: string, closing: string): string {
-  return `${record.text}\n\n<b>${escapeHtml(label)}</b>: ${escapeHtml(oneLine(closing, REASON_MAX))}`;
+/** The closed message: the headline and the outcome on one line, no buttons. `closing` is plain text. */
+export function finalText(record: Pick<EscalationRecord, "text" | "headline">, label: string, closing: string): string {
+  const head = record.headline ?? record.text;
+  const gap = record.headline === undefined ? "\n\n" : " — ";
+  return `${head}${gap}<b>${escapeHtml(label)}</b>: ${escapeHtml(oneLine(closing, REASON_MAX))}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -638,6 +654,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           messageId: sent.messageId,
           sentAt: new Date(now()).toISOString(),
           text: rendered.text,
+          headline: headlineOf(row),
           reason,
           model,
           rightsVersion: base.rightsVersion,
@@ -659,13 +676,27 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
       }
       await deps.bot
-        .editMessageText({ chatId: deps.telegram.chatId, messageId: sent.messageId, text: finalText({ text: rendered.text }, "Closed", "this request could not be recorded; answer it where the session asks"), parseMode: "HTML" })
+        .editMessageText({ chatId: deps.telegram.chatId, messageId: sent.messageId, text: finalText({ text: rendered.text, headline: headlineOf(row) }, "Closed", "this request could not be recorded; answer it where the session asks"), parseMode: "HTML" })
         .catch(() => undefined);
       continue;
     }
 
     journal(row.id, () => journalEscalation({ ...base, ruleMatched: reason, model }, deps.dir));
     report.sent.push(row.id);
+
+    // The session may have settled the request while the message was on its way: the sweep only watches rows
+    // it saw pending, so this message is closed here.
+    const after = requestStatus(row.id, deps.dir);
+    const posted = readEscalation(row.id, deps.dir);
+    if (posted !== undefined && after.ok && after.status === "dropped") {
+      const closure = sessionClosure(after.status, after.resolution);
+      try {
+        await deps.bot.editMessageText({ chatId: posted.chatId, messageId: posted.messageId, text: finalText(posted, closure.label, closure.closing), parseMode: "HTML" });
+        writeEscalation({ ...posted, closedAt: new Date(now()).toISOString(), closeOutcome: "edited" }, deps.dir);
+      } catch {
+        event("edit-failed", row.id);
+      }
+    }
   }
   return report;
 }
