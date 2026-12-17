@@ -326,3 +326,21 @@ test("keys: Cmd+Shift+D toggles, Esc closes only while open, other chords do not
   expect(reviewKeyAction(key("Escape"), null, false)).toBeNull();
   expect(reviewKeyAction(key("Escape", { defaultPrevented: true }), null, true)).toBeNull();
 });
+
+test("a base queued during a re-read and answered unavailable does not switch the base on a later read", () => {
+  let s = loaded();
+  s = run(s, { type: "turnEnded" });
+  s = run(s, { type: "selectBase", kind: "pr" });
+  expect(s.pendingKind).toBe("pr");
+  s = run(s, { type: "basesLoaded", req: s.basesReq, value: BASES });
+  expect(s.baseKind).toBe("local");
+  expect(s.pendingKind).toBeNull();
+  const prReady: CompareBases = {
+    ...BASES,
+    pr: { available: true, mergeBase: "aaaaaaaaaaaa", headRev: "bbbbbbbbbbbb", headMissingLocally: false } as CompareBases["pr"],
+  };
+  s = run(s, { type: "turnEnded" });
+  s = run(s, { type: "basesLoaded", req: s.basesReq, value: prReady });
+  expect(s.baseKind).toBe("local");
+  expect(s.base).toEqual({ kind: "local", fromRev: "HEAD", toRev: WORKTREE });
+});
