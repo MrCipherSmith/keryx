@@ -333,15 +333,23 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   useEffect(() => {
     if (isTauri()) void reviewOwnerState(ready).catch(() => {});
   }, [ready]);
-  const addForwardedComment = useRef((_: LineComment) => {});
-  addForwardedComment.current = (c: LineComment) => {
+  const addForwardedComment = useRef((_: LineComment, __: string | null): boolean => false);
+  addForwardedComment.current = (c: LineComment, id: string | null) => {
     const added = handle()?.addLineComment(c) ?? false;
-    // The detached window keeps the comment's text until it hears this.
-    void reviewCommentResult(added, added ? null : "The session cannot take a comment now.").catch(() => {});
+    // The detached window keeps the comment's text until it hears this; the id tells it which comment this answers.
+    void reviewCommentResult(added, added ? null : "The session cannot take a comment now.", id).catch(() => {});
     if (!added) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
+    return added;
   };
   useEffect(() => {
-    const off = onReviewComment(commentHandler(cwd, (c) => addForwardedComment.current(c)));
+    // A comment sent again under the id of one already added is answered "added" again, not added twice.
+    const off = onReviewComment(
+      commentHandler(
+        cwd,
+        (c, id) => addForwardedComment.current(c, id),
+        (id) => void reviewCommentResult(true, null, id).catch(() => {}),
+      ),
+    );
     return () => void off.then((unlisten) => unlisten()).catch(() => {});
   }, [cwd]);
   useEffect(() => {

@@ -35,19 +35,28 @@ export const REVIEW_TURN_ENDED_EVENT = "projects://review-turn-ended";
 export interface ReviewComment {
   cwd: string;
   comment: LineComment;
+  /** This request's id: the owner echoes it in its answer, and adds a comment of an id it already took only once. */
+  id?: string;
 }
 
 /** The owner's answer to a forwarded comment (`CommentResult` in review_window.rs). */
 export interface CommentResult {
   accepted: boolean;
   reason: string | null;
+  /** The id of the request this answers; null from an owner that sends none. */
+  id: string | null;
 }
 
 /** An answer read from the host; a payload that is not one counts as a refusal. */
 export function decodeCommentResult(value: unknown): CommentResult {
-  if (typeof value !== "object" || value === null) return { accepted: false, reason: null };
+  if (typeof value !== "object" || value === null) return { accepted: false, reason: null, id: null };
   const reason: unknown = Reflect.get(value, "reason");
-  return { accepted: Reflect.get(value, "accepted") === true, reason: typeof reason === "string" && reason !== "" ? reason : null };
+  const id: unknown = Reflect.get(value, "id");
+  return {
+    accepted: Reflect.get(value, "accepted") === true,
+    reason: typeof reason === "string" && reason !== "" ? reason : null,
+    id: typeof id === "string" && id !== "" ? id : null,
+  };
 }
 
 const KINDS: readonly BaseKind[] = ["local", "branch", "pr"];
@@ -110,12 +119,31 @@ export function decodeLineComment(value: unknown): LineComment | null {
   return { path, startLine, endLine, side: sideOf, text, ...(typeof rev === "string" && rev !== "" ? { rev } : {}) };
 }
 
+/** How many added request ids the owner remembers (the newest). */
+const SEEN_IDS = 64;
+
 /** The project view's side of a comment made in its detached window: add it to the composer. A comment on another
- *  project, or a payload that is not a comment, is ignored. */
-export function commentHandler(cwd: string, add: (comment: LineComment) => void): (payload: unknown) => void {
+ *  project, or a payload that is not a comment, is ignored. A comment whose request id was already added is not added
+ *  again: `duplicate` gets the id so the "added" answer can be told once more. A refused comment is not remembered, so
+ *  a retry under the same id is tried afresh. */
+export function commentHandler(
+  cwd: string,
+  add: (comment: LineComment, id: string | null) => boolean | void,
+  duplicate?: (id: string) => void,
+): (payload: unknown) => void {
+  const added = new Set<string>();
   return (payload) => {
     if (typeof payload !== "object" || payload === null || Reflect.get(payload, "cwd") !== cwd) return;
     const comment = decodeLineComment(Reflect.get(payload, "comment"));
-    if (comment) add(comment);
+    if (!comment) return;
+    const rawId: unknown = Reflect.get(payload, "id");
+    const id = typeof rawId === "string" && rawId !== "" ? rawId : null;
+    if (id !== null && added.has(id)) {
+      duplicate?.(id);
+      return;
+    }
+    if (add(comment, id) === false || id === null) return;
+    added.add(id);
+    if (added.size > SEEN_IDS) added.delete(added.values().next().value as string);
   };
 }

@@ -44,6 +44,8 @@ const MAX_COMMENT: usize = 64 * 1024;
 const MAX_REV: usize = 64;
 /// The longest reason an owner gives for refusing a comment.
 const MAX_REASON: usize = 500;
+/// The longest request id a forwarded comment may carry.
+const MAX_REQUEST_ID: usize = 64;
 const CLOSED: &str = "The project of this review is closed.";
 const NO_COMMENTS: &str = "The project window's session cannot take a comment now.";
 
@@ -121,14 +123,22 @@ pub struct LineComment {
 pub struct ReviewComment {
     pub cwd: String,
     pub comment: LineComment,
+    /// The detached window's id of this request: the owner echoes it in its answer and adds a comment
+    /// whose id it already took only once. None from a window that sends no id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 impl ReviewComment {
     /// The comment as the owner receives it: a project folder, a bounded file path, a line range
     /// starting at 1, some bounded text and a short plain revision id (none when empty).
     pub fn checked(self) -> Result<Self, String> {
-        let Self { cwd, comment } = self;
+        let Self { cwd, comment, id } = self;
         check_cwd(&cwd)?;
+        let id = id.filter(|i| !i.is_empty());
+        if id.as_ref().is_some_and(|i| i.len() > MAX_REQUEST_ID || !i.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')) {
+            return Err("The comment's request id is not valid.".into());
+        }
         let LineComment { path, start_line, end_line, side, text, rev } = comment;
         if path.is_empty() || path.len() > MAX_PATH || path.contains('\0') {
             return Err("The comment's file path is not valid.".into());
@@ -143,7 +153,7 @@ impl ReviewComment {
         if rev.as_ref().is_some_and(|r| r.len() > MAX_REV || !r.bytes().all(|b| b.is_ascii_alphanumeric())) {
             return Err("The comment's revision is not valid.".into());
         }
-        Ok(Self { cwd, comment: LineComment { path, start_line, end_line, side, text, rev } })
+        Ok(Self { cwd, comment: LineComment { path, start_line, end_line, side, text, rev }, id })
     }
 }
 
@@ -154,6 +164,10 @@ pub struct CommentResult {
     pub accepted: bool,
     #[serde(default)]
     pub reason: Option<String>,
+    /// The id of the request this answers; the detached window ignores an answer whose id is not the
+    /// one it waits for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// One detached review window: the project view that owns it, that view's project identity, and
@@ -373,8 +387,9 @@ pub fn review_comment(app: AppHandle, webview: Webview, comment: ReviewComment) 
 /// From a project view: whether it added the comment its detached window forwarded. Told to that window
 /// ([`COMMENT_RESULT_EVENT`]), which keeps the comment's text when it was refused.
 #[tauri::command]
-pub fn review_comment_result(app: AppHandle, webview: Webview, accepted: bool, reason: Option<String>) -> Result<(), String> {
-    let result = CommentResult { accepted, reason: reason.filter(|r| !r.is_empty()).map(|r| r.chars().take(MAX_REASON).collect()) };
+pub fn review_comment_result(app: AppHandle, webview: Webview, accepted: bool, reason: Option<String>, id: Option<String>) -> Result<(), String> {
+    let id = id.filter(|i| !i.is_empty() && i.len() <= MAX_REQUEST_ID);
+    let result = CommentResult { accepted, reason: reason.filter(|r| !r.is_empty()).map(|r| r.chars().take(MAX_REASON).collect()), id };
     for label in app.state::<ProjectWindows>().reviews_owned_by(webview.label()) {
         let _ = app.emit_to(EventTarget::webview(&label), COMMENT_RESULT_EVENT, &result);
     }
@@ -511,10 +526,12 @@ mod tests {
 
     #[test]
     fn review_detach_comment_result_uses_the_ts_field_names() {
-        let refused = CommentResult { accepted: false, reason: Some("busy".into()) };
+        let refused = CommentResult { accepted: false, reason: Some("busy".into()), id: None };
         assert_eq!(serde_json::to_value(&refused).unwrap(), serde_json::json!({"accepted": false, "reason": "busy"}));
         let bare: CommentResult = serde_json::from_value(serde_json::json!({"accepted": true})).unwrap();
-        assert_eq!(bare, CommentResult { accepted: true, reason: None });
+        assert_eq!(bare, CommentResult { accepted: true, reason: None, id: None });
+        let with_id = CommentResult { accepted: true, reason: None, id: Some("r-1".into()) };
+        assert_eq!(serde_json::to_value(&with_id).unwrap(), serde_json::json!({"accepted": true, "reason": null, "id": "r-1"}));
         assert!(serde_json::from_value::<CommentResult>(serde_json::json!({"accepted": true, "more": 1})).is_err());
     }
 
@@ -529,6 +546,7 @@ mod tests {
                 text: "Why \"this\"?".into(),
                 rev: Some("1a2b3c4".into()),
             },
+            id: None,
         }
     }
 
@@ -571,5 +589,9 @@ mod tests {
         assert!(with(|c| c.comment.text = "x".repeat(MAX_COMMENT + 1)).is_err());
         assert!(with(|c| c.comment.rev = Some("abc;rm".into())).is_err());
         assert!(with(|c| c.comment.rev = Some("a".repeat(MAX_REV + 1))).is_err());
+        assert_eq!(with(|c| c.id = Some("req-1".into())).unwrap().id, Some("req-1".into()));
+        assert_eq!(with(|c| c.id = Some(String::new())).unwrap().id, None);
+        assert!(with(|c| c.id = Some("a b".into())).is_err());
+        assert!(with(|c| c.id = Some("a".repeat(MAX_REQUEST_ID + 1))).is_err());
     }
 }
