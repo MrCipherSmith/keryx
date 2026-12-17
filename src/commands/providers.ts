@@ -292,10 +292,14 @@ function asAccountEntry(entry: OpenAiCompatProvider, id: string, dir?: string): 
 }
 
 /** Metadata for connection management; subscription transport is never registered as Chat Completions. */
-export function connectionProviderByName(name: string, dir?: string): OpenAiCompatProvider | undefined {
+export function connectionProviderByName(
+  name: string,
+  dir?: string,
+  env: Record<string, string | undefined> = process.env,
+): OpenAiCompatProvider | undefined {
   const type = providerTypeOf(name, dir);
   if (type === "openai-codex") return name === type ? OPENAI_CODEX_PICKER : asAccountEntry(OPENAI_CODEX_PICKER, name, dir);
-  const registered = providerByName(name, dir);
+  const registered = providerByName(name, dir, env);
   if (registered === undefined && type === "anthropic") {
     return name === type ? ANTHROPIC_PICKER : asAccountEntry(ANTHROPIC_PICKER, name, dir);
   }

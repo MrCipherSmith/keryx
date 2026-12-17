@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { saveOAuthGrant } from "../lib/oauth/grants";
 import { addProviderAccount } from "../lib/provider-accounts";
-import { createLiveCodexModels, mergeLiveCodexModels, withLiveCodexModels } from "./live-codex-models";
+import { codexAccountsWithGrant, createLiveCodexModels, mergeLiveCodexModels, withLiveCodexModels } from "./live-codex-models";
 
 const STUB = [{ name: "openai-codex", models: ["gpt-5.3-codex"] }, { name: "anthropic" }];
 
@@ -148,7 +148,8 @@ test("the first account that answers live ends the search: later accounts are no
 
 test("when no account answers live the curated list stays", async () => {
   const { dir } = twoSignedInAccounts();
-  await withStubbedFetch({}, async (askedAs) => {
+  const rejected = () => new Response("{}", { status: 401 });
+  await withStubbedFetch({ "account-first": rejected, "account-second": rejected }, async (askedAs) => {
     const live = createLiveCodexModels(dir, { hasGrant: () => true });
     await live.start();
     expect(live.models()).toBeUndefined();
@@ -186,4 +187,33 @@ test("a further account's row takes the live list when the merge is given its co
   const rows = [{ name: second, models: ["old"] }];
   expect(mergeLiveCodexModels(rows, ["live"], undefined, dir)[0]?.models).toEqual(["live"]);
   expect(mergeLiveCodexModels(rows, ["live"])[0]?.models).toEqual(["old"]);
+});
+
+test("only accounts that hold a grant are asked, in order (TST-R4-W1-F-002)", () => {
+  const { dir, second } = twoSignedInAccounts();
+  const unsigned = addProviderAccount("openai-codex", {}, dir);
+  expect(codexAccountsWithGrant(dir)).toEqual(["openai-codex", second]);
+  expect(codexAccountsWithGrant(dir)).not.toContain(unsigned);
+});
+
+test("a failure that is not tied to an account ends the search: the next account is not asked (LOG-R4-W1-F-001)", async () => {
+  for (const down of [() => new Response("{}", { status: 503 }), () => new Response("{}", { status: 500 })]) {
+    const { dir } = twoSignedInAccounts();
+    await withStubbedFetch({ "account-first": down, "account-second": LIVE_LIST }, async (askedAs) => {
+      const live = createLiveCodexModels(dir, { hasGrant: () => true });
+      await live.start();
+      expect(live.models()).toBeUndefined();
+      expect(askedAs).toEqual(["account-first"]);
+    });
+  }
+});
+
+test("a rejected grant still sends the search to the next account (LOG-R4-W1-F-001 keeps LOG-R3-W7-F-003)", async () => {
+  const { dir } = twoSignedInAccounts();
+  await withStubbedFetch({ "account-first": () => new Response("{}", { status: 403 }), "account-second": LIVE_LIST }, async (askedAs) => {
+    const live = createLiveCodexModels(dir, { hasGrant: () => true });
+    await live.start();
+    expect(live.models()).toEqual(["gpt-live-a", "gpt-live-b"]);
+    expect(askedAs).toEqual(["account-first", "account-second"]);
+  });
 });

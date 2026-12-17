@@ -381,7 +381,19 @@ export async function pickProviderModel(
     const key = accountCredentialEnv(name, env, deps.configDir).ANTHROPIC_API_KEY;
     return typeof key === "string" && key.length > 0;
   };
-  const detected = allDetected.filter((d) => typeOf(d.name) !== "anthropic" || hasAnthropicKey(d.name));
+  // A further gemini account is listed with or without a key (accountRow), but picking one
+  // with none would build the same unusable offline provider: drop it the same way. Gemini
+  // has no sign-in other than a key, so a key-less further account cannot be used.
+  const hasGeminiAccountKey = (name: string): boolean => {
+    const key = accountCredentialEnv(name, env, deps.configDir).GEMINI_API_KEY;
+    return typeof key === "string" && key.length > 0;
+  };
+  const detected = allDetected.filter((d) => {
+    const type = typeOf(d.name);
+    if (type === "anthropic") return hasAnthropicKey(d.name);
+    if (type === "gemini" && d.name !== type) return hasGeminiAccountKey(d.name);
+    return true;
+  });
   if (detected.length === 0) throw new Error("No usable providers available; configure a provider credential first.");
   const iterator = io.lines[Symbol.asyncIterator]();
   const nextLine = async (): Promise<string | undefined> => {

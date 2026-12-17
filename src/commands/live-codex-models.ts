@@ -28,7 +28,7 @@ export interface LiveCodexModelsDeps {
  * live list is the same for every account of the type, so one account that
  * answers is enough, and an account is only ever asked with its own grant.
  */
-function codexAccountsWithGrant(configDir?: string): string[] {
+export function codexAccountsWithGrant(configDir?: string): string[] {
   return accountsOfType(OPENAI_CODEX_TYPE, configDir).filter((id) => loadOAuthGrant(id, configDir) !== undefined);
 }
 
@@ -46,10 +46,17 @@ export function createLiveCodexModels(configDir?: string, deps: LiveCodexModelsD
     (async () => {
       // A grant that is stored but revoked or unrefreshable must not hide a healthy
       // account behind it: ask each in order until one answers live (LOG-R3-W7-F-003).
+      // Only a failure that belongs to the account sends the search on: a revoked or
+      // unrefreshable grant (`rejected`) or an empty list. A timeout, an unreachable
+      // host or an HTTP error would hit every account the same way, so it ends the search
+      // (LOG-R4-W1-F-001) instead of costing one more timeout per account.
       let last: { models: readonly string[]; source: string } = { models: [], source: "fallback" };
       for (const account of codexAccountsWithGrant(configDir)) {
-        last = await fetchOpenAiCodexModels(fetch, { account, ...(configDir === undefined ? {} : { configDir }) });
-        if (last.source === "live" && last.models.length > 0) return last;
+        const result = await fetchOpenAiCodexModels(fetch, { account, ...(configDir === undefined ? {} : { configDir }) });
+        last = result;
+        if (result.source === "live" && result.models.length > 0) return result;
+        const kind = result.failure?.kind;
+        if (kind !== "rejected" && kind !== "empty") return result;
       }
       return last;
     });

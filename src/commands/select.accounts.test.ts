@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { addProviderAccount, renameProviderAccount } from "../lib/provider-accounts";
 import { saveProviderBaseUrl } from "../lib/shell-config";
-import { providerByName } from "./providers";
+import { connectionProviderByName, providerByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
 
 function tempDir(): string {
@@ -41,6 +41,15 @@ describe("providerByName resolves an account's endpoint against the env it is gi
     const id = addProviderAccount("deepseek", {}, dir);
     saveProviderBaseUrl(id, "https://saved.example/v1", dir);
     expect(providerByName(id, dir, { KERYX_DEEPSEEK_BASE_URL: "https://gw.example/deepseek" })?.baseUrl).toBe("https://saved.example/v1");
+  });
+});
+
+describe("connectionProviderByName resolves a further account's endpoint against the env it is given (ARC-R4-W1-F-001)", () => {
+  test("the given env decides, not process.env", () => {
+    const dir = tempDir();
+    const id = addProviderAccount("deepseek", {}, dir);
+    expect(connectionProviderByName(id, dir, { KERYX_DEEPSEEK_BASE_URL: "https://gw.example/deepseek" })?.baseUrl).toBe("https://gw.example/deepseek");
+    expect(connectionProviderByName(id, dir, {})?.baseUrl).toBe("https://api.deepseek.com");
   });
 });
 

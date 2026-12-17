@@ -11,7 +11,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, syml
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { loadOAuthGrant, saveOAuthGrant } from "../lib/oauth/grants";
-import { listProviderAccounts, providerAccountName, renameProviderAccount } from "../lib/provider-accounts";
+import { addProviderAccount, listProviderAccounts, ownAccountCredential, providerAccountName, renameProviderAccount } from "../lib/provider-accounts";
 import { loadShellConfig, saveApiKey, shellConfigPath } from "../lib/shell-config";
 import { authCommand, type AuthCommandDeps } from "./auth";
 import { disconnectProvider, modelsForCandidateKey, providersCommand, type ProvidersCommandDeps } from "./providers";
@@ -359,5 +359,17 @@ describe("disconnecting a first account clears the names of the providers sharin
     disconnectProvider("zai", {}, dir);
 
     expect(loadOAuthGrant("grok", dir)?.access).toBe("test-only");
+  });
+
+  test("a further account of the key-sharing type keeps its record and its own key (TST-R4-W1-F-003)", () => {
+    const dir = configDir();
+    saveApiKey("ZAI_API_KEY", "sk-test-only-zai", dir);
+    const further = addProviderAccount("zai", { name: "Second", apiKey: "sk-test-only-zai-second" }, dir);
+
+    disconnectProvider("zai", {}, dir);
+
+    expect(loadShellConfig(dir).providerAccounts?.[further]).toBeDefined();
+    expect(providerAccountName(further, dir)).toBe("Second");
+    expect(ownAccountCredential(further, dir)?.value).toBe("sk-test-only-zai-second");
   });
 });
