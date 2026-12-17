@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chordLetter, isAppShortcut, keyInput, keyText, modifiers, mouseInput, pagePoint, wheelInput } from "./chromeInput";
+import { chordLetter, isAppShortcut, keyInput, keyText, modifiers, mouseInput, pagePoint, setReviewKeysActive, wheelInput } from "./chromeInput";
 
 const none = { altKey: false, ctrlKey: false, metaKey: false, shiftKey: false };
 
@@ -48,6 +48,16 @@ test("the app keeps its own shortcuts; editing chords go to the page", () => {
   expect(isAppShortcut({ ...none, code: "KeyC", metaKey: true, shiftKey: true })).toBe(true);
   expect(isAppShortcut({ ...none, code: "Backquote", ctrlKey: true })).toBe(true);
   expect(isAppShortcut({ ...none, code: "KeyW", metaKey: true })).toBe(true);
+  // Hunk keys are the app's only while the review is open; otherwise the page gets them.
+  expect(isAppShortcut({ ...none, code: "F7" })).toBe(false);
+  expect(isAppShortcut({ ...none, code: "ArrowDown", altKey: true, metaKey: true })).toBe(false);
+  setReviewKeysActive(true);
+  expect(isAppShortcut({ ...none, code: "F7" })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "F7", shiftKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "ArrowDown", altKey: true, metaKey: true })).toBe(true);
+  expect(isAppShortcut({ ...none, code: "ArrowUp", altKey: true, metaKey: true })).toBe(true);
+  setReviewKeysActive(false);
+  expect(isAppShortcut({ ...none, code: "ArrowDown", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyA", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyZ", metaKey: true })).toBe(false);
   expect(isAppShortcut({ ...none, code: "KeyA" })).toBe(false);

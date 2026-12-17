@@ -78,6 +78,8 @@
 .changes-comment-label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-sm); color: var(--fg-muted); }
 .changes-comment textarea { resize: vertical; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-md); padding: 4px 6px; }
 .changes-comment-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.changes-ask-answer { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border, currentColor); font-size: 12px; white-space: pre-wrap; }
+.changes-ask-answer .btn { align-self: flex-end; }
 
 .panel-tabs { display: flex; align-items: center; gap: 2px; padding: 4px var(--sp-2); border-bottom: 1px solid var(--border); overflow-x: auto; flex: none; }
 .panel-tab { display: inline-flex; align-items: center; gap: 2px; max-width: 180px; padding-right: 2px; border-radius: var(--r-md); color: var(--fg-muted); }
@@ -176,3 +178,29 @@
 .cookie-domain { flex: 1; min-width: 0; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cookie-count { color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
 .cookie-done { color: var(--ok, var(--accent)); font-size: var(--fs-sm); margin: 0 0 var(--sp-2); }
+
+/* Review view (change review, spec §5.1): replaces the transcript; left tree, centre diff, right "Affected". */
+.review-mode { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+.review-head { display: flex; align-items: center; gap: var(--sp-3); padding: 6px var(--sp-3); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.review-title { font-weight: 600; }
+.review-bases { display: inline-flex; gap: 2px; }
+.review-base { padding: 2px 10px; border: 1px solid var(--border); border-radius: var(--r-sm, 6px); background: transparent; color: var(--fg-muted); cursor: pointer; font: inherit; }
+.review-base.is-active { color: var(--fg); background: var(--bg-hover, rgba(127, 127, 127, 0.15)); }
+.review-base:disabled { opacity: 0.5; cursor: not-allowed; }
+.review-revs { color: var(--fg-muted); }
+.review-error { display: flex; align-items: center; gap: var(--sp-2); justify-content: space-between; }
+.review-body { flex: 1; min-height: 0; display: flex; }
+.review-tree { width: 280px; flex: none; overflow: auto; border-right: 1px solid var(--border); }
+.review-diff { flex: 1; min-width: 0; overflow: auto; }
+.review-affected { width: 300px; flex: none; overflow: auto; border-left: 1px solid var(--border); }
+.review-toolbar { display: flex; align-items: center; gap: var(--sp-2); padding: 4px var(--sp-3); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); }
+.review-note, .review-position { color: var(--fg-muted); font-size: var(--fs-xs); }
+.review-position { min-width: 6ch; text-align: right; font-variant-numeric: tabular-nums; }
+.review-diverges { color: var(--warn, var(--fg-muted)); font-size: var(--fs-xs); border: 1px solid currentColor; border-radius: var(--r-pill); padding: 0 6px; }
+.review-pr-notice { display: flex; align-items: center; flex-wrap: wrap; gap: var(--sp-2); }
+.review-lines .changes-hunk[data-current-hunk] { box-shadow: inset 3px 0 0 var(--accent); }
+.review-lines.is-wrapped .changes-code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-lines.is-wrapped .changes-line { min-width: 0; }
+.changes-blame { flex: none; width: var(--blame-w, 26ch); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 6px; color: var(--fg-subtle); font-size: var(--fs-xs); }
+.changes-blame.is-uncommitted { font-style: italic; }
+.changes-blame-notice { margin: 0; padding: 4px var(--sp-3); font-size: var(--fs-xs); color: var(--fg-muted); }

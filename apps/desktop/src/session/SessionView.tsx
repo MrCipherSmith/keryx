@@ -24,14 +24,35 @@ import { useCheckoutStatus, type CheckoutStatus } from "./useCheckoutStatus";
 import { gitHeadName, GitStatus } from "./GitStatus";
 import { SessionInfoPanel } from "./SessionInfoPanel";
 import { SessionSidebar } from "./SessionSidebar";
+import { useNotViewed, useReportShownSession } from "./nextToCheck";
 import { SubagentArchive } from "./SubagentArchive";
 import { Transcript, type ReviewCardSlot } from "./Transcript";
 import type { LocalAttachment } from "./chatImages";
 import { textWithLineComments, type LineComment } from "./lineComments";
 import { ChangesPanel } from "../panels/ChangesPanel";
+import { AffectedColumn } from "../changes/AffectedColumn";
+import { ReviewMode } from "../changes/ReviewMode";
+import { openFileInSidePanel } from "../panels/openFileBus";
+import { closeReview, closeReviewFor, openReview, openReviewAt, useReviewOpen, useReviewShortcuts } from "../changes/reviewOpen";
+import { commentHandler, reattachHandler, type ReviewPlace } from "../changes/reviewDetach";
+import { watchWorktreeChanges } from "../panels/useWorktreeRefresh";
 import { userPromptContext, type UserPromptContext } from "./userPrompt";
 import { COMMAND_METHOD, findCommand } from "../acp/commands";
-import { commitChatAttachments, discardChatAttachment, gitRepository, openPullRequest, projectFiles, saveChatFile, saveChatImage } from "../platform/commands";
+import {
+  commitChatAttachments,
+  discardChatAttachment,
+  gitRepository,
+  onReviewComment,
+  onReviewReattach,
+  openPullRequest,
+  projectFiles,
+  reviewDetach,
+  reviewCommentResult,
+  reviewOwnerState,
+  reviewTurnEnded,
+  saveChatFile,
+  saveChatImage,
+} from "../platform/commands";
 import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
@@ -80,6 +101,8 @@ interface Props {
   /** Open the Providers dialog (`/connect`, `/search-provider`). */
   onRouting?: () => void;
   onProviders: (name: string, args: string) => void;
+  /** Builds the code graph (the project's `gdgraph build` run) and says whether it succeeded; the review view's "Rebuild graph". */
+  onRebuildGraph?: () => Promise<boolean>;
 }
 
 const SUGGESTIONS = [
@@ -88,9 +111,12 @@ const SUGGESTIONS = [
   { icon: "search" as const, text: "Find TODO and FIXME comments and group them by area." },
 ];
 
-export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange }, composerRef) {
+export const SessionView = forwardRef<ComposerHandle, Props>(function SessionView({ s, cwd, host, projectName, onGoFlows, onGoSettings, onTelegramSettings, visible = true, sidePanelVisible = true, githubAccount, onProjectSettings, narrow, onProviders, onRouting, reviewCards, pinnedReviews, pinnedReviewKeys, reviewLinks, onDraftsChange, onRebuildGraph }, composerRef) {
   const { state } = s;
   const { chooseFolder, identity } = useProjectLocation();
+  // The one place the shown session is reported to the host (R8): it clears that session's "Not viewed" mark.
+  useReportShownSession(visible, state.sessionId);
+  const notViewed = useNotViewed(identity ?? cwd);
   const reviewBySession = useMemo(() => new Map((reviewLinks ?? []).map(link => [link.sessionId, link])), [reviewLinks]);
   const prefs = usePrefs();
   const sidebarOpen = prefs.sessionSidebar && !narrow;
@@ -128,6 +154,32 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ((sessionGroupOpen && sessionSub === "overview") || (codeGroupOpen && (codeSub === "changes" || codeSub === "files"))));
   const checkout = useCheckoutStatus(identity || cwd, cwd, checkoutEnabled);
   const changesSlot = useSlot("code:changes");
+  // The review view (spec §5.1) replaces the transcript while open. The transcript stays mounted (hidden), so its scroll
+  // position and the composer's draft survive: the scroll is remembered here because a hidden box loses its offset.
+  const review = useReviewOpen(cwd);
+  useReviewShortcuts(cwd, visible);
+  // "Reattach" in a detached review window (R9) reopens the view here at the same base, file and change.
+  useEffect(() => {
+    const off = onReviewReattach(reattachHandler(cwd, openReviewAt));
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
+  const transcriptBox = useRef<HTMLDivElement>(null);
+  const scrollKey = state.sessionId ?? "";
+  const savedScroll = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    if (review.open) return;
+    const el = transcriptBox.current?.querySelector<HTMLElement>(".transcript");
+    const at = savedScroll.current.get(scrollKey);
+    if (el && at !== undefined) el.scrollTop = at;
+  }, [review.open, scrollKey]);
+  // Another session is shown (a click in the sidebar, ⌘J): the review of the old one does not cover its transcript.
+  const shownSession = useRef(state.sessionId);
+  useEffect(() => {
+    const before = shownSession.current;
+    shownSession.current = state.sessionId;
+    // A new session getting its id (null to an id) is the same conversation.
+    if (before !== null && before !== state.sessionId) closeReviewFor(cwd);
+  }, [state.sessionId, cwd]);
   const sessionControls = useSlot("sessionControls");
   const [telegramDialog, setTelegramDialog] = useState<string | null>(null);
   // Layout effect so a portaled Telegram dialog cannot paint over Settings for a frame after leaving the session view.
@@ -188,6 +240,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     if (state.sessionId) void s.refreshTasks(state.sessionId);
   }, [s, state.sessionId]);
   const ready = state.phase === "ready" && state.sessionId !== null && state.held;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const incompatible = s.fatal?.kind === "incompatible" || s.fatal?.kind === "noShell";
 
   const disabledReason =
@@ -257,6 +311,50 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
   };
   const run = (line: string, opts: { display?: string; replaceId?: number } = {}) => s.runCommand(line, ui, opts);
   const toast = useToast();
+  // "Detach" moves the review view to a window of its own (R9); it stays here when the window could not open.
+  const detaching = useRef(false);
+  const detachReview = (place: ReviewPlace) => {
+    if (detaching.current) return;
+    detaching.current = true;
+    reviewDetach(place, readyRef.current)
+      .then(
+        () => {
+          closeReview();
+          // The session may have started or stopped taking comments while the window opened: tell it again.
+          void reviewOwnerState(readyRef.current).catch(() => {});
+        },
+        (e) => toast({ level: "error", title: "Could not detach the review", body: errMessage(e) }),
+      )
+      .finally(() => { detaching.current = false; });
+  };
+  // The detached review window stays linked to this view: it learns whether the session takes line comments, its
+  // comments land in the composer as the view's own do, and a turn that ends here re-reads it.
+  useEffect(() => {
+    if (isTauri()) void reviewOwnerState(ready).catch(() => {});
+  }, [ready]);
+  const addForwardedComment = useRef((_: LineComment, __: string | null): boolean => false);
+  addForwardedComment.current = (c: LineComment, id: string | null) => {
+    const added = handle()?.addLineComment(c) ?? false;
+    // The detached window keeps the comment's text until it hears this; the id tells it which comment this answers.
+    void reviewCommentResult(added, added ? null : "The session cannot take a comment now.", id).catch(() => {});
+    if (!added) toast({ level: "error", title: "Could not add the review comment", body: "The session cannot take a comment now." });
+    return added;
+  };
+  useEffect(() => {
+    // A comment sent again under the id of one already added is answered "added" again, not added twice.
+    const off = onReviewComment(
+      commentHandler(
+        cwd,
+        (c, id) => addForwardedComment.current(c, id),
+        (id) => void reviewCommentResult(true, null, id).catch(() => {}),
+      ),
+    );
+    return () => void off.then((unlisten) => unlisten()).catch(() => {});
+  }, [cwd]);
+  useEffect(() => {
+    if (!isTauri()) return;
+    return watchWorktreeChanges(cwd, () => void reviewTurnEnded().catch(() => {}));
+  }, [cwd]);
   // What is read is a recap the session's own model writes, where this keryx can make one.
   const rpc = s.rpc;
   const { composerVoice, renderTurnEnd } = useReplyVoice({
@@ -395,6 +493,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
       ready={state.phase === "ready" && !incompatible}
       canOrganize={state.canOrganize}
       hub={s.hubSessions}
+      notViewed={notViewed}
       onNew={() => void s.newSession()}
       onLoad={(id) => {
         setNarrowSidebar(false);
@@ -544,6 +643,13 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         ) : null}
 
         {/* Keyed by session: item ids restart in every session, so rows must not carry state across. */}
+        <div
+          ref={transcriptBox}
+          style={{ display: review.open ? "none" : "contents" }}
+          onScrollCapture={(e) => {
+            if (!review.open && e.target instanceof HTMLElement && e.target.classList.contains("transcript")) savedScroll.current.set(scrollKey, e.target.scrollTop);
+          }}
+        >
         <Transcript
           key={state.sessionId ?? ""}
           hideLocalAttachments={!!host}
@@ -562,6 +668,24 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
           empty={state.phase === "ready" ? empty : null}
           renderTurnEnd={renderTurnEnd}
         />
+        </div>
+        {review.open ? (
+          <ReviewMode
+            key={review.seq}
+            cwd={cwd}
+            initialPath={review.path}
+            initialBase={review.baseKind}
+            initialCursor={review.hunkPosition}
+            openKey={review.req}
+            visible={visible}
+            onDetach={isTauri() ? detachReview : undefined}
+            onClose={closeReview}
+            canComment={ready}
+            onComment={(c) => handle()?.addLineComment(c) ?? false}
+            ask={{ turnRunning: s.canAskSide, busy: state.busy, askSide: s.askSide, sendPrompt: (text) => s.sendPrompt(text, undefined, undefined, true), sideEntries: s.sideQuestions }}
+            renderAffected={(ctx) => <AffectedColumn ctx={ctx} onOpenFile={openFileInSidePanel} {...(onRebuildGraph ? { onRebuildGraph } : {})} />}
+          />
+        ) : null}
 
         <div className="composer-dock">
           {pinnedReviews}
@@ -650,7 +774,7 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
         : null}
       {codeGroupOpen && codeSub === "changes" && changesSlot
         ? createPortal(
-            <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} />,
+            <ChangesPanel cwd={cwd} visible={sidePanelVisible} canComment={ready} onComment={(c) => handle()?.addLineComment(c) ?? false} onReview={(path) => openReview(cwd, path)} />,
             changesSlot,
           )
         : null}

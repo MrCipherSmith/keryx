@@ -26,6 +26,40 @@ pub struct Settings {
     pub browser_profile: crate::browser::ProfileSetting,
     /// Absent (0) in files written before D-15.
     pub settings_version: u32,
+    /// The change review's view options; absent in older files, which load the defaults.
+    pub changes_review: ChangesReview,
+}
+
+/// How the change review lays out a diff (spec keryx-desktop-change-review §4, R4).
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangesLayout {
+    #[default]
+    Unified,
+    /// Side by side; shown as unified while the diff area is narrower than 960 px (D4).
+    Split,
+}
+
+impl<'de> Deserialize<'de> for ChangesLayout {
+    /// Lenient: an unknown value (say, a newer app's layout) reads as `Unified` instead of failing
+    /// the whole settings file, which would reset every setting to its default.
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match serde_json::Value::deserialize(deserializer)?.as_str() {
+            Some("split") => Self::Split,
+            _ => Self::Unified,
+        })
+    }
+}
+
+/// The change review's view options (spec keryx-desktop-change-review §4).
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ChangesReview {
+    pub layout: ChangesLayout,
+    /// Wrap long diff lines (R4).
+    pub wrap: bool,
+    /// Show the authors column (R5).
+    pub blame: bool,
 }
 
 impl Settings {
@@ -100,16 +134,23 @@ fn update(path: &Path, change: impl FnOnce(&mut Settings)) -> std::io::Result<Se
     Ok(s)
 }
 
-/// Replace the user-editable fields; recents are owned by `add_recent`, so a
-/// stale form must not clobber them.
+/// Replace the user-editable fields; recents are owned by `add_recent` and the
+/// change review's options by `set_changes_review`, so a stale form must not clobber them.
 fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
     if next.keryx_source == KeryxSource::Custom {
         crate::locator::locate(KeryxSource::Custom, next.custom_path.as_deref(), None, None)
             .map_err(|reason| std::io::Error::new(std::io::ErrorKind::InvalidInput, reason))?;
     }
     update(path, move |s| {
-        *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), removed_projects: std::mem::take(&mut s.removed_projects), settings_version: SETTINGS_VERSION, ..next }
+        *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), removed_projects: std::mem::take(&mut s.removed_projects),
+            changes_review: s.changes_review, settings_version: SETTINGS_VERSION, ..next }
     })
+}
+
+/// The change review's view options are owned by `settings_set_changes_review`: saving the
+/// Settings form never reverts them, and changing them never re-validates the keryx choice.
+fn set_changes_review(path: &Path, review: ChangesReview) -> std::io::Result<Settings> {
+    update(path, move |s| s.changes_review = review)
 }
 
 /// Run blocking settings file I/O off the main thread and the async workers.
@@ -130,6 +171,11 @@ pub async fn settings_get(app: AppHandle) -> Result<Settings, String> {
 #[tauri::command]
 pub async fn settings_set(app: AppHandle, settings: Settings) -> Result<Settings, String> {
     settings_io(app, move |app| set_settings(&settings_path(app)?, settings).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn settings_set_changes_review(app: AppHandle, changes_review: ChangesReview) -> Result<Settings, String> {
+    settings_io(app, move |app| set_changes_review(&settings_path(app)?, changes_review).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -190,13 +236,63 @@ mod tests {
             browser_engine: crate::chromium::engine::EngineSetting::Webkit,
             browser_profile: crate::browser::ProfileSetting::Project,
             settings_version: SETTINGS_VERSION,
+            changes_review: ChangesReview { layout: ChangesLayout::Split, wrap: true, blame: true },
         };
         s.save(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
         assert!(raw.contains("\"keryxSource\": \"custom\""));
         assert!(raw.contains("\"browserEngine\": \"webkit\""));
         assert!(raw.contains("\"browserProfile\": \"project\""));
+        assert!(raw.contains("\"changesReview\": {"));
+        assert!(raw.contains("\"layout\": \"split\""));
         assert_eq!(Settings::load(&path), s);
+    }
+
+    #[test]
+    fn changes_review_defaults_fill_older_and_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        let defaults = ChangesReview { layout: ChangesLayout::Unified, wrap: false, blame: false };
+        assert_eq!(ChangesReview::default(), defaults);
+        std::fs::write(&path, "{\"keryxSource\":\"path\",\"recentProjects\":[\"/p\"]}").unwrap();
+        let old = Settings::load(&path);
+        assert_eq!(old.changes_review, defaults);
+        assert_eq!(old.recent_projects, ["/p"]);
+        std::fs::write(&path, "{\"changesReview\":{\"wrap\":true}}").unwrap();
+        assert_eq!(Settings::load(&path).changes_review, ChangesReview { wrap: true, ..defaults });
+    }
+
+    #[test]
+    fn an_unknown_changes_layout_reads_as_unified_and_keeps_the_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        for layout in ["\"stacked\"", "3", "null"] {
+            std::fs::write(&path, format!("{{\"recentProjects\":[\"/p\"],\"changesReview\":{{\"layout\":{layout},\"wrap\":true}}}}")).unwrap();
+            let s = Settings::load(&path);
+            assert_eq!(s.changes_review, ChangesReview { layout: ChangesLayout::Unified, wrap: true, blame: false }, "{layout}");
+            assert_eq!(s.recent_projects, ["/p"], "{layout}");
+        }
+        std::fs::write(&path, "{\"changesReview\":{\"layout\":\"split\"}}").unwrap();
+        assert_eq!(Settings::load(&path).changes_review.layout, ChangesLayout::Split);
+    }
+
+    #[test]
+    fn the_settings_form_never_reverts_the_changes_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        // The form was loaded before the review switched to split.
+        let form = Settings::load(&path);
+        let split = ChangesReview { layout: ChangesLayout::Split, wrap: true, blame: false };
+        assert_eq!(set_changes_review(&path, split).unwrap().changes_review, split);
+        let saved = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..form }).unwrap();
+        assert_eq!(saved.keryx_source, KeryxSource::Path);
+        assert_eq!(saved.changes_review, split);
+        assert_eq!(Settings::load(&path).changes_review, split);
+        // The narrow setter does not re-validate a custom keryx path the form could not save.
+        std::fs::write(&path, "{\"keryxSource\":\"custom\",\"customPath\":\"/missing/keryx\",\"settingsVersion\":1}").unwrap();
+        let stored = set_changes_review(&path, ChangesReview::default()).unwrap();
+        assert_eq!(stored.custom_path.as_deref(), Some("/missing/keryx"));
+        assert_eq!(stored.changes_review, ChangesReview::default());
     }
 
     #[test]

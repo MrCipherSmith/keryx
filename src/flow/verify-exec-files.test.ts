@@ -19,6 +19,9 @@ const KNOWN_MISSING: Record<string, readonly string[]> = {
     "src/product/board-model.test.ts",
     "src/product/board-dashboard.test.ts",
   ],
+  // Flow 543 froze its criteria before its lanes wrote these tests; each lane PR that adds one removes it here.
+  "543-2026-12-16-desktop-change-review-full-width-diff-wi": [
+  ],
 };
 
 const CD_SEGMENT = /^cd\s+([\w./@-]+)$/;

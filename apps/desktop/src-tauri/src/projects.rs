@@ -52,6 +52,65 @@ struct Entry {
     shown: u64,
     /// The host window's title while this view is in front.
     title: String,
+    /// The session this view displays, as it last reported (`session_shown`). It is on screen while
+    /// the view is in front of its window.
+    showing: Option<String>,
+}
+
+/// One "Not viewed" mark: a session whose turn ended while no window showed it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct NotViewedMark {
+    project: String,
+    session_id: String,
+    /// The session's title when its turn ended (it leaves the active rows then).
+    title: String,
+    /// The project view whose keryx ran the turn; "Next to check" opens the session there while it
+    /// still shows the project.
+    view: String,
+}
+
+/// The most marks kept. A session trashed or a project closed after its turn ended is never shown again, so its mark
+/// would otherwise stay until the restart; the oldest marks go first.
+const MAX_NOT_VIEWED: usize = 200;
+
+/// The "Not viewed" marks of every window, oldest first. In memory only: lost on restart.
+#[derive(Debug, Default)]
+struct NotViewedMarks(Vec<NotViewedMark>);
+
+impl NotViewedMarks {
+    /// Mark a session. A session already marked keeps its place (another turn end keeps the mark).
+    /// Returns whether a mark was added.
+    fn mark(&mut self, mark: NotViewedMark) -> bool {
+        match self.0.iter_mut().find(|m| m.project == mark.project && m.session_id == mark.session_id) {
+            Some(existing) => {
+                existing.title = mark.title;
+                existing.view = mark.view;
+                false
+            }
+            None => {
+                self.0.push(mark);
+                if self.0.len() > MAX_NOT_VIEWED {
+                    let excess = self.0.len() - MAX_NOT_VIEWED;
+                    self.0.drain(..excess);
+                }
+                true
+            }
+        }
+    }
+
+    /// Returns whether a mark was removed.
+    fn clear(&mut self, project: &str, session_id: &str) -> bool {
+        let before = self.0.len();
+        self.0.retain(|m| m.project != project || m.session_id != session_id);
+        self.0.len() != before
+    }
+}
+
+/// [`Inner::attention_next`]'s choice: the session and the project view that opens it.
+#[derive(Debug, PartialEq, Eq)]
+struct Attention {
+    target: AttentionTarget,
+    view: String,
 }
 
 /// What `show_project_for_assistant` does for each [`OwnView`]; a pure choice so a test pins the wiring.
@@ -92,6 +151,10 @@ struct Inner {
     front: HashMap<String, String>,
     seq: u64,
     removing: HashSet<String>,
+    /// "Not viewed" marks beside the per-view `SessionStatus` rows, shared by every window.
+    not_viewed: NotViewedMarks,
+    /// Detached review windows (change review R9), each owned by the project view that detached it.
+    reviews: crate::review_window::Registry,
 }
 
 #[derive(Default)]
@@ -197,6 +260,18 @@ pub struct ProjectState {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SessionStatus { QuestionAndPermission, Question, Permission, Waiting, Working, Background }
 
+impl SessionStatus {
+    /// A question, permission or other input waits for the user: the statuses the tray counts.
+    fn waits_for_human(self) -> bool {
+        matches!(self, Self::QuestionAndPermission | Self::Question | Self::Permission | Self::Waiting)
+    }
+
+    /// A turn is running, possibly stopped at a dialog. `Background` is only tasks left after it.
+    fn in_turn(self) -> bool {
+        self != Self::Background
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct ActiveSession {
     id: String,
@@ -247,6 +322,8 @@ impl Entry {
         }
         self.cwd = cwd;
         self.registration = registration;
+        // A (re)loaded page reports the session it displays again.
+        self.showing = None;
         self.work_revision = 0;
         self.menu_revision = 0;
     }
@@ -276,7 +353,7 @@ impl Inner {
             label.to_string(),
             Entry { window: window.to_string(), cwd, activity: "idle".into(), work: ExitWork::default(), sessions: Vec::new(),
                 registration: None, work_revision: 0, menu_revision: 0,
-                closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into() },
+                closing: false, open_settings: false, shown: 0, title: DEFAULT_TITLE.into(), showing: None },
         );
     }
 
@@ -295,6 +372,51 @@ impl Inner {
             .filter(|(l, e)| e.cwd.as_deref() == Some(cwd) && l.as_str() != except)
             .max_by_key(|(_, e)| e.shown)
             .map(|(l, _)| l.clone())
+    }
+
+    /// The project view `label` shows, or for a detached review window the project of the view that owns it.
+    fn cwd_of(&self, label: &str) -> Option<String> {
+        match self.by_label.get(label) {
+            Some(entry) => entry.cwd.clone(),
+            None => self.reviews.get(label).map(|d| d.project.clone()),
+        }
+    }
+
+    /// Register detached review window `label` for project view `owner`, whose session takes line
+    /// comments now when `can_comment`; returns the project it shows.
+    fn attach_review(&mut self, owner: &str, label: &str, can_comment: bool) -> Result<String, String> {
+        let entry = self.by_label.get(owner).ok_or("Detach the review from its project window.")?;
+        let project = entry.cwd.clone().ok_or("Open a project first.")?;
+        if entry.closing || self.removing.contains(&project) {
+            return Err("This project is closing.".into());
+        }
+        self.reviews.add(label, crate::review_window::Detached { owner: owner.to_owned(), project: project.clone(), can_comment });
+        Ok(project)
+    }
+
+    /// Register detached review window `label` for project view `owner` unless the view already has one
+    /// (open or still being opened), in which case that window's label is returned. The check and the
+    /// registration happen in this one call, so concurrent Detach commands cannot both reserve.
+    fn reserve_review(&mut self, owner: &str, label: &str, can_comment: bool) -> Result<crate::review_window::Reservation, String> {
+        use crate::review_window::Reservation;
+        if let Some(existing) = self.reviews.owned_by(owner).into_iter().next() {
+            return Ok(Reservation::Existing(existing));
+        }
+        self.attach_review(owner, label, can_comment).map(Reservation::Reserved)
+    }
+
+    /// View `label` registered `cwd` after showing something else (`moved`) or the same project again: a view that now
+    /// shows another project (or none) no longer owns the review windows of the old one. Returns their labels, taken
+    /// out of the registry, to close.
+    fn take_reviews_if_moved(&mut self, label: &str, moved: bool) -> Vec<String> {
+        if moved { self.reviews.take_owned_by(label) } else { Vec::new() }
+    }
+
+    /// Window `window` is destroyed: forget it and every view it held (returned), and, when it is itself a detached
+    /// review window (closed on its own), its registration (the flag). The windows of the views it held are taken
+    /// when those views are released; other owners' review windows stay registered.
+    fn destroyed_window(&mut self, window: &str) -> (Vec<String>, bool) {
+        (self.remove_window(window), self.reviews.remove(window).is_some())
     }
 
     /// What a `send_to_project` to `cwd` from the assistant chat's own view `label` does with that view.
@@ -318,6 +440,8 @@ impl Inner {
         let window = self.by_label.get(label)?.window.clone();
         let previous = self.front.insert(window, label.to_string());
         self.touch(label);
+        // The session the view displays is on screen again. Every caller broadcasts afterwards.
+        self.clear_shown(label);
         previous.filter(|p| p != label)
     }
 
@@ -337,7 +461,8 @@ impl Inner {
         let mut idle: Vec<(&String, u64)> = hidden
             .iter()
             .filter(|l| keep != Some(l.as_str()))
-            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing).map(|e| (l, e.shown)))
+            // A view with a detached review window is in use even while hidden: never evicted.
+            .filter_map(|l| self.by_label.get(l).filter(|e| e.activity == "idle" && e.work.is_empty() && !e.closing && !self.reviews.owns_any(l)).map(|e| (l, e.shown)))
             .collect();
         idle.sort_by_key(|(_, shown)| *shown);
         idle.into_iter().take(hidden.len() - max).map(|(l, _)| l.clone()).collect()
@@ -435,7 +560,6 @@ impl Inner {
         out
     }
 
-    #[cfg(target_os = "macos")]
     fn selectable_project<'a>(&self, entry: &'a Entry) -> Option<&'a str> {
         entry.cwd.as_deref().filter(|cwd| !entry.closing && !self.removing.contains(*cwd))
     }
@@ -462,6 +586,108 @@ impl Inner {
             .cmp(&(b.status, &b.project, &b.title, &b.target, &b.id)));
         rows
     }
+
+    // ---- "Not viewed" (change review R8) ----
+
+    /// Some window shows session `session_id` of `project`: a view of the project in front of its
+    /// window displays it.
+    fn is_shown(&self, project: &str, session_id: &str) -> bool {
+        self.by_label.iter().any(|(label, entry)| entry.cwd.as_deref() == Some(project)
+            && entry.showing.as_deref() == Some(session_id) && self.is_front(label))
+    }
+
+    /// View `label` replaced its session rows, which were `before`. A session whose turn ended since
+    /// (it was in a turn and is now gone from the rows or only runs background tasks) gets the "Not
+    /// viewed" mark, unless a window shows it right now. Returns whether a mark was added.
+    fn note_turn_ends(&mut self, label: &str, before: &[ActiveSession]) -> bool {
+        let Some(entry) = self.by_label.get(label) else { return false };
+        let Some(project) = entry.cwd.clone() else { return false };
+        let ended: Vec<(String, String)> = before.iter()
+            .filter(|s| s.status.in_turn())
+            .filter(|s| !entry.sessions.iter().any(|now| now.id == s.id && now.status.in_turn()))
+            .filter(|s| !self.is_shown(&project, &s.id))
+            .map(|s| (s.id.clone(), s.title.clone()))
+            .collect();
+        let mut added = false;
+        for (session_id, title) in ended {
+            added |= self.not_viewed.mark(NotViewedMark { project: project.clone(), session_id, title, view: label.to_owned() });
+        }
+        added
+    }
+
+    /// View `label` now displays session `session_id` (empty: none). Returns whether a mark was cleared.
+    fn show_session(&mut self, label: &str, session_id: &str) -> bool {
+        let Some(entry) = self.by_label.get_mut(label) else { return false };
+        entry.showing = (!session_id.is_empty()).then(|| session_id.to_owned());
+        self.clear_shown(label)
+    }
+
+    /// While view `label` is in front, the session it displays is on screen and loses its mark.
+    /// Returns whether a mark was cleared.
+    fn clear_shown(&mut self, label: &str) -> bool {
+        if !self.is_front(label) { return false; }
+        let Some(entry) = self.by_label.get(label) else { return false };
+        let (Some(project), Some(session_id)) = (entry.cwd.clone(), entry.showing.clone()) else { return false };
+        self.not_viewed.clear(&project, &session_id)
+    }
+
+    /// View `label` says session `session_id` of its project is gone (trashed) or cannot be shown: its mark
+    /// goes, so "Next to check" moves on to the next one. Returns whether a mark was removed.
+    fn forget_session(&mut self, label: &str, session_id: &str) -> bool {
+        let Some(project) = self.by_label.get(label).and_then(|entry| entry.cwd.clone()) else { return false };
+        self.not_viewed.clear(&project, session_id)
+    }
+
+    fn not_viewed_list(&self) -> Vec<NotViewedSession> {
+        self.not_viewed.0.iter()
+            .map(|m| NotViewedSession { project: m.project.clone(), session_id: m.session_id.clone() })
+            .collect()
+    }
+
+    /// "Next to check" for view `caller`, across every window: a session waiting for a human first
+    /// (in the tray's order), then the oldest "Not viewed" one whose project is still open. The
+    /// session `caller` has on screen is skipped: the user is already on it.
+    fn attention_next(&self, caller: &str) -> Option<Attention> {
+        let on_screen = match self.by_label.get(caller) {
+            Some(Entry { cwd: Some(cwd), showing: Some(id), .. }) if self.is_front(caller) => Some((cwd.as_str(), id.as_str())),
+            _ => None,
+        };
+        let skip = |project: &str, id: &str| on_screen.is_some_and(|(p, s)| p == project && s == id);
+        let waiting = self.by_label.iter()
+            .filter_map(|(label, entry)| Some((label, self.selectable_project(entry)?, entry)))
+            .flat_map(|(label, project, entry)| entry.sessions.iter()
+                .filter(|s| s.status.waits_for_human())
+                .map(move |s| (label, project, s)))
+            .filter(|&(_, project, s)| !skip(project, s.id.as_str()))
+            .min_by(|a, b| (a.2.status, a.1, &a.2.title, a.0, &a.2.id).cmp(&(b.2.status, b.1, &b.2.title, b.0, &b.2.id)));
+        if let Some((label, project, session)) = waiting {
+            let target = AttentionTarget {
+                project: project.to_owned(), session_id: session.id.clone(), title: session.title.clone(),
+                reason: AttentionReason::Waiting, here: label == caller,
+            };
+            return Some(Attention { target, view: label.clone() });
+        }
+        self.not_viewed.0.iter()
+            .filter(|m| !skip(m.project.as_str(), m.session_id.as_str()))
+            .find_map(|m| {
+                let view = self.opener(m, caller)?;
+                let target = AttentionTarget {
+                    project: m.project.clone(), session_id: m.session_id.clone(), title: m.title.clone(),
+                    reason: AttentionReason::NotViewed, here: view == caller,
+                };
+                Some(Attention { target, view })
+            })
+    }
+
+    /// The view that opens marked session `mark`: the one whose keryx ran its turn while it still
+    /// shows the project, else `caller` when it shows the project, else the project's most recently
+    /// shown view. `None` once the project is closed or closing.
+    fn opener(&self, mark: &NotViewedMark, caller: &str) -> Option<String> {
+        let open = |label: &str| self.by_label.get(label)
+            .is_some_and(|entry| self.selectable_project(entry) == Some(mark.project.as_str()));
+        [mark.view.as_str(), caller].into_iter().find(|&label| open(label)).map(str::to_owned)
+            .or_else(|| self.label_of(&mark.project, "").filter(|label| open(label.as_str())))
+    }
 }
 
 #[cfg(target_os = "macos")]
@@ -476,19 +702,67 @@ pub(crate) fn open_menu_session(app: &AppHandle, view_label: &str, session_id: &
     debug_assert!(objc2::MainThreadMarker::new().is_some());
     if !state.inner.lock().unwrap().has_menu_session(view_label, session_id) { return Ok(()) }
     let Some(view) = app.get_webview(view_label) else { return Ok(()) };
-    let window = view.window();
-    window.unminimize().map_err(|e| e.to_string())?;
-    window.show().map_err(|e| e.to_string())?;
-    activate_project(app, &window, &view)?;
-    window.set_focus().map_err(|e| e.to_string())?;
-    app.emit_to(EventTarget::webview(view_label), "projects://open-session", session_id).map_err(|e| e.to_string())?;
+    open_session_in(app, &view, session_id)
+}
+
+/// Bring `view`'s window forward with `view` in front of it, and tell the view to open session
+/// `session_id` (the session menu and "Next to check").
+fn open_session_in(app: &AppHandle, view: &Webview, session_id: &str) -> Result<(), String> {
+    bring_view_forward(app, view)?;
+    app.emit_to(EventTarget::webview(view.label()), "projects://open-session", session_id).map_err(|e| e.to_string())?;
     Ok(())
 }
 
+/// Bring `view`'s window forward with `view` in front of it.
+fn bring_view_forward(app: &AppHandle, view: &Webview) -> Result<(), String> {
+    let window = view.window();
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.show().map_err(|e| e.to_string())?;
+    activate_project(app, &window, view)?;
+    window.set_focus().map_err(|e| e.to_string())
+}
+
+/// Bring project view `label` forward in its window, as one `project_transition` (a detached review's
+/// "Reattach", `review_window`).
+pub(crate) async fn show_view(app: AppHandle, label: String) -> Result<(), String> {
+    project_transition(app, move |app| {
+        let view = app.get_webview(&label).ok_or("The project of this review is closed.")?;
+        bring_view_forward(app, &view)
+    }).await
+}
+
 impl ProjectWindows {
-    /// The project registered to the calling webview, including an idle session.
+    /// The project registered to the calling webview, including an idle session. A detached review
+    /// window answers for the project of the view that owns it.
     pub fn cwd_for(&self, view: &str) -> Option<String> {
-        self.inner.lock().unwrap().by_label.get(view).and_then(|entry| entry.cwd.clone())
+        self.inner.lock().unwrap().cwd_of(view)
+    }
+
+    /// Reserve detached review window `label` for project view `owner`, or answer the window it already
+    /// has; one lock for both (see `Inner::reserve_review`).
+    pub(crate) fn reserve_review(&self, owner: &str, label: &str, can_comment: bool) -> Result<crate::review_window::Reservation, String> {
+        self.inner.lock().unwrap().reserve_review(owner, label, can_comment)
+    }
+
+    /// Record whether project view `owner`'s session takes line comments now; returns the labels of
+    /// its detached review windows, to tell them.
+    pub(crate) fn set_review_comments(&self, owner: &str, can_comment: bool) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.set_can_comment(owner, can_comment)
+    }
+
+    /// The labels of project view `owner`'s detached review windows.
+    pub(crate) fn reviews_owned_by(&self, owner: &str) -> Vec<String> {
+        self.inner.lock().unwrap().reviews.owned_by(owner)
+    }
+
+    /// The owner of detached review window `label`, while it is registered.
+    pub(crate) fn review_of(&self, label: &str) -> Option<crate::review_window::Detached> {
+        self.inner.lock().unwrap().reviews.get(label).cloned()
+    }
+
+    /// Forget detached review window `label` (it is being closed).
+    pub(crate) fn forget_review(&self, label: &str) {
+        self.inner.lock().unwrap().reviews.remove(label);
     }
 
     fn snapshot(&self) -> Vec<ProjectState> {
@@ -701,6 +975,15 @@ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
         app.state::<browser::Browsers>().forget_window(label);
     }
     app.state::<panel_mcp::PanelMcp>().forget_window(label);
+    close_reviews_of(app, label);
+}
+
+/// Closing a project closes its detached review windows (change review AC17).
+fn close_reviews_of(app: &AppHandle, owner: &str) {
+    let doomed = app.state::<ProjectWindows>().inner.lock().unwrap().reviews.take_owned_by(owner);
+    for label in doomed {
+        crate::review_window::close_window(app, &label);
+    }
 }
 
 /// Close one project view and stop its keryx; its window stays.
@@ -901,7 +1184,15 @@ pub fn has_exit_work(app: &AppHandle) -> bool {
 
 /// A host window is gone, and every project view in it.
 pub fn on_window_destroyed(app: &AppHandle, window: &str) {
-    let labels = app.state::<ProjectWindows>().inner.lock().unwrap().remove_window(window);
+    let state = app.state::<ProjectWindows>();
+    let (labels, review) = {
+        let mut inner = state.inner.lock().unwrap();
+        inner.destroyed_window(window)
+    };
+    // A detached review window closed on its own (its close button).
+    if review {
+        app.state::<panels::PanelRoots>().remove(window);
+    }
     for label in labels {
         release(app, &label, false);
     }
@@ -913,15 +1204,21 @@ pub fn on_window_destroyed(app: &AppHandle, window: &str) {
 /// The project this view shows (`None` once it shows none, e.g. back on the welcome screen).
 #[tauri::command]
 pub fn project_register(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, cwd: Option<String>, registration: Option<String>) {
-    {
+    let orphaned = {
         let mut inner = state.inner.lock().unwrap();
         let cwd = cwd.filter(|c| !c.is_empty());
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
         let opened = cwd.is_some();
+        let moved = e.cwd != cwd;
         e.register(cwd, registration);
         if opened {
             inner.touch(webview.label());
         }
+        // A view that now shows another project (or none) no longer owns the review windows of the old one.
+        inner.take_reviews_if_moved(webview.label(), moved)
+    };
+    for label in orphaned {
+        crate::review_window::close_window(&app, &label);
     }
     state.broadcast(&app);
 }
@@ -939,11 +1236,13 @@ pub fn project_exit_work(app: AppHandle, webview: Webview, state: State<'_, Proj
 pub fn project_activity(app: AppHandle, webview: Webview, activity: Option<String>,
     work: Option<ExitWork>, sessions: Option<Vec<ActiveSession>>, registration: Option<String>, revision: Option<u64>) {
     let state = app.state::<ProjectWindows>();
-    let activity_changed = {
+    let (activity_changed, marked) = {
         let mut inner = state.inner.lock().unwrap();
         let Some(e) = inner.by_label.get_mut(webview.label()) else { return };
+        // A turn ends when its session leaves this view's rows: compare with the rows they replace.
+        let before = e.sessions.clone();
         let sessions = sessions.unwrap_or_default();
-        if let (Some(registration), Some(revision)) = (&registration, revision) {
+        let activity_changed = if let (Some(registration), Some(revision)) = (&registration, revision) {
             if !e.update_sessions(registration, revision, sessions) { return; }
             false
         } else {
@@ -957,9 +1256,11 @@ pub fn project_activity(app: AppHandle, webview: Webview, activity: Option<Strin
             e.activity = next.to_owned();
             e.sessions = sessions;
             changed
-        }
+        };
+        (activity_changed, inner.note_turn_ends(webview.label(), &before))
     };
-    if activity_changed { state.broadcast(&app); } else { state.sessions_changed(&app); }
+    // A new "Not viewed" mark goes out with `projects://state`; the tray reads only the rows.
+    if activity_changed || marked { state.broadcast(&app); } else { state.sessions_changed(&app); }
 }
 
 #[tauri::command]
@@ -1165,6 +1466,91 @@ pub fn project_take_settings(webview: Webview, state: State<'_, ProjectWindows>)
         .is_some_and(|entry| std::mem::take(&mut entry.open_settings))
 }
 
+// ---- change review R8: "Not viewed" and "Next to check" (signatures only; lane N1 fills them) ----
+//
+// "Not viewed" is kept here beside `SessionStatus`, in memory for every window, and is lost on
+// restart (spec keryx-desktop-change-review §3, §7). The tray badge does not count it.
+
+/// Why [`attention_next`] offers a session.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AttentionReason {
+    /// A question or permission waits for the user (the statuses the tray badge counts).
+    Waiting,
+    /// Its turn ended while it was not shown, and it has not been shown since.
+    NotViewed,
+}
+
+/// The session [`attention_next`] chose.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AttentionTarget {
+    /// Native project identity (`ssh:<host>:<path>` for an SSH project).
+    pub project: String,
+    pub session_id: String,
+    pub title: String,
+    pub reason: AttentionReason,
+    /// `true`: the calling view shows this project and opens the session itself. `false`: the host
+    /// has brought the window holding the project forward and told that view to open the session
+    /// with the existing `projects://open-session` event (payload: the session id), as the session
+    /// menu does in `open_menu_session`.
+    pub here: bool,
+}
+
+/// One session carrying the "Not viewed" mark.
+#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct NotViewedSession {
+    /// Native project identity (`ssh:<host>:<path>` for an SSH project).
+    pub project: String,
+    pub session_id: String,
+}
+
+/// "Next to check" (⌘J, spec R8/AC9) across all windows: waiting sessions first, then "Not viewed"
+/// ones, oldest first. `None` when nothing needs checking; the view then shows "Nothing to check".
+///
+/// Async so that bringing another view forward runs as one `project_transition`, like a rail switch.
+#[tauri::command]
+pub async fn attention_next(app: AppHandle, webview: Webview) -> Result<Option<AttentionTarget>, String> {
+    let caller = webview.label().to_owned();
+    project_transition(app, move |app| {
+        let next = app.state::<ProjectWindows>().inner.lock().unwrap().attention_next(&caller);
+        let Some(Attention { target, view }) = next else { return Ok(None) };
+        if !target.here {
+            let view = app.get_webview(&view).ok_or("The project of that session closed. Try again.")?;
+            open_session_in(app, &view, &target.session_id)?;
+        }
+        Ok(Some(target))
+    }).await
+}
+
+/// The calling view now shows session `session_id` (`sessionId` in the invoke arguments) of its
+/// project: its "Not viewed" mark is cleared. An empty id: the view shows no session. While the view
+/// is hidden the mark stays until the view comes back in front.
+#[tauri::command]
+pub fn session_shown(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, session_id: String) -> Result<(), String> {
+    let cleared = state.inner.lock().unwrap().show_session(webview.label(), &session_id);
+    if cleared { state.broadcast(&app); }
+    Ok(())
+}
+
+/// The calling view's session `session_id` (`sessionId` in the invoke arguments) no longer exists (trashed) or
+/// could not be shown for "Next to check": its "Not viewed" mark is dropped so the ⌘J walk does not stay on it.
+#[tauri::command]
+pub fn session_forgotten(app: AppHandle, webview: Webview, state: State<'_, ProjectWindows>, session_id: String) -> Result<(), String> {
+    let removed = state.inner.lock().unwrap().forget_session(webview.label(), &session_id);
+    if removed { state.broadcast(&app); }
+    Ok(())
+}
+
+/// Every session with the "Not viewed" mark, across all windows, oldest first: the session list
+/// shows the mark from it. A view reads it when it opens and again on every `projects://state`
+/// broadcast (`STATE_EVENT`), which N1 sends whenever a mark is set or cleared; no other event.
+#[tauri::command]
+pub fn not_viewed_list(state: State<'_, ProjectWindows>) -> Result<Vec<NotViewedSession>, String> {
+    Ok(state.inner.lock().unwrap().not_viewed_list())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1186,6 +1572,7 @@ mod tests {
                     open_settings: false,
                     shown: *shown,
                     title: DEFAULT_TITLE.into(),
+                    showing: None,
                 },
             );
         }
@@ -1550,6 +1937,295 @@ mod tests {
         let doomed = evict_over_cap(&chat, &registry, 0);
         assert_eq!(doomed, strings(&["older"]), "the owner is spared though it is the oldest idle view");
         assert!(registry.lock().unwrap().by_label.contains_key("owner"));
+    }
+
+    // ---- "Not viewed" (change review R8, AC13) ----
+
+    fn session_rows(rows: &[(&str, SessionStatus)]) -> Vec<ActiveSession> {
+        rows.iter().map(|(id, status)| ActiveSession { id: (*id).into(), title: format!("Session {id}"), status: *status }).collect()
+    }
+
+    /// One session report of view `label`, applied as `project_activity` applies it: the new rows,
+    /// then the turn-end check against the rows they replace.
+    fn report(i: &mut Inner, label: &str, rows: &[(&str, SessionStatus)]) -> bool {
+        let entry = i.by_label.get_mut(label).unwrap();
+        let before = std::mem::replace(&mut entry.sessions, session_rows(rows));
+        i.note_turn_ends(label, &before)
+    }
+
+    fn marks(i: &Inner) -> Vec<(String, String)> {
+        i.not_viewed_list().into_iter().map(|m| (m.project, m.session_id)).collect()
+    }
+
+    fn pairs(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| ((*a).to_string(), (*b).to_string())).collect()
+    }
+
+    /// (reason, session, opening view, here)
+    fn next(i: &Inner, caller: &str) -> Option<(AttentionReason, String, String, bool)> {
+        i.attention_next(caller).map(|a| (a.target.reason, a.target.session_id, a.view, a.target.here))
+    }
+
+    #[test]
+    fn not_viewed_mark_is_set_when_a_hidden_sessions_turn_ends() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1), ("b", "w", "/b", "idle", 2)], &[("w", "b")]);
+        assert!(!i.show_session("a", "s1"), "a hidden view has no mark to clear");
+        assert!(!report(&mut i, "a", &[("s1", Working), ("s2", Working)]), "a turn starting marks nothing");
+        assert!(!report(&mut i, "a", &[("s1", Working), ("s2", Question)]), "a dialog mid-turn is no turn end");
+        // s1 is displayed by its view, but the view is hidden: nobody sees it. s2 keeps only background tasks.
+        assert!(report(&mut i, "a", &[("s2", Background)]));
+        assert_eq!(marks(&i), pairs(&[("/a", "s1"), ("/a", "s2")]));
+        assert!(!report(&mut i, "a", &[]), "background tasks ending is no turn end");
+        assert!(!report(&mut i, "b", &[]), "a view without rows marks nothing");
+    }
+
+    #[test]
+    fn not_viewed_mark_is_cleared_when_the_session_is_shown() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1), ("b", "w", "/b", "idle", 2)], &[("w", "b")]);
+        report(&mut i, "a", &[("s1", Working), ("s2", Working)]);
+        report(&mut i, "a", &[]);
+        assert!(!i.show_session("a", "s1"), "shown by a hidden view is not on screen");
+        assert_eq!(marks(&i).len(), 2);
+        i.set_front("a");
+        assert_eq!(marks(&i), pairs(&[("/a", "s2")]), "the view came forward displaying s1");
+        assert!(i.show_session("a", "s2"));
+        assert!(marks(&i).is_empty());
+        assert!(!i.show_session("a", "s2"), "clearing again changes nothing");
+    }
+
+    /// Race: the session is on screen, then its turn ends.
+    #[test]
+    fn not_viewed_no_mark_when_the_turn_ends_while_the_session_is_shown() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w1", "/a", "busy", 1), ("other", "w2", "/a", "idle", 2)], &[("w1", "a"), ("w2", "other")]);
+        i.show_session("a", "s1");
+        report(&mut i, "a", &[("s1", Working)]);
+        assert!(!report(&mut i, "a", &[]));
+        assert!(marks(&i).is_empty());
+        // Shown in another window's view of the same project counts as shown.
+        i.show_session("a", "elsewhere");
+        i.show_session("other", "s2");
+        report(&mut i, "a", &[("s2", Working)]);
+        assert!(!report(&mut i, "a", &[]));
+        assert!(marks(&i).is_empty());
+    }
+
+    /// Race: the turn ends, then the session is shown at once; and a view that stops displaying.
+    #[test]
+    fn not_viewed_turn_end_then_shown_at_once_leaves_no_mark() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1)], &[("w", "a")]);
+        i.show_session("a", "s0");
+        report(&mut i, "a", &[("s1", Working)]);
+        assert!(report(&mut i, "a", &[]), "s1 was not on screen when its turn ended");
+        assert!(i.show_session("a", "s1"));
+        assert!(marks(&i).is_empty());
+        // An empty id: the view displays no session any more.
+        i.show_session("a", "");
+        report(&mut i, "a", &[("s1", Working)]);
+        assert!(report(&mut i, "a", &[]));
+        assert!(i.show_session("a", "s1"));
+        // A reloaded page reports again what it displays.
+        i.by_label.get_mut("a").unwrap().register(Some("/a".into()), Some("reload".into()));
+        report(&mut i, "a", &[("s1", Working)]);
+        assert!(report(&mut i, "a", &[]));
+        assert_eq!(marks(&i), pairs(&[("/a", "s1")]));
+    }
+
+    #[test]
+    fn not_viewed_another_turn_end_keeps_the_mark_and_its_place() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1), ("b", "w", "/b", "idle", 2)], &[("w", "b")]);
+        report(&mut i, "a", &[("s1", Working), ("s2", Working)]);
+        assert!(report(&mut i, "a", &[("s2", Working)]));
+        assert!(report(&mut i, "a", &[("s1", Working)]), "s2 ends; s1 starts another turn and stays marked");
+        assert_eq!(marks(&i), pairs(&[("/a", "s1"), ("/a", "s2")]));
+        assert!(!report(&mut i, "a", &[]), "s1 already carries the mark");
+        assert_eq!(marks(&i), pairs(&[("/a", "s1"), ("/a", "s2")]), "the oldest mark stays first");
+    }
+
+    #[test]
+    fn not_viewed_attention_next_offers_waiting_sessions_first_then_marks_oldest_first() {
+        use SessionStatus::*;
+        // Window w1 shows "a" and hides "b"; window w2 shows "c".
+        let mut i = inner(&[("a", "w1", "/a", "busy", 3), ("b", "w1", "/b", "busy", 1), ("c", "w2", "/c", "busy", 2)],
+            &[("w1", "a"), ("w2", "c")]);
+        i.show_session("c", "x");
+        report(&mut i, "b", &[("old", Working)]);
+        report(&mut i, "b", &[]);
+        report(&mut i, "c", &[("new", Working)]);
+        report(&mut i, "c", &[]);
+        assert_eq!(marks(&i), pairs(&[("/b", "old"), ("/c", "new")]));
+        report(&mut i, "a", &[("w", Waiting)]);
+        report(&mut i, "c", &[("p", Permission)]);
+        // Waiting sessions in the tray's order, across windows.
+        assert_eq!(next(&i, "a"), Some((AttentionReason::Waiting, "p".into(), "c".into(), false)));
+        report(&mut i, "c", &[("p", Working)]);
+        assert_eq!(next(&i, "a"), Some((AttentionReason::Waiting, "w".into(), "a".into(), true)));
+        report(&mut i, "a", &[("w", Working)]);
+        // Then "Not viewed", oldest first, opened by the view whose keryx ran the turn.
+        let first = i.attention_next("a").unwrap();
+        assert_eq!(first.target, AttentionTarget {
+            project: "/b".into(), session_id: "old".into(), title: "Session old".into(),
+            reason: AttentionReason::NotViewed, here: false,
+        });
+        assert_eq!(first.view, "b");
+        i.set_front("b");
+        i.show_session("b", "old");
+        assert_eq!(next(&i, "b"), Some((AttentionReason::NotViewed, "new".into(), "c".into(), false)));
+        i.show_session("c", "new");
+        assert_eq!(next(&i, "b"), None, "nothing to check");
+    }
+
+    #[test]
+    fn not_viewed_list_spans_projects_in_two_windows() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w1", "/a", "busy", 1), ("b", "w2", "ssh:dev:/b", "busy", 2), ("c", "w2", "/c", "idle", 3)],
+            &[("w1", "a"), ("w2", "c")]);
+        assert_eq!(next(&i, "a"), None, "nothing to check");
+        report(&mut i, "b", &[("s1", Working)]);
+        report(&mut i, "a", &[("s2", Working)]);
+        assert!(report(&mut i, "b", &[]));
+        assert!(report(&mut i, "a", &[]), "a front view displaying no session does not show s2");
+        assert_eq!(marks(&i), pairs(&[("ssh:dev:/b", "s1"), ("/a", "s2")]));
+        assert_eq!(next(&i, "a"), Some((AttentionReason::NotViewed, "s1".into(), "b".into(), false)));
+        // A closed project's mark stays listed but cannot be opened.
+        i.remove("b");
+        assert_eq!(marks(&i).len(), 2);
+        assert_eq!(next(&i, "a"), Some((AttentionReason::NotViewed, "s2".into(), "a".into(), true)));
+        assert!(i.show_session("a", "s2"));
+        assert_eq!(marks(&i), pairs(&[("ssh:dev:/b", "s1")]));
+        assert_eq!(next(&i, "a"), None);
+    }
+
+    /// A trashed session leaves no row to check against, so the view reports it: its mark must not pin the walk.
+    #[test]
+    fn not_viewed_forgotten_session_no_longer_pins_next_to_check() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "busy", 1), ("b", "w", "/b", "idle", 2)], &[("w", "b")]);
+        report(&mut i, "a", &[("gone", Working), ("kept", Working)]);
+        report(&mut i, "a", &[]);
+        assert_eq!(next(&i, "b"), Some((AttentionReason::NotViewed, "gone".into(), "a".into(), false)));
+        assert!(!i.forget_session("b", "gone"), "another project's view does not own the mark");
+        assert!(!i.forget_session("nobody", "gone"));
+        assert!(i.forget_session("a", "gone"));
+        assert_eq!(marks(&i), pairs(&[("/a", "kept")]));
+        assert_eq!(next(&i, "b"), Some((AttentionReason::NotViewed, "kept".into(), "a".into(), false)));
+        assert!(!i.forget_session("a", "gone"), "forgetting twice changes nothing");
+    }
+
+    #[test]
+    fn not_viewed_attention_next_skips_the_session_the_caller_is_on() {
+        use SessionStatus::*;
+        let mut i = inner(&[("a", "w", "/a", "action", 1)], &[("w", "a")]);
+        report(&mut i, "a", &[("q", Question)]);
+        i.show_session("a", "q");
+        assert_eq!(next(&i, "a"), None);
+        i.show_session("a", "other");
+        assert_eq!(next(&i, "a"), Some((AttentionReason::Waiting, "q".into(), "a".into(), true)));
+        i.by_label.get_mut("a").unwrap().closing = true;
+        assert_eq!(next(&i, "a"), None, "a closing project is not offered, as in the tray");
+    }
+
+    #[test]
+    fn review_detach_owner_is_never_evicted_while_its_window_is_open() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2), ("c", "win", "/c", "idle", 3)], &[("win", "c")]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["b"]));
+        assert_eq!(i.reviews.take_owned_by("a"), strings(&["review-1"]));
+        assert_eq!(i.over_cap(&i.hidden(), 0, None), strings(&["a", "b"]));
+    }
+
+    #[test]
+    fn review_detach_window_reads_its_owners_project_and_needs_one() {
+        let mut i = inner(&[("project-1", "win", "ssh:host:/srv/app", "idle", 1), ("project-2", "win", "", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("project-1", "review-1", false), Ok("ssh:host:/srv/app".to_string()));
+        assert_eq!(i.cwd_of("review-1").as_deref(), Some("ssh:host:/srv/app"));
+        assert_eq!(i.cwd_of("project-1").as_deref(), Some("ssh:host:/srv/app"));
+        assert_eq!(i.cwd_of("review-9"), None);
+        // The welcome screen, a review window and a closing project cannot detach.
+        assert!(i.attach_review("project-2", "review-2", false).is_err());
+        assert!(i.attach_review("review-1", "review-3", false).is_err());
+        i.by_label.get_mut("project-1").unwrap().closing = true;
+        assert!(i.attach_review("project-1", "review-4", false).is_err());
+        assert_eq!(i.reviews.take_owned_by("project-1"), strings(&["review-1"]));
+        assert_eq!(i.cwd_of("review-1"), None);
+    }
+
+    #[test]
+    fn review_detach_project_switch_closes_the_owners_windows_only() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert!(i.take_reviews_if_moved("a", false).is_empty(), "the same project again keeps its windows");
+        assert!(i.reviews.owns_any("a"));
+        assert_eq!(i.take_reviews_if_moved("a", true), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.owns_any("a"));
+        assert!(i.reviews.owns_any("b"), "another view's window stays");
+        assert!(i.take_reviews_if_moved("a", true).is_empty());
+    }
+
+    #[test]
+    fn review_detach_second_reservation_gets_the_first_window_and_a_failed_open_releases_it() {
+        use crate::review_window::Reservation;
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.reserve_review("a", "review-1", false), Ok(Reservation::Reserved("/a".to_string())));
+        // The first window is still being opened (pending): a second Detach of the same view is told of it.
+        assert_eq!(i.reserve_review("a", "review-2", true), Ok(Reservation::Existing("review-1".to_string())));
+        assert_eq!(i.reviews.owned_by("a"), strings(&["review-1"]), "no second window is registered");
+        // Another view is not affected.
+        assert_eq!(i.reserve_review("b", "review-3", false), Ok(Reservation::Reserved("/b".to_string())));
+        // The open failed and the reservation was forgotten: the view can detach again.
+        i.reviews.remove("review-1");
+        assert_eq!(i.reserve_review("a", "review-4", false), Ok(Reservation::Reserved("/a".to_string())));
+        // A view that cannot detach reserves nothing.
+        assert!(i.reserve_review("review-4", "review-5", false).is_err());
+        assert_eq!(i.reviews.owned_by("a"), strings(&["review-4"]));
+    }
+
+    #[test]
+    fn review_detach_destroyed_host_window_leaves_other_owners_windows_registered() {
+        let mut i = inner(&[("a", "win-1", "/a", "idle", 1), ("b", "win-2", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", false), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("b", "review-2", false), Ok("/b".to_string()));
+        // The host window goes: its views are returned to be released (which takes their review windows).
+        assert_eq!(i.destroyed_window("win-1"), (strings(&["a"]), false));
+        assert!(i.reviews.owns_any("b"));
+        assert!(i.reviews.get("review-2").is_some());
+        // A review window closed on its own is forgotten; its owner's other windows stay.
+        assert_eq!(i.attach_review("b", "review-3", false), Ok("/b".to_string()));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), true));
+        assert_eq!(i.destroyed_window("review-2"), (Vec::new(), false));
+        assert_eq!(i.reviews.owned_by("b"), strings(&["review-3"]));
+    }
+
+    #[test]
+    fn review_detach_window_starts_with_its_owners_comment_state() {
+        let mut i = inner(&[("a", "win", "/a", "idle", 1), ("b", "win", "/b", "idle", 2)], &[]);
+        assert_eq!(i.attach_review("a", "review-1", true), Ok("/a".to_string()));
+        assert_eq!(i.attach_review("a", "review-2", false), Ok("/a".to_string()));
+        assert!(i.reviews.get("review-1").unwrap().can_comment);
+        assert!(!i.reviews.get("review-2").unwrap().can_comment);
+        assert_eq!(i.reviews.set_can_comment("a", false), strings(&["review-1", "review-2"]));
+        assert!(!i.reviews.get("review-1").unwrap().can_comment);
+        assert!(i.reviews.set_can_comment("b", true).is_empty(), "a view without a review window has none to tell");
+    }
+
+    #[test]
+    fn not_viewed_marks_are_bounded_and_the_oldest_go_first() {
+        let mut marks = NotViewedMarks::default();
+        for n in 0..MAX_NOT_VIEWED + 5 {
+            let mark = NotViewedMark { project: "/a".into(), session_id: format!("s{n}"), title: String::new(), view: "a".into() };
+            assert!(marks.mark(mark));
+        }
+        assert_eq!(marks.0.len(), MAX_NOT_VIEWED);
+        assert_eq!(marks.0.first().map(|m| m.session_id.as_str()), Some("s5"), "the five oldest were dropped");
+        let again = NotViewedMark { project: "/a".into(), session_id: "s5".into(), title: "t".into(), view: "a".into() };
+        assert!(!marks.mark(again), "a session already marked keeps its place");
+        assert_eq!(marks.0.len(), MAX_NOT_VIEWED);
     }
 
     #[test]

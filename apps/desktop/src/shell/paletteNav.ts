@@ -43,6 +43,8 @@ export interface NavigationPaletteInput {
   openSideGroup<G extends SideGroup>(group: G, sub?: SideSubOf<G>): void;
   /** Opens the board modal on a full board (the window's opener leaves a global view first, as for the side panel). */
   openBoard(kind: BoardKind): void;
+  /** Opens the full-width review view over the transcript (the window goes to the session view first). */
+  openReview?(): void;
 }
 
 /**
@@ -50,7 +52,7 @@ export interface NavigationPaletteInput {
  * files, then the GitHub lists and boards only while GitHub is connected. Pull requests and Issues are not modules, so
  * there is no Go to for them (spec AC2).
  */
-export function navigationPaletteItems({ project, connected, go, openSideGroup, openBoard }: NavigationPaletteInput): PaletteItem[] {
+export function navigationPaletteItems({ project, connected, go, openSideGroup, openBoard, openReview }: NavigationPaletteInput): PaletteItem[] {
   const items: PaletteItem[] = PROJECT_VIEWS.map(({ id, label, icon, shortcut }) => ({
     id: `v-${id}`, group: project, label: `Go to ${label}`, icon, hint: shortcut, run: () => go(id),
   }));
@@ -61,6 +63,9 @@ export function navigationPaletteItems({ project, connected, go, openSideGroup, 
     { id: "side-session", group: "Side panel", label: "Show session panel", icon: "activity", run: () => openSideGroup("session") },
     { id: "side-changes", group: "Side panel", label: "Show changed files", icon: "fileDiff", run: () => openSideGroup("code", "changes") },
   );
+  if (openReview) {
+    items.push({ id: "review-changes", group: "Side panel", label: "Review changes", detail: "Full-width diff of the changed files", icon: "fileDiff", hint: `${MOD}⇧D`, run: openReview });
+  }
   if (connected) {
     items.push(
       { id: "github-pulls", group: "GitHub", label: "Open pull requests", icon: "pr", run: () => openSideGroup("github", "pulls") },
