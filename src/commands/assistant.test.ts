@@ -558,8 +558,8 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
   test("an invalid value is refused with the loader's named error and the file is unchanged", async () => {
     const before = seedConfig();
     const cases: ReadonlyArray<readonly [string, string, string]> = [
-      ["deadlineSeconds", "0", "deadlineSeconds must be a whole number from 1 to 3600"],
-      ["deadlineSeconds", "3601", "deadlineSeconds must be a whole number from 1 to 3600"],
+      ["deadlineSeconds", "-1", "deadlineSeconds must be a whole number from 0 (no deadline) to 3600"],
+      ["deadlineSeconds", "3601", "deadlineSeconds must be a whole number from 0 (no deadline) to 3600"],
       ["deadlineSeconds", "abc", "deadlineSeconds must be a whole number"],
       ["deadlineSeconds", "0x10", "deadlineSeconds must be a whole number"],
       ["deadlineSeconds", "1.5", "deadlineSeconds must be a whole number"],
@@ -719,8 +719,8 @@ describe("config set and telegram set-users|set-topic (AC7)", () => {
   });
 
   test("F-011: config set with the value it read (--expected) is refused (stale) when the key moved; the defaults count as read", async () => {
-    // No config.json yet: what `config show` printed is the defaults (deadline 120, triage light).
-    await assistantCommand(["config", "set", "deadlineSeconds", "300", "--expected", "120", "--dir", dir]);
+    // No config.json yet: what `config show` printed is the defaults (deadline 0, triage light).
+    await assistantCommand(["config", "set", "deadlineSeconds", "300", "--expected", "0", "--dir", dir]);
     expect(process.exitCode ?? 0).toBe(0);
     // Another editor sets the deadline to 900 after Model and timing read 300.
     await assistantCommand(["config", "set", "deadlineSeconds", "900", "--dir", dir]);
@@ -835,7 +835,7 @@ describe("config show", () => {
       path: assistantConfigPath(dir),
       source: "defaults",
       config: {
-        deadlineSeconds: 120,
+        deadlineSeconds: 0,
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -872,7 +872,7 @@ describe("config show", () => {
     await assistantCommand(["config", "show", "--dir", dir]);
     const text = printed();
     expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
-    expect(text).toContain("deadlineSeconds: 120");
+    expect(text).toContain("deadlineSeconds: 0 (no deadline)");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");

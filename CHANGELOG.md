@@ -5,9 +5,26 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
+  is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
+  means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
+
 ### Fixed
 
 - Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
+- A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
+  no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
+  auto-review and review-layers refresh.
+- A reopened ACP session shows a refused or failed tool call as failed, not as completed.
+- Keryx Desktop: bringing a project to the front takes the assistant chat back instead of leaving its last state
+  with "open in another window".
+- A request from an opted-in session (`KERYX_ASSISTANT=1`) is no longer dropped because its project path has a
+  digit-only folder name, which the redactor read as a phone number. A request the assistant inbox does refuse now
+  leaves an `undelivered` line with the reason in the assistant journal.
+- `keryx assistant start` run from source reports ready: the child starts with the Bun safe flags, so it no longer
+  re-execs itself under a different pid than the one `start` waits for.
 
 ## [0.6.1] - 2026-12-17
 

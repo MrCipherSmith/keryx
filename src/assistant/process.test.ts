@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { submitRequest } from "./broker";
 import { loadAssistantConfig } from "./config";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
 import { assistantStatus, runAssistant, startAssistant, stopAssistant, type AssistantTick } from "./process";
@@ -195,8 +196,32 @@ describe("startAssistant and stopAssistant", () => {
     });
     expect(started).toEqual({ ok: true, pid: 31337 });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.args).toEqual(["/opt/keryx/cli.js", "assistant", "run", "--dir", dir]);
+    expect(calls[0]?.args).toEqual([...SAFE_BUN_SPAWN_ARGS, "/opt/keryx/cli.js", "assistant", "run", "--dir", dir]);
     expect(calls[0]?.detached).toBe(true);
+  });
+
+  test("start from source reports ready with the pid of the process that runs the assistant", async () => {
+    const entry = path.join(import.meta.dir, "..", "cli.ts");
+    const started = await startAssistant({ dir, entry, readyTimeoutMs: 20_000 });
+    try {
+      expect(started).toMatchObject({ ok: true });
+    } finally {
+      expect(await stopAssistant({ dir })).toMatchObject({ ok: true, stopped: true, ...(started.ok ? { pid: started.pid } : {}) });
+    }
+  }, 40_000);
+
+  test("start from a compiled binary does not pass the embedded entry module as a command", async () => {
+    const calls: Array<readonly string[]> = [];
+    await startAssistant({
+      dir,
+      entry: "/$bunfs/root/keryx",
+      isAlive: () => false,
+      spawn: (_command, args) => {
+        calls.push(args);
+        return { pid: 31337, unref: () => undefined };
+      },
+    });
+    expect(calls).toEqual([["assistant", "run", "--dir", dir]]);
   });
 
   test("start does not spawn a second process when one is running", async () => {
@@ -275,7 +300,7 @@ describe("loadAssistantConfig", () => {
     const loaded = loadAssistantConfig(dir);
     expect(loaded).toMatchObject({ ok: true, source: "defaults" });
     if (loaded.ok) {
-      expect(loaded.config.deadlineSeconds).toBe(120);
+      expect(loaded.config.deadlineSeconds).toBe(0);
       expect(loaded.config.tiers).toEqual({ triage: "light", judgement: "standard" });
       expect(loaded.config.telegram.topicName).toBe(null);
       expect(loaded.config.breaker).toEqual({ consecutive: 3, flood: 20 });
@@ -303,7 +328,7 @@ describe("loadAssistantConfig", () => {
       "{ not json",
       JSON.stringify({ model: "gpt-x" }),
       JSON.stringify({ tiers: { triage: "gpt-x" } }),
-      JSON.stringify({ deadlineSeconds: 0 }),
+      JSON.stringify({ deadlineSeconds: -1 }),
       JSON.stringify({ deadlineSeconds: "120" }),
       JSON.stringify({ breaker: { consecutive: -1 } }),
       JSON.stringify([]),
