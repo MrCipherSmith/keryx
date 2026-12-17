@@ -351,7 +351,8 @@ describe("disconnecting a first account clears the names of the providers sharin
     expect(providerAccountName("zai-coding", dir)).toBe("zai-coding");
   });
 
-  test("a further account of the same type is never touched by it", () => {
+  // The further-account claim is pinned by the next test; this one checks only an unrelated provider's grant (TST-R5-W4-F-001).
+  test("an unrelated provider's saved grant is never touched by it", () => {
     const dir = configDir();
     saveApiKey("ZAI_API_KEY", "sk-test-only-zai", dir);
     saveOAuthGrant("grok", { method: "device-code", access: "test-only", obtainedAt: "2026-12-16T00:00:00.000Z" }, dir);

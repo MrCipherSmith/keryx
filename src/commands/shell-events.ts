@@ -17,6 +17,7 @@ import type { NormalizedUsage, ProviderPort } from "../harness/provider/types";
 import type { ReviewUsageCounts } from "../review/run-usage";
 import { estimateTaskCostUsd, readTurnCostProfile } from "../harness/routing/turn-cost";
 import { providerTypeOf } from "../lib/provider-accounts";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { appendFileSync } from "node:fs";
 // Through the security facade, not `security/redact`: reaching past a facade
 // reaches everything behind it, and the import policy counts that as a bypass
@@ -164,7 +165,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
   let pricing: { profile: ReturnType<typeof readTurnCostProfile> } | undefined;
   // Every account of the subscription type is a subscription, not priced per token.
   const providerType = providerTypeOf(provider, userConfigDir);
-  const subscription = providerType === "openai-codex";
+  const subscription = providerType === OPENAI_CODEX_TYPE;
   return {
     describe: () => port.describe(),
     async *stream(request, opts) {

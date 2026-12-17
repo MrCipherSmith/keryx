@@ -208,6 +208,16 @@ test("a failure that is not tied to an account ends the search: the next account
   }
 });
 
+test("a 200 with no listable model still sends the search to the next account (TST-R5-W1-F-001)", async () => {
+  const { dir } = twoSignedInAccounts();
+  await withStubbedFetch({ "account-first": () => Response.json({ models: [] }), "account-second": LIVE_LIST }, async (askedAs) => {
+    const live = createLiveCodexModels(dir, { hasGrant: () => true });
+    await live.start();
+    expect(live.models()).toEqual(["gpt-live-a", "gpt-live-b"]);
+    expect(askedAs).toEqual(["account-first", "account-second"]);
+  });
+});
+
 test("a rejected grant still sends the search to the next account (LOG-R4-W1-F-001 keeps LOG-R3-W7-F-003)", async () => {
   const { dir } = twoSignedInAccounts();
   await withStubbedFetch({ "account-first": () => new Response("{}", { status: 403 }), "account-second": LIVE_LIST }, async (askedAs) => {

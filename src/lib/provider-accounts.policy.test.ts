@@ -229,7 +229,9 @@ describe("account endpoint", () => {
       return new Response(JSON.stringify({ data: [{ id: "deepseek-chat" }] }), { status: 200 });
     }) as typeof fetch;
     await resolveModelsForPicker(answer(picker), providerByName(id, dir)!, {}, { configDir: dir });
-    await loadSessionLimits({ provider: id, model: "deepseek-chat", env: {}, configDir: dir, fetch: answer(limits), timeoutMs: 1_000 });
+    // The caller's env is authoritative (LOG-R4-W7-F-002): pass the type override the way a host would.
+    const env = { [DEEPSEEK_OVERRIDE_KEY]: process.env[DEEPSEEK_OVERRIDE_KEY] };
+    await loadSessionLimits({ provider: id, model: "deepseek-chat", env, configDir: dir, fetch: answer(limits), timeoutMs: 1_000 });
     return { picker, limits };
   }
 

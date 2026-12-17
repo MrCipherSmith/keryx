@@ -83,6 +83,7 @@ import { runJevRisk } from "./review-jev-risk";
 import { printLedgerHelp, runLedger } from "./review-ledger";
 import { printConsolidateHelp, runConsolidate } from "./review-consolidate";
 import { resolveProjectRoot } from "../lib/contained-path";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 import { guardReviewPaths } from "../lib/review-path-flags";
 import { ENV_REVIEW_CALLER_TOKEN, startOrchestratorLog } from "../review/orchestrator-log";
 import { reviewIdProblem, strayMetaprojectDirs, strayMetaprojectWarning } from "../review/package-location";
@@ -2405,7 +2406,7 @@ export async function tierCatalog(args: string[], session: SessionModelContext, 
   const catalog = detected.filter(d => providerTypeOf(d.name, configDir) !== "anthropic" || hasCredential(d.name, env, configDir));
   // A Desktop coordinator already authenticated on its own model. Its router
   // still checks credentials, capabilities and project policy for every request.
-  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === "openai-codex" &&
+  if (deskReviewRoutingRoot() && providerTypeOf(session.providerId, configDir) === OPENAI_CODEX_TYPE &&
       !catalog.some(entry => entry.name === session.providerId) && hasCredential(session.providerId, env, configDir)) {
     return await withLiveCodexModels([...catalog, { name: session.providerId }], undefined, configDir);
   }

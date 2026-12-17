@@ -401,7 +401,7 @@ export async function loadSessionLimits(input: LoadSessionLimitsInput): Promise<
   // An account decides by its type and reads only its own credential.
   const type = providerTypeOf(provider, input.configDir);
   const env = accountCredentialEnv(provider, envWithSavedApiKeys(input.env ?? process.env, input.configDir), input.configDir);
-  const compat = providerByName(provider, input.configDir);
+  const compat = providerByName(provider, input.configDir, input.env ?? process.env);
 
   const limitsPromise: Promise<Pick<ModelLimits, "contextWindow" | "contextSource" | "rateLimit">> =
     type === "ollama"

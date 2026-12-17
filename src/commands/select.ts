@@ -41,6 +41,7 @@ import {
 // same names so every other reference in this file is unchanged.
 import { ANTHROPIC_MODELS, GEMINI_MODELS } from "./curated-model-lists";
 import { accountCredentialEnv, listFurtherAccounts, providerTypeOf, type ProviderAccountSummary } from "../lib/provider-accounts";
+import { OPENAI_CODEX_TYPE } from "../lib/codex-type";
 
 type ShellIO = {
   lines: AsyncIterable<string>;
@@ -262,7 +263,7 @@ function registryRow(p: OpenAiCompatProvider, baseUrl: string): DetectedProvider
  * this platform.
  */
 function accountRow(account: ProviderAccountSummary, deps: DetectProvidersDeps, platform: string): DetectedProvider | undefined {
-  if (account.type === "openai-codex") return codexRow(account.id, account.name);
+  if (account.type === OPENAI_CODEX_TYPE) return codexRow(account.id, account.name);
   if (account.type === "anthropic") return anthropicRow(account.id, account.name);
   if (account.type === "gemini") return geminiRow(account.id, account.name);
   const entry = providerByName(account.id, deps.configDir, deps.env);
@@ -440,7 +441,7 @@ export async function pickProviderModel(
     break;
   }
 
-  const isCodex = typeOf(chosenProvider.name) === "openai-codex";
+  const isCodex = typeOf(chosenProvider.name) === OPENAI_CODEX_TYPE;
   if (isCodex && loadOAuthGrant(chosenProvider.name, deps.configDir) === undefined) {
     await loginSubscriptionInReadline(io, deps, fetchFn, chosenProvider.name);
   }
