@@ -15,7 +15,7 @@ import {
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
-import { checkNext, forgetUnshown, useNextToCheckShortcut } from "./session/nextToCheck";
+import { checkNext, openNativeSession, openNextToCheck, useNextToCheckShortcut } from "./session/nextToCheck";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { openReview } from "./changes/reviewOpen";
@@ -522,17 +522,18 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [revealSession]);
   // ⌘J and the palette's "Next to check": the host picks the session (waiting first, then not viewed, oldest first).
   const nextToCheckAct = useMemo(() => ({
-    open: (sessionId: string) => {
-      revealSession();
-      void acp.current.loadSession(sessionId).then(shown => forgetUnshown(shown, sessionId));
-    },
+    open: (sessionId: string) => openNextToCheck(sessionId, {
+      reveal: revealSession,
+      load: (id, options) => acp.current.loadSession(id, options),
+    }),
     notice: (text: string) => acp.current.notify("info", text),
   }), [revealSession]);
   useNextToCheckShortcut(nextToCheckAct.open, nextToCheckAct.notice);
-  useEffect(() => watchNativeOpenSession(id => {
-    if (acp.current.showHeldSession(id)) revealSession();
-    else forgetUnshown(false, id);
-  }), [revealSession]);
+  useEffect(() => watchNativeOpenSession(id => openNativeSession(id, {
+    reveal: revealSession,
+    showHeld: held => acp.current.showHeldSession(held),
+    load: (sessionId, options) => acp.current.loadSession(sessionId, options),
+  })), [revealSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;
   /** One open per PR at a time: a second press while `session/new` is in flight gets the same open. */

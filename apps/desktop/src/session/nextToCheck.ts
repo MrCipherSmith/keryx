@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { overlayOpen } from "../components/ui";
 import { attentionNext, notViewedList, sessionForgotten, sessionShown, type AttentionTarget, type NotViewedSession } from "../platform/commands";
 import { onProjectsState } from "../platform/projects";
+import { RpcError } from "../acp/client";
 
 /** The notice when ⌘J / "Next to check" finds no waiting or not-viewed session. */
 export const NOTHING_TO_CHECK = "Nothing to check";
@@ -78,12 +79,41 @@ export async function runNextToCheck(ask: () => Promise<AttentionTarget | null>,
   else if (action.kind === "notice") act.notice(action.text);
 }
 
+/** keryx's "unknown ACP session" (resourceNotFound): the only answer of session/load that says the session is gone. */
+const UNKNOWN_SESSION = -32002;
+
+/** True when a session/load failure is keryx saying it has no such session; a lease refusal or a transient error is not. */
+export function isUnknownSession(error: unknown): boolean {
+  return error instanceof RpcError && error.code === UNKNOWN_SESSION;
+}
+
+interface OpenDeps {
+  /** Bring the Sessions view forward. */
+  reveal: () => void;
+  /** session/load; `onGone` runs only when keryx answers unknown session. */
+  load: (sessionId: string, options: { onGone: () => void }) => Promise<boolean>;
+  /** Drops the host's Not viewed mark; defaults to the host command. */
+  forget?: (sessionId: string) => Promise<void>;
+}
+
 /**
- * ⌘J chose a session this view could not show (trashed, or no longer held): the host drops its mark so the next ⌘J
- * moves on instead of choosing it again. A shown session keeps its mark until `session_shown` clears it.
+ * ⌘J chose a session: reveal it and load it. The host drops its Not viewed mark only for a session keryx says is
+ * gone, so the next ⌘J moves on instead of choosing it again. A failed load of any other kind (restart, lease,
+ * transient error) keeps the mark: the session still exists and its finished turn was never looked at.
  */
-export function forgetUnshown(shown: boolean, sessionId: string, forget: (id: string) => Promise<void> = sessionForgotten): void {
-  if (!shown) void forget(sessionId).catch(() => {});
+export function openNextToCheck(sessionId: string, deps: OpenDeps): void {
+  deps.reveal();
+  const forget = deps.forget ?? sessionForgotten;
+  void deps.load(sessionId, { onGone: () => { void forget(sessionId).catch(() => {}); } });
+}
+
+/**
+ * The host asked this window to open a session (chosen for another view, or from the native menu): show it when this
+ * window holds it, else load it like the same-window path. "Not held" is not "gone".
+ */
+export function openNativeSession(sessionId: string, deps: OpenDeps & { showHeld: (sessionId: string) => boolean }): void {
+  if (deps.showHeld(sessionId)) deps.reveal();
+  else openNextToCheck(sessionId, deps);
 }
 
 /** ⌘J and the palette's "Next to check" share this. */

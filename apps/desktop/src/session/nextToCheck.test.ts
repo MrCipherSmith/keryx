@@ -92,18 +92,55 @@ describe("Next to check", () => {
 });
 
 describe("a target that cannot be shown", () => {
-  test("is forgotten so the next ⌘J moves on; a shown one is not", async () => {
-    const forgotten: string[] = [];
-    const forget = async (id: string) => { forgotten.push(id); };
-    m.forgetUnshown(true, "s1", forget);
-    expect(forgotten).toEqual([]);
-    m.forgetUnshown(false, "s2", forget);
-    expect(forgotten).toEqual(["s2"]);
+  const setup = (loadWith: (options: { onGone: () => void }) => void | Promise<void>, forget?: (id: string) => Promise<void>) => {
+    const log: string[] = [];
+    const deps = {
+      reveal: () => { log.push("reveal"); },
+      load: async (id: string, options: { onGone: () => void }) => { log.push(`load:${id}`); await loadWith(options); return false; },
+      forget: forget ?? (async (id: string) => { log.push(`forget:${id}`); }),
+    };
+    return { log, deps };
+  };
+
+  test("only keryx's unknown-session answer counts as gone", async () => {
+    const { RpcError } = await import("../acp/client");
+    expect(m.isUnknownSession(new RpcError(-32002, "unknown session"))).toBe(true);
+    expect(m.isUnknownSession(new RpcError(-32603, "internal"))).toBe(false);
+    expect(m.isUnknownSession(new RpcError(-32000, "session-leased"))).toBe(false);
+    expect(m.isUnknownSession(new Error("boom"))).toBe(false);
+  });
+
+  test("a load that fails without saying gone keeps the mark", async () => {
+    const { log, deps } = setup(() => {});
+    m.openNextToCheck("s1", deps);
+    await Promise.resolve();
+    expect(log).toEqual(["reveal", "load:s1"]);
+  });
+
+  test("a load that says gone is forgotten so the next ⌘J moves on", async () => {
+    const { log, deps } = setup(o => o.onGone());
+    m.openNextToCheck("s2", deps);
+    await Promise.resolve();
+    expect(log).toEqual(["reveal", "load:s2", "forget:s2"]);
   });
 
   test("a host that fails to forget is ignored", async () => {
-    m.forgetUnshown(false, "s3", async () => { throw new Error("no host"); });
+    const { deps } = setup(o => o.onGone(), async () => { throw new Error("no host"); });
+    m.openNextToCheck("s3", deps);
     await Promise.resolve();
+  });
+
+  test("a held session from another window is shown, without a load or a forget", () => {
+    const { log, deps } = setup(() => {});
+    m.openNativeSession("s4", { ...deps, showHeld: id => { log.push(`held:${id}`); return true; } });
+    expect(log).toEqual(["held:s4", "reveal"]);
+  });
+
+  test("a session this window does not hold is loaded, not forgotten", async () => {
+    const { log, deps } = setup(() => {});
+    m.openNativeSession("s5", { ...deps, showHeld: id => { log.push(`held:${id}`); return false; } });
+    await Promise.resolve();
+    expect(log).toEqual(["held:s5", "reveal", "load:s5"]);
   });
 });
 
