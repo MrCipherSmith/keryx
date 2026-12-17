@@ -1,4 +1,6 @@
-// The machine's assistant topic: created once, verified before every send (flow 540, task T7, AC10).
+// The assistant's forum topics: created once, verified before every send (flow 540, task T7, AC10). The machine
+// topic takes the assistant's own chat and anything without a project; a project has a topic of its own
+// (project-topics.ts).
 //
 // The topic id lives in `ServiceTopics({dir})`, the same owner-only store the serve-side hub uses for
 // its service topics. This module never keeps the id in memory:
@@ -22,6 +24,7 @@
 
 import { ServiceTopics } from "../remote/service-topics";
 import { type BotApi, isBotApiError, type InlineKeyboard } from "../remote/types";
+import { forgetProjectTopic, projectTopicName, readProjectTopic, saveProjectTopic } from "./project-topics";
 import type { AssistantTelegramConfig } from "./telegram-config";
 
 export interface TopicContext {
@@ -68,6 +71,16 @@ export async function ensureAssistantTopic(bot: BotApi, dir: string | undefined,
   return created.message_thread_id;
 }
 
+/** The topic of `project` in the configured chat, creating it on first use. */
+export async function ensureProjectTopic(bot: BotApi, dir: string | undefined, chatId: number, project: string): Promise<number> {
+  const existing = readProjectTopic(dir, project, chatId);
+  if (existing !== undefined) return existing.threadId;
+  const name = projectTopicName(dir, project, chatId);
+  const created = await bot.createForumTopic({ chatId, name });
+  saveProjectTopic(dir, { project, chatId, name, threadId: created.message_thread_id });
+  return created.message_thread_id;
+}
+
 export interface TopicMessage {
   text: string;
   parseMode?: "HTML";
@@ -81,13 +94,13 @@ export interface TopicSendResult {
 }
 
 /**
- * Send one message into the assistant topic: read the id, probe it, send. When the probe or the send
- * says the topic is gone, forget it, recreate it and try once more.
+ * Send one message into the topic of `project` (the machine topic without one): read the id, probe it, send.
+ * When the probe or the send says the topic is gone, forget it, recreate it and try once more.
  */
-export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage): Promise<TopicSendResult> {
+export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage, project?: string): Promise<TopicSendResult> {
   const { bot, dir, telegram } = context;
   for (let attempt = 0; ; attempt += 1) {
-    const threadId = await ensureAssistantTopic(bot, dir, telegram);
+    const threadId = project === undefined ? await ensureAssistantTopic(bot, dir, telegram) : await ensureProjectTopic(bot, dir, telegram.chatId, project);
     try {
       await bot.sendChatAction({ chatId: telegram.chatId, action: "typing", messageThreadId: threadId });
       const sent = await bot.sendMessage({
@@ -101,7 +114,8 @@ export async function sendToAssistantTopic(context: TopicContext, message: Topic
       return { messageId: sent.message_id, threadId };
     } catch (error) {
       if (attempt > 0 || !isTopicGone(error)) throw error;
-      forgetAssistantTopic(dir, telegram);
+      if (project === undefined) forgetAssistantTopic(dir, telegram);
+      else forgetProjectTopic(dir, project, telegram.chatId);
     }
   }
 }

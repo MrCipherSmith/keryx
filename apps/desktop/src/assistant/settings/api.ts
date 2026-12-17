@@ -53,7 +53,7 @@ export interface AssistantSettingsApi {
   start(): Promise<AssistantCliOutput>;
   stop(): Promise<AssistantCliOutput>;
   /** `config set --expected` (review r1 F-011): only over the value `expected` this tab read for `key`. */
-  configSet(key: TimingConfigKey, value: string, expected: string): Promise<AssistantCliOutput>;
+  configSet(key: TimingConfigKey | "relayDesktopSessions", value: string, expected: string): Promise<AssistantCliOutput>;
   /** `config set-chat-model` (review r2 F-018): both keys in one locked edit, only over the pair `expected` read. */
   setChatModel(pair: ChatModelPair, expected: ChatModelPair): Promise<AssistantCliOutput>;
   /** The token reaches the CLI on stdin only. */

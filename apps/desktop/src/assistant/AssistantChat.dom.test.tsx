@@ -953,6 +953,18 @@ test("r1 F-FE-001: the New chat question is not drawn, and holds no Esc layer, w
   expect(fake.news).toBe(1);
 });
 
+test("a message from the Telegram topic is sent like a typed one and shows in the chat", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "1", text: "list my projects", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.answers.length > 0);
+  expect(text(view.el)).toContain("list my projects");
+  expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
+});
+
 test("the chat has the same voice buttons as a project session, and none where voice is not available", async () => {
   const button = (el: HTMLElement, label: string) => el.querySelector(`button[aria-label="${label}"]`);
   const silent = await mount(new FakeAssistant(), "no-voice");

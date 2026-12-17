@@ -30,7 +30,7 @@ export function assistantInitializeParams(sendToProjectAnswerMs?: number) {
     clientCapabilities: {
       fs: { readTextFile: true, writeTextFile: false },
       terminal: false,
-      _meta: { keryx: { askUser: true, operatorCards: true, ...assistantClientMeta(sendToProjectAnswerMs) } },
+      _meta: { keryx: { askUser: true, operatorCards: true, assistantIncoming: true, ...assistantClientMeta(sendToProjectAnswerMs) } },
     },
     clientInfo: CLIENT_INFO,
   };

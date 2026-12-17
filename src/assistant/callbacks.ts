@@ -26,14 +26,14 @@
 // text. That wait lives in memory only: a restart forgets it, the row stays `pending`, and the
 // operator presses `other` again.
 //
-// A row the assistant's own chat raised (asker `assistant-chat`, flow 541 R22) that the chat closed itself
-// (answered there, or the card went away) is not waited on for a press: `sweep` edits its message into the
-// final state on the next poll, "Answered" for an answer given in the chat, and marks the record
-// `closedAt` so a restart does not edit it again. A later press finds the row closed, is told so, and
-// changes nothing. That closing edit is settled once (review r1 F-001, F-002): Telegram's "message is not
-// modified" means it already reads so; any other 4xx means it never will (message, topic or access gone);
-// a transient failure is retried with a doubling backoff, at most `MAX_CLOSE_ATTEMPTS` times in all, the
-// count kept on the record so a restart does not reset it. A press that closes such a message marks it too.
+// A row the asking session closed itself (answered on its desktop or chat card, or cancelled) is not waited
+// on for a press: `sweep` edits its message into the final state on the next poll, so the buttons go away,
+// and marks the record `closedAt` so a restart does not edit it again. A later press finds the row closed,
+// is told so, and changes nothing. That closing edit is settled once (review r1 F-001, F-002): Telegram's
+// "message is not modified" means it already reads so; any other 4xx means it never will (message, topic or
+// access gone); a transient failure is retried with a doubling backoff, at most `MAX_CLOSE_ATTEMPTS` times in
+// all, the count kept on the record so a restart does not reset it. A press that closes such a message marks
+// it too.
 //
 // The deadline is read live (review r1 F-015): `deadlineMs` may be a reader, called on every press and sweep,
 // and a posted row is never judged by a longer deadline than the one recorded when it was posted.
@@ -54,7 +54,6 @@ import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
   askArgsOf,
-  ASSISTANT_CHAT_REASON,
   finalText,
   isAskRow,
   listEscalatedIds,
@@ -62,17 +61,20 @@ import {
   offeredVerbs,
   parseCallbackData,
   readEscalation,
-  requestLine,
+  requestSummary,
   sessionClosure,
   writeEscalation,
   type CloseOutcome,
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
+import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { chatListening, queueIncoming } from "./chat-mailbox";
+import { topicProject } from "./project-topics";
+import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { ANSWERED_IN_CHAT_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
@@ -121,7 +123,7 @@ export interface CallbackDeps {
 export interface SweepReport {
   /** Request ids dropped because their deadline passed with no press. */
   expired: string[];
-  /** Rows of the assistant's own chat that the chat closed, whose message was edited into its final state now. */
+  /** Rows their session closed (chat or desktop card, cancel), whose message was edited into its final state now. */
   settledInChat: string[];
 }
 
@@ -131,6 +133,8 @@ export interface CallbackHandler {
   /** Close the rows whose deadline passed with no answer, or whose session is gone. Never throws. */
   sweep(): Promise<SweepReport>;
 }
+
+const OTHER_PROMPT = "Reply here with your answer to:";
 
 interface AwaitingOther {
   requestId: string;
@@ -152,8 +156,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
-  /** One outstanding `other` prompt per allowed user. */
-  const awaiting = new Map<number, AwaitingOther>();
+  /** One outstanding `other` prompt per allowed user and topic, so a prompt in one project leaves another's waiting. */
+  const awaiting = new Map<string, AwaitingOther>();
+  const awaitingKey = (userId: number, threadId: number | undefined): string => `${userId}:${threadId ?? ""}`;
   /** The allowlist and chat as they are now. Undefined (nobody allowed) when they cannot be read. */
   const currentTelegram = (): AssistantTelegramConfig | undefined => {
     if (typeof deps.telegram !== "function") return deps.telegram;
@@ -217,10 +222,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
   };
 
-  /** Rows already judged by `closeSettledInChat`: not a chat row, or their closing edit settled. In memory only. */
+  /** Rows already judged by `closeSettledBySession`: closed another way, or their closing edit settled. In memory only. */
   const settledChecked = new Set<string>();
-  /** Rows known to be the assistant chat's own and still open, so their request file is read once, not every tick. */
-  const chatRows = new Set<string>();
+  /** Rows whose record is known to be unmarked, so it is not read again every tick to decide that. */
+  const openRows = new Set<string>();
   /**
    * The escalated ids not yet judged. The inbox is listed once (what an earlier process posted); after that a row
    * joins when the sweep meets it pending with a record, so no tick lists the inbox a second time (review r2 F-080).
@@ -237,32 +242,31 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const retryAt = new Map<string, number>();
 
   /**
-   * Edit the message of every assistant-chat row the chat closed into its final state, once. The mark on the
+   * Edit the message of every row its session closed into its final state, once. The mark on the
    * record (`closedAt`, `closeOutcome`) survives a restart. Returns the rows whose message reads its final state now.
    */
-  const closeSettledInChat = async (): Promise<string[]> => {
+  const closeSettledBySession = async (stillPending: ReadonlySet<string>): Promise<string[]> => {
     const closed: string[] = [];
     if (unsettled === undefined) unsettled = new Set(listEscalatedIds(deps.dir).filter((id) => !settledChecked.has(id)));
     // Name order, as the listing gave it before: the order the edits are made and the ids are reported in.
     for (const id of [...unsettled].sort()) {
-      if ((retryAt.get(id) ?? 0) > now()) continue;
-      if (!chatRows.has(id)) {
-        // First sight of this id in this process. One read of the record decides it: a row already marked closed
-        // needs nothing, and only the assistant chat's own rows carry its reason, so no request is read for the
-        // rows of every escalation ever posted (review r1 F-080).
+      // A row the sweep just listed as pending is not closed yet: nothing of it is read for this pass.
+      if (stillPending.has(id) || (retryAt.get(id) ?? 0) > now()) continue;
+      if (!openRows.has(id)) {
+        // First sight of this id in this process: a record already marked closed needs nothing.
         const first = readEscalation(id, deps.dir);
-        if (first === undefined || first.closedAt !== undefined || first.reason !== ASSISTANT_CHAT_REASON) {
+        if (first === undefined || first.closedAt !== undefined) {
           settledChecked.add(id);
           unsettled.delete(id);
           continue;
         }
-        chatRows.add(id);
+        openRows.add(id);
       }
       const status = requestStatus(id, deps.dir);
       if (!status.ok) {
         settledChecked.add(id);
         unsettled.delete(id);
-        chatRows.delete(id);
+        openRows.delete(id);
         continue;
       }
       if (status.status === "pending") continue;
@@ -271,7 +275,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       if (record === undefined || record.closedAt !== undefined || status.status !== "dropped" || !closedBySession(status.resolution?.reason)) {
         settledChecked.add(id);
         unsettled.delete(id);
-        chatRows.delete(id);
+        openRows.delete(id);
         continue;
       }
       const closure = sessionClosure(status.status, status.resolution);
@@ -292,7 +296,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         event("edit-gave-up", id);
         settledChecked.add(id);
         unsettled.delete(id);
-        chatRows.delete(id);
+        openRows.delete(id);
         closeAttempts.delete(id);
         retryAt.delete(id);
         markClosed({ ...record, closeAttempts: attempts }, "gave-up");
@@ -300,7 +304,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       }
       settledChecked.add(id);
         unsettled.delete(id);
-      chatRows.delete(id);
+      openRows.delete(id);
       closeAttempts.delete(id);
       retryAt.delete(id);
       markClosed(record, outcome);
@@ -420,20 +424,23 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
 
     if (parsed.verb === "other") {
+      let promptThreadId: number;
       try {
-        await sendToAssistantTopic(
+        const prompt = await sendToAssistantTopic(
           { bot: deps.bot, ...dirOption, telegram },
           {
-            text: `Reply here with your answer to: ${requestLine(read.request)}\nSend /cancel to stop.`,
+            text: `${OTHER_PROMPT} ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
           },
+          topicProject(read.request),
         );
+        promptThreadId = prompt.threadId;
       } catch {
         event("prompt-failed", parsed.requestId);
         await notice(query.id, "Could not ask for a reply. Try again.");
         return;
       }
-      awaiting.set(query.from.id, { requestId: parsed.requestId, expiresAt: now() + otherWaitMs });
+      awaiting.set(awaitingKey(query.from.id, promptThreadId), { requestId: parsed.requestId, expiresAt: now() + otherWaitMs });
       await notice(query.id, "Reply in the topic.");
       return;
     }
@@ -443,22 +450,49 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     await notice(query.id, outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.");
   };
 
+  /**
+   * A message an allowed user wrote in the machine topic, with no "Other answer" waiting for it, goes to the app's
+   * assistant chat (chat-mailbox.ts). Messages anywhere else are not read.
+   */
+  const handleChatMessage = async (message: BotMessage, fromId: number, text: string): Promise<void> => {
+    const telegram = currentTelegram();
+    if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
+    if (message.message_thread_id === undefined || message.message_thread_id !== readAssistantTopicId(deps.dir, telegram)) return;
+    // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
+    if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
+    const refusal = text.startsWith("/")
+      ? "Commands are not run from Telegram. Write the request in words."
+      : !chatListening(deps.dir)
+        ? "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued."
+        : undefined;
+    try {
+      if (refusal === undefined) queueIncoming(deps.dir, text, now());
+      else await sendToAssistantTopic({ bot: deps.bot, ...dirOption, telegram }, { text: refusal });
+    } catch {
+      event("chat-message-failed", String(message.message_id));
+    }
+  };
+
   const handleMessage = async (message: BotMessage): Promise<void> => {
     const fromId = message.from?.id;
     const text = message.text?.trim();
     if (fromId === undefined || text === undefined || text.length === 0) return;
-    const waiting = awaiting.get(fromId);
-    if (waiting === undefined) return;
+    // Only a message in the topic the prompt went to counts as the reply.
+    const key = awaitingKey(fromId, message.message_thread_id);
+    const waiting = awaiting.get(key);
+    if (waiting === undefined) {
+      await handleChatMessage(message, fromId, text);
+      return;
+    }
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     if (waiting.expiresAt <= now()) {
-      awaiting.delete(fromId);
+      awaiting.delete(key);
       return;
     }
     const record = readEscalation(waiting.requestId, deps.dir);
-    // Only a message in the assistant's own topic counts as the reply.
-    if (record === undefined || message.message_thread_id !== record.threadId) return;
-    awaiting.delete(fromId);
+    if (record === undefined) return;
+    awaiting.delete(key);
     if (text === "/cancel") return;
 
     const status = requestStatus(waiting.requestId, deps.dir);
@@ -484,6 +518,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           await sendToAssistantTopic(
             { bot: deps.bot, ...dirOption, telegram },
             { text: "That is not one of the options, and this question takes no own answer. Press Other answer again and reply with an option id or label." },
+            topicProject(read.request),
           );
         } catch {
           event("prompt-failed", waiting.requestId);
@@ -509,8 +544,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     async sweep() {
       const report: SweepReport = { expired: [], settledInChat: [] };
       try {
-        for (const [userId, wait] of awaiting) {
-          if (wait.expiresAt <= now()) awaiting.delete(userId);
+        for (const [key, wait] of awaiting) {
+          if (wait.expiresAt <= now()) awaiting.delete(key);
         }
         const deadlineNow = liveDeadlineMs();
         const pending = listPending(deps.dir);
@@ -523,8 +558,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
             if (first === undefined) continue;
             recordedDeadlines.set(request.id, first.deadlineMs);
             if (!settledChecked.has(request.id)) {
-              if (first.reason === ASSISTANT_CHAT_REASON && first.closedAt === undefined) {
-                chatRows.add(request.id);
+              if (first.closedAt === undefined) {
+                openRows.add(request.id);
                 unsettled?.add(request.id);
               } else {
                 settledChecked.add(request.id);
@@ -547,7 +582,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         for (const id of recordedDeadlines.keys()) {
           if (!stillPending.has(id)) recordedDeadlines.delete(id);
         }
-        report.settledInChat = await closeSettledInChat();
+        report.settledInChat = await closeSettledBySession(stillPending);
       } catch {
         event("sweep-failed", "");
       }

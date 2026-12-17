@@ -87,8 +87,9 @@ test("the CLI accepts --profile assistant and it reports shell behaviour under i
   expect(isShellBehaviourProfile("assistant")).toBe(true);
   expect(isShellBehaviourProfile("shell")).toBe(true);
   expect(isShellBehaviourProfile("editor")).toBe(false);
-  // The shell profile's extensions, plus the assistant's send to a project's session (flow 541 T7).
-  expect(acpProfileExtensions("assistant")).toEqual([...acpProfileExtensions("shell"), "_keryx/assistant/send_to_project"]);
+  // The shell profile's extensions, plus the assistant's send to a project's session (flow 541 T7) and the
+  // message from its Telegram topic.
+  expect(acpProfileExtensions("assistant")).toEqual([...acpProfileExtensions("shell"), "_keryx/assistant/send_to_project", "_keryx/assistant/incoming"]);
   const meta = keryxAcpProfileMeta("assistant");
   expect(meta.profile).toBe("assistant");
   expect(meta.liveSessions).toBe(true);
