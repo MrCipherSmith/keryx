@@ -77,15 +77,15 @@ test "$rc" -eq 0 && test -n "$top" && cd "$top" || exit 0
 "##;
 const SECTION_MARK: &str = "\x00\x00keryx:";
 /// The most untracked files the listing script counts lines of (`$3`), so a big untracked set costs a
-/// bounded number of host processes. A file past it is listed with 0 added lines: the count is best effort.
+/// bounded number of host processes. A file past it is listed with no line count (`uncounted`): the count is best effort.
 const COUNT_FILES: usize = 200;
-/// The seconds the listing script may spend counting (`$4`); the count stops there, leaving the rest at 0.
+/// The seconds the listing script may spend counting (`$4`); the count stops there, leaving the rest uncounted.
 const COUNT_SECONDS: u64 = 6;
 /// The listing in one call. `$1` old side, `$2` new side (both validated by `diff::check_base`), `$3`
 /// the most untracked files to count, `$4` the seconds the counting may take. Prints the resolved old side, both diff listings, and for the
 /// working tree the untracked paths and their added lines (counted by git itself). The counting is
 /// best effort and bounded inside the script (files, bytes per file and in all, seconds), so it cannot
-/// push the call past its timeout: a count cut short leaves the listing whole, with 0 counts. It reads
+/// push the call past its timeout: a count cut short leaves the listing whole, with those files marked uncounted (an empty file gets an explicit 0 line, since git prints nothing for it). It reads
 /// the one `ls-files` answer, counts only regular files that are not symlinks, and skips a name with a
 /// newline or a path leaving the worktree (the line reader would split such a name into fragments).
 const LIST_BODY: &str = r##"from=$1
@@ -117,7 +117,9 @@ if test -n "$tmp"; then
       size=$(( $(wc -c <"$f") )) || continue
       test "$size" -le 1048576 || continue
       n=$((n + 1)); total=$((total + size))
-      g diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
+      if test "$size" -eq 0; then printf '0\t0\t%s\000' "$f"; else
+        g diff --no-index --numstat -z --no-color --no-ext-diff -- /dev/null "$f"
+      fi
     done
   fi
   rm -f "$tmp"
@@ -286,13 +288,14 @@ fn host_list_within(run: HostRun, base: &BaseRef, count_seconds: u64) -> Result<
             }
             paths.push(path);
         }
-        // Best effort: a file git cannot count is listed with 0 added lines.
+        // Best effort: a file the script did not count (no line for it) is listed as uncounted.
         let counts: HashMap<String, (u32, bool)> = sections.get("counts").map_or_else(HashMap::new, |&(_, text)| {
             diff::parse_numstat(text).into_iter().map(|(path, (added, _, binary))| (path, (added, binary))).collect()
         });
         for path in paths {
-            let (added, binary) = counts.get(path).copied().unwrap_or((0, false));
-            files.push(CompareFile { path: path.to_owned(), status: "?".into(), added, binary, ..CompareFile::default() });
+            let counted = counts.get(path).copied();
+            let (added, binary) = counted.unwrap_or((0, false));
+            files.push(CompareFile { path: path.to_owned(), status: "?".into(), added, binary, uncounted: counted.is_none(), ..CompareFile::default() });
         }
     }
     Ok((top, effective, CompareChanges { base: base.clone(), files, truncated }))
@@ -1015,6 +1018,8 @@ mod compare_tests {
         let untracked: Vec<&CompareFile> = files.iter().filter(|f| f.path.starts_with("many/")).collect();
         assert_eq!(untracked.len(), total, "every file is listed");
         assert_eq!(untracked.iter().filter(|f| f.added == 1).count(), COUNT_FILES, "only the first COUNT_FILES are counted");
+        assert_eq!(untracked.iter().filter(|f| f.uncounted).count(), 3, "the files past the bound are marked uncounted");
+        assert!(untracked.iter().filter(|f| f.added == 1).all(|f| !f.uncounted), "a counted file is not marked");
         assert!(untracked.iter().all(|f| f.status == "?"));
     }
 
@@ -1029,6 +1034,7 @@ mod compare_tests {
         let untracked: Vec<&CompareFile> = files.iter().filter(|f| f.path.starts_with("few/")).collect();
         assert_eq!(untracked.len(), 5, "every file is listed");
         assert!(untracked.iter().all(|f| f.added == 0), "nothing is counted: {untracked:?}");
+        assert!(untracked.iter().all(|f| f.uncounted), "every skipped file is marked: {untracked:?}");
     }
 
     #[cfg(unix)]
@@ -1039,7 +1045,12 @@ mod compare_tests {
         std::fs::write(&outside, b"1\n2\n3\n").unwrap();
         std::os::unix::fs::symlink(&outside, fx.work_dir().join("link.txt")).unwrap();
         fx.write("plain.txt", b"1\n2\n");
+        fx.write("empty.txt", b"");
         let files = listed_files(&fx);
+        let uncounted = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.uncounted);
+        assert_eq!(uncounted("link.txt"), Some(true), "{files:?}");
+        assert_eq!(uncounted("plain.txt"), Some(false), "{files:?}");
+        assert_eq!(uncounted("empty.txt"), Some(false), "an empty file is counted as 0: {files:?}");
         let added = |p: &str| files.iter().find(|f| f.path == p).map(|f| f.added);
         assert_eq!(added("plain.txt"), Some(2), "{files:?}");
         assert_eq!(added("link.txt"), Some(0), "a symlink is listed but not counted: {files:?}");

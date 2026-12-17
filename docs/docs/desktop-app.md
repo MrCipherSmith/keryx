@@ -687,7 +687,10 @@ view also works in SSH projects; the PR base needs `gh` on the host.
 
 To move through the changes:
 
-- Pick a file in the file tree.
+- Pick a file in the file tree. Each row shows its added and removed lines.
+  An untracked file whose lines were not counted (a very large file, or past
+  the limit on how many untracked files are counted, which is lower over SSH)
+  shows **+?** instead of a number; its diff still opens.
 - **F7** goes to the next change and **⇧F7** to the previous one; **⌥⌘↓** and
   **⌥⌘↑** do the same. The changes follow the order of the file tree.
 - The toolbar shows where you are among the changes.
