@@ -33,7 +33,7 @@ function deps(provider = stubProvider(), now = T0 + 30_000) {
 }
 
 describe("the escalation message", () => {
-  test("posts one message in the machine topic with the parts in order and the permission's two buttons", async () => {
+  test("posts one message in the project's topic with the parts in order and the permission's two buttons", async () => {
     submitRequest(request("r1", { tool: "shell_exec", args: "bun test src/a.test.ts", project: "/work/app", sessionName: "refactor" }), dir);
     const report = await escalatePending(deps());
     expect(report.sent).toEqual(["r1"]);
@@ -42,7 +42,7 @@ describe("the escalation message", () => {
     const message = api.sent[0];
     expect(message?.parseMode).toBe("HTML");
     const topic = api.topics()[0];
-    expect(topic?.name).toBe("testhost assistant");
+    expect(topic?.name).toBe("app");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
 
     const text = message?.text ?? "";

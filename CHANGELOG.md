@@ -19,6 +19,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- **The assistant keeps one Telegram topic per project.** A relayed request is posted to a topic named after its
+  project, created on first use and recreated if deleted in Telegram. Worktrees of one repository share it. The
+  machine topic stays for the assistant's own chat and for anything without a project. Buttons and "Other answer"
+  replies work in every topic. The bot needs the right to manage topics, as before.
 - The assistant's Telegram message starts with the project and the session title, shows the command or path without JSON wrapping (other arguments in their own block), and ends with the class and full path; the request id and session id are no longer shown. A closed request is cut to one line: project, request, outcome.
 
 ### Fixed

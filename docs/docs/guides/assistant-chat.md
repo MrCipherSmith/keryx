@@ -113,7 +113,7 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 - **Token.** It shows only whether a token is set. Desktop hands a new token to keryx on standard input and never shows it again.
 - **Chat id and allowed users.** The supergroup (forum) for the assistant's topic, and the Telegram user ids whose presses and replies count. Nobody else can answer.
-- **Topic name.** Default is `<hostname> assistant`.
+- **Topic name.** The machine topic, for the assistant's own chat and anything without a project; default is `<hostname> assistant`. Every project has a topic of its own, named after its folder, created on first use and recreated if you delete it in Telegram. Worktrees of one repository share it. Press buttons and reply to **Other answer** in any of these topics.
 - **Last connection error,** if any: `token-invalid`, `proxy-blocked`, `tls-untrusted` or `network-down`.
 
 ### Requests from app sessions

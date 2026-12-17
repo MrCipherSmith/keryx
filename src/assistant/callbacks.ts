@@ -70,6 +70,7 @@ import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
+import { topicProject } from "./project-topics";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { ANSWERED_IN_CHAT_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
@@ -147,8 +148,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const otherWaitMs = deps.otherWaitMs ?? DEFAULT_OTHER_WAIT_MS;
   const event: TelegramEventSink = deps.onEvent ?? (() => undefined);
   const dirOption = deps.dir === undefined ? {} : { dir: deps.dir };
-  /** One outstanding `other` prompt per allowed user. */
-  const awaiting = new Map<number, AwaitingOther>();
+  /** One outstanding `other` prompt per allowed user and topic, so a prompt in one project leaves another's waiting. */
+  const awaiting = new Map<string, AwaitingOther>();
+  const awaitingKey = (userId: number, threadId: number | undefined): string => `${userId}:${threadId ?? ""}`;
   /** The allowlist and chat as they are now. Undefined (nobody allowed) when they cannot be read. */
   const currentTelegram = (): AssistantTelegramConfig | undefined => {
     if (typeof deps.telegram !== "function") return deps.telegram;
@@ -402,20 +404,23 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
 
     if (parsed.verb === "other") {
+      let promptThreadId: number;
       try {
-        await sendToAssistantTopic(
+        const prompt = await sendToAssistantTopic(
           { bot: deps.bot, ...dirOption, telegram },
           {
             text: `Reply here with your answer to: ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
           },
+          topicProject(read.request),
         );
+        promptThreadId = prompt.threadId;
       } catch {
         event("prompt-failed", parsed.requestId);
         await notice(query.id, "Could not ask for a reply. Try again.");
         return;
       }
-      awaiting.set(query.from.id, { requestId: parsed.requestId, expiresAt: now() + otherWaitMs });
+      awaiting.set(awaitingKey(query.from.id, promptThreadId), { requestId: parsed.requestId, expiresAt: now() + otherWaitMs });
       await notice(query.id, "Reply in the topic.");
       return;
     }
@@ -429,18 +434,19 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const fromId = message.from?.id;
     const text = message.text?.trim();
     if (fromId === undefined || text === undefined || text.length === 0) return;
-    const waiting = awaiting.get(fromId);
+    // Only a message in the topic the prompt went to counts as the reply.
+    const key = awaitingKey(fromId, message.message_thread_id);
+    const waiting = awaiting.get(key);
     if (waiting === undefined) return;
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     if (waiting.expiresAt <= now()) {
-      awaiting.delete(fromId);
+      awaiting.delete(key);
       return;
     }
     const record = readEscalation(waiting.requestId, deps.dir);
-    // Only a message in the assistant's own topic counts as the reply.
-    if (record === undefined || message.message_thread_id !== record.threadId) return;
-    awaiting.delete(fromId);
+    if (record === undefined) return;
+    awaiting.delete(key);
     if (text === "/cancel") return;
 
     const status = requestStatus(waiting.requestId, deps.dir);
@@ -462,6 +468,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           await sendToAssistantTopic(
             { bot: deps.bot, ...dirOption, telegram },
             { text: "That is not one of the options, and this question takes no own answer. Press Other answer again and reply with an option id or label." },
+            topicProject(read.request),
           );
         } catch {
           event("prompt-failed", waiting.requestId);
@@ -487,8 +494,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     async sweep() {
       const report: SweepReport = { expired: [], settledInChat: [] };
       try {
-        for (const [userId, wait] of awaiting) {
-          if (wait.expiresAt <= now()) awaiting.delete(userId);
+        for (const [key, wait] of awaiting) {
+          if (wait.expiresAt <= now()) awaiting.delete(key);
         }
         const deadlineNow = liveDeadlineMs();
         const pending = listPending(deps.dir);

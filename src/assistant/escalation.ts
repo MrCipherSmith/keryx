@@ -63,6 +63,7 @@ import { journalDropped, journalEscalation, journalUndelivered, type DecisionBas
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
+import { topicProject } from "./project-topics";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
@@ -634,6 +635,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       sent = await sendToAssistantTopic(
         { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
         { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
+        topicProject(row),
       );
     } catch (error) {
       const closed = resolveRequest(row.id, { status: "undelivered", reason: `send-failed: ${describeError(error)}` }, deps.dir);

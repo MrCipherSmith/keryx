@@ -74,11 +74,11 @@ describe("a live run against the fake Bot API", () => {
       },
     );
 
-    // One escalation, in the machine's topic, and nothing answered yet.
+    // One escalation, in the project's topic, and nothing answered yet.
     await until(() => api.sent.length === 1, "the escalation message");
     const message = api.sent[0];
     const topic = api.topics()[0];
-    expect(topic?.name).toBe("live assistant");
+    expect(topic?.name).toBe("app");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
     // A permission offers Allow and Deny only: an own text means nothing to a permission.
     expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["Allow", "Deny"]);

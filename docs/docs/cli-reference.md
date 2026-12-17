@@ -3421,7 +3421,9 @@ The operator assistant: one background process per machine that receives the
 requests of sessions that opted in (Keryx Desktop sessions by default; set
 `KERYX_ASSISTANT=1` for any other session),
 asks a model for a suggested answer, and sends each request to you in its own
-Telegram topic with that suggestion. In this release it never answers on its
+Telegram topic with that suggestion: one topic per project (named after its
+folder; worktrees share it), and a machine topic for the assistant's own chat and
+anything without a project. In this release it never answers on its
 own: nothing is answered without your button press, and a session whose request
 is not answered before its deadline falls back to its usual prompts. The
 assistant runs its own Telegram bot, separate from the one `keryx serve` uses.
