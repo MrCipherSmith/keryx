@@ -395,7 +395,7 @@ import { loginDeviceCode } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { envWithSavedApiKeys, loadShellConfig, noteSavedCredentialEnv, saveApiKey, routedProviderBaseUrl, saveProviderBaseUrl, saveShellConfig, updateShellConfig } from "../lib/shell-config";
 import { saveCustomCompatProvider } from "../lib/provider-config";
-import { codexAccountOption, isFurtherAccount, nextAccountId, ProviderAccountError, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
+import { codexAccountOption, isFurtherAccount, nextAccountId, providerAccountName, providerTypeOf, setProviderAccountKey, validateAccountName } from "../lib/provider-accounts";
 import {
   customProviderAccountRefusal,
   isEndpointLockedType,
