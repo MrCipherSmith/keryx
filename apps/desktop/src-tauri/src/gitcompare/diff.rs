@@ -391,6 +391,7 @@ mod tests {
             files: vec![
                 CompareFile { path: "to.ts".into(), orig_path: Some("from.ts".into()), status: "R".into(), added: 1, removed: 2, binary: false, uncounted: false },
                 CompareFile { path: "img.png".into(), status: "A".into(), binary: true, ..CompareFile::default() },
+                CompareFile { path: "big.log".into(), status: "?".into(), uncounted: true, ..CompareFile::default() },
             ],
             truncated: false,
         };
@@ -402,11 +403,23 @@ mod tests {
                 "files": [
                     {"path": "to.ts", "origPath": "from.ts", "status": "R", "added": 1, "removed": 2, "binary": false},
                     {"path": "img.png", "status": "A", "added": 0, "removed": 0, "binary": true},
+                    {"path": "big.log", "status": "?", "added": 0, "removed": 0, "binary": false, "uncounted": true},
                 ],
                 "truncated": false,
             })
         );
         assert_eq!(serde_json::from_value::<CompareChanges>(json).unwrap(), changes);
+    }
+
+    #[test]
+    fn git_compare_diff_local_listing_marks_an_untracked_file_over_the_scan_limit_as_uncounted() {
+        let fx = GitFixture::builder().untracked().build();
+        let big = std::fs::File::create(fx.work_dir().join("big.log")).unwrap();
+        big.set_len(UNTRACKED_SCAN + 1).unwrap();
+        let (_, got) = list(fx.work_dir(), &local(), None).unwrap();
+        assert!(find(&got, "big.log").uncounted, "{:?}", got.files);
+        let small = find(&got, "untracked.txt");
+        assert!(!small.uncounted && small.added == 1, "{small:?}");
     }
 
     #[test]

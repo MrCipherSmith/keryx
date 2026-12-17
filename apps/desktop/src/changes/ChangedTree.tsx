@@ -96,7 +96,7 @@ export function ChangedTree({ files, selectedPath, onSelect }: ChangedTreeProps)
               >
                 <span className={`changes-status changes-status-${letter}`}>{letter}</span>
                 <span className="changes-path truncate">{node.name}</span>
-                <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ok)" }} title={file.uncounted ? "Line count skipped (file too large or too many untracked files)" : undefined}>
+                <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--ok)" }} title={file.uncounted ? "Line count not taken for this file (too large, too many files, out of time, or not a regular readable file)" : undefined}>
                   {file.uncounted ? "+?" : `+${file.added}`}
                 </span>
                 <span style={{ flex: "none", fontFamily: "var(--mono)", fontSize: "var(--fs-xs)", color: "var(--danger)" }}>−{file.removed}</span>
