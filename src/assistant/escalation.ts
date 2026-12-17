@@ -59,6 +59,8 @@ import { isBotApiError, type BotApi, type InlineKeyboard } from "../remote/types
 import { redactSensitiveText } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
+import { dropOrphaned, isOrphaned } from "./stale";
+import { processIsAlive } from "./telegram-runtime";
 import { journalDropped, journalEscalation, journalUndelivered, type DecisionBase } from "./journal";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { loadRights } from "./rights";
@@ -508,6 +510,8 @@ export interface EscalationDeps {
   dir?: string;
   /** How long a session waits; a request older than this is not posted. */
   deadlineMs: number;
+  /** Test seam: whether the process waiting for a row still runs. */
+  isAlive?: (pid: number) => boolean;
   /** Test seam: the clock, in milliseconds. */
   now?: () => number;
   /** Test seam; production reads the rights file's version (null when it cannot be read). */
@@ -545,6 +549,10 @@ export const SEND_MARGIN_MS = 2_000;
  * (logic F-003).
  */
 async function considerWithin(provider: AnswerProvider, row: AssistantRequest, budgetMs: number, dir: string | undefined): Promise<AnswerOutcome> {
+  // No deadline: the provider's own timeout bounds the call, and a timer of Infinity would fire at once.
+  if (budgetMs === Number.POSITIVE_INFINITY) {
+    return await provider.consider(row).catch((): AnswerOutcome => ({ kind: "escalate", reason: "provider-error" }));
+  }
   if (budgetMs <= 0) {
     let early: string | undefined;
     try {
@@ -589,6 +597,11 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     if (deps.isStopped?.() === true) break;
     if (readEscalation(row.id, deps.dir) !== undefined) {
       report.alreadyPosted += 1;
+      continue;
+    }
+
+    if (isOrphaned(row, deps.isAlive ?? processIsAlive)) {
+      if (dropOrphaned(row, deps.dir)) report.expired.push(row.id);
       continue;
     }
 

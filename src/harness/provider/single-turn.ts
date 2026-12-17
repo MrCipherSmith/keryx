@@ -20,8 +20,10 @@
 import { loadOAuthGrant } from "../../lib/oauth/grants";
 import { makeProvider } from "./make-provider";
 import type { NormalizedError, NormalizedRequest, NormalizedUsage, ProviderPort } from "./types";
-import { OPENAI_COMPAT_PROVIDERS, providerByName } from "../../commands/providers";
+import { providerByName } from "../../commands/providers";
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import { envWithSavedApiKeys, loadShellConfig } from "../../lib/shell-config";
+import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 
 /** Provider factory matching `makeProvider`'s shape (injectable for tests). */
 export type ProviderFactory = (
@@ -46,38 +48,46 @@ const DEFAULT_MODELS: Record<string, string> = {
   gemini: "gemini-2.5-flash-lite",
 };
 
-/** Resolve the default model id for a provider. */
-export function defaultModelFor(provider: string): string {
-  if (DEFAULT_MODELS[provider]) {
-    return DEFAULT_MODELS[provider] as string;
+/** Resolve the default model id for a provider (an account id answers for its type). */
+export function defaultModelFor(provider: string, configDir?: string): string {
+  const type = providerTypeOf(provider, configDir);
+  if (DEFAULT_MODELS[type]) {
+    return DEFAULT_MODELS[type] as string;
   }
-  const compat = providerByName(provider);
+  const compat = providerByName(provider, configDir);
   return compat?.models[0] ?? "unknown";
 }
 
-/** Whether a usable credential exists for `provider` in `env`. */
+/**
+ * Whether a usable credential exists for `provider` in `env`. An account id
+ * decides by its type and reads only its OWN credential (`accountCredentialEnv`):
+ * a further account without a key is not credentialed even when the first
+ * account's key is in `env`.
+ */
 export function hasCredential(provider: string, env: Record<string, string | undefined>, configDir?: string): boolean {
-  if (provider === "openai-codex") {
+  const type = providerTypeOf(provider, configDir);
+  if (type === "openai-codex") {
     // The ChatGPT subscription signs in with an OAuth grant, not an API key;
     // makeProvider's Codex adapter reads (and refreshes) that grant itself.
     return loadOAuthGrant(provider, configDir) !== undefined;
   }
-  if (provider === "ollama") {
+  if (type === "ollama") {
     return true; // local loopback, no key required
   }
-  if (provider === "anthropic") {
-    const key = env.ANTHROPIC_API_KEY;
+  const own = accountCredentialEnv(provider, env, configDir);
+  if (type === "anthropic") {
+    const key = own.ANTHROPIC_API_KEY;
     return key !== undefined && key.length > 0;
   }
-  if (provider === "openai") {
-    const key = env.OPENAI_API_KEY;
+  if (type === "openai") {
+    const key = own.OPENAI_API_KEY;
     return key !== undefined && key.length > 0;
   }
-  if (provider === "gemini") {
-    const key = env.GEMINI_API_KEY ?? env.GOOGLE_API_KEY;
+  if (type === "gemini") {
+    const key = own.GEMINI_API_KEY ?? own.GOOGLE_API_KEY;
     return key !== undefined && key.length > 0;
   }
-  const compat = providerByName(provider);
+  const compat = providerByName(provider, configDir);
   if (compat) {
     if (compat.requiresApiKey === false) {
       return true;
@@ -85,7 +95,7 @@ export function hasCredential(provider: string, env: Record<string, string | und
     if (compat.envKey === undefined) {
       return false;
     }
-    const key = env[compat.envKey];
+    const key = own[compat.envKey];
     return key !== undefined && key.length > 0;
   }
   return false;

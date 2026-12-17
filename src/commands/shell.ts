@@ -62,6 +62,7 @@ import { createSessionRoutingCatalogue } from "../harness/routing/session-catalo
 import { loadRankHints } from "../harness/routing/model-profile";
 import { providerByName, resolveProviderModelParamsByName } from "./providers";
 import { makeProvider } from "../harness/provider/make-provider";
+import { accountCredentialEnv, isFurtherAccount, providerTypeOf } from "../lib/provider-accounts";
 import type {
   NormalizedMessage,
   NormalizedRequest,
@@ -1431,19 +1432,22 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
 // same factory — the saved OAuth grant hand-off included — rather than a copy.
 export function realMakeProvider(write: (s: string) => void): ShellDeps["makeProvider"] {
   return (name: string, model: string, baseUrl?: string): ProviderPort => {
-    if (name === "anthropic") {
-      const apiKey = process.env.ANTHROPIC_API_KEY;
+    // By type, with the credential the account would actually be built from: a
+    // second anthropic account has its own key, not ANTHROPIC_API_KEY.
+    const type = providerTypeOf(name);
+    if (type === "anthropic") {
+      const apiKey = accountCredentialEnv(name, process.env).ANTHROPIC_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
-          "ANTHROPIC_API_KEY is not set: the anthropic provider needs a credential; using an offline no-op provider for this session.\n",
+          `ANTHROPIC_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
         );
       }
     }
-    if (name === "openrouter") {
-      const apiKey = process.env.OPENROUTER_API_KEY;
+    if (type === "openrouter") {
+      const apiKey = accountCredentialEnv(name, process.env).OPENROUTER_API_KEY;
       if (apiKey === undefined || apiKey.length === 0) {
         write(
-          "OPENROUTER_API_KEY is not set: the openrouter provider needs a credential; using an offline no-op provider for this session.\n",
+          `OPENROUTER_API_KEY is not set: the ${name} provider needs a credential; using an offline no-op provider for this session.\n`,
         );
       }
     }
@@ -1470,8 +1474,15 @@ export function realMakeProvider(write: (s: string) => void): ShellDeps["makePro
  * `process.env`, so it reaches the one construction that needs it and does not leak
  * into every child process the session later spawns. An explicit environment key
  * still wins: an operator who exported one is making a choice.
+ *
+ * Flow 542: this hand-off is the first account's only. A further account's
+ * credential (its own key, else its grant for the OAuth-access types) is
+ * resolved by the account layer (`accountCredentialEnv`) inside `makeProvider`,
+ * which never lets the first account's env key stand in for it — the shell keeps
+ * no copy of that rule.
  */
 function oauthCredentialsFor(name: string): { credentials?: Record<string, string | undefined> } {
+  if (isFurtherAccount(name)) return {};
   // Platform keys and ChatGPT OAuth are distinct authorities. The subscription
   // factory resolves its grant per turn; neither belongs in API-key env slots.
   if (name === "openai" || name === "openai-codex") return {};

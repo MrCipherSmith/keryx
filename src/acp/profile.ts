@@ -66,15 +66,22 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * to the model's history (specification §3.9.1).
    */
   command: "_keryx/command",
-  /** Client → agent requests, shell profile (specification §3.9.3): connect a model provider without a terminal. */
+  /**
+   * Client → agent requests, shell profile: connect a model provider without a terminal. Every
+   * params and result shape, and how a client ties a challenge to its login, is the table of
+   * specification §3.9.3 — the one statement of this wire; it is not restated here.
+   */
   providersList: "_keryx/providers/list",
   providersTest: "_keryx/providers/test",
   providersDisconnect: "_keryx/providers/disconnect",
   providersConnect: "_keryx/providers/connect",
+  /** The display name of a provider account (flow 542). */
+  providersRename: "_keryx/providers/rename",
   /** Answered when the device login ends; `providersLoginChallenge` is sent while it runs. */
   providersLogin: "_keryx/providers/login",
+  /** Names the login by `loginId` (from its challenge) or by the `requestId` it was sent with. */
   providersLoginCancel: "_keryx/providers/login_cancel",
-  /** Agent → client notification, shell profile: `{ loginId, providerId, userCode, verificationUri, verificationUriComplete?, instructions? }`. */
+  /** Agent → client notification, shell profile: a running login's code (§3.9.3). */
   providersLoginChallenge: "_keryx/providers/login_challenge",
   /** Client → agent requests, shell profile (§3.9.3): the `/search-provider` dialog. */
   searchProvidersList: "_keryx/search_providers/list",
@@ -217,6 +224,7 @@ function shellProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.providersTest,
         KERYX_ACP_EXTENSION_METHODS.providersDisconnect,
         KERYX_ACP_EXTENSION_METHODS.providersConnect,
+        KERYX_ACP_EXTENSION_METHODS.providersRename,
         KERYX_ACP_EXTENSION_METHODS.providersLogin,
         KERYX_ACP_EXTENSION_METHODS.providersLoginCancel,
         KERYX_ACP_EXTENSION_METHODS.providersLoginChallenge,

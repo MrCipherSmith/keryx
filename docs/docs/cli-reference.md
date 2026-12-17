@@ -657,10 +657,12 @@ differences:
 - **Approvals:** an approval the session raises is also written to the
   assistant's inbox with asker `assistant-chat` and posted to the assistant's
   Telegram topic without a model call; the assistant never answers it. The
-  relay waits for `deadlineSeconds` of the assistant's `config.json` (default
-  120), as read when the approval was raised (a later raise does not extend
-  it); after that the chat card is the only place to answer, and the row is
-  closed `dropped` (`deadline-passed`).
+  relay has no deadline by default (`deadlineSeconds` 0 in the assistant's
+  `config.json`): it waits until the approval is answered or the session
+  settles it. With a deadline set, as read when the approval was raised (a
+  later raise does not extend it), after it the chat card is the only place to
+  answer, and the row is closed `dropped` (`deadline-passed`). A row whose
+  session process is gone is closed `dropped` (`session-gone`).
 
 Any other value of `--profile` is a usage error: keryx exits with status 2
 before reading stdin.
@@ -1859,16 +1861,17 @@ Claude Pro/Max, Gemini Google-account login, and DeepSeek subscription OAuth are
 ```
 keryx auth list [--json]
 keryx auth login <provider>
+keryx auth login <type> --new [--name <name>]
 keryx auth logout <provider>
 keryx auth status <provider> [--json]
 ```
 
 | Subcommand | Flags | Description |
 |---|---|---|
-| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. |
-| `login` | `<provider>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. |
-| `logout` | `<provider>` | Discard the stored grant. |
-| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. |
+| `list` | `--json` | Authorized providers (method and expiry, never a token) and which subscription logins are offered. An account row reads `<id>  <name>  (<type>)`; in `--json` it carries `account: { id, name, type }`. |
+| `login` | `<provider>`, `--new`, `--name <name>` | Run the provider's device authorization grant. Prints a verification URL and code (opens a browser only when a graphical session is present); keryx polls for the token. `<provider>` may be an account id (`openai-codex-2`), which signs that account in again. With `--new`, keryx creates another account of that type (`<type>-<n>`, named `--name` or its id), signs it in and prints `Signed in as <id> (<name>)`; a failed or cancelled login removes the account again, so nothing is left behind. `--new` on a type without a device-code login refuses and points at `keryx providers add`. |
+| `logout` | `<provider>` | Discard the stored grant. For an account id, only that account's grant; the account itself stays. |
+| `status` | `<provider>`, `--json` | Method, state, expiry, refreshability — never the secret. Accepts an account id. |
 
 The Add provider tab of `/connect` in `keryx shell` offers the same SuperGrok vs API-key choice for xAI.
 
@@ -1943,6 +1946,8 @@ keryx providers status [--json] [--refresh]
 keryx providers cross-family [--opt-in] [--session-provider <id>] [--session-model <id>] [--from-shell-config] [--json]
 keryx providers test <name> [--json]
 keryx providers remove <name> [--yes]
+keryx providers add <type> [--name <name>] [--key-stdin]
+keryx providers rename <id> <name>
 ```
 
 Bare `keryx providers` (no subcommand) prints the same output as
@@ -1955,7 +1960,18 @@ the bare noun actually wants. `keryx providers --help` still prints usage.
 | `status` | `--json`, `--refresh` | The **live provider catalog** (flow 309): per connected provider, its status (`ok` / `auth-failed` / `unreachable` / `timeout` / `not-supported`), its live model count (or the curated offline count, clearly marked, when the live fetch failed), its balance when the provider exposes one (OpenRouter, DeepSeek — never a guessed number), and how old that reading is. An unconnected provider is never probed and never listed. A fresh cache (already refreshed by `keryx shell` starting up, `/connect`, or `providers test`) answers immediately; `--refresh` forces a fresh probe of every connected provider now. |
 | `cross-family` | `--opt-in`, `--session-provider <id>`, `--session-model <id>`, `--from-shell-config`, `--json` | Decide whether review may run on a different model family than authored the change, and print the record the round should carry. The authoring session comes from the flags, else `KERYX_SESSION_PROVIDER`/`KERYX_SESSION_MODEL`; the selection `keryx shell` persisted only with `--from-shell-config`. |
 | `test` | `<name>`, `--json` | Run that provider's live model-list probe (the same one `/connect` uses to decide what's "connected") and report `ok` with the model count, or the humanized failure reason. Exits non-zero on a failed probe. Also updates that provider's entry in the `status` catalog. |
-| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). |
+| `remove` | `<name>`, `--yes` | **Disconnect** that provider: remove its saved API key, its OAuth grant, or its `llm-providers.json` entry (together with any saved base-URL/model-param override) — whichever one it actually has. Asks for confirmation on a terminal; refuses without one unless `--yes`. A provider whose only credential is an environment variable you exported yourself is refused outright — the command names the exact variable to `unset`. Disconnecting removes only keryx's LOCAL copy of the credential: an OAuth grant is deleted from `auth.json` with no vendor revoke call, and a removed API key simply stops being read (the key itself stays valid at the vendor until you revoke it there yourself). For an account id (`deepseek-2`) it deletes that account's key, login, endpoint and record only — never the first account's credentials or a sibling's. |
+| `add` | `<type>`, `--name <name>`, `--key-stdin` | Add **another account** of a built-in provider type. The new id is `<type>-<n>` (the next `n ≥ 2` never issued for that type; a removed account's id is never reused); its name is `--name`, else the id. For an API-key type the key is read from stdin with `--key-stdin` (`keryx providers add deepseek --key-stdin < key.txt`), or prompted for without echo on a terminal; with neither, the command refuses. The live model-list check runs first, with exactly that key and no stored one; only a key that passes is saved, with the account only — never in `apiKeys` or the environment. A check that fails (or is interrupted) saves nothing: the reason is printed and no account exists. A type with no live list (`gemini`) is saved unchecked, and the command says so. `--name` without a value is refused. For a device-code type (`openai-codex`, `github-copilot`) it runs `keryx auth login <type> --new`. A type that cannot have accounts (`ollama`, `rapid-mlx`, a custom provider) and a duplicate, empty or control-character name are refused with a message. The key is never printed. |
+| `rename` | `<id>`, `<name>` | Rename an account — the first account of a type included (`keryx providers rename deepseek Personal`). The id does not change, so routing and saved selections keep working. |
+
+### Accounts
+
+Several accounts of one provider type sit side by side: the first keeps the
+type id (`deepseek`), every further one is `<type>-<n>` (`deepseek-2`). `list`,
+`status`, `test` and `remove` show an account row as `<id>  <name>  (<type>)`
+— `<id>  (<type>)` while its name is still its id — and their `--json` rows
+carry `account: { id, name, type }`. A configuration with no accounts prints
+exactly what it printed before.
 
 ### Live provider catalog
 
@@ -3426,8 +3442,9 @@ folder; worktrees share it), and a machine topic for the assistant's own chat an
 anything without a project. The desktop assistant chat is mirrored into the
 machine topic, and a message an allowed user writes there is sent into that chat
 while it is open (see [Use the assistant chat in Desktop](guides/assistant-chat.md)). In this release it never answers on its
-own: nothing is answered without your button press, and a session whose request
-is not answered before its deadline falls back to its usual prompts. The
+own: nothing is answered without your button press. A request has no deadline
+unless you set one (`deadlineSeconds`), and the session's usual prompts stay
+usable while it waits. The
 assistant runs its own Telegram bot, separate from the one `keryx serve` uses.
 
 Keryx Desktop's sessions (`keryx acp --profile shell`) hand over their permission
@@ -3468,7 +3485,7 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. `--expected-chat <id> --expected-users <list>` (both or neither) name the chat id and the user ids you read with `config show` (an empty value, `--expected-chat=`, for not set; the ids as a comma list): when the stored chat or users differ, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant always passes them. |
 | `telegram set-users <allowedUserId,...>` | Replace only the allowed Telegram user ids, keeping the chat. Every id must be a positive whole number. A running assistant uses the new list from its next press or poll. `--expected-users <list>` names the list you read (`--expected-users=` for not set): when the stored list differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
 | `telegram set-topic "<topic name>"` | Name the assistant's forum topic (at most 128 characters). Without it the topic is `<hostname> assistant`. `--expected-topic <name>` names the topic name you read (`--expected-topic=` for not set): when the stored name differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. |
-| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (1–3600), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `relayDesktopSessions` (`true`/`false`, also `on`/`off`). The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
+| `config set <key> <value>` | Change one setting in the assistant's `config.json`: `deadlineSeconds` (0–3600; 0, the default, is no deadline), `tiers.triage` or `tiers.judgement` (`light` or `standard`), `telegram.topicName`, `relayDesktopSessions` (`true`/`false`, also `on`/`off`). The value is checked by the same rules the assistant applies when it loads the file. An unknown key or a bad value is refused by name, exits 1, and leaves the file as it was. A running assistant uses the new deadline, tiers and topic name from its next request, press or poll, with no restart. `chat.provider` and `chat.model` choose the provider and model of the assistant's own chat (`keryx acp --profile assistant`), as Settings → Assistant does, but they are one choice and `config set` refuses either one on its own (exit 1, the file unchanged), pointing to `config set-chat-model`, so a lone provider or model is never stored. The chat reads the pair for every new chat session, so a running chat uses it from its next session. They never change the model of `keryx shell` or of project sessions, and the request decider keeps resolving its model from the tiers. `--expected <value>` names the value of `<key>` you read with `config show` (the default counts when the file does not set the key; a deadline as a whole number): when the stored value differs, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. An expected flag of this or a Telegram verb given with no value, or with one it cannot read, is refused before anything is written. Without the flag the key is written whatever it holds, as before; Settings → Assistant always passes it for the deadline and the tiers. |
 | `config set-chat-model <provider> <model>` | Write `chat.provider` and `chat.model` together, as one choice, in one locked edit of `config.json` through the same validator as `config set`, so a new chat session never starts on the new provider with the old model. `""` for a name is not chosen; a model needs its provider (Settings → Assistant also refuses a provider without a model). An invalid pair is refused by name, exits 1, and neither key is written. This applies immediately: the assistant chat starts its next new chat session on the pair, with no restart; a session already open keeps its model. `--expected-provider <provider> --expected-model <model>` (both or neither; `""` for not chosen) name the pair you read: when the stored pair differs, the write is refused inside the lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant saves the chat model this way. |
 | `config show [--json]` | Print the assistant's settings as it loads `config.json`: the file's path (or that the defaults apply), `deadlineSeconds`, `relayDesktopSessions`, `tiers.triage`, `tiers.judgement`, the breaker, the Telegram chat id, allowed user ids and topic name (`(not set)` / `(default)` when absent), and `chat.provider` and `chat.model` (`(not chosen)` when absent). It never prints the bot token, which is not in `config.json`. A file the assistant would refuse is reported with its reason and exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, config: { deadlineSeconds, relayDesktopSessions, tiers, breaker, telegram: { chatId, allowedUserIds, topicName }, chat: { provider, model } } }` (`chatId`, `topicName`, `provider` and `model` `null`, `allowedUserIds` `[]` when not set), or `{ schemaVersion: 1, outcome, path, detail }` on failure. |
 | `rights show [--json]` | Print the rights file: its path, `revision`, the default, the per-class and per-project rights, and the floor classes. With no file, every class is `suggest-only`. A file the assistant would refuse (a write bit, invalid content) is reported with exit 1; one that cannot be read, with exit 2. `--json` prints `{ schemaVersion: 1, outcome: "ok", path, source, revision, rightsVersion, floorClasses, rights }`, or `{ schemaVersion: 1, outcome, path, detail }` on failure. |

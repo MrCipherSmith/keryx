@@ -156,8 +156,8 @@ describe("AC5: relayed to the assistant topic without a model call, never answer
     const row = await waitFor(() => listPending(dir)[0]);
     expect(row).toMatchObject({ asker: "assistant-chat", class: "self-request", tool: "shell_exec", args: "bun test src/assistant", sessionId: "chat1", project: WORKSPACE });
     // R9: the row carries the request fields only, nothing of the agent's reasoning; `deadlineMs` is the deadline
-    // the session waits with, stamped when it asks (review r2 F-020).
-    expect(Object.keys(row).sort()).toEqual(["args", "asker", "class", "deadlineMs", "id", "kind", "project", "raisedAt", "reason", "sessionId", "sessionName", "sessionStateRef", "tool"]);
+    // the session waits with, stamped when it asks (review r2 F-020), and `askerPid` the process that waits.
+    expect(Object.keys(row).sort()).toEqual(["args", "asker", "askerPid", "class", "deadlineMs", "id", "kind", "project", "raisedAt", "reason", "sessionId", "sessionName", "sessionStateRef", "tool"]);
     desktop.resolve({ kind: "result", result: allowOnce });
     expect(await result).toEqual(allowOnce);
   });

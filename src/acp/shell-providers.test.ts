@@ -6,14 +6,23 @@
 // Every test runs against a private config directory and a private environment object: nothing
 // reads or writes the developer's real `auth.json`, and `process.env` keeps what it had.
 
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, statSync } from "node:fs";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { shellModelSource } from "../commands/acp";
+import * as providersCommands from "../commands/providers";
+import { detectProviders } from "../commands/select";
+import type { ProviderPort } from "../harness/provider/types";
 import type { SearchProviderController } from "../harness/search";
+import { loadCustomCompatProviders } from "../lib/provider-config";
 import { loadOAuthGrant } from "../lib/oauth/grants";
-import { loadShellConfig } from "../lib/shell-config";
+import { addProviderAccount } from "../lib/provider-accounts";
+import { OPENAI_COMPAT_PROVIDERS } from "../lib/provider-registry";
+import * as shellConfigModule from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "../lib/shell-config";
 import { acpModelChoice, type AcpModelChoice } from "./models";
+import { createProvidersHandlers } from "./providers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import { ACP_CLIENT_METHODS } from "./protocol";
 import { shellHarness, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
@@ -160,6 +169,48 @@ test("connect api-key: saved 0600, key in no frame or log line, config_option_up
   expect((updates[0]?.params?.update as unknown as { configOptions: { currentValue: string }[] }).configOptions[0]?.currentValue).toBe("test/test-model");
 
   expect(outbound(h)).not.toContain(KEY);
+});
+
+// Gemini has no live model list: like `/connect` in the TUI, its curated list answers the check, so a
+// first account, a new account and a key replacement each connect instead of "no models returned".
+// Nothing checked the key, and the reply says so (`checked: false`), as `providers add` prints
+// "Not checked" for the same case (operator decision, flow 542 T8; LOG-R2-W1-F-001).
+test("connect api-key: Gemini is saved on its curated models, unchecked and saying so, as the first account, a new account and a key replacement", async () => {
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(() => json(500, {}), seen) });
+
+  const first = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: KEY });
+  expect(first.result).toMatchObject({ ok: true, checked: false });
+  expect((first.result as { models: number }).models).toBeGreaterThan(0);
+  expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
+
+  const added = await call(h, M.providersConnect, { providerId: "gemini", method: "api-key", apiKey: `${KEY}-second`, newAccount: { name: "Work" } });
+  expect(added.result).toMatchObject({ ok: true, providerId: "gemini-2", checked: false });
+  expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]).toMatchObject({ type: "gemini", name: "Work", apiKey: `${KEY}-second` });
+
+  const replaced = await call(h, M.providersConnect, { providerId: "gemini-2", method: "api-key", apiKey: `${KEY}-third` });
+  expect(replaced.result).toMatchObject({ ok: true, checked: false });
+  expect(loadShellConfig(configDir).providerAccounts?.["gemini-2"]?.apiKey).toBe(`${KEY}-third`);
+  // The first account's key is untouched by the account's connect and key replacement.
+  expect(loadShellConfig(configDir).apiKeys?.["GEMINI_API_KEY"]).toBe(KEY);
+  // No request was made with any of the keys: there was nothing to check them against.
+  expect(seen.filter((s) => s.authorization?.includes(KEY))).toEqual([]);
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("connect api-key: a key checked live is answered without the unchecked marker, on all three paths", async () => {
+  const OLD = "sk-second-account-OLD-KEY-7";
+  const second = addProviderAccount("groq", { name: "Lab", apiKey: OLD }, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("llama-x")) });
+  const replies = [
+    await call(h, M.providersConnect, { providerId: "groq", method: "api-key", apiKey: KEY }),
+    await call(h, M.providersConnect, { providerId: "groq", method: "api-key", apiKey: KEY, newAccount: {} }),
+    await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY }),
+  ];
+  for (const reply of replies) {
+    expect(reply.result).toMatchObject({ ok: true, models: 1 });
+    expect((reply.result as { checked?: boolean }).checked).toBeUndefined();
+  }
 });
 
 test("connect api-key: a rejected key is answered with retry credential, rolled back, and never echoed", async () => {
@@ -385,6 +436,876 @@ test("login: a provider with no device login is refused with the vendor's reason
   expect(second.result).toMatchObject({ outcome: "failed" });
   await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
   expect((await h.waitFor((f) => f.id === first && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+});
+
+// ---- several accounts of one provider type (flow 542) -------------------------------------------
+
+const FIRST = "sk-first-account-KEY-555666777";
+
+interface Row {
+  id: string;
+  label: string;
+  connected: boolean;
+  accountOf?: string;
+  nextAccountId?: string;
+}
+
+const rowsOf = (frame: Frame): Row[] => (frame.result as { providers: Row[] }).providers;
+
+const optionsOf = (frame: Frame): { value: string; description?: string }[] =>
+  (frame.params?.update as unknown as { configOptions: { options: { value: string; description?: string }[] }[] }).configOptions[0]?.options ?? [];
+
+/**
+ * The shell's own model source over this test's config directory and env: detection lists every
+ * account, each provider's curated list stands in for its live one, and every provider is runnable.
+ */
+function accountModelSource(fetchImpl: typeof fetch): NonNullable<Parameters<typeof shellHarness>[0]>["serverOptions"] {
+  return {
+    models: shellModelSource(
+      { providerId: "deepseek", modelId: "deepseek-chat" },
+      {
+        configDir,
+        detect: () => detectProviders({ fetch: fetchImpl, env: envWithSavedApiKeys(env, configDir), platform: process.platform, configDir }),
+        modelsFor: async (provider) => provider.models,
+        makeProvider: () => ({}) as ProviderPort,
+      },
+    ),
+  };
+}
+
+test("accounts: a second deepseek account by key is named, listed and offered as models; its key reaches no frame, env or apiKeys", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const seen: Fetched[] = [];
+  const fetchImpl = modelsFetch(liveModels("deepseek-chat"), seen);
+  const h = await start(accountModelSource(fetchImpl), { fetch: fetchImpl });
+  await h.newSession();
+  const before = configUpdates(h).length;
+
+  const first = rowsOf(await call(h, M.providersList, {})).find((row) => row.id === "deepseek");
+  expect(first).toMatchObject({ connected: true, nextAccountId: "deepseek-2" });
+  expect(first?.accountOf).toBeUndefined();
+
+  const reply = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+  expect(reply.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  // The live check ran with the new account's own key.
+  expect(seen.some((s) => s.authorization === `Bearer ${KEY}`)).toBe(true);
+
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts?.["deepseek-2"]).toMatchObject({ type: "deepseek", name: "Work" });
+  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBeUndefined();
+  expect(env["DEEPSEEK_API_KEY"]).toBe(FIRST);
+
+  const rows = rowsOf(await call(h, M.providersList, {}));
+  expect(rows.find((row) => row.id === "deepseek-2")).toMatchObject({ label: "Work", accountOf: "deepseek", connected: true });
+  expect(rows.find((row) => row.id === "deepseek")).toMatchObject({ connected: true, nextAccountId: "deepseek-3" });
+  expect(rows.find((row) => row.id === "deepseek-2")?.nextAccountId).toBeUndefined();
+
+  await h.waitFor(() => configUpdates(h).length > before);
+  const accountOptions = optionsOf(configUpdates(h).at(-1) as Frame).filter((option) => option.value.startsWith("deepseek-2/"));
+  expect(accountOptions.length).toBeGreaterThan(0);
+  for (const option of accountOptions) expect(option.description).toBe("Work");
+  // The first account's choices keep its id as their label.
+  expect(optionsOf(configUpdates(h).at(-1) as Frame).find((option) => option.value === "deepseek/deepseek-chat")?.description).toBe("deepseek");
+
+  expect(outbound(h)).not.toContain(KEY);
+  expect(outbound(h)).not.toContain(FIRST);
+});
+
+test("accounts: a rejected key, a refused name or type leaves no account, key or endpoint behind", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const h = await start({}, {
+    // A gateway that repeats the credential it was sent in its error.
+    fetch: modelsFetch((c) =>
+      c.authorization === `Bearer ${KEY}` ? json(401, { error: `Incorrect API key provided: ${KEY}` }) : json(200, { data: [{ id: "deepseek-chat" }] }),
+    ),
+  });
+  await h.newSession();
+  const before = configUpdates(h).length;
+
+  const rejected = await call(h, M.providersConnect, {
+    providerId: "deepseek",
+    method: "api-key",
+    apiKey: KEY,
+    baseUrl: "https://gateway.example/v1",
+    newAccount: { name: "Work" },
+  });
+  expect(rejected.result).toMatchObject({ ok: false, retry: "credential" });
+  expect((rejected.result as { error: string }).error).toContain("rejected the credential");
+
+  const named = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "deepseek" } });
+  expect(named.result).toMatchObject({ ok: false });
+  expect((named.result as { error: string }).error).toContain("id of another account");
+
+  const ollama = await call(h, M.providersConnect, { providerId: "ollama", method: "api-key", apiKey: KEY, newAccount: {} });
+  expect(ollama.result).toMatchObject({ ok: false });
+  expect((ollama.result as { error: string }).error).toContain("cannot have more than one account");
+
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts ?? {}).toEqual({});
+  expect(config.baseUrls?.["deepseek-2"]).toBeUndefined();
+  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBeUndefined();
+  expect(env["DEEPSEEK_API_KEY"]).toBe(FIRST);
+  expect(configUpdates(h).length).toBe(before);
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: replacing the second account's key checks the new key live, then keeps its id, name and endpoint; a rejected key keeps the old one", async () => {
+  saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
+  const OLD = "sk-second-account-OLD-KEY-1";
+  const BAD = "sk-rejected-new-KEY-2";
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: OLD }, configDir);
+  saveProviderBaseUrl(second, "https://gateway.example/v1", configDir);
+  const before = loadShellConfig(configDir).providerAccounts?.[second];
+  const seen: Fetched[] = [];
+  const h = await start({}, {
+    // A gateway that repeats the credential it was sent in its error.
+    fetch: modelsFetch((c) => (c.authorization === `Bearer ${BAD}` ? json(401, { error: `Incorrect API key provided: ${BAD}` }) : json(200, { data: [{ id: "deepseek-chat" }] })), seen),
+  });
+  await h.newSession();
+
+  const rejected = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: BAD });
+  expect(rejected.result).toMatchObject({ ok: false, retry: "credential" });
+  expect(loadShellConfig(configDir).providerAccounts?.[second]?.apiKey).toBe(OLD);
+
+  const replaced = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
+  expect(replaced.result).toMatchObject({ ok: true, models: 1 });
+  // Checked at the account's own endpoint, with the new key.
+  expect(seen.some((s) => s.url.startsWith("https://gateway.example/v1") && s.authorization === `Bearer ${KEY}`)).toBe(true);
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts?.[second]).toEqual({ ...before!, apiKey: KEY });
+  expect(config.baseUrls?.[second]).toBe("https://gateway.example/v1");
+  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
+  expect(env["DEEPSEEK_API_KEY"]).toBeUndefined();
+  expect(rowsOf(await call(h, M.providersList, {})).find((row) => row.id === second)).toMatchObject({ label: "Work", accountOf: "deepseek", connected: true });
+
+  const out = outbound(h);
+  for (const secret of [KEY, OLD, BAD, FIRST]) expect(out).not.toContain(secret);
+});
+
+test("accounts: rename changes the listed name; a duplicate or empty name is refused with a message", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  const fetchImpl = modelsFetch(liveModels("deepseek-chat"));
+  const h = await start(accountModelSource(fetchImpl), { fetch: fetchImpl });
+  await h.newSession();
+  const before = configUpdates(h).length;
+
+  expect((await call(h, M.providersRename, { providerId: second, name: "Personal" })).result).toEqual({ ok: true });
+  expect(rowsOf(await call(h, M.providersList, {})).find((row) => row.id === second)).toMatchObject({ label: "Personal", accountOf: "deepseek" });
+  // The model picker shows the new name.
+  await h.waitFor(() => configUpdates(h).length > before);
+  const renamed = optionsOf(configUpdates(h).at(-1) as Frame).filter((option) => option.value.startsWith(`${second}/`));
+  expect(renamed.length).toBeGreaterThan(0);
+  for (const option of renamed) expect(option.description).toBe("Personal");
+
+  const empty = (await call(h, M.providersRename, { providerId: second, name: "   " })).result as { ok: boolean; error: string };
+  expect(empty.ok).toBe(false);
+  expect(empty.error).toContain("empty");
+  const duplicate = (await call(h, M.providersRename, { providerId: "deepseek", name: "personal" })).result as { ok: boolean; error: string };
+  expect(duplicate.ok).toBe(false);
+  expect(duplicate.error).toContain("already used");
+
+  // The first account of a type can be named too; its id stays.
+  expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
+  expect(rowsOf(await call(h, M.providersList, {})).find((row) => row.id === "deepseek")).toMatchObject({ label: "Main", connected: true });
+  expect(loadShellConfig(configDir).providerAccounts?.[second]?.name).toBe("Personal");
+
+  const keyless = (await call(h, M.providersRename, { providerId: "ollama", name: "Box" })).result as { ok: boolean; error: string };
+  expect(keyless.ok).toBe(false);
+  expect((await call(h, M.providersRename, { providerId: "no-such", name: "X" })).error?.code).toBe(-32602);
+  expect((await call(h, M.providersRename, { providerId: second })).error?.code).toBe(-32602);
+
+  const info = await call(h, "_keryx/info", {});
+  expect((info.result as { extensions: string[] }).extensions).toContain(M.providersRename);
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: disconnecting the second account removes its key, endpoint and record and keeps the first", async () => {
+  saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  saveProviderBaseUrl(second, "https://gateway.example/v1", configDir);
+  const fetchImpl = modelsFetch(liveModels("deepseek-chat"));
+  const h = await start(accountModelSource(fetchImpl), { fetch: fetchImpl });
+  const session = await h.newSession();
+  const before = configUpdates(h).length;
+  expect(JSON.stringify(session.result)).toContain(`${second}/`);
+
+  expect((await call(h, M.providersDisconnect, { providerId: second })).result).toEqual({ sharedEnvWith: [] });
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts?.[second]).toBeUndefined();
+  expect(config.baseUrls?.[second]).toBeUndefined();
+  expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
+  const rows = rowsOf(await call(h, M.providersList, {}));
+  expect(rows.some((row) => row.id === second)).toBe(false);
+  expect(rows.find((row) => row.id === "deepseek")?.connected).toBe(true);
+  await h.waitFor(() => configUpdates(h).length > before);
+  expect(optionsOf(configUpdates(h).at(-1) as Frame).some((option) => option.value.startsWith(`${second}/`))).toBe(false);
+  expect(outbound(h)).not.toContain(KEY);
+  expect(outbound(h)).not.toContain(FIRST);
+});
+
+/** ChatGPT's device-auth endpoints, never approving: the login waits until it is cancelled. */
+function codexPendingDevice(): (input: string, init?: RequestInit) => Promise<Response> {
+  return async (input) => {
+    if (input.endsWith("/deviceauth/usercode")) return json(200, { device_auth_id: "device-secret", user_code: "CODE-22", interval: 1 });
+    if (input.endsWith("/deviceauth/token")) return json(403, {});
+    return json(500, { error: "unexpected" });
+  };
+}
+
+test("accounts: a new codex account's login carries the new id; a concurrent login of the first runs beside it; cancel leaves nothing", async () => {
+  const h = await start({}, { oauthFetch: codexPendingDevice(), sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const added = h.request(M.providersLogin, { providerId: "openai-codex", newAccount: { name: "Team" } });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: "openai-codex-2", accountOf: "openai-codex", userCode: "CODE-22" });
+  expect(loadShellConfig(configDir).providerAccounts?.["openai-codex-2"]).toMatchObject({ type: "openai-codex", name: "Team" });
+
+  // The first account may log in at the same time; its challenge is routed by its own id.
+  const firstLogin = h.request(M.providersLogin, { providerId: "openai-codex" });
+  const firstChallenge = await h.waitFor(
+    (f) => f.method === M.providersLoginChallenge && (f.params as { providerId?: string } | undefined)?.providerId === "openai-codex",
+  );
+  expect((firstChallenge.params as { accountOf?: string }).accountOf).toBeUndefined();
+
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === added && f.method === undefined)).result).toEqual({ outcome: "cancelled", providerId: "openai-codex-2" });
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts ?? {}).toEqual({});
+  expect(config.oauthGrants?.["openai-codex-2"]).toBeUndefined();
+
+  await call(h, M.providersLoginCancel, { loginId: (firstChallenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === firstLogin && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  expect(outbound(h)).not.toContain("device-secret");
+});
+
+test("accounts: a new grok account's login saves the grant under its id only; a denied login leaves no account", async () => {
+  const state = { grant: false, deny: false };
+  const device = deviceFake(state);
+  const h = await start({}, {
+    oauthFetch: async (input, init) => (state.deny && !input.includes("/device/code") ? json(400, { error: "access_denied" }) : device(input, init)),
+    sleep: async () => {
+      state.grant = true;
+    },
+  });
+  const id = h.request(M.providersLogin, { providerId: "grok", newAccount: {} });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: "grok-2", accountOf: "grok" });
+  expect((await h.waitFor((f) => f.id === id && f.method === undefined)).result).toEqual({ outcome: "connected", providerId: "grok-2" });
+  expect(loadOAuthGrant("grok-2", configDir)?.access).toBe("grok-access-token");
+  expect(loadOAuthGrant("grok", configDir)).toBeUndefined();
+  expect(process.env["XAI_API_KEY"]).not.toBe("grok-access-token");
+  const row = rowsOf(await call(h, M.providersList, {})).find((entry) => entry.id === "grok-2");
+  expect(row).toMatchObject({ label: "grok-2", accountOf: "grok", connected: true });
+
+  state.grant = false;
+  state.deny = true;
+  const denied = await call(h, M.providersLogin, { providerId: "grok", newAccount: { name: "Spare" } });
+  expect(denied.result).toMatchObject({ outcome: "failed", providerId: "grok-3" });
+  expect(loadShellConfig(configDir).providerAccounts?.["grok-3"]).toBeUndefined();
+  expect(Object.keys(loadShellConfig(configDir).providerAccounts ?? {})).toEqual(["grok-2"]);
+  expect(outbound(h)).not.toContain("grok-access-token");
+});
+
+test("accounts: a custom provider cannot take an account's id or one an account could be given", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work" }, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("local-1")) });
+  for (const name of [second, "deepseek-7", "openai-codex-3"]) {
+    const reply = await call(h, M.providersConnect, { custom: { name, baseUrl: "http://127.0.0.1:8123/v1" } });
+    expect(reply.result).toMatchObject({ ok: false });
+    expect((reply.result as { error: string }).error).toContain("account");
+  }
+  // The same rule as the TUI wizard's: case does not matter (ARC-W1-F-001).
+  for (const name of [second.toUpperCase(), "DeepSeek-7"]) {
+    const reply = await call(h, M.providersConnect, { custom: { name, baseUrl: "http://127.0.0.1:8123/v1" } });
+    expect(reply.result).toMatchObject({ ok: false });
+    expect((reply.result as { error: string }).error).toContain("account");
+  }
+  expect(existsSync(path.join(configDir, "llm-providers.json"))).toBe(false);
+  // A name that only looks numbered is still a custom provider's to take.
+  expect((await call(h, M.providersConnect, { custom: { name: "my-gateway-2", baseUrl: "http://127.0.0.1:8123/v1" } })).result).toMatchObject({ ok: true });
+});
+
+test("accounts: a new account's endpoint is saved under its own id even when it equals the first account's; the first account's stays", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  saveProviderBaseUrl("deepseek", "https://gw.example", configDir);
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+
+  // The same endpoint the first account uses (LOG-W2-F-008): still the NEW account's own.
+  const same = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
+  });
+  expect(same.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  expect(seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url)).toEqual(["https://gw.example/v1/models"]);
+
+  // Another endpoint: saved under the new id, never under the type (the first account's).
+  seen.length = 0;
+  const other = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://second.example", newAccount: {},
+  });
+  expect(other.result).toMatchObject({ ok: true, providerId: "deepseek-3" });
+  expect(seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url)).toEqual(["https://second.example/v1/models"]);
+
+  const config = loadShellConfig(configDir);
+  expect(config.baseUrls).toEqual({
+    deepseek: "https://gw.example",
+    "deepseek-2": "https://gw.example",
+    "deepseek-3": "https://second.example",
+  });
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: a rejected key with an endpoint leaves the first account's endpoint as it was", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  saveProviderBaseUrl("deepseek", "https://first.example/v1", configDir);
+  const h = await start({}, { fetch: modelsFetch((c) => (c.authorization === `Bearer ${KEY}` ? json(401, {}) : json(200, { data: [{ id: "deepseek-chat" }] }))) });
+  const rejected = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gateway.example/v1", newAccount: {},
+  });
+  expect(rejected.result).toMatchObject({ ok: false, retry: "credential" });
+  const config = loadShellConfig(configDir);
+  expect(config.baseUrls).toEqual({ deepseek: "https://first.example/v1" });
+  expect(config.providerAccounts ?? {}).toEqual({});
+});
+
+test("accounts: a new account's key is checked live BEFORE anything is saved, at the endpoint it will get (SEC-R2-W1-F-001)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  // The first account's own endpoint is never the new account's.
+  saveProviderBaseUrl("deepseek", "https://first.example", configDir);
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://override.example";
+  const atCheck: { url: string; accounts: unknown; endpoints: unknown }[] = [];
+  const h = await start({}, {
+    fetch: modelsFetch((c) => {
+      if (c.authorization === `Bearer ${KEY}`) {
+        const config = loadShellConfig(configDir);
+        atCheck.push({ url: c.url, accounts: config.providerAccounts ?? {}, endpoints: config.baseUrls ?? {} });
+      }
+      return json(200, { data: [{ id: "deepseek-chat" }] });
+    }),
+  });
+
+  // No endpoint given: the type's default under the type's env override.
+  const plain = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+  expect(plain.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  // An endpoint given: checked there, and nothing of the new account existed while it was checked.
+  const gateway = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: { name: "Lab" },
+  });
+  expect(gateway.result).toMatchObject({ ok: true, providerId: "deepseek-3" });
+  expect(atCheck).toEqual([
+    { url: "https://override.example/v1/models", accounts: {}, endpoints: { deepseek: "https://first.example" } },
+    {
+      url: "https://gw.example/v1/models",
+      accounts: { "deepseek-2": expect.objectContaining({ name: "Work" }) },
+      endpoints: { deepseek: "https://first.example" },
+    },
+  ]);
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts?.["deepseek-3"]).toMatchObject({ type: "deepseek", name: "Lab", apiKey: KEY });
+  expect(config.baseUrls).toEqual({ deepseek: "https://first.example", "deepseek-3": "https://gw.example" });
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: a new account whose check answers no models is refused and leaves nothing (TST-R2-W1-F-001)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const h = await start({}, { fetch: modelsFetch(() => json(200, { data: [] })) });
+  const empty = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+  expect(empty.result).toMatchObject({ ok: false });
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+
+  // The gate itself, not the vendor's failure kind: a check answering no models and no failure is a refusal too.
+  const spy = spyOn(providersCommands, "resolveModelsForPicker").mockImplementation(async () => ({ models: [], source: "live" }));
+  try {
+    const none = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "Work" } });
+    expect(none.result).toMatchObject({ ok: false });
+    expect((none.result as { error: string }).error).toContain("no models returned");
+  } finally {
+    spy.mockRestore();
+  }
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+// Root ignores directory permissions; Windows has no POSIX modes.
+const canLockFiles = process.getuid?.() !== 0 && process.platform !== "win32";
+
+/**
+ * Makes `auth.json` unwritable for real: it becomes a link into a read-only directory, so the
+ * account layer's read still works and its write fails at the file system. Returns the undo.
+ */
+function lockAuthJson(): () => void {
+  const locked = path.join(configDir, "locked");
+  mkdirSync(locked);
+  renameSync(shellConfigPath(configDir), path.join(locked, "auth.json"));
+  symlinkSync(path.join(locked, "auth.json"), shellConfigPath(configDir));
+  chmodSync(locked, 0o500);
+  return () => chmodSync(locked, 0o700);
+}
+
+/** `updateShellConfig`, with the `nth` call (1-based) answered `"failed"` instead of running; `before` runs first. */
+function failWriteNumber(nth: number, before: () => void = () => {}) {
+  const original = shellConfigModule.updateShellConfig;
+  let calls = 0;
+  return spyOn(shellConfigModule, "updateShellConfig").mockImplementation((mutate, dir) => {
+    calls += 1;
+    if (calls !== nth) return original(mutate, dir);
+    before();
+    return "failed";
+  });
+}
+
+test("accounts: a failed write of the new account's endpoint leaves no account, key or endpoint (SEC-R3-W2-F-001)", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  // Write 1 is the account, write 2 its endpoint.
+  const writes = failWriteNumber(2);
+  try {
+    const reply = await call(h, M.providersConnect, {
+      providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
+    });
+    expect(reply.result).toMatchObject({ ok: false });
+    expect((reply.result as { error: string }).error).not.toContain("could not be removed");
+    expect((reply.result as { providerId?: string }).providerId).toBeUndefined();
+  } finally {
+    writes.mockRestore();
+  }
+  const config = loadShellConfig(configDir);
+  expect(config.providerAccounts ?? {}).toEqual({});
+  expect(config.baseUrls?.["deepseek-2"]).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test.skipIf(!canLockFiles)(
+  "accounts: a new account that cannot be finished, nor removed again, says it was left behind, in the account layer's words (TST-R3-W1-F-001)",
+  async () => {
+    env["DEEPSEEK_API_KEY"] = FIRST;
+    const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+    let unlock = () => {};
+    // The endpoint write fails, and so does the removal after it: auth.json is read-only by then.
+    const writes = failWriteNumber(2, () => {
+      unlock = lockAuthJson();
+    });
+    try {
+      const reply = await call(h, M.providersConnect, {
+        providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://gw.example", newAccount: {},
+      });
+      expect(reply.result).toMatchObject({ ok: false });
+      const error = (reply.result as { error: string }).error;
+      expect(error).toContain("The unfinished account deepseek-2 could not be removed: could not remove deepseek-2: ");
+      expect(error).not.toContain(KEY);
+    } finally {
+      writes.mockRestore();
+      unlock();
+    }
+    expect(outbound(h)).not.toContain(KEY);
+  },
+);
+
+test.skipIf(!canLockFiles)(
+  "disconnect: a renamed first account whose name record cannot be removed is refused and keeps its key (TST-R3-W1-F-001)",
+  async () => {
+    saveApiKey("DEEPSEEK_API_KEY", FIRST, configDir);
+    const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+    expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
+    const unlock = lockAuthJson();
+    try {
+      const reply = await call(h, M.providersDisconnect, { providerId: "deepseek" });
+      expect(reply.error?.code).toBe(-32602);
+      expect(reply.error?.message).toContain("could not remove deepseek: ");
+    } finally {
+      unlock();
+    }
+    const config = loadShellConfig(configDir);
+    expect(config.apiKeys?.["DEEPSEEK_API_KEY"]).toBe(FIRST);
+    expect(config.providerAccounts?.["deepseek"]).toMatchObject({ name: "Main" });
+    expect(outbound(h)).not.toContain(FIRST);
+  },
+);
+
+async function waitUntil(condition: () => boolean): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error("the condition did not become true in time");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+test("accounts: ending the connection during a new account's device login removes the account at once (LOG-R2-W4-F-002)", async () => {
+  const notifications: { method: string; params: unknown }[] = [];
+  const handlers = createProvidersHandlers({
+    configDir,
+    env,
+    oauthFetch: codexPendingDevice(),
+    sleep: () => new Promise((resolve) => setTimeout(resolve, 5)),
+    searchController: () => {
+      throw new Error("no search controller in this test");
+    },
+    requireInitialized: () => {},
+    notify: (method, params) => notifications.push({ method, params }),
+    onProvidersChanged: () => {},
+  });
+  const login = handlers.requests[M.providersLogin]?.({ providerId: "openai-codex", newAccount: { name: "Team" } });
+  await waitUntil(() => notifications.some((n) => n.method === M.providersLoginChallenge));
+  expect(loadShellConfig(configDir).providerAccounts?.["openai-codex-2"]).toMatchObject({ name: "Team" });
+
+  handlers.close();
+  // Nothing awaited: a process that exits right after `close` must not leave the record behind.
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+  expect(await login).toMatchObject({ outcome: "cancelled" });
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+});
+
+test("accounts: a new account whose device login is running is neither listed nor open to connect, rename, test or disconnect (REG-R4-W4-F-001)", async () => {
+  const h = await start({}, { oauthFetch: codexPendingDevice(), sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const added = h.request(M.providersLogin, { providerId: "openai-codex", newAccount: { name: "Team" } });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(loadShellConfig(configDir).providerAccounts?.["openai-codex-2"]).toMatchObject({ name: "Team" });
+
+  expect(rowsOf(await call(h, M.providersList, {})).map((row) => row.id)).not.toContain("openai-codex-2");
+  const id = "openai-codex-2";
+  const refusals = [
+    await call(h, M.providersRename, { providerId: id, name: "Other" }),
+    await call(h, M.providersDisconnect, { providerId: id }),
+    await call(h, M.providersTest, { providerId: id }),
+    await call(h, M.providersConnect, { providerId: id, method: "api-key", apiKey: KEY }),
+  ];
+  for (const reply of refusals) expect(reply.error?.code).toBe(-32602);
+  // The refused calls changed nothing: the account is still the login's own, under its own name.
+  expect(loadShellConfig(configDir).providerAccounts?.[id]).toMatchObject({ name: "Team" });
+
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === added && f.method === undefined)).result).toMatchObject({ outcome: "cancelled" });
+  expect(outbound(h)).not.toContain(KEY);
+});
+test("accounts: a new account given its type's default endpoint, or the type's env override, saves no endpoint of its own (TST-R4-W4-F-002)", async () => {
+  const defaultUrl = (OPENAI_COMPAT_PROVIDERS.find((entry) => entry.name === "deepseek") as { baseUrl: string }).baseUrl;
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  const byDefault = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: defaultUrl, newAccount: {} });
+  expect(byDefault.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  expect(seen.some((s) => s.authorization === `Bearer ${KEY}` && s.url.startsWith(defaultUrl))).toBe(true);
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBeUndefined();
+
+  // The type's env override is the endpoint such an account gets by default, so it is not saved either.
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://override.example";
+  const byOverride = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://override.example", newAccount: {},
+  });
+  expect(byOverride.result).toMatchObject({ ok: true, providerId: "deepseek-3" });
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-3"]).toBeUndefined();
+
+  // Another endpoint is the account's own and is saved.
+  const other = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://second.example", newAccount: {},
+  });
+  expect(other.result).toMatchObject({ ok: true, providerId: "deepseek-4" });
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-4"]).toBe("https://second.example");
+});
+test("accounts: a new account of a locked-endpoint type ignores a client-chosen base URL (TST-R4-W4-F-001)", async () => {
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("gpt-x"), seen) });
+  const reply = await call(h, M.providersConnect, {
+    providerId: "openai", method: "api-key", apiKey: KEY, baseUrl: "https://elsewhere.example", newAccount: {},
+  });
+  expect(reply.result).toMatchObject({ ok: true, providerId: "openai-2" });
+  // The key went to the type's own endpoint only, and no endpoint was recorded for the account.
+  const withKey = seen.filter((s) => s.authorization === `Bearer ${KEY}`);
+  expect(withKey.length).toBeGreaterThan(0);
+  for (const call of withKey) expect(call.url).not.toContain("elsewhere.example");
+  expect(loadShellConfig(configDir).baseUrls?.["openai-2"]).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+});
+test("accounts: list — an account that took the name of a custom provider is the account's row, not the custom one's (TST-R4-W4-F-003)", async () => {
+  const id = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  expect(id).toBe("deepseek-2");
+  // A custom provider with the same name arrives later (a hand-edited file); the account owns the id.
+  writeFileSync(
+    path.join(configDir, "llm-providers.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      providers: { "deepseek-2": { name: "deepseek-2", baseUrl: "http://127.0.0.1:8123/v1", models: ["local-1"] } },
+    }),
+  );
+  // The fixture is a file the loader accepts, so the custom entry really exists beside the account.
+  expect(loadCustomCompatProviders(configDir).map((entry) => entry.name)).toEqual(["deepseek-2"]);
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  const rows = rowsOf(await call(h, M.providersList, {})) as (Row & { authMethods: string[] })[];
+  const matching = rows.filter((row) => row.id === id);
+  expect(matching).toHaveLength(1);
+  expect(matching[0]).toMatchObject({ accountOf: "deepseek", label: "Work", connected: true, authMethods: ["api-key"] });
+});
+test("accounts: a further account's type endpoint override is read from the host env, not process.env (LOG-R4-W1-F-002)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://host-override.example";
+  expect(process.env["KERYX_DEEPSEEK_BASE_URL"]).toBeUndefined();
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  expect((await call(h, M.providersTest, { providerId: second })).result).toMatchObject({ ok: true });
+  expect(seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url)).toEqual(["https://host-override.example/v1/models"]);
+});
+test("accounts: a further account's key check goes to its own endpoint, not to an override keyed by its id (TST-R5-W3-F-001)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-6" }, configDir);
+  // The override env key is per account id: it would redirect the check if the account's entry did not already carry its endpoint.
+  env["KERYX_DEEPSEEK_2_BASE_URL"] = "https://id-override.example";
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
+  expect(reply.result).toMatchObject({ ok: true });
+  const urls = seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url);
+  expect(urls.length).toBeGreaterThan(0);
+  for (const url of urls) expect(url).not.toContain("id-override.example");
+});
+test("accounts: a failed reconnect of a further account never asks for a base URL it would ignore (LOG-R3-W6-F-001)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-5" }, configDir);
+  const h = await start({}, {
+    fetch: modelsFetch(() => {
+      throw new Error("connect ECONNREFUSED");
+    }),
+  });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY, baseUrl: "https://moved.example/v1" });
+  expect(reply.result).toMatchObject({ ok: false });
+  expect((reply.result as { retry?: string }).retry).toBeUndefined();
+  // The endpoint stays as it was: a key replacement never changes it.
+  expect(loadShellConfig(configDir).baseUrls?.[second]).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: new-account gates answer with their own refusal before anything is saved or fetched", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+
+  // A new account connects with "api-key" only.
+  const keyless = await call(h, M.providersConnect, { providerId: "deepseek", method: "none", newAccount: {} });
+  expect(keyless.error?.code).toBe(-32602);
+
+  // A device-code-only type takes no key, for a new account either.
+  const codex = await call(h, M.providersConnect, { providerId: "openai-codex", method: "api-key", apiKey: KEY, newAccount: {} });
+  expect(codex.result).toEqual({ ok: false, error: "ChatGPT / Codex does not take an API key" });
+
+  // A blank key is asked for again, without a live check.
+  const blank = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: "   ", newAccount: {} });
+  expect(blank.result).toEqual({ ok: false, error: "An API key is required.", retry: "credential" });
+
+  // A type with no device login is refused before an account exists: the reply names no account.
+  const login = await call(h, M.providersLogin, { providerId: "deepseek", newAccount: {} });
+  expect(login.result).toMatchObject({ outcome: "failed" });
+  expect((login.result as { providerId?: string }).providerId).toBeUndefined();
+  expect(h.frames.some((f) => f.method === M.providersLoginChallenge)).toBe(false);
+
+  expect(seen).toEqual([]);
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
+
+  // A blank name is no name: the account is named its id.
+  const unnamed = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, newAccount: { name: "   " } });
+  expect(unnamed.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  expect(loadShellConfig(configDir).providerAccounts?.["deepseek-2"]?.name).toBe("deepseek-2");
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: replacing a key that answers no models keeps the old key", async () => {
+  const OLD = "sk-second-account-OLD-KEY-3";
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: OLD }, configDir);
+  const h = await start({}, { fetch: modelsFetch(() => json(200, { data: [] })) });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
+  expect(reply.result).toMatchObject({ ok: false });
+  expect((reply.result as { error: string }).error).toContain("Work");
+  expect(loadShellConfig(configDir).providerAccounts?.[second]?.apiKey).toBe(OLD);
+});
+
+test("accounts: replacing a locked-endpoint account's key never asks for a base URL", async () => {
+  const second = addProviderAccount("openai", { name: "Lab", apiKey: "sk-openai-OLD-KEY-4" }, configDir);
+  const h = await start({}, {
+    fetch: modelsFetch(() => {
+      throw new Error("connect ECONNREFUSED");
+    }),
+  });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
+  expect(reply.result).toMatchObject({ ok: false });
+  expect((reply.result as { retry?: string }).retry).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: list — a further account is connected by its own credential only, with its type's sign-in methods", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const keyless = addProviderAccount("deepseek", { name: "Empty" }, configDir);
+  const grok = addProviderAccount("grok", { name: "Lab", apiKey: KEY }, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("local-1")) });
+  expect((await call(h, M.providersConnect, { custom: { name: "my-gateway", baseUrl: "http://127.0.0.1:8123/v1" } })).result).toMatchObject({ ok: true });
+
+  const rows = rowsOf(await call(h, M.providersList, {}));
+  const byId = new Map(rows.map((row) => [row.id, row as Row & { authMethods: string[] }]));
+  // The first account's key is set, and still does not connect the key-less second account.
+  expect(byId.get(keyless)).toMatchObject({ accountOf: "deepseek", connected: false });
+  expect(byId.get("deepseek")).toMatchObject({ connected: true, nextAccountId: "deepseek-3" });
+  expect(byId.get(grok)?.authMethods).toEqual(["device-code", "api-key"]);
+  expect(byId.get(grok)?.connected).toBe(true);
+  // Only a connected accountable type offers another account.
+  expect(byId.get("openai")?.connected).toBe(false);
+  expect(byId.get("openai")?.nextAccountId).toBeUndefined();
+  expect(byId.get("my-gateway")?.connected).toBe(true);
+  expect(byId.get("my-gateway")?.nextAccountId).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+  expect(outbound(h)).not.toContain(FIRST);
+});
+
+test("accounts: list — every row names its type's label, a renamed first account included", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  // A gemini account's own fallback label is its id: only the type branch names it (TST-R2-W1-F-005).
+  const gemini = addProviderAccount("gemini", { apiKey: KEY }, configDir);
+  // A running Ollama is detected with no label: only the type branch names it (TST-R2-W4-F-002).
+  const fetchImpl = (async (input: string | URL | Request) =>
+    String(input).endsWith("/api/tags") ? json(200, { models: [{ name: "qwen3:8b" }] }) : json(200, { data: [{ id: "deepseek-chat" }] })) as typeof fetch;
+  const h = await start({}, { fetch: fetchImpl });
+  expect((await call(h, M.providersRename, { providerId: "deepseek", name: "Main" })).result).toEqual({ ok: true });
+  const rows = rowsOf(await call(h, M.providersList, {})) as (Row & { typeLabel?: string })[];
+  expect(rows.find((row) => row.id === "deepseek")).toMatchObject({ label: "Main", typeLabel: "DeepSeek" });
+  expect(rows.find((row) => row.id === second)).toMatchObject({ label: "Work", typeLabel: "DeepSeek", accountOf: "deepseek" });
+  expect(rows.find((row) => row.id === "anthropic")?.typeLabel).toBe("Anthropic");
+  expect(rows.find((row) => row.id === "gemini")?.typeLabel).toBe("Google Gemini");
+  expect(rows.find((row) => row.id === gemini)).toMatchObject({ label: gemini, typeLabel: "Google Gemini", accountOf: "gemini" });
+  expect(rows.find((row) => row.id === "ollama")).toMatchObject({ connected: true, typeLabel: "Ollama" });
+});
+
+test("accounts: a gemini account is found by its type for test and rename", async () => {
+  const second = addProviderAccount("gemini", { apiKey: KEY }, configDir);
+  const h = await start({}, { fetch: modelsFetch(liveModels("gemini-x")) });
+  const tested = await call(h, M.providersTest, { providerId: second });
+  expect(tested.error).toBeUndefined();
+  expect(tested.result).toMatchObject({ ok: false });
+  expect((await call(h, M.providersRename, { providerId: second, name: "Personal" })).result).toEqual({ ok: true });
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("accounts: test of a further account never repeats its own stored key", async () => {
+  env["DEEPSEEK_API_KEY"] = FIRST;
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  // A gateway that repeats the credential it was sent in its error.
+  const h = await start({}, { fetch: modelsFetch((c) => json(401, { error: `Incorrect API key provided: ${c.authorization?.replace("Bearer ", "")}` })) });
+  const reply = await call(h, M.providersTest, { providerId: second });
+  expect(reply.result).toMatchObject({ ok: false });
+  expect((reply.result as { error: string }).error).toContain("[redacted]");
+  expect(outbound(h)).not.toContain(KEY);
+});
+
+test("login: every login echoes the client's requestId in its challenge, a new account's and a type's own", async () => {
+  const state = { grant: false };
+  const h = await start({}, { oauthFetch: deviceFake(state), sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const id = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-1", newAccount: {} });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: "grok-2", accountOf: "grok", requestId: "dialog-1" });
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === id && f.method === undefined)).result).toEqual({ outcome: "cancelled", providerId: "grok-2" });
+
+  const own = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-2" });
+  const ownChallenge = await h.waitFor((f) => f.method === M.providersLoginChallenge && (f.params as { providerId?: string }).providerId === "grok");
+  expect(ownChallenge.params).toMatchObject({ providerId: "grok", requestId: "dialog-2" });
+  expect((ownChallenge.params as { accountOf?: string }).accountOf).toBeUndefined();
+  await call(h, M.providersLoginCancel, { loginId: (ownChallenge.params as { loginId: string }).loginId });
+  await h.waitFor((f) => f.id === own && f.method === undefined);
+
+  // A login without one sends none.
+  const plain = h.request(M.providersLogin, { providerId: "grok" });
+  const third = await h.waitFor(
+    (f) => f.method === M.providersLoginChallenge && f !== ownChallenge && (f.params as { providerId?: string }).providerId === "grok",
+  );
+  expect((third.params as { requestId?: string }).requestId).toBeUndefined();
+  await call(h, M.providersLoginCancel, { loginId: (third.params as { loginId: string }).loginId });
+  await h.waitFor((f) => f.id === plain && f.method === undefined);
+  expect((await call(h, M.providersLogin, { providerId: "grok", requestId: 7 })).error?.code).toBe(-32602);
+  expect((await call(h, M.providersLoginCancel, {})).error?.code).toBe(-32602);
+  expect((await call(h, M.providersLoginCancel, { requestId: 7 })).error?.code).toBe(-32602);
+});
+
+/**
+ * A device-code transport whose FIRST device-code request hangs until `release()`, ignoring the abort:
+ * the login it serves has no challenge (so no loginId) and keeps running for a while after a cancel.
+ * `asked` settles once that request was made.
+ */
+function stalledFirstDeviceCode(state: { grant: boolean }): {
+  fetch: (input: string, init?: RequestInit) => Promise<Response>;
+  asked: Promise<void>;
+  release: () => void;
+} {
+  const device = deviceFake(state);
+  let markAsked!: () => void;
+  const asked = new Promise<void>((resolve) => {
+    markAsked = resolve;
+  });
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let codes = 0;
+  return {
+    asked,
+    release: () => release(),
+    fetch: async (input, init) => {
+      if (input.includes("/device/code") && ++codes === 1) {
+        markAsked();
+        await released;
+      }
+      return device(input, init);
+    },
+  };
+}
+
+const challengeOf = (h: ShellHarness, requestId: string): Frame | undefined =>
+  h.frames.find((f) => f.method === M.providersLoginChallenge && (f.params as { requestId?: string }).requestId === requestId);
+
+test("login_cancel by requestId ends a type's own login before its challenge, and a retry right away is accepted (LOG-R2-W6-F-001)", async () => {
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-old" });
+  await stalled.asked;
+  expect((await call(h, M.providersLoginCancel, { requestId: "dialog-old" })).result).toEqual({});
+
+  // The abandoned login has not unwound yet, and still the retry is accepted.
+  const retry = h.request(M.providersLogin, { providerId: "grok", requestId: "dialog-new" });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: "grok", requestId: "dialog-new" });
+
+  // The vendor answers the abandoned login late: it sends no challenge and answers cancelled.
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  expect(challengeOf(h, "dialog-old")).toBeUndefined();
+
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === retry && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  expect(loadOAuthGrant("grok", configDir)).toBeUndefined();
+  // A cancel naming no login that runs is a no-op.
+  expect((await call(h, M.providersLoginCancel, { requestId: "dialog-old" })).result).toEqual({});
+});
+
+test("login_cancel by requestId ends a further account's login before its challenge; a retry right away is accepted (LOG-R2-W6-F-001)", async () => {
+  const second = addProviderAccount("grok", { name: "Lab" }, configDir);
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: second, requestId: "reconnect-old" });
+  await stalled.asked;
+  await call(h, M.providersLoginCancel, { requestId: "reconnect-old" });
+  const retry = h.request(M.providersLogin, { providerId: second, requestId: "reconnect-new" });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(challenge.params).toMatchObject({ providerId: second, accountOf: "grok", requestId: "reconnect-new" });
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  await call(h, M.providersLoginCancel, { requestId: "reconnect-new" });
+  expect((await h.waitFor((f) => f.id === retry && f.method === undefined)).result).toEqual({ outcome: "cancelled" });
+  // The account itself stays: only a new account's failed login removes it.
+  expect(loadShellConfig(configDir).providerAccounts?.[second]).toMatchObject({ type: "grok", name: "Lab" });
+});
+
+test("login_cancel by requestId ends a new account's login before its challenge and leaves no account (LOG-R2-W6-F-001)", async () => {
+  const stalled = stalledFirstDeviceCode({ grant: false });
+  const h = await start({}, { oauthFetch: stalled.fetch, sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const abandoned = h.request(M.providersLogin, { providerId: "grok", requestId: "add-old", newAccount: { name: "Team" } });
+  await stalled.asked;
+  await call(h, M.providersLoginCancel, { requestId: "add-old" });
+  stalled.release();
+  expect((await h.waitFor((f) => f.id === abandoned && f.method === undefined)).result).toEqual({ outcome: "cancelled", providerId: "grok-2" });
+  expect(challengeOf(h, "add-old")).toBeUndefined();
+  expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
 });
 
 /** A search-provider controller over an in-memory store: what the dialog drives. */

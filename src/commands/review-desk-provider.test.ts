@@ -7,6 +7,7 @@ import { ROUTING_SCHEMA_VERSION } from "../harness/routing/config";
 import { approveProjectRouting, replaceRoutingLayer, setRoutingCategory } from "../harness/routing/settings";
 import { externalProvidersConfigPath } from "../lib/external-providers";
 import { writeProjectExternalSetting } from "../lib/external-switch";
+import { addProviderAccount } from "../lib/provider-accounts";
 import { saveShellConfig } from "../lib/shell-config";
 import { makeDeskReviewProvider, resolveDeskReviewModel } from "./review-desk-provider";
 
@@ -48,6 +49,12 @@ test("no saved selection uses one credentialed provider and refuses an ambiguous
   await expect(resolveDeskReviewModel(dir, dir, {})).rejects.toThrow("Choose a connected provider");
 });
 
+test("no saved selection counts a further account that holds its own credential", async () => {
+  const account = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
+  const chosen = await resolveDeskReviewModel(dir, dir, {});
+  expect(chosen.provider).toBe(account);
+  expect(chosen.model.length).toBeGreaterThan(0);
+});
 test("a uniquely inferred baseline satisfies session-only but a separate assignment needs a saved session", async () => {
   const location = { cwd: dir, configDir: dir };
   await replaceRoutingLayer("user", location, {

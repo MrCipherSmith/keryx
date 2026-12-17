@@ -24,6 +24,7 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BotApi } from "../remote/types";
 import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
@@ -33,6 +34,7 @@ import { flushMirror } from "./chat-mailbox";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
+import { dropOrphaned, isOrphaned } from "./stale";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import {
@@ -271,7 +273,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       const first = ticks === 0;
       let tick: AssistantTick;
       try {
-        const { rows, malformed } = recoverPending(options.dir);
+        const recovered = recoverPending(options.dir);
+        const { malformed } = recovered;
+        // Without a Telegram side nothing else closes the rows of a session that died; with one, the sweep and the
+        // escalation step do, and take the buttons away.
+        const rows = telegram === undefined ? recovered.rows.filter((row) => !(isOrphaned(row, isAlive) && dropOrphaned(row, options.dir))) : recovered.rows;
         tick = { at: new Date().toISOString(), pending: rows, malformed, recovered: first, telegram: telegramBase };
       } catch (error) {
         tick = { at: new Date().toISOString(), pending: [], malformed: [], recovered: first, error: error instanceof Error ? error.message : String(error), telegram: telegramBase };
@@ -288,6 +294,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   provider,
                   deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
+                  isAlive,
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
@@ -409,7 +416,9 @@ export async function startAssistant(options: StartAssistantOptions = {}): Promi
   if (existing !== null) return { ok: false, reason: "already-running", pid: existing };
 
   const entry = options.entry ?? process.argv[1];
-  const args = [...selfEntryArgs(entry), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
+  // Without the safe flags the child re-execs itself (src/lib/safe-exec.ts), and the process that writes the
+  // pid file is then not the one spawned here. A compiled binary gets neither the flags nor an entry.
+  const args = [...selfEntryArgs(entry, SAFE_BUN_SPAWN_ARGS), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
   let child: SpawnedChild;
   try {
     child = (options.spawn ?? defaultSpawn)(process.execPath, args, { detached: true, stdio: "ignore", env: process.env });

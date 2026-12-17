@@ -1,0 +1,1170 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "542",
+  "slug": "multiple-accounts-per-provider-type-with",
+  "title": "Multiple accounts per provider type with names and seamless switching",
+  "status": "in-progress",
+  "createdAt": "2026-12-16T07:19:58.433Z",
+  "updatedAt": "2026-12-16T22:33:39.254Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:f950997339f6cdcb10c79cd9143e84135f018ccf03e5d8973d2cacc15f91aad6",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the plan's tasks T5-T11 (context collected before init; tests are written inside each implement task; review runs in Phase 3)"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the plan's tasks T5-T11 (context collected before init; tests are written inside each implement task; review runs in Phase 3)"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the plan's tasks T5-T11 (context collected before init; tests are written inside each implement task; review runs in Phase 3)"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by the plan's tasks T5-T11 (context collected before init; tests are written inside each implement task; review runs in Phase 3)"
+    },
+    {
+      "id": "T5",
+      "title": "Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:23:01.253Z",
+            "outcome": "started",
+            "detail": "542-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:34:40.376Z",
+            "outcome": "started",
+            "detail": "542-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T07:34:40.922Z",
+            "outcome": "started",
+            "detail": "542-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6",
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:52.492Z",
+            "outcome": "started",
+            "detail": "542-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6",
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:52.943Z",
+            "outcome": "started",
+            "detail": "542-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "TUI: another account in /connect, account names in rows",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T6",
+        "T7"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:00:53.401Z",
+            "outcome": "started",
+            "detail": "542-T10"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Verify: run every AC command, typecheck, lint, health",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T8",
+        "T9",
+        "T10"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T08:50:29.496Z",
+            "outcome": "started",
+            "detail": "542-T11 verify"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Regenerate the native command coverage descriptor after the CLI changes",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T13",
+      "title": "Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:52.697Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane A: SEC-W4-F-001, LOG-W5-F-014 (reproductions now fail), ARC-W4-F-016, TST-W3-F-003/004/006; src/lib/oauth 97/0"
+    },
+    {
+      "id": "T14",
+      "title": "Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:52.965Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane B: LOG-W1-F-001 (major), LOG-W3-F-012, SEC-W2-F-001, ARC-W2-F-007/008/009/010, ARC-W1-F-005, ARC-W4-F-014/015, LOG-W3-F-010, TST-W3-F-001/002/007, hardening; 767 related tests green; commit 1428132bf. Cross-lane adoption sites left for the integration pass"
+    },
+    {
+      "id": "T15",
+      "title": "Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.237Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane C: SEC-W3-F-001, LOG-W4-F-013 (reproductions now fail), ARC-W3-F-011 (child/model half), ARC-W3-F-012, TST-W2-F-003/004; 420+ targeted tests green; commit f040aac00. Left: turn-cost/tui wiring of ARC-W3-F-011, native-provider-bindings key check"
+    },
+    {
+      "id": "T16",
+      "title": "Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.514Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane D: ACP+TUI findings fixed (42/44 hand mutants killed, rest equivalent/hidden, reported); ACP/rules/worker 53/0, TUI 84/0, tsc clean; commit pending integration pass for cross-lane adoption"
+    },
+    {
+      "id": "T17",
+      "title": "Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:53.786Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane E Desktop fixes (commit 255ff797c), completed by lane H (T20)"
+    },
+    {
+      "id": "T18",
+      "title": "Review fix F: policy and catalogue tests — config-dir threading and account gates pinned",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T10:41:54.043Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane, parallel subagent"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "review fix lane F: TST-W2-F-001, TST-W2-F-002, TST-W3-F-005 pinned; 59/59 targeted tests; commit 6125a3684"
+    },
+    {
+      "id": "T19",
+      "title": "Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T11:15:58.779Z",
+            "outcome": "started",
+            "detail": "integration lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane G integration: 1081/0 over 81 files + tui-shell 192/0, tsc and eslint clean"
+    },
+    {
+      "id": "T20",
+      "title": "Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T11:15:59.036Z",
+            "outcome": "started",
+            "detail": "integration lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane H: requestId match + typeLabel; desktop 56/0, tsc clean"
+    },
+    {
+      "id": "T21",
+      "title": "Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:28.821Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T22",
+      "title": "Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.086Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T23",
+      "title": "Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.355Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T24",
+      "title": "Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.644Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T25",
+      "title": "Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:21:29.933Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T26",
+      "title": "Verify: re-run every AC command after the round-2 review fixes (T21-T25)",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T20:49:30.810Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T27",
+      "title": "Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.241Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T28",
+      "title": "Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.499Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T29",
+      "title": "Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:08.790Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T30",
+      "title": "Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:09.046Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T31",
+      "title": "Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-16T22:19:09.304Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-16T07:19:58.433Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-16T07:21:46.020Z",
+      "event": "origin-set",
+      "detail": "unknown -> human-request; quote: \"нужно реализовать возможность подключения нескольки провадеров на 1 тип, то есть и без шовно переключаться. Дать возможность задавать имя, по умолчанию - имя провайдера + индекс\"; source: Claude Code session 2026-12-16 (operator asked for it in this session)"
+    },
+    {
+      "at": "2026-12-16T07:21:46.333Z",
+      "event": "task-added",
+      "detail": "T5: Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)"
+    },
+    {
+      "at": "2026-12-16T07:21:46.648Z",
+      "event": "task-added",
+      "detail": "T6: Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)"
+    },
+    {
+      "at": "2026-12-16T07:21:46.968Z",
+      "event": "task-added",
+      "detail": "T7: Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)"
+    },
+    {
+      "at": "2026-12-16T07:21:47.308Z",
+      "event": "task-added",
+      "detail": "T8: CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove"
+    },
+    {
+      "at": "2026-12-16T07:21:47.627Z",
+      "event": "task-added",
+      "detail": "T9: ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker"
+    },
+    {
+      "at": "2026-12-16T07:21:47.936Z",
+      "event": "task-added",
+      "detail": "T10: TUI: another account in /connect, account names in rows"
+    },
+    {
+      "at": "2026-12-16T07:21:48.261Z",
+      "event": "task-added",
+      "detail": "T11: Verify: run every AC command, typecheck, lint, health"
+    },
+    {
+      "at": "2026-12-16T07:21:48.614Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-16T07:21:48.927Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-16T07:21:49.257Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-16T07:21:49.599Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-16T07:22:11.107Z",
+      "event": "frozen",
+      "detail": "12 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-16T07:22:11.369Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-16T07:23:01.253Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 542-T5"
+    },
+    {
+      "at": "2026-12-16T07:33:17.200Z",
+      "event": "task-done",
+      "detail": "T5: Storage and resolver: provider-accounts.ts (providerTypeOf, accounts registry, accountCredentialEnv)"
+    },
+    {
+      "at": "2026-12-16T07:34:40.376Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 542-T6"
+    },
+    {
+      "at": "2026-12-16T07:34:40.922Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 542-T7"
+    },
+    {
+      "at": "2026-12-16T07:48:49.893Z",
+      "event": "task-done",
+      "detail": "T6: Provider construction and OAuth per account (makeProvider, grants, codex refresh/lock, login, copilot endpoint)"
+    },
+    {
+      "at": "2026-12-16T07:59:00.618Z",
+      "event": "task-done",
+      "detail": "T7: Registry, discovery, catalogue, policies and per-type data by account type (incl. external block list)"
+    },
+    {
+      "at": "2026-12-16T08:00:52.492Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 542-T8"
+    },
+    {
+      "at": "2026-12-16T08:00:52.943Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 542-T9"
+    },
+    {
+      "at": "2026-12-16T08:00:53.401Z",
+      "event": "task-attempt",
+      "detail": "T10: started (attempt 1) — 542-T10"
+    },
+    {
+      "at": "2026-12-16T08:18:35.154Z",
+      "event": "task-done",
+      "detail": "T8: CLI: auth login --new / <accountId>, providers add|rename, accounts in list/status/test/remove"
+    },
+    {
+      "at": "2026-12-16T08:43:34.836Z",
+      "event": "task-done",
+      "detail": "T10: TUI: another account in /connect, account names in rows"
+    },
+    {
+      "at": "2026-12-16T08:50:22.417Z",
+      "event": "task-done",
+      "detail": "T9: ACP + Desktop: accounts in providers dialog (add, name, rename, disconnect) and model picker"
+    },
+    {
+      "at": "2026-12-16T08:50:29.496Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — 542-T11 verify"
+    },
+    {
+      "at": "2026-12-16T08:56:56.193Z",
+      "event": "task-done",
+      "detail": "T11: Verify: run every AC command, typecheck, lint, health"
+    },
+    {
+      "at": "2026-12-16T09:26:18.277Z",
+      "event": "task-added",
+      "detail": "T12: Regenerate the native command coverage descriptor after the CLI changes"
+    },
+    {
+      "at": "2026-12-16T09:26:21.721Z",
+      "event": "task-done",
+      "detail": "T12: Regenerate the native command coverage descriptor after the CLI changes"
+    },
+    {
+      "at": "2026-12-16T10:41:45.504Z",
+      "event": "task-added",
+      "detail": "T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:45.784Z",
+      "event": "task-added",
+      "detail": "T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles"
+    },
+    {
+      "at": "2026-12-16T10:41:46.069Z",
+      "event": "task-added",
+      "detail": "T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams"
+    },
+    {
+      "at": "2026-12-16T10:41:46.349Z",
+      "event": "task-added",
+      "detail": "T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:46.617Z",
+      "event": "task-added",
+      "detail": "T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps"
+    },
+    {
+      "at": "2026-12-16T10:41:46.872Z",
+      "event": "task-added",
+      "detail": "T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned"
+    },
+    {
+      "at": "2026-12-16T10:41:52.698Z",
+      "event": "task-attempt",
+      "detail": "T13: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:52.965Z",
+      "event": "task-attempt",
+      "detail": "T14: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.237Z",
+      "event": "task-attempt",
+      "detail": "T15: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.514Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:53.786Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:41:54.043Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — review round 1 fix lane, parallel subagent"
+    },
+    {
+      "at": "2026-12-16T10:46:55.116Z",
+      "event": "task-done",
+      "detail": "T18: Review fix F: policy and catalogue tests — config-dir threading and account gates pinned"
+    },
+    {
+      "at": "2026-12-16T10:49:04.381Z",
+      "event": "task-done",
+      "detail": "T13: Review fix A: OAuth races — refresh and device login never write a grant or endpoint for a removed account; grants/subscription test gaps"
+    },
+    {
+      "at": "2026-12-16T10:53:16.948Z",
+      "event": "task-done",
+      "detail": "T15: Review fix C: harness — makeProvider uses an account's saved endpoint, model-profile aliases survive a profile set, shell factory and child-model seams"
+    },
+    {
+      "at": "2026-12-16T11:06:03.164Z",
+      "event": "task-done",
+      "detail": "T14: Review fix B: account layer and CLI — disconnect removes a renamed first account's record, add saves nothing before the live check, rule ownership and import cycles"
+    },
+    {
+      "at": "2026-12-16T11:15:26.857Z",
+      "event": "task-done",
+      "detail": "T16: Review fix D: ACP and TUI surfaces — shared add/refusal/credential rules, ACP and TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T11:15:58.293Z",
+      "event": "task-added",
+      "detail": "T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models"
+    },
+    {
+      "at": "2026-12-16T11:15:58.534Z",
+      "event": "task-added",
+      "detail": "T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge"
+    },
+    {
+      "at": "2026-12-16T11:15:58.779Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — integration lane"
+    },
+    {
+      "at": "2026-12-16T11:15:59.036Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — integration lane"
+    },
+    {
+      "at": "2026-12-16T11:17:19.689Z",
+      "event": "task-done",
+      "detail": "T20: Review fix H: Desktop — typeLabel and requestId from the ACP row and login challenge"
+    },
+    {
+      "at": "2026-12-16T11:17:19.955Z",
+      "event": "task-done",
+      "detail": "T17: Review fix E: Desktop ProvidersDialog — account rows, device-login adoption, labels, DOM test gaps"
+    },
+    {
+      "at": "2026-12-16T11:26:06.122Z",
+      "event": "task-done",
+      "detail": "T19: Review fix G: integration — adopt the shared account rules at the remaining sites, break the last import cycles, turn-cost config dir, native bindings key, ACP gemini models"
+    },
+    {
+      "at": "2026-12-16T20:21:20.102Z",
+      "event": "task-added",
+      "detail": "T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule"
+    },
+    {
+      "at": "2026-12-16T20:21:20.361Z",
+      "event": "task-added",
+      "detail": "T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings"
+    },
+    {
+      "at": "2026-12-16T20:21:20.622Z",
+      "event": "task-added",
+      "detail": "T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table"
+    },
+    {
+      "at": "2026-12-16T20:21:20.881Z",
+      "event": "task-added",
+      "detail": "T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T20:21:21.144Z",
+      "event": "task-added",
+      "detail": "T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps"
+    },
+    {
+      "at": "2026-12-16T20:21:28.821Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.086Z",
+      "event": "task-attempt",
+      "detail": "T22: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.355Z",
+      "event": "task-attempt",
+      "detail": "T23: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.644Z",
+      "event": "task-attempt",
+      "detail": "T24: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:21:29.933Z",
+      "event": "task-attempt",
+      "detail": "T25: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:28:37.903Z",
+      "event": "task-done",
+      "detail": "T25: Round-2 fix E: harness and review runtime — routing config dir at the remaining sites, profile refresh, test gaps"
+    },
+    {
+      "at": "2026-12-16T20:29:18.175Z",
+      "event": "task-done",
+      "detail": "T21: Round-2 fix A: OAuth grant writes — concurrent refresh adopts the winner, guarded Codex write, shared further-account rule"
+    },
+    {
+      "at": "2026-12-16T20:29:56.456Z",
+      "event": "task-done",
+      "detail": "T24: Round-2 fix D: TUI — wizard test waits on a condition, turn-cost recorder reuses estimateTurnCostUsd, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T20:35:45.127Z",
+      "event": "task-done",
+      "detail": "T22: Round-2 fix B: account store and CLI — never reuse an account id, CLI and detection findings"
+    },
+    {
+      "at": "2026-12-16T20:40:53.824Z",
+      "event": "task-done",
+      "detail": "T23: Round-2 fix C: ACP and Desktop — cancel a device login left before its challenge, ACP check-before-save, spec table"
+    },
+    {
+      "at": "2026-12-16T20:49:30.486Z",
+      "event": "task-added",
+      "detail": "T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)"
+    },
+    {
+      "at": "2026-12-16T20:49:30.810Z",
+      "event": "task-attempt",
+      "detail": "T26: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T20:49:31.131Z",
+      "event": "task-done",
+      "detail": "T26: Verify: re-run every AC command after the round-2 review fixes (T21-T25)"
+    },
+    {
+      "at": "2026-12-16T22:18:42.041Z",
+      "event": "task-added",
+      "detail": "T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name"
+    },
+    {
+      "at": "2026-12-16T22:18:42.408Z",
+      "event": "task-added",
+      "detail": "T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings"
+    },
+    {
+      "at": "2026-12-16T22:18:42.986Z",
+      "event": "task-added",
+      "detail": "T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T22:18:43.359Z",
+      "event": "task-added",
+      "detail": "T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference"
+    },
+    {
+      "at": "2026-12-16T22:18:43.695Z",
+      "event": "task-added",
+      "detail": "T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders"
+    },
+    {
+      "at": "2026-12-16T22:19:02.742Z",
+      "event": "ac-updated",
+      "detail": "AC3: \"A new account's default name is its id (`<type>-<n>`, smallest free `n ≥ 2`); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]\" -> \"A new account's default name is its id (`<type>-<n>`, the next `n ≥ 2` never issued for that type: a removed account's id is never reused); the operator can set a name when adding and rename later from the CLI, Keryx Desktop and the TUI; a duplicate, empty or control-character name is refused with a message; the name is what the provider lists and model pickers show. [verify: exec `bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx`]\" (Operator decision in review round 2 (never reuse an account id, LOG-W1-F-002) and round 3 (amend AC3 to match, LOG-R3-W3-F-001, answer 'Да, поправить (Recommended)').)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.241Z",
+      "event": "task-attempt",
+      "detail": "T27: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.499Z",
+      "event": "task-attempt",
+      "detail": "T28: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:08.790Z",
+      "event": "task-attempt",
+      "detail": "T29: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:09.047Z",
+      "event": "task-attempt",
+      "detail": "T30: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:19:09.304Z",
+      "event": "task-attempt",
+      "detail": "T31: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-16T22:22:32.536Z",
+      "event": "task-done",
+      "detail": "T27: Round-3 fix A: Desktop — the retry after a failed new-account attempt keeps its own id as its name"
+    },
+    {
+      "at": "2026-12-16T22:23:14.947Z",
+      "event": "task-done",
+      "detail": "T28: Round-3 fix B: ACP — the new account's endpoint written with the account, ACP findings"
+    },
+    {
+      "at": "2026-12-16T22:29:18.722Z",
+      "event": "task-done",
+      "detail": "T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps"
+    },
+    {
+      "at": "2026-12-16T22:33:38.835Z",
+      "event": "task-done",
+      "detail": "T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference"
+    },
+    {
+      "at": "2026-12-16T22:33:39.254Z",
+      "event": "task-done",
+      "detail": "T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders"
+    }
+  ],
+  "origin": {
+    "kind": "human-request",
+    "quote": "нужно реализовать возможность подключения нескольки провадеров на 1 тип, то есть и без шовно переключаться. Дать возможность задавать имя, по умолчанию - имя провайдера + индекс",
+    "source": "Claude Code session 2026-12-16"
+  },
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/lib/oauth/accounts.test.ts src/harness/provider/make-provider.accounts.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/make-provider.accounts.test.ts src/lib/provider-accounts.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/lib/provider-accounts.test.ts src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts && cd apps/desktop && bun test src/session/ProvidersDialog.dom.test.tsx src/session/Composer.dom.test.tsx"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/acp/shell-providers.test.ts src/tui/connect-accounts.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/lib/provider-accounts.policy.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/lib/provider-accounts.policy.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/lib/oauth/accounts.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/commands/providers.accounts.test.ts src/acp/shell-providers.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun test src/lib/provider-accounts.test.ts src/acp/shell-providers.test.ts"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun test src/commands/providers.test.ts src/commands/providers.disconnect.test.ts src/commands/auth.test.ts src/acp/shell-providers.test.ts src/acp/models.test.ts src/tui/connect-modal.test.ts src/tui/connect-provider-buttons.test.ts src/harness/provider/make-provider.test.ts"
+    },
+    "AC12": {
+      "kind": "judged"
+    }
+  }
+}

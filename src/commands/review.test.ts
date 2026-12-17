@@ -21,6 +21,7 @@ import { replaceRoutingLayer } from "../harness/routing/settings";
 import type { RoutingConfigLayer } from "../harness/routing/config";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import { privateGitEnv } from "../review/autonomous-run";
+import { addProviderAccount } from "../lib/provider-accounts";
 
 const ORIGINAL_CWD = process.cwd();
 let ROOT = "";
@@ -1248,6 +1249,16 @@ test("a plan offers only the models the session's dispatcher would let a child r
   // A host that lists nothing still runs children on its own provider, and on no other.
   expect(childModelAuthorized(session, new Set(), session)).toBe(true);
   expect(childModelAuthorized(session, new Set(), { providerId: "ollama", modelId: "local-model" })).toBe(false);
+});
+test("a plan classifies a further account in the config dir it is given, not the user data dir (ARC-W3-F-011)", async () => {
+  const dir = path.join(ROOT, "routing-config");
+  const account = addProviderAccount("deepseek", { apiKey: "test-only-second" }, dir);
+  const session = { providerId: "anthropic", modelId: "session-model" };
+  const listed = new Set(["anthropic", account]);
+  const target = { providerId: account, modelId: "deepseek-chat" };
+  // The account lives only in `dir`: the default dir (empty under XDG_DATA_HOME) cannot classify it.
+  expect(childModelAuthorized(session, listed, target)).toBe(false);
+  expect(childModelAuthorized(session, listed, target, dir)).toBe(true);
 });
 
 test("the routing review category is the canonical selection, not the relative tier", async () => {
