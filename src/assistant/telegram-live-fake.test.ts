@@ -3,8 +3,9 @@
 // the ACP session leg (src/acp/assistant-leg.ts) consumes it.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createChatBridge } from "../acp/assistant-chat-bridge";
 import { createAssistantSeam } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID, until } from "../remote/remote.test-helpers";
@@ -12,11 +13,13 @@ import { askViaAssistant } from "./answer-provider";
 import { listPending, requestStatus, submitRequest } from "./broker";
 import { createCallbackHandler } from "./callbacks";
 import { setAssistantConfigValue } from "./config-write";
+import { listIncoming } from "./chat-mailbox";
 import { callbackData, escalatePending, readEscalation, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantLockPath, assistantPidPath, assistantTelegramLockPath } from "./paths";
 import { assistantStatus, runAssistant, type AssistantTick } from "./process";
 import { readRequest } from "./store";
+import { sendToAssistantTopic } from "./telegram-topic";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
@@ -294,5 +297,62 @@ describe("when Telegram is not set up", () => {
     await running;
     // The holder's lock is not ours to remove.
     expect(existsSync(assistantTelegramLockPath(dir))).toBe(true);
+  });
+});
+
+describe("a voice note through a live run", () => {
+  test("is transcribed, reacted to, answered in the app chat, and the recap comes back as a voice note", async () => {
+    const config = { chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "live assistant" };
+    expect(saveAssistantTelegramConfig(config, dir)).toEqual({ ok: true });
+    const threadId = (await sendToAssistantTopic({ bot: api, telegram: config, dir }, { text: "hi" })).threadId;
+    api.registerFile("v1", new Uint8Array([1, 2]));
+    const ticks: AssistantTick[] = [];
+    const running = runAssistant({
+      dir,
+      bot: api,
+      provider: stubProvider(),
+      pid: 4242,
+      isAlive: () => true,
+      pollMs: 10,
+      telegramTimeoutSec: 1,
+      signal: controller.signal,
+      onTick: (tick) => ticks.push(tick),
+      voice: {
+        run: async (args) => {
+          if (args[0] === "say") {
+            writeFileSync(args[args.indexOf("--out") + 1] as string, new Uint8Array([7, 7, 7]));
+            return "";
+          }
+          return "how many tests fail";
+        },
+      },
+    });
+    await until(() => ticks.length >= 1, "the first poll");
+
+    // The app's chat: it takes what arrives and answers it.
+    const chat = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 10 }, process.pid);
+    const taken: string[] = [];
+    chat.listen(async (message) => {
+      taken.push(message.text);
+      return { kind: "result", result: { accepted: true } };
+    });
+    api.pushVoice({ fromId: OWNER_ID, fileId: "v1", duration: 3, threadId });
+    await until(() => taken.length === 1, "the chat took the transcript");
+    expect(taken).toEqual(["how many tests fail"]);
+    const turn = chat.turnStarted("how many tests fail");
+    turn.text("Two tests fail in the cart module.");
+    turn.finish(false);
+    await until(() => api.sentVoices.length === 1, "the voice note");
+    await until(() => api.sent.some((message) => message.text.startsWith("🔊 <b>Said aloud</b>")), "the quote");
+
+    expect(api.sent.map((message) => message.text)).toContain("🎤 <i>how many tests fail</i>");
+    expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀", "👍"]);
+    expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
+    expect(api.sent.at(-1)?.text).toBe("🔊 <b>Said aloud</b>\n<blockquote expandable>Two tests fail in the cart module.</blockquote>");
+    expect(listIncoming(dir)).toEqual([]);
+
+    chat.close();
+    controller.abort();
+    expect(await running).toMatchObject({ ok: true });
   });
 });

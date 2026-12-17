@@ -30,7 +30,8 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
-import { flushMirror, flushProjectsOpened } from "./chat-mailbox";
+import { flushAccepted, flushMirror, flushProjectsOpened, flushVoice } from "./chat-mailbox";
+import type { VoiceDeps } from "./voice";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
@@ -177,6 +178,8 @@ export interface RunAssistantOptions {
   /** Long-poll seconds of the Telegram loop. Default 25. */
   telegramTimeoutSec?: number;
   onTelegramEvent?: (kind: string, detail: string) => void;
+  /** Test seam: replaces the `kesha` process that transcribes voice notes and speaks recaps. */
+  voice?: VoiceDeps;
 }
 
 export type RunAssistantResult =
@@ -235,6 +238,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.dir === undefined ? {} : { dir: options.dir }),
         ...(options.telegramTimeoutSec === undefined ? {} : { timeoutSec: options.telegramTimeoutSec }),
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+        ...(options.voice === undefined ? {} : { voice: options.voice }),
         // A conflict is published when the poller meets it, not when the tick that is running ends (review r2 F-022).
         // Nothing else is: whether Telegram is configured and readable is the tick's to say, and a `running` from the
         // poller (start, a failed cycle, a recovery) must not overwrite a tick that found nothing is posted.
@@ -305,12 +309,16 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
               ...(options.dir === undefined ? {} : { dir: options.dir }),
               ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
             });
-            await flushMirror({
+            const topicDeps = {
               bot: telegram.bot,
               telegram: current,
               ...(options.dir === undefined ? {} : { dir: options.dir }),
               ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
-            });
+            };
+            await flushMirror(topicDeps);
+            await flushAccepted(topicDeps);
+            // After the text of the reply, so the voice note and its quote follow what they retell.
+            await flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) });
           }
           const swept = await telegram.started.handler.sweep();
           const poller = telegram.started.poller.status();

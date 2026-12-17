@@ -15,12 +15,14 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { escapeHtml } from "../remote/format-html";
 import { type BotApi, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { processIsAlive } from "./telegram-runtime";
-import { ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
+import { ensureAssistantTopic, ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
 import type { AssistantTelegramConfig } from "./telegram-config";
+import { synthesizeSpeech, type VoiceDeps, VoiceError } from "./voice";
 import { type MirrorEntry, type MirrorKind, renderMirror } from "./mirror-render";
 
 export { type MirrorEntry, type MirrorKind, renderMirror };
@@ -29,7 +31,17 @@ export interface IncomingEntry {
   id: string;
   text: string;
   at: string;
+  /** The text is the transcript of a voice note: the reply is spoken back. */
+  voice?: boolean;
+  /** Where the message came from, to react to it and to speak the reply into the same topic. */
+  chatId?: number;
+  messageId?: number;
+  threadId?: number;
+  /** The repository root of the project topic it was written in; absent for the machine topic. */
+  project?: string;
 }
+
+export type IncomingMeta = Omit<IncomingEntry, "id" | "text" | "at">;
 
 /** A message older than this is dropped unsent, in either direction. */
 export const MAILBOX_TTL_MS = 10 * 60_000;
@@ -40,6 +52,8 @@ const MIRROR_TEXT_MAX = 60_000;
 const outbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-outbox");
 const inbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-inbox");
 const opened = (dir: string | undefined): string => path.join(assistantDirPath(dir), "project-opened");
+const accepted = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-accepted");
+const voiceBox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-voice");
 const listenerPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-listener.json");
 
 let sequence = 0;
@@ -154,9 +168,103 @@ export async function flushProjectsOpened(deps: MirrorDeps): Promise<void> {
   }
 }
 
-export function queueIncoming(dir: string | undefined, text: string, now: number = Date.now()): void {
+export function queueIncoming(dir: string | undefined, text: string, now: number = Date.now(), meta: IncomingMeta = {}): void {
   const clipped = text.length > TEXT_MAX ? text.slice(0, TEXT_MAX) : text;
-  put(inbox(dir), dir, (id) => ({ id, text: clipped, at: new Date(now).toISOString() }) satisfies IncomingEntry, now);
+  put(inbox(dir), dir, (id) => ({ ...meta, id, text: clipped, at: new Date(now).toISOString() }) satisfies IncomingEntry, now);
+}
+
+/** The app took a message of the topic into the chat: the assistant process marks it with a reaction. */
+export function queueAccepted(dir: string | undefined, target: { chatId: number; messageId: number }, now: number = Date.now()): void {
+  put(accepted(dir), dir, () => ({ text: "accepted", at: new Date(now).toISOString(), chatId: target.chatId, messageId: target.messageId }), now);
+}
+
+/** Put 👍 on every message of the topic the app has taken. A reaction that fails is dropped: it is only a sign. */
+export async function flushAccepted(deps: MirrorDeps): Promise<number> {
+  const now = deps.now ?? Date.now;
+  let done = 0;
+  for (const { file, value } of entries(accepted(deps.dir))) {
+    const { chatId, messageId } = value as { chatId?: unknown; messageId?: unknown };
+    if (!stale(value.at, now()) && typeof chatId === "number" && typeof messageId === "number") {
+      try {
+        await deps.bot.setMessageReaction({ chatId, messageId, emoji: "👍" });
+        done += 1;
+      } catch (error) {
+        deps.onEvent?.("reaction-failed", path.basename(file));
+        if (isBotApiError(error) && error.kind !== "rejected") break;
+      }
+    }
+    remove(file);
+  }
+  return done;
+}
+
+export interface VoiceEntry {
+  /** The recap to speak. Redacted before it reaches the disk. */
+  text: string;
+  at: string;
+  /** The project topic to speak into; absent for the machine topic. */
+  project?: string;
+}
+
+/** Queue a spoken recap for the topic. Redacted here, so a secret never reaches the disk or the speech engine. */
+export function queueVoice(dir: string | undefined, recap: string, project: string | undefined, now: number = Date.now()): void {
+  const safe = redactSensitiveText(recap).trim();
+  if (safe.length === 0) return;
+  put(voiceBox(dir), dir, () => ({ text: safe, at: new Date(now).toISOString(), ...(project === undefined ? {} : { project }) }), now);
+}
+
+export function listVoice(dir: string | undefined): VoiceEntry[] {
+  return entries(voiceBox(dir)).map(({ value }) => value as unknown as VoiceEntry);
+}
+
+const SAID_ALOUD_MAX = 3_000;
+
+export interface VoiceFlushDeps extends MirrorDeps {
+  voice?: VoiceDeps;
+}
+
+/**
+ * Speak what waits: a voice note, then the same words as a quote. A refusal by Telegram or a failure of the speech
+ * engine drops the entry after ONE note; a network or server error keeps it and stops, as the mirror does.
+ */
+export async function flushVoice(deps: VoiceFlushDeps): Promise<number> {
+  const now = deps.now ?? Date.now;
+  const context = { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) };
+  let sent = 0;
+  for (const { file, value } of entries(voiceBox(deps.dir))) {
+    const entry = value as unknown as VoiceEntry;
+    if (stale(entry.at, now())) {
+      remove(file);
+      continue;
+    }
+    let voiceSent = false;
+    try {
+      const threadId =
+        entry.project === undefined
+          ? await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram)
+          : await ensureProjectTopic(deps.bot, deps.dir, deps.telegram.chatId, entry.project);
+      await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
+      const audio = await synthesizeSpeech(deps.dir, entry.text, deps.voice);
+      await deps.bot.sendVoice({ chatId: deps.telegram.chatId, messageThreadId: threadId, voice: audio, filename: "recap.ogg" });
+      voiceSent = true;
+      const quoted = entry.text.length > SAID_ALOUD_MAX ? `${entry.text.slice(0, SAID_ALOUD_MAX - 1)}…` : entry.text;
+      await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML" }, entry.project);
+      sent += 1;
+    } catch (error) {
+      deps.onEvent?.("voice-failed", path.basename(file));
+      if (!voiceSent && isBotApiError(error) && error.kind !== "rejected") break;
+      if (!voiceSent) {
+        const reason = error instanceof VoiceError ? error.message : isBotApiError(error) ? "Telegram refused the voice note" : "the speech step failed";
+        try {
+          await sendToAssistantTopic(context, { text: `ℹ️ <i>${escapeHtml(`The reply could not be spoken: ${reason}.`)}</i>`, parseMode: "HTML" }, entry.project);
+        } catch {
+          // One note, and only when it can be sent.
+        }
+      }
+    }
+    remove(file);
+  }
+  return sent;
 }
 
 /** What waits for the chat; a stale message is removed and reported by `expired`, never delivered. */

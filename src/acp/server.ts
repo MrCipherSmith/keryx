@@ -522,7 +522,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   // profile is the assistant's own chat (flow 541): its approvals always race a relay leg to the assistant's bot.
   const assistant = createAssistantSeam(assistantSeamOptionsFor(profile, options.assistant));
   /** The assistant chat mirrored into its Telegram topic, both ways. */
-  const chatBridge = profile === "assistant" ? createChatBridge(options.assistant) : undefined;
+  // A reply to a voice note is retold for the ear by the voice-recap request of this same server (set below).
+  let spokenRecap: ((params: unknown) => Promise<unknown>) | undefined;
+  const chatBridge =
+    profile === "assistant"
+      ? createChatBridge(options.assistant, process.pid, {
+          recap: async (reply, sessionId) => {
+            if (sessionId === undefined || spokenRecap === undefined) return undefined;
+            const answer = (await spokenRecap({ sessionId, text: reply })) as { recap?: unknown } | null;
+            return typeof answer?.recap === "string" ? answer.recap : undefined;
+          },
+        })
+      : undefined;
+
+  const captureVoiceRecap = <T extends { readonly requests: Readonly<Record<string, (params: unknown) => Promise<unknown>>> }>(handlers: T): T => {
+    spokenRecap = handlers.requests[KERYX_ACP_EXTENSION_METHODS.voiceRecap];
+    return handlers;
+  };
 
   const telegramQuestions = new Map<string, { sessionId: string; project: () => boolean; revoke: () => void }>();
 
@@ -3378,7 +3394,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let finishIssueActivity: (() => void) | undefined;
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic.
     const chatTurn = wake === undefined && terminalResults === undefined && !resumePreparation
-      ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text)
+      ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
       : undefined;
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
@@ -4298,7 +4314,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                   return state === undefined ? undefined : jobsFor(sessionId, state.resolvedRoot);
                 },
               }).requests,
-              ...createVoiceRecapHandlers({
+              ...captureVoiceRecap(createVoiceRecapHandlers({
                 requireInitialized,
                 modelOf: (sessionId, method) => {
                   if (registry.get(sessionId) === undefined) return undefined;
@@ -4312,7 +4328,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                   sessionUsage.set(sessionId, addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage));
                 },
                 ...(options.voiceRecapTimeoutMs === undefined ? {} : { timeoutMs: options.voiceRecapTimeoutMs }),
-              }).requests,
+              })).requests,
               [SESSION_REVIEWS_METHOD]: handleSessionReviews,
               [SESSION_REVIEW_REQUEST_METHOD]: handleSessionReviewRequest,
               [KERYX_ACP_EXTENSION_METHODS.sessionFlags]: (params: unknown) => handleSessionFlags(params),
