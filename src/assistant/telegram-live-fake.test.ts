@@ -81,7 +81,7 @@ describe("a live run against the fake Bot API", () => {
     expect(topic?.name).toBe("app");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
     // A permission offers Allow and Deny only: an own text means nothing to a permission.
-    expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["Allow", "Deny"]);
+    expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["✅ Allow", "❌ Deny"]);
     const id = listPending(dir)[0]?.id ?? "";
     expect(id.length).toBeGreaterThan(0);
     expect(claims).toEqual([]);

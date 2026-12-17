@@ -181,9 +181,9 @@ describe("AC5: relayed to the assistant topic without a model call, never answer
     expect(spy.calls()).toBe(0);
     const text = api.sent[0]?.text ?? "";
     expect(text).toContain("<i>self-request · ");
-    expect(text.startsWith("<b>Assistant chat</b>")).toBe(true);
+    expect(text.startsWith("🔐 <b>Allow?</b> · <b>Assistant chat</b>")).toBe(true);
     expect(text).not.toContain("Suggested answer");
-    expect(text).toContain("<pre>bun test src/assistant</pre>");
+    expect(text).toContain("<pre><code class=\"language-bash\">bun test src/assistant</code></pre>");
     expect(text).toContain("assistant's own chat");
     expect(readEscalation(row.id, dir)).toMatchObject({ reason: "assistant-chat", model: null });
     expect(readEscalation(row.id, dir)?.suggestion).toBeUndefined();
@@ -307,7 +307,7 @@ describe("AC6: failure paths", () => {
     const swept = await handler.sweep();
     expect(swept.settledInChat).toEqual([row.id]);
     const shown = api.message(record.messageId);
-    expect(shown?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+    expect(shown?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(shown?.inlineKeyboard ?? []).toEqual([]);
     expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
     const editsAfterSweep = api.edits.length;
@@ -318,7 +318,7 @@ describe("AC6: failure paths", () => {
     expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered in the chat.");
     expect(requestStatus(row.id, dir)).toMatchObject({ status: "dropped", resolution: { reason: "answered-in-chat" } });
     expect(api.edits.length).toBe(editsAfterSweep);
-    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+    expect(api.message(record.messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
   });
 
@@ -379,7 +379,7 @@ describe("AC6: failure paths", () => {
     expect(closed).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
     const swept = await createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS }).sweep();
     expect(swept.settledInChat).toEqual([row.id]);
-    expect(api.message(record.messageId)?.text).toContain("<b>Closed</b>");
+    expect(api.message(record.messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(api.message(record.messageId)?.inlineKeyboard ?? []).toEqual([]);
     expect(allowOrDenyRecorded()).toEqual([]);
   });
@@ -413,7 +413,7 @@ describe("F-001/F-002: closing a settled chat row's message is bounded", () => {
     const handler = handlerFor(api);
     await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
     expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered in the chat.");
-    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+    expect(api.message(record.messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
     expect(readEscalation(row.id, dir)?.closedAt).toBeDefined();
     const before = editCalls(api);
@@ -494,7 +494,7 @@ describe("F-001/F-002: closing a settled chat row's message is bounded", () => {
     clock += CLOSE_RETRY_BASE_MS;
     expect((await handler.sweep()).settledInChat).toEqual([row.id]);
     expect(readEscalation(row.id, dir)).toMatchObject({ closeOutcome: "edited" });
-    expect(api.message(record.messageId)?.text).toContain("<b>Answered</b>: answered in the assistant chat");
+    expect(api.message(record.messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
   });
 });
 
@@ -578,7 +578,7 @@ describe("flow 542: the sweep reads little and says what it did", () => {
     await handler.handle([press(api, "allow", row.id, { messageId: record.messageId })]);
     expect(api.answeredCallbacks.at(-1)?.text).toBe("Already answered.");
     expect(editCalls(api)).toBe(1);
-    expect(api.message(record.messageId)?.text).toContain("allowed by you");
+    expect(api.message(record.messageId)?.text).toContain("✅ <b>Allowed</b>");
   });
 
   test("F-092/F-093: a chat row that expired is edited once by the expiry; later sweeps add no edit", async () => {
@@ -589,7 +589,7 @@ describe("flow 542: the sweep reads little and says what it did", () => {
     expect(editCalls(api)).toBe(1);
     for (let sweep = 0; sweep < 3; sweep += 1) expect((await handler.sweep()).settledInChat).toEqual([]);
     expect(editCalls(api)).toBe(1);
-    expect(api.message(record.messageId)?.text).toContain("<b>Expired</b>");
+    expect(api.message(record.messageId)?.text).toContain("⏰ <b>Expired</b>");
     desktop.resolve({ kind: "result", result: allowOnce });
     await result;
   });

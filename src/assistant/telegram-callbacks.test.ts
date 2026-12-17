@@ -68,7 +68,7 @@ describe("an allowed press", () => {
     });
     const message = api.message(messageId);
     expect(message?.inlineKeyboard).toBeUndefined();
-    expect(message?.text).toContain("<b>Answered</b>: allowed by you");
+    expect(message?.text).toBe("✅ <b>Allowed</b> · <b>app</b> · src/a.ts");
     expect(noticeTexts()).toEqual(["Allowed."]);
     expect(operatorAnswers()).toMatchObject([{ requestId: "r1", outcome: "answered", answer: { decision: "allow" }, via: "telegram" }]);
   });
@@ -77,7 +77,7 @@ describe("an allowed press", () => {
     const { messageId } = await post(api, dir);
     await handler().handle([press(api, "deny", "r1", { messageId })]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "deny" }, decidedBy: "operator" } });
-    expect(api.message(messageId)?.text).toContain("denied by you");
+    expect(api.message(messageId)?.text).toBe("❌ <b>Denied</b> · <b>app</b> · src/a.ts");
     expect(noticeTexts()).toEqual(["Denied."]);
   });
 
@@ -135,7 +135,7 @@ describe("a press that must change nothing", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "dropped", resolution: { reason: "settled-by-session" } });
     expect(noticeTexts()).toEqual(["Already dropped."]);
     expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
-    expect(api.message(messageId)?.text).toBe("<b>app</b> · src/a.ts — <b>Closed</b>: settled in the session (answered there or cancelled)");
+    expect(api.message(messageId)?.text).toBe("↩️ <b>Answered in the app</b> · <b>app</b> · src/a.ts\n<i>settled in the session (answered there or cancelled)</i>");
     expect(operatorAnswers()).toHaveLength(0);
   });
 
@@ -147,7 +147,7 @@ describe("a press that must change nothing", () => {
     expect((await h.sweep()).settledInChat).toEqual([]);
     expect(api.edits).toHaveLength(1);
     expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
-    expect(api.message(messageId)?.text).toContain("<b>Closed</b>: settled in the session");
+    expect(api.message(messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(operatorAnswers()).toHaveLength(0);
   });
 
@@ -245,7 +245,7 @@ describe("a send failure or a timeout", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "dropped", resolution: { reason: "deadline-passed" } });
     const message = api.message(messageId);
     expect(message?.inlineKeyboard).toBeUndefined();
-    expect(message?.text).toContain("<b>Expired</b>");
+    expect(message?.text).toContain("⏰ <b>Expired</b>");
     expect(listDecisions(dir).map((entry) => `${entry.outcome}:${entry.decidedBy}`)).toEqual(["escalated:assistant", "dropped:assistant"]);
 
     // A press that arrives after the sweep finds a closed row.
@@ -351,7 +351,7 @@ describe("the `other` answer", () => {
   test("a permission offers no Other button, and a forged Other press is refused", async () => {
     const { messageId } = await post(api, dir);
     const offered = (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.text);
-    expect(offered).toEqual(["Allow", "Deny"]);
+    expect(offered).toEqual(["✅ Allow", "❌ Deny"]);
     await handler().handle([press(api, "other", "r1", { messageId })]);
     expect(noticeTexts()).toEqual(["That answer is not offered for this request."]);
     expect(api.sent).toHaveLength(1);
