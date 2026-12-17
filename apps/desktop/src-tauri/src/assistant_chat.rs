@@ -56,6 +56,16 @@
 //! is final: a queued text the view drops later (it or its session closed first)
 //! is not reported again.
 //!
+//! **The reply.** keryx, told at `initialize` that this client returns replies
+//! (`assistantProjectReplies`), waits on the session's answer to a text it sent.
+//! A text a view reported delivered is *awaited* here: the view watches the turn
+//! the text starts, and when it ends hands over how it ended and the session's
+//! final message ([`assistant_project_reply`]). The host writes that to keryx as
+//! the notification `_keryx/assistant/project_reply` with the `send_to_project`
+//! request id, once, and only to the process that sent it; keryx starts a turn of
+//! the assistant chat on it. A view that closes or reloads before its awaited
+//! turns end has them answered `closed` here, so keryx never waits in silence.
+//!
 //! **Attention.** While a pending approval or a running turn waits in the chat,
 //! every view hears [`ATTENTION_EVENT`], so the rail's Assistant item can say so
 //! in whichever view is in front, also when the chat's own view is hidden.
@@ -109,6 +119,14 @@ const MAX_SETTLED: usize = 256;
 pub const MAX_SEND_TEXT_BYTES: usize = 256 * 1024;
 const CANCEL_REQUEST_METHOD: &str = "$/cancel_request";
 const SEND_TO_PROJECT_METHOD: &str = "_keryx/assistant/send_to_project";
+/// Client → agent notification: the turn a `send_to_project` started ended (see the module's **The reply**).
+const PROJECT_REPLY_METHOD: &str = "_keryx/assistant/project_reply";
+/// Texts whose reply keryx may still wait on; past this the oldest is forgotten.
+const MAX_AWAITED: usize = 64;
+/// The largest reply text handed to keryx (keryx bounds it again).
+pub const MAX_REPLY_TEXT_BYTES: usize = 16 * 1024;
+const REPLY_VIEW_CLOSED: &str = "the project was closed before its session answered";
+const REPLY_VIEW_RELOADED: &str = "the project view reloaded before its session answered";
 const PROMPT_METHOD: &str = "session/prompt";
 /// The JSON-RPC error code of an answer that cannot say whether the text went out.
 const UNKNOWN_OUTCOME_CODE: i64 = -32000;
@@ -357,6 +375,46 @@ struct InFlight {
     withdrawn: bool,
 }
 
+/// A delivered text whose session's reply goes back to keryx (see the module's **The reply**).
+#[derive(Debug, Clone)]
+struct Awaited {
+    /// The project view that took it, and its page: only that page reports the reply.
+    label: String,
+    mount: String,
+    /// The process that sent it ([`ChatInner::generation`]): the reply is written only to that process.
+    generation: u64,
+    /// The `send_to_project` request's id, as keryx sent it.
+    request_id: Value,
+}
+
+/// One `_keryx/assistant/project_reply` line, for the process of `generation`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ReplyNotice {
+    generation: u64,
+    line: String,
+}
+
+/// The notification line keryx reads; `text` is cut to [`MAX_REPLY_TEXT_BYTES`] on a character boundary.
+fn reply_line(request_id: &Value, session_id: Option<&str>, status: &str, text: Option<&str>, reason: Option<&str>) -> String {
+    let mut params = serde_json::Map::new();
+    params.insert("requestId".into(), request_id.clone());
+    params.insert("status".into(), json!(status));
+    if let Some(session_id) = session_id.filter(|s| !s.is_empty()) {
+        params.insert("projectSessionId".into(), json!(session_id));
+    }
+    if let Some(text) = text.filter(|t| !t.is_empty()) {
+        let mut end = text.len().min(MAX_REPLY_TEXT_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        params.insert("text".into(), json!(&text[..end]));
+    }
+    if let Some(reason) = reason.filter(|r| !r.is_empty()) {
+        params.insert("reason".into(), json!(reason));
+    }
+    json!({ "jsonrpc": "2.0", "method": PROJECT_REPLY_METHOD, "params": params }).to_string()
+}
+
 /// What the rail's Assistant item shows while the chat is not on screen.
 #[derive(Serialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -389,6 +447,8 @@ struct ChatInner {
     settled: VecDeque<String>,
     /// Id keys of the client's `session/prompt` requests keryx has not answered: a turn is running.
     turns: HashSet<String>,
+    /// By delivery id: texts a view delivered whose turn's reply keryx waits on.
+    awaited: HashMap<u64, Awaited>,
     /// What every view was last told.
     attention: Attention,
 }
@@ -434,6 +494,7 @@ impl ChatInner {
         self.in_flight.clear();
         self.settled.clear();
         self.turns.clear();
+        self.awaited.clear();
     }
 
     /// The process exited or was stopped: no request waits, no turn runs, and every send it asked for is withdrawn.
@@ -444,6 +505,8 @@ impl ChatInner {
         self.generation += 1;
         self.pending.clear();
         self.turns.clear();
+        // Nobody is left to tell: the process that waited on these replies is gone.
+        self.awaited.clear();
     }
 
     /// The process that asked for the sends in flight is gone: a text no view took is dropped and answered
@@ -615,13 +678,65 @@ impl ChatInner {
         if !waiting.front().is_some_and(|d| d.request.id == id) {
             return false;
         }
-        if let Some(delivery) = waiting.pop_front() {
-            let _ = delivery.reply.try_send(report);
-        }
+        let delivery = waiting.pop_front();
         if waiting.is_empty() {
             self.deliveries.remove(label);
         }
+        if let Some(delivery) = delivery {
+            // A text the session took: the turn it starts is watched, and its reply goes back to keryx.
+            if let (DeliveryReport::Delivered { .. }, Some(mount)) = (&report, delivery.taken_by.as_deref()) {
+                self.await_reply(label, id, mount);
+            }
+            let _ = delivery.reply.try_send(report);
+        }
         true
+    }
+
+    /// Delivery `id`, which page `mount` of `label` delivered, awaits its session's reply: keyed to the request it came
+    /// from, which is still in flight here (its answer is written after this report). The oldest goes past the bound.
+    fn await_reply(&mut self, label: &str, id: u64, mount: &str) {
+        let Some(flight) = self.in_flight.values().find(|f| f.delivery.as_ref().is_some_and(|(l, d)| l == label && *d == id)) else {
+            return;
+        };
+        let awaited = Awaited { label: label.to_string(), mount: mount.to_string(), generation: flight.generation, request_id: flight.id.clone() };
+        self.awaited.insert(id, awaited);
+        while self.awaited.len() > MAX_AWAITED {
+            let Some(oldest) = self.awaited.keys().min().copied() else { break };
+            self.awaited.remove(&oldest);
+        }
+    }
+
+    /// The reply view `label` reports for delivery `id`, as the line keryx is sent; None when no reply is awaited for
+    /// it from that view (already answered, the chat ended, another view).
+    fn take_reply(&mut self, label: &str, id: u64, session_id: &str, status: &str, text: Option<&str>, reason: Option<&str>) -> Option<ReplyNotice> {
+        if !self.awaited.get(&id).is_some_and(|a| a.label == label) {
+            return None;
+        }
+        let awaited = self.awaited.remove(&id)?;
+        Some(ReplyNotice { generation: awaited.generation, line: reply_line(&awaited.request_id, Some(session_id), status, text, reason) })
+    }
+
+    /// The replies awaited from `label` that will not come: its view closed (`mount` None) or another page of it took
+    /// over (`mount` the new page). Each goes to keryx as `closed`.
+    fn abandon_replies(&mut self, label: &str, mount: Option<&str>) -> Vec<ReplyNotice> {
+        let gone: Vec<u64> = self
+            .awaited
+            .iter()
+            .filter(|(_, a)| a.label == label && mount.map_or(true, |m| a.mount != m))
+            .map(|(id, _)| *id)
+            .collect();
+        let reason = if mount.is_some() { REPLY_VIEW_RELOADED } else { REPLY_VIEW_CLOSED };
+        let mut notices: Vec<(u64, ReplyNotice)> = gone
+            .into_iter()
+            .filter_map(|id| self.awaited.remove(&id).map(|a| (id, ReplyNotice { generation: a.generation, line: reply_line(&a.request_id, None, "closed", None, Some(reason)) })))
+            .collect();
+        notices.sort_by_key(|(id, _)| *id);
+        notices.into_iter().map(|(_, notice)| notice).collect()
+    }
+
+    /// The lines of `notices` that may still be written: those of the process running now.
+    fn current_notices(&self, notices: Vec<ReplyNotice>) -> Vec<String> {
+        notices.into_iter().filter(|n| n.generation == self.generation).map(|n| n.line).collect()
     }
 
     /// The sender's first wait for delivery `id` ran out. A text the view took is waited for further (true);
@@ -646,8 +761,8 @@ impl ChatInner {
 
     /// A project view closed: it no longer drives the chat, and every text waiting for it is answered: nothing
     /// was sent for one it never took, unknown for one it took. A text its session already queued was answered
-    /// when it was queued; nothing more is said about it.
-    fn view_closed(&mut self, label: &str) {
+    /// when it was queued; the reply keryx awaits for it is answered `closed` (the notices returned).
+    fn view_closed(&mut self, label: &str) -> Vec<ReplyNotice> {
         self.view_start.remove(label);
         if self.owner.as_deref() == Some(label) {
             self.owner = None;
@@ -660,6 +775,7 @@ impl ChatInner {
             };
             let _ = delivery.reply.try_send(report);
         }
+        self.abandon_replies(label, None)
     }
 
     fn attention_now(&self) -> Attention {
@@ -756,10 +872,26 @@ impl AssistantChat {
         self.inner.lock().unwrap().attach(label, 1);
     }
 
-    /// Called by `projects` whenever a project view is released.
-    pub fn view_closed(&self, label: &str) {
-        self.inner.lock().unwrap().view_closed(label);
+    /// Called by `projects` whenever a project view is released. The replies keryx awaited from it are answered `closed`.
+    pub fn view_closed(&self, app: &AppHandle, label: &str) {
+        let notices = self.inner.lock().unwrap().view_closed(label);
+        send_reply_notices(app, notices);
     }
+}
+
+/// Write `notices` to the chat's process, those of the process running now only. Never waits.
+fn send_reply_notices(app: &AppHandle, notices: Vec<ReplyNotice>) -> usize {
+    if notices.is_empty() {
+        return 0;
+    }
+    // Looked up under the chat's lock, as answers are (`answer_to`): a process launched after the send is never told.
+    let (lines, proc) = {
+        let chat = app.state::<AssistantChat>();
+        let inner = chat.inner.lock().unwrap();
+        (inner.current_notices(notices), app.state::<AppState>().session(CHANNEL))
+    };
+    let Some(proc) = proc else { return 0 };
+    lines.iter().filter(|line| proc.send_line(line).is_ok()).count()
 }
 
 fn emit_attention(app: &AppHandle, change: Option<Attention>) {
@@ -1087,10 +1219,38 @@ async fn answer_keryx(app: &AppHandle, key: &str, generation: u64, answer: &Send
     let _ = tauri::async_runtime::spawn_blocking(move || proc.send_response(line)).await;
 }
 
-/// The oldest delivery waiting for the calling project view, now taken by it (it stays until reported).
+/// The oldest delivery waiting for the calling project view, now taken by it (it stays until reported). A take from a
+/// new page of the view (it reloaded) also answers the replies its old page was watching for: they will not come.
 #[tauri::command]
-pub fn assistant_take_delivery(webview: Webview, chat: State<'_, AssistantChat>, mount: Option<String>) -> Option<DeliveryRequest> {
-    chat.inner.lock().unwrap().take_delivery(webview.label(), mount.as_deref().unwrap_or(""))
+pub fn assistant_take_delivery(app: AppHandle, webview: Webview, chat: State<'_, AssistantChat>, mount: Option<String>) -> Option<DeliveryRequest> {
+    let mount = mount.unwrap_or_default();
+    let (taken, notices) = {
+        let mut inner = chat.inner.lock().unwrap();
+        let notices = inner.abandon_replies(webview.label(), Some(&mount));
+        (inner.take_delivery(webview.label(), &mount), notices)
+    };
+    send_reply_notices(&app, notices);
+    taken
+}
+
+/// The calling project view's report on the turn delivery `id` started: how it ended (`answered`, `failed`,
+/// `cancelled`, `closed`) and the session's final message. Written to keryx once as `_keryx/assistant/project_reply`;
+/// false when no reply is awaited for it from this view, or the process that asked no longer runs.
+#[tauri::command]
+pub fn assistant_project_reply(
+    app: AppHandle,
+    webview: Webview,
+    id: u64,
+    session_id: String,
+    status: String,
+    text: Option<String>,
+    reason: Option<String>,
+) -> bool {
+    if !matches!(status.as_str(), "answered" | "failed" | "cancelled" | "closed") {
+        return false;
+    }
+    let notice = app.state::<AssistantChat>().inner.lock().unwrap().take_reply(webview.label(), id, &session_id, &status, text.as_deref(), reason.as_deref());
+    notice.is_some_and(|notice| send_reply_notices(&app, vec![notice]) > 0)
 }
 
 /// Whether delivery `id`, which the calling view took, is still wanted: false once the chat that asked for it ended.
@@ -1767,5 +1927,83 @@ mod tests {
         let (opening, opened) = mpsc::sync_channel(1);
         opening.send(Ok("project-2".to_string())).unwrap();
         assert_eq!(opened_within("/work/alpha", &opened, OPEN_TIMEOUT).unwrap(), "project-2");
+    }
+
+    /// A send `key` keryx made (request id `id`), delivered to `label` and taken by page `PAGE`: its delivery id.
+    fn delivered(inner: &mut ChatInner, key: &str, id: Value, label: &str, queued: bool) -> u64 {
+        inner.claim_send(key, id).unwrap();
+        let (delivery, _waiter) = inner.queue_send(key, label, "how is it?".into(), false).unwrap();
+        inner.take_delivery(label, PAGE).unwrap();
+        assert!(inner.finish_delivery(label, delivery, DeliveryReport::Delivered { session_id: "s-1".into(), queued, paused: false }));
+        delivery
+    }
+
+    fn line_of(notice: &ReplyNotice) -> Value {
+        serde_json::from_str(&notice.line).unwrap()
+    }
+
+    #[test]
+    fn assistant_reply_goes_to_keryx_once_with_the_send_request_id() {
+        let mut inner = ChatInner::default();
+        let delivery = delivered(&mut inner, "\"s1\"", json!("acp-agent-4"), "project-3", false);
+        assert_eq!(inner.take_reply("project-4", delivery, "s-1", "answered", Some("ok"), None), None, "another view reports nothing");
+        let notice = inner.take_reply("project-3", delivery, "s-1", "answered", Some("3 open review requests."), None).unwrap();
+        assert_eq!(notice.generation, inner.generation);
+        assert_eq!(
+            line_of(&notice),
+            json!({"jsonrpc":"2.0","method":PROJECT_REPLY_METHOD,"params":{"requestId":"acp-agent-4","status":"answered","projectSessionId":"s-1","text":"3 open review requests."}})
+        );
+        assert_eq!(inner.take_reply("project-3", delivery, "s-1", "answered", Some("again"), None), None, "once");
+    }
+
+    #[test]
+    fn assistant_reply_is_awaited_for_a_queued_text_but_not_for_a_refused_one() {
+        let mut inner = ChatInner::default();
+        let queued = delivered(&mut inner, "1", json!(1), "project-3", true);
+        assert!(inner.awaited.contains_key(&queued));
+
+        inner.claim_send("2", json!(2)).unwrap();
+        let (refused, _waiter) = inner.queue_send("2", "project-3", "x".into(), false).unwrap();
+        inner.take_delivery("project-3", PAGE).unwrap();
+        assert!(inner.finish_delivery("project-3", refused, DeliveryReport::Failed { reason: "not-ready".into() }));
+        assert!(!inner.awaited.contains_key(&refused));
+    }
+
+    #[test]
+    fn assistant_reply_of_a_closed_or_reloaded_view_is_answered_closed_and_a_new_process_hears_none() {
+        let mut inner = ChatInner::default();
+        let first = delivered(&mut inner, "1", json!(1), "project-3", false);
+        // The same page taking again abandons nothing; a reloaded page answers its predecessor's watches.
+        assert!(inner.abandon_replies("project-3", Some(PAGE)).is_empty());
+        let reloaded = inner.abandon_replies("project-3", Some("page-2"));
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(line_of(&reloaded[0])["params"], json!({"requestId":1,"status":"closed","reason":REPLY_VIEW_RELOADED}));
+        assert_eq!(inner.take_reply("project-3", first, "s-1", "answered", None, None), None);
+
+        let second = delivered(&mut inner, "2", json!(2), "project-3", false);
+        let closed = inner.view_closed("project-3");
+        assert_eq!(line_of(&closed[0])["params"]["reason"], json!(REPLY_VIEW_CLOSED));
+        assert_eq!(inner.take_reply("project-3", second, "s-1", "answered", None, None), None);
+
+        // A reply the process that asked never hears is not written to its successor.
+        let notice = ReplyNotice { generation: inner.generation, line: "x".into() };
+        inner.generation += 1;
+        assert!(inner.current_notices(vec![notice]).is_empty());
+    }
+
+    #[test]
+    fn assistant_reply_waits_are_bounded_and_the_text_cut_on_a_character() {
+        let mut inner = ChatInner::default();
+        let mut ids = Vec::new();
+        for n in 0..(MAX_AWAITED + 2) {
+            ids.push(delivered(&mut inner, &n.to_string(), json!(n), "project-3", false));
+        }
+        assert_eq!(inner.awaited.len(), MAX_AWAITED);
+        assert!(!inner.awaited.contains_key(&ids[0]) && !inner.awaited.contains_key(&ids[1]), "the oldest are forgotten");
+
+        let long = "é".repeat(MAX_REPLY_TEXT_BYTES);
+        let line: Value = serde_json::from_str(&reply_line(&json!(1), None, "answered", Some(&long), None)).unwrap();
+        let text = line["params"]["text"].as_str().unwrap();
+        assert!(text.len() <= MAX_REPLY_TEXT_BYTES && text.chars().all(|c| c == 'é'));
     }
 }

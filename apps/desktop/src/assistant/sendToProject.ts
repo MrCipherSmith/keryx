@@ -13,6 +13,8 @@
 
 import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
+import { stopReasonNotice } from "../session/clientRules";
+import { lostText, type ConvState, type Item } from "../session/reducer";
 import type { Fatal } from "../session/useAcpSession";
 import {
   assistantSendToProject,
@@ -24,8 +26,12 @@ import {
 
 export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
 
-/** The `initialize` `clientCapabilities._meta.keryx` flag that lets keryx send `send_to_project` to this client. */
-export const ASSISTANT_CLIENT_META = { assistantSendToProject: true } as const;
+/**
+ * The `initialize` `clientCapabilities._meta.keryx` flags: keryx may send `send_to_project` to this client, and this
+ * client returns the project session's reply to it (`_keryx/assistant/project_reply`, sent by the host once the turn
+ * the text started ends: see `watchedTurnOutcome`).
+ */
+export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true } as const;
 
 /**
  * The `_meta.keryx` key under which this client states the host's answer bound for a send, in milliseconds (review r1
@@ -182,4 +188,91 @@ export async function deliverToSession(delivery: AssistantDelivery, surface: Del
   return { error: delivery.newSession
     ? "not-ready: the new session did not take the text; nothing was sent"
     : "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+}
+
+// ---- the reply that goes back ------------------------------------------------------------------------------------
+
+/** The most of a session's final message that goes back to the assistant. */
+export const PROJECT_REPLY_TEXT_MAX = 4000;
+
+/** A delivered text whose turn this view watches, so the session's reply goes back to the assistant. */
+export interface ReplyWatch {
+  /** The delivery's id (the host maps it to keryx's request). */
+  id: number;
+  sessionId: string;
+  text: string;
+  /** Transcript items numbered from here on are newer than the delivery: an older equal text is not this one. */
+  afterId: number;
+}
+
+/**
+ * How the watched turn ended, as `_keryx/assistant/project_reply` reports it: `answered` with the session's final
+ * message, or `failed`, `cancelled` or `closed` with a reason. Never the tool calls: only what the session said.
+ */
+export interface ProjectReplyReport {
+  sessionId: string;
+  status: "answered" | "failed" | "cancelled" | "closed";
+  text?: string;
+  reason?: string;
+}
+
+const STOPPED = stopReasonNotice("cancelled")?.text;
+
+function bounded(text: string): string {
+  return text.length <= PROJECT_REPLY_TEXT_MAX ? text : `${text.slice(0, PROJECT_REPLY_TEXT_MAX - 1)}…`;
+}
+
+const opensTurn = (item: Item): boolean => item.kind === "user" || (item.kind === "block" && item.role === "user");
+
+/**
+ * The session's final message in a turn's items: the agent text after its last tool call, or, when the turn ended on
+ * a tool call, the last agent text it wrote. Thoughts and notices are never part of it.
+ */
+function finalMessage(items: readonly Item[]): string {
+  const tail: string[] = [];
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i]!;
+    if (item.kind === "agent") tail.unshift(item.text);
+    else if (item.kind === "tool" || item.kind === "block" || item.kind === "command") break;
+  }
+  const said = tail.map((t) => t.trim()).filter(Boolean).join("\n\n");
+  if (said) return said;
+  const last = [...items].reverse().find((item): item is Extract<Item, { kind: "agent" }> => item.kind === "agent" && item.text.trim().length > 0);
+  return last?.text.trim() ?? "";
+}
+
+/**
+ * Where the turn `watch` waits on stands in `conv`, the session's state: null while it has not ended (the text still
+ * waits in the queue, or its turn runs), else what goes back to the assistant. A session the view no longer has, or no
+ * longer holds, ends the watch as `closed`; a text taken out of the queue before it went (removed or reworded by the
+ * operator) as `cancelled`.
+ */
+export function watchedTurnOutcome(watch: ReplyWatch, conv: ConvState | undefined): ProjectReplyReport | null {
+  const { sessionId } = watch;
+  if (!conv) return { sessionId, status: "closed", reason: "the project's session closed before it answered" };
+  const at = conv.items.findIndex((item) => item.kind === "user" && item.id >= watch.afterId && item.source === "assistant" && item.text === watch.text);
+  if (at < 0) {
+    if (!conv.held) return { sessionId, status: "closed", reason: `${lostText(conv.lostReason)} before the text was sent` };
+    // Not rendered yet: the delivery's own dispatch has not reached this state.
+    if (conv.nextId <= watch.afterId) return null;
+    if (conv.queue.some((queued) => queued.source === "assistant" && queued.text === watch.text)) return null;
+    return { sessionId, status: "cancelled", reason: "the text was taken out of the session's queue before it was sent" };
+  }
+  const opener = conv.items[at]! as Extract<Item, { kind: "user" }>;
+  if (opener.failed) return { sessionId, status: "failed", reason: "the session did not take the text" };
+  const next = conv.items.findIndex((item, i) => i > at && opensTurn(item));
+  const turn = conv.items.slice(at + 1, next < 0 ? undefined : next);
+  if (next < 0) {
+    if (!conv.held) return { sessionId, status: "closed", reason: lostText(conv.lostReason), ...replyText(turn) };
+    if (conv.busy || conv.remoteTurn || conv.childWake) return null;
+  }
+  const error = turn.find((item): item is Extract<Item, { kind: "notice" }> => item.kind === "notice" && item.level === "error");
+  if (error) return { sessionId, status: "failed", reason: bounded(error.text), ...replyText(turn) };
+  if (turn.some((item) => item.kind === "notice" && item.text === STOPPED)) return { sessionId, status: "cancelled", ...replyText(turn) };
+  return { sessionId, status: "answered", ...replyText(turn) };
+}
+
+function replyText(turn: readonly Item[]): { text?: string } {
+  const text = finalMessage(turn);
+  return text ? { text: bounded(text) } : {};
 }

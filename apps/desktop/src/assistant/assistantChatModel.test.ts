@@ -11,9 +11,9 @@ import {
 
 test("initialize sends the interaction capabilities and the send-to-project flag", () => {
   const keryx = assistantInitializeParams().clientCapabilities._meta.keryx;
-  expect(keryx).toMatchObject({ askUser: true, operatorCards: true, assistantSendToProject: true });
+  expect(keryx).toMatchObject({ askUser: true, operatorCards: true, assistantSendToProject: true, assistantProjectReplies: true });
   // Project-only capabilities stay off: the chat has no terminal, review or children surface.
-  expect(Object.keys(keryx).sort()).toEqual(["askUser", "assistantIncoming", "assistantSendToProject", "operatorCards"]);
+  expect(Object.keys(keryx).sort()).toEqual(["askUser", "assistantIncoming", "assistantProjectReplies", "assistantSendToProject", "operatorCards"]);
 });
 
 // Review r1 F-077: keryx reports the profile it was given, so `shell` is a keryx without the assistant tools.

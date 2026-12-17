@@ -71,6 +71,8 @@ export interface FakeSentMessage {
   inlineKeyboard?: InlineKeyboard;
   /** Set when the message was sent with `force_reply` (flow 401). */
   forceReply?: { placeholder?: string };
+  /** The message this one answers (`reply_parameters.message_id`). */
+  replyToMessageId?: number;
   at: number;
 }
 
@@ -108,6 +110,7 @@ export interface FakeSentVoice {
   chatId: number;
   messageThreadId?: number;
   bytes: number;
+  replyToMessageId?: number;
   filename?: string;
   caption?: string;
   parseMode?: "HTML";
@@ -667,6 +670,7 @@ export class FakeBotApi implements BotApi {
       ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),
       ...(params.inlineKeyboard === undefined ? {} : { inlineKeyboard: params.inlineKeyboard }),
       ...(params.forceReply === undefined ? {} : { forceReply: params.forceReply }),
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
       at: this.now(),
     });
     return { message_id: messageId };
@@ -903,6 +907,7 @@ export class FakeBotApi implements BotApi {
       chatId: params.chatId,
       ...(params.messageThreadId === undefined ? {} : { messageThreadId: params.messageThreadId }),
       bytes: params.voice.byteLength,
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
       ...(params.filename === undefined ? {} : { filename: params.filename }),
       ...(params.caption === undefined ? {} : { caption: params.caption }),
       ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),

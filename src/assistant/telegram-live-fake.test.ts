@@ -336,19 +336,28 @@ describe("a voice note through a live run", () => {
       taken.push(message.text);
       return { kind: "result", result: { accepted: true } };
     });
-    api.pushVoice({ fromId: OWNER_ID, fileId: "v1", duration: 3, threadId });
+    const update = api.pushVoice({ fromId: OWNER_ID, fileId: "v1", duration: 3, threadId });
+    const spokenId = update.message?.message_id;
+    expect(typeof spokenId).toBe("number");
     await until(() => taken.length === 1, "the chat took the transcript");
     expect(taken).toEqual([`${VOICE_TASK_TAG} how many tests fail`]);
+    await until(() => api.reactions.length === 2, "the 👍");
     const turn = chat.turnStarted(`${VOICE_TASK_TAG} how many tests fail`);
     turn.text("Two tests fail in the cart module.");
     turn.finish(false);
     await until(() => api.sentVoices.length === 1, "the voice note");
-    await until(() => api.sent.some((message) => message.text.startsWith("🔊 <b>Said aloud</b>")), "the quote");
+    await until(() => api.sent.some((message) => message.text.startsWith("Two tests fail")), "the reply");
 
-    expect(api.sent.map((message) => message.text)).toContain("🎤 <blockquote expandable>how many tests fail</blockquote>");
+    // One voice turn: the echo, the answer and the voice note, each an answer to the spoken message.
+    const echo = api.sent.find((message) => message.text.startsWith("🎤"));
+    expect(echo?.text).toBe("🎤 <blockquote expandable>how many tests fail</blockquote>");
+    expect(echo?.replyToMessageId).toBe(spokenId);
+    expect(api.sent.find((message) => message.text.startsWith("Two tests fail"))?.replyToMessageId).toBe(spokenId);
+    expect(api.sentVoices[0]?.replyToMessageId).toBe(spokenId);
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀", "👍"]);
     expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
-    expect(api.sent.at(-1)?.text).toBe("🔊 <b>Said aloud</b>\n<blockquote expandable>Two tests fail in the cart module.</blockquote>");
+    // The recap here is the reply itself: quoting it again would print the same words twice.
+    expect(api.sent.some((message) => message.text.startsWith("🔊"))).toBe(false);
     expect(listIncoming(dir)).toEqual([]);
 
     chat.close();

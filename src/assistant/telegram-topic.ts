@@ -86,6 +86,8 @@ export interface TopicMessage {
   parseMode?: "HTML";
   inlineKeyboard?: InlineKeyboard;
   forceReply?: { placeholder?: string };
+  /** Answer this message of the chat: Telegram quotes it in the header instead of the topic's first message. */
+  replyToMessageId?: number;
 }
 
 export interface TopicSendResult {
@@ -110,6 +112,7 @@ export async function sendToAssistantTopic(context: TopicContext, message: Topic
         ...(message.parseMode === undefined ? {} : { parseMode: message.parseMode }),
         ...(message.inlineKeyboard === undefined ? {} : { inlineKeyboard: message.inlineKeyboard }),
         ...(message.forceReply === undefined ? {} : { forceReply: message.forceReply }),
+        ...(message.replyToMessageId === undefined ? {} : { replyToMessageId: message.replyToMessageId }),
       });
       return { messageId: sent.message_id, threadId };
     } catch (error) {

@@ -188,6 +188,9 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       if (params.parseMode !== undefined) {
         body.parse_mode = params.parseMode;
       }
+      if (params.replyToMessageId !== undefined) {
+        body.reply_parameters = { message_id: params.replyToMessageId, allow_sending_without_reply: true };
+      }
       if (params.inlineKeyboard !== undefined) {
         body.reply_markup = { inline_keyboard: wireKeyboard(params.inlineKeyboard) };
       } else if (params.forceReply !== undefined) {
@@ -254,6 +257,9 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       form.set("chat_id", String(params.chatId));
       if (params.messageThreadId !== undefined) {
         form.set("message_thread_id", String(params.messageThreadId));
+      }
+      if (params.replyToMessageId !== undefined) {
+        form.set("reply_parameters", JSON.stringify({ message_id: params.replyToMessageId, allow_sending_without_reply: true }));
       }
       if (params.caption !== undefined) {
         form.set("caption", params.caption);

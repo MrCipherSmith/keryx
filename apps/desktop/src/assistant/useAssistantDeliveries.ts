@@ -2,12 +2,23 @@ import { useEffect, useRef, useState } from "react";
 import {
   assistantDeliveryResult,
   assistantDeliveryWanted,
+  assistantProjectReply,
   assistantTakeDelivery,
   onAssistantDelivery,
   type AssistantDelivery,
   type AssistantDeliveryReport,
 } from "../platform/assistant";
-import { deliverToSession, deliveryReadiness, refusalFor, type DeliveryState, type DeliverySurface } from "./sendToProject";
+import type { ConvState } from "../session/reducer";
+import {
+  deliverToSession,
+  deliveryReadiness,
+  refusalFor,
+  watchedTurnOutcome,
+  type DeliveryState,
+  type DeliverySurface,
+  type ProjectReplyReport,
+  type ReplyWatch,
+} from "./sendToProject";
 
 /** The project view's session, as `useAcpSession` returns it (only what a delivery needs). */
 export interface DeliveryHost {
@@ -18,6 +29,8 @@ export interface DeliveryHost {
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
   queuePaused(sessionId: string): boolean;
+  /** Every session the view has, by id: the turn a delivered text starts is watched here, so its reply goes back. */
+  convs?: Readonly<Record<string, ConvState>>;
 }
 
 /** Only the host's own `false` withdraws a delivery: a host that gives no answer leaves it as it was. */
@@ -48,6 +61,8 @@ export interface DeliveryChannel {
   report(id: number, report: AssistantDeliveryReport): Promise<boolean>;
   wanted(id: number): Promise<boolean>;
   listen(handler: () => void): Promise<() => void>;
+  /** How the turn a delivered text started ended: the host hands it to keryx. Absent: replies are not returned. */
+  reply?(id: number, report: ProjectReplyReport): Promise<boolean>;
 }
 
 const PLATFORM_CHANNEL: DeliveryChannel = {
@@ -55,6 +70,7 @@ const PLATFORM_CHANNEL: DeliveryChannel = {
   report: assistantDeliveryResult,
   wanted: wantedByHost,
   listen: onAssistantDelivery,
+  reply: assistantProjectReply,
 };
 
 /**
@@ -93,7 +109,9 @@ async function reportUntilReached(channel: DeliveryChannel, id: number, report: 
  * the view's session once it is ready. The host opened or brought the view forward and waits for the report; a view whose
  * session never becomes ready is timed out there. One delivery at a time, oldest first: after each report the next
  * waiting one is taken. A session running a turn takes the text into its queue (`deliverToSession`). A report the host
- * could not be reached for is sent again (review r2 F-016): the texts behind it wait for it.
+ * could not be reached for is sent again (review r2 F-016): the texts behind it wait for it. A text the session took (now
+ * or into its queue) is watched until the turn it starts ends; then how it ended and the session's final message go to the
+ * host, which hands them to keryx (`watchedTurnOutcome`), so the assistant can tell the operator what came back.
  */
 export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOptions = {}): void {
   const channel = options.channel ?? PLATFORM_CHANNEL;
@@ -105,6 +123,28 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
   const running = useRef(false);
   /** A nudge that arrived while a delivery ran, or a delivery just reported: look again once it ends. */
   const missed = useRef(false);
+  /** Delivered texts whose turn has not ended yet: when it does, the session's reply goes back to the assistant. */
+  const watches = useRef<ReplyWatch[]>([]);
+  const [watchAdded, setWatchAdded] = useState(0);
+  const watching = host.convs !== undefined && channel.reply !== undefined;
+
+  // Each change of the view's sessions (or a new watch) settles the watches whose turn is over, once each.
+  useEffect(() => {
+    const convs = latest.current.convs;
+    const reply = channel.reply;
+    if (convs === undefined || reply === undefined || watches.current.length === 0) return;
+    const settled: { watch: ReplyWatch; report: ProjectReplyReport }[] = [];
+    watches.current = watches.current.filter((watch) => {
+      const report = watchedTurnOutcome(watch, convs[watch.sessionId]);
+      if (report === null) return true;
+      settled.push({ watch, report });
+      return false;
+    });
+    // A reply that does not reach the host is lost with it: the host says nothing to keryx then either.
+    for (const { watch, report } of settled) void reply(watch.id, report).catch(() => false);
+    // `host.convs` is what changes; `latest` reads it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host.convs, watchAdded]);
 
   useEffect(() => {
     let off: (() => void) | null = null;
@@ -137,8 +177,15 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
         const delivery = await channel.take(mount);
         if (!delivery) return;
         const refusal = refusalFor(readiness, delivery);
+        // Items numbered from here on are newer than this delivery (a new session starts numbering afresh).
+        const shown = latest.current.state.sessionId;
+        const afterId = delivery.newSession || !shown ? 0 : (latest.current.convs?.[shown]?.nextId ?? 0);
         const report = refusal !== null ? { error: refusal } : await deliverToSession(delivery, deliverySurface(() => latest.current, channel.wanted));
         await reportUntilReached(channel, delivery.id, report, retryDelaysMs);
+        if (watching && "sessionId" in report) {
+          watches.current = [...watches.current, { id: delivery.id, sessionId: report.sessionId, text: delivery.text, afterId }];
+          setWatchAdded((n) => n + 1);
+        }
         // Another text may be waiting behind this one.
         missed.current = true;
       } catch {

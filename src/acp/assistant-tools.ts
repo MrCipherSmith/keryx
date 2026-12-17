@@ -24,6 +24,7 @@ import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
 import type { AssistantProjectRow } from "./assistant-project-refresh";
+import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import type { AcpClientCapabilities } from "./protocol";
@@ -100,6 +101,11 @@ export interface AcpAssistantToolsInput {
   readonly sendToProject?: SendToProjectFn;
   /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
   readonly sendTimeoutMs?: number;
+  /**
+   * The client returns the project session's reply as a later turn (`assistant-project-replies.ts`): a send's result
+   * says so, and the model tells the operator it will report back instead of saying no result came.
+   */
+  readonly repliesFollow?: boolean;
 }
 
 const NO_CAPABILITY =
@@ -183,7 +189,15 @@ function prepareSend(
  * The tool result for the client's answer. Only `opened: true` is a success; `queued: true` marks a text that waits, and
  * `paused: true` beside it a queue the operator paused, which only the operator's resume sends.
  */
-function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSession: boolean, timedOut: boolean, waitMs: number): InteractiveToolResult {
+function sendResult(
+  outcome: AcpClientRequestOutcome,
+  entry: ProjectEntry,
+  newSession: boolean,
+  timedOut: boolean,
+  waitMs: number,
+  repliesFollow: boolean,
+): InteractiveToolResult {
+  const followUp = repliesFollow ? { reply: PROJECT_REPLY_FOLLOWS } : {};
   const where = display(entry.path);
   if (outcome.kind === "error") {
     return failure(`project_session_send failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
@@ -223,11 +237,12 @@ function sendResult(outcome: AcpClientRequestOutcome, entry: ProjectEntry, newSe
         note: paused
           ? `waits in the paused queue of the session in ${where}; it is not sent until the operator resumes that project's queue, and is lost if the session closes first`
           : `waits in the queue of the session in ${where} until that session is free (its running turn or command ends); it is sent then, and is lost if the session closes first`,
+        ...followUp,
       }),
       isError: false,
     };
   }
-  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart }), isError: false };
+  return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false };
 }
 
 /**
@@ -326,6 +341,8 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
         "until the session is free; and `paused: true` beside that when the project's queue is paused, so the text is not " +
         "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
+        "When the result carries `reply`, the session's answer is not in it: it comes back to you by itself as a later turn of " +
+        "this chat once that session's turn ends, so tell the operator you sent it and will report back. " +
         "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
         "than Keryx Desktop.",
       inputSchema: {
@@ -356,7 +373,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession }, signal);
-      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs);
+      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true);
     },
   };
 }

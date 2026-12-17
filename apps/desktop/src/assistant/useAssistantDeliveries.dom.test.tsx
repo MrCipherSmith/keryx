@@ -239,6 +239,55 @@ test("r2 F-016: a reloaded page takes the text after one its predecessor took an
   expect(fake.reports.map((r) => r.id)).toEqual([1, 2]);
 });
 
+// ---- the reply that goes back to the assistant ----
+
+test("a delivered text's turn is watched: when it ends, how it ended and the session's final message go to the host, once", async () => {
+  const { reducer, initialState } = await import("../session/reducer");
+  type Action = import("../session/reducer").Action;
+  const run = (actions: Action[], state = initialState) => actions.reduce(reducer, state);
+  const created = run([{ t: "created", sessionId: "s-1", show: true }]);
+  const fake = fakeChannel([delivery(1)]);
+  const replies: Array<{ id: number; report: unknown }> = [];
+  fake.channel.reply = async (id, report) => (replies.push({ id, report }), true);
+  const hostWith = (convs: typeof created.convs): DeliveryHost => ({ ...readyHost, convs });
+
+  await mount({ channel: fake.channel, mount: "page-1" }, hostWith(created.convs));
+  await waitFor(() => fake.reports.length === 1);
+  // The session took the text and its turn runs: nothing goes back yet.
+  const running = run([
+    { t: "userSent", sessionId: "s-1", sendId: 1, text: "text 1", source: "assistant" },
+    { t: "busy", sessionId: "s-1", busy: true, at: 1 },
+    { t: "updates", updates: [{ sessionId: "s-1", at: 1, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "3 open review requests." } } }] },
+  ], created);
+  await mount({ channel: fake.channel, mount: "page-1" }, hostWith(running.convs));
+  await pause(20);
+  expect(replies).toEqual([]);
+
+  const ended = run([{ t: "busy", sessionId: "s-1", busy: false }], running);
+  await mount({ channel: fake.channel, mount: "page-1" }, hostWith(ended.convs));
+  await waitFor(() => replies.length === 1);
+  expect(replies[0]).toEqual({ id: 1, report: { sessionId: "s-1", status: "answered", text: "3 open review requests." } });
+  // A later change of the session sends nothing more for it.
+  await mount({ channel: fake.channel, mount: "page-1" }, hostWith(run([{ t: "notice", sessionId: "s-1", level: "info", text: "x" }], ended).convs));
+  await pause(20);
+  expect(replies).toHaveLength(1);
+});
+
+test("a text the session refused is not watched: no reply goes back for it (the send's answer already said so)", async () => {
+  const { reducer, initialState } = await import("../session/reducer");
+  const created = reducer(initialState, { t: "created", sessionId: "s-1", show: true });
+  const fake = fakeChannel([delivery(1)]);
+  const replies: unknown[] = [];
+  fake.channel.reply = async (id, report) => (replies.push({ id, report }), true);
+  const refusing: DeliveryHost = { ...readyHost, canStartTurn: () => false, queuePrompt: () => false, convs: created.convs };
+  await mount({ channel: fake.channel, mount: "page-1" }, refusing);
+  await waitFor(() => fake.reports.length === 1);
+  expect("error" in fake.reports[0]!.report).toBe(true);
+  await mount({ channel: fake.channel, mount: "page-1" }, { ...refusing, convs: reducer(created, { t: "notice", sessionId: "s-1", level: "info", text: "x" }).convs });
+  await pause(20);
+  expect(replies).toEqual([]);
+});
+
 test("r1 F-071: while the shown session is leased elsewhere, a new-session text opens one, and a text for the shown session is refused for that reason", async () => {
   const sent: Array<[string, string | undefined]> = [];
   const leased: DeliveryHost = {

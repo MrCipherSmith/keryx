@@ -18,6 +18,7 @@ import {
   listMirror,
   listVoice,
   MAILBOX_TTL_MS,
+  queueAccepted,
   queueIncoming,
   queueMirror,
   queueProjectOpened,
@@ -650,5 +651,74 @@ describe("flushing spoken recaps", () => {
     expect(await flushVoice({ bot: bare, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } })).toBe(1);
     expect(api.sentVoices).toEqual([]);
     expect(api.sent.at(-1)?.text).toContain("Text only.");
+  });
+});
+
+describe("replies are sent as replies", () => {
+  const TARGET = { chatId: TELEGRAM.chatId, messageId: 4_321 };
+
+  test("the reply to a message of the topic answers that message, its voice note and quote too", async () => {
+    queueAccepted(dir, TARGET, T0);
+    queueMirror(dir, "assistant", "Two tests fail in the cart module, both from the new price rounding.", T0);
+    queueVoice(dir, "Two cart tests fail because of the rounding change.", undefined, T0);
+    await flush();
+    expect(api.sent.at(-1)?.replyToMessageId).toBe(TARGET.messageId);
+
+    expect(await flushVoice({ bot: api, telegram: TELEGRAM, dir, now: () => T0, voice: { run: async (args) => (writeFileSync(args[args.indexOf("--out") + 1] as string, new Uint8Array([1])), "") } })).toBe(1);
+    expect(api.sentVoices[0]?.replyToMessageId).toBe(TARGET.messageId);
+    const quote = api.sent.at(-1);
+    expect(quote?.text).toContain("Said aloud");
+    expect(quote?.replyToMessageId).toBe(TARGET.messageId);
+  });
+
+  test("a recap that only repeats the reply is not quoted a second time", async () => {
+    queueAccepted(dir, TARGET, T0);
+    queueMirror(dir, "assistant", "Two tests fail in the cart module.", T0);
+    queueVoice(dir, "Two tests fail in the cart module.", undefined, T0);
+    expect(listVoice(dir)[0]).toMatchObject({ quote: false });
+  });
+
+  test("the reply to a message typed in the app answers its 'You · in the app' message", async () => {
+    queueMirror(dir, "you", "run the tests", T0);
+    queueMirror(dir, "assistant", "All green.", T0);
+    await flush();
+    const youMessage = api.sent[0];
+    expect(youMessage?.text).toContain("You");
+    expect(youMessage?.replyToMessageId).toBeUndefined();
+    expect(api.sent[1]?.replyToMessageId).toBe(youMessage?.messageId);
+  });
+
+  test("turns are matched in order, and a turn without a reply uses up its line", async () => {
+    queueAccepted(dir, TARGET, T0);
+    queueAccepted(dir, { chatId: TARGET.chatId, messageId: 4_400 }, T0);
+    queueMirror(dir, "assistant", "", T0);
+    queueMirror(dir, "assistant", "second answer", T0);
+    await flush();
+    expect(api.sent).toHaveLength(1);
+    expect(api.sent[0]?.replyToMessageId).toBe(4_400);
+  });
+
+  test("a note, and a reply with no known turn, are sent as before", async () => {
+    queueMirror(dir, "note", "The reply was stopped in the app.", T0);
+    queueMirror(dir, "assistant", "No turn on record.", T0);
+    await flush();
+    expect(api.sent.map((message) => message.replyToMessageId)).toEqual([undefined, undefined]);
+  });
+
+  test("only the first part of a long reply answers the message", async () => {
+    queueAccepted(dir, TARGET, T0);
+    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0);
+    await flush();
+    expect(api.sent.length).toBeGreaterThan(1);
+    expect(api.sent.map((message) => message.replyToMessageId)).toEqual([TARGET.messageId, ...api.sent.slice(1).map(() => undefined)]);
+  });
+
+  test("an entry queued before these fields existed still flushes", async () => {
+    const box = path.join(assistantDirPath(dir), "chat-outbox");
+    queueMirror(dir, "assistant", "placeholder", T0);
+    const file = path.join(box, readdirSync(box)[0] as string);
+    writeFileSync(file, `${JSON.stringify({ kind: "assistant", text: "old entry", at: new Date(T0).toISOString() })}\n`);
+    expect(await flush()).toBe(1);
+    expect(sentTexts()).toEqual(["old entry"]);
   });
 });

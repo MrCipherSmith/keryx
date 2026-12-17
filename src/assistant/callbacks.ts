@@ -491,8 +491,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
     if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
     const topic = { bot: deps.bot, ...dirOption, telegram };
-    const say = async (note: string): Promise<void> => {
-      await sendToAssistantTopic(topic, { text: note, parseMode: "HTML" }, project?.root);
+    const say = async (note: string, replyToMessageId?: number): Promise<void> => {
+      await sendToAssistantTopic(topic, { text: note, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) }, project?.root);
     };
     const voice = text === undefined ? (message.voice ?? message.audio) : undefined;
     const metaOf = (): IncomingMeta => ({
@@ -568,7 +568,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   };
 
   /** The text of a voice note, or undefined after the operator was told why there is none. */
-  const transcribe = async (message: BotMessage, voice: NonNullable<BotMessage["voice"]>, say: (note: string) => Promise<void>): Promise<string | undefined> => {
+  const transcribe = async (message: BotMessage, voice: NonNullable<BotMessage["voice"]>, say: (note: string, replyToMessageId?: number) => Promise<void>): Promise<string | undefined> => {
     const failed = async (reason: string): Promise<undefined> => {
       event("voice-failed", String(message.message_id));
       await say(`\u26A0\uFE0F Voice could not be transcribed: ${escapeHtml(reason)}. Send it as text.`);
@@ -594,7 +594,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     // The echo is a courtesy: if it cannot be sent, the spoken task is still queued.
     try {
       // Folded: the speaker knows what they said; the transcript is there to check, not to read again.
-      await say(`\u{1F3A4} <blockquote expandable>${escapeHtml(shown)}</blockquote>`);
+      // A reply to the voice note: Telegram quotes what was said, not the topic's first message.
+      await say(`\u{1F3A4} <blockquote expandable>${escapeHtml(shown)}</blockquote>`, message.message_id);
     } catch {
       event("voice-echo-failed", String(message.message_id));
     }

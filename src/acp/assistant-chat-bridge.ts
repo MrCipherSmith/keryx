@@ -15,6 +15,8 @@ export interface MirroredTurn {
   /** A tool call: what follows is a new paragraph. */
   boundary(): void;
   finish(cancelled: boolean): void;
+  /** The project topic the turn's message came from (its reply goes there); absent: the assistant's own topic. */
+  readonly topic?: string;
 }
 
 export interface ChatBridgeHooks {
@@ -27,6 +29,11 @@ export interface ChatBridgeHooks {
 
 export interface ChatBridge {
   turnStarted(userText: string, sessionId?: string): MirroredTurn;
+  /**
+   * A turn keryx started to relay a project session's reply (`assistant-project-replies.ts`): nobody's message is
+   * mirrored, and the reply goes to `topic`, the topic of the turn that sent to the project.
+   */
+  followUpStarted(topic: string | undefined): MirroredTurn;
   /** Start taking messages from the topic. Only for a client that handles the request. */
   listen(deliver: (params: { id: string; text: string; at: string }) => Promise<AcpClientRequestOutcome>): void;
   close(): void;
@@ -75,6 +82,37 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
     quietly(() => queueVoice(dir, spoken, project));
   };
 
+  /**
+   * The mirror of one turn's reply. `project`: the topic it goes to. `noteEmpty`: an empty reply is said, since someone
+   * in the topic waits for it. `voice`: the reply is spoken too.
+   */
+  const mirroredTurn = (project: string | undefined, noteEmpty: boolean, voice: boolean, sessionId: string | undefined): MirroredTurn => {
+    let reply = "";
+    let broken = false;
+    return {
+      ...(project !== undefined ? { topic: project } : {}),
+      text(chunk) {
+        if (broken && reply !== "") reply += "\n\n";
+        broken = false;
+        reply += chunk;
+      },
+      boundary() {
+        broken = true;
+      },
+      finish(cancelled) {
+        if (!mirroring()) return;
+        quietly(() => {
+          // A message from a project topic is answered in that topic, so text and voice stay together.
+          queueMirror(dir, "assistant", reply, undefined, project);
+          if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.", undefined, project);
+          else if (reply.trim() === "" && noteEmpty) queueMirror(dir, "note", "The assistant ended the turn without a reply. See the chat in the app.", undefined, project);
+        });
+        // A voice note asked, so the answer is spoken as well: a recap, never the whole reply.
+        if (!cancelled && voice && reply.trim() !== "") void speak(reply, project, sessionId);
+      },
+    };
+  };
+
   return {
     turnStarted(userText, sessionId) {
       const index = delivered.findIndex((entry) => entry.text === userText.trim());
@@ -82,30 +120,12 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       const origin = fromTopic ? delivered[index] : undefined;
       if (fromTopic) delivered.splice(index, 1);
       else if (mirroring()) quietly(() => queueMirror(dir, "you", userText));
-      let reply = "";
-      let broken = false;
-      return {
-        text(chunk) {
-          if (broken && reply !== "") reply += "\n\n";
-          broken = false;
-          reply += chunk;
-        },
-        boundary() {
-          broken = true;
-        },
-        finish(cancelled) {
-          if (!mirroring()) return;
-          quietly(() => {
-            // A message from a project topic is answered in that topic, so text and voice stay together.
-            const project = origin?.project;
-            queueMirror(dir, "assistant", reply, undefined, project);
-            if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.", undefined, project);
-            else if (reply.trim() === "" && fromTopic) queueMirror(dir, "note", "The assistant ended the turn without a reply. See the chat in the app.", undefined, project);
-          });
-          // A voice note asked, so the answer is spoken as well: a recap, never the whole reply.
-          if (!cancelled && origin?.voice === true && reply.trim() !== "") void speak(reply, origin.project, sessionId);
-        },
-      };
+      return mirroredTurn(origin?.project, fromTopic, origin?.voice === true, sessionId);
+    },
+
+    followUpStarted(topic) {
+      // Nobody wrote the turn's message: only the assistant's relay of the project's reply is mirrored.
+      return mirroredTurn(topic, true, false, undefined);
     },
 
     listen(deliver) {

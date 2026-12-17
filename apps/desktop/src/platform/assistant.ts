@@ -170,6 +170,19 @@ export const assistantDeliveryResult = (id: number, report: AssistantDeliveryRep
   invoke<boolean>("assistant_delivery_result", "sessionId" in report
     ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}), ...(report.paused ? { paused: true } : {}) }
     : { id, error: report.error });
+/**
+ * The turn delivery `id` started in this view's session ended (or never will): the host sends keryx
+ * `_keryx/assistant/project_reply` for the send it came from, so the assistant hears the session's reply. False when the
+ * host waits on no reply for it (answered already, the chat that sent it ended, another view).
+ */
+export const assistantProjectReply = (id: number, report: { sessionId: string; status: string; text?: string; reason?: string }) =>
+  invoke<boolean>("assistant_project_reply", {
+    id,
+    sessionId: report.sessionId,
+    status: report.status,
+    ...(report.text !== undefined ? { text: report.text } : {}),
+    ...(report.reason !== undefined ? { reason: report.reason } : {}),
+  });
 /** A delivery is waiting for this view. */
 export const onAssistantDelivery = (handler: () => void) => listen<unknown>("assistant://delivery", () => handler());
 

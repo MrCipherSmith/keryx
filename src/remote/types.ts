@@ -130,6 +130,8 @@ export interface SendMessageParams {
   forceReply?: { placeholder?: string };
   /** Left out: plain text. "HTML": `text` is Telegram HTML (see `format-html.ts`). */
   parseMode?: "HTML";
+  /** Send as a reply to this message of the chat (`reply_parameters`, still sent when that message is gone). */
+  replyToMessageId?: number;
 }
 
 /** `sendRichMessage` (Bot API 10.3): a message made of rich blocks instead of text. */
@@ -153,6 +155,8 @@ export interface SendVoiceParams {
   messageThreadId?: number;
   /** OGG/Opus bytes. */
   voice: Uint8Array;
+  /** Send as a reply to this message of the chat (`reply_parameters`, still sent when that message is gone). */
+  replyToMessageId?: number;
   filename?: string;
   caption?: string;
   parseMode?: "HTML";
