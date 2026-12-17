@@ -1,14 +1,16 @@
 // The assistant chat mirrored into the machine topic, and messages from the topic handed to the chat.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { createChatBridge } from "../acp/assistant-chat-bridge";
+import { announceProjectOpened } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpers";
 import { createCallbackHandler } from "./callbacks";
-import { flushMirror, listIncoming, listMirror, MAILBOX_TTL_MS, queueIncoming, queueMirror, removeChatListener, writeChatListener } from "./chat-mailbox";
+import { flushMirror, flushProjectsOpened, queueProjectOpened, listIncoming, listMirror, MAILBOX_TTL_MS, queueIncoming, queueMirror, removeChatListener, writeChatListener } from "./chat-mailbox";
 import { assistantDirPath } from "./paths";
+import { readProjectTopic } from "./project-topics";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { DEADLINE_MS, makeDir, T0, TELEGRAM } from "./telegram.test-helpers";
 
@@ -139,7 +141,8 @@ describe("the chat process's bridge", () => {
     const asked: string[] = [];
     chat.listen(async (message) => {
       asked.push(message.text);
-      return { accepted: asked.length > 1 };
+      // The shape `clientRequests.request` resolves with: the app's answer is inside the outcome.
+      return { kind: "result", result: { accepted: asked.length > 1 } };
     });
     while (listIncoming(dir).length > 0) await Bun.sleep(5);
     chat.close();
@@ -149,5 +152,44 @@ describe("the chat process's bridge", () => {
     turn.text("ok");
     turn.finish(false);
     expect(lines()).toEqual(["assistant: ok"]);
+  });
+
+  test("an accepted topic message is delivered once, and a refused one is not sent again", async () => {
+    for (const outcome of [
+      { kind: "result", result: { accepted: true } },
+      { kind: "error", error: { code: -32601, message: "Method not found" } },
+    ] as const) {
+      queueIncoming(dir, "once");
+      const chat = bridge();
+      let asked = 0;
+      chat.listen(async () => {
+        asked += 1;
+        return outcome;
+      });
+      await Bun.sleep(60);
+      chat.close();
+      expect(asked).toBe(1);
+      expect(listIncoming(dir)).toEqual([]);
+    }
+  });
+
+  test("an opened project gets its topic once, before anything is asked from it", async () => {
+    const bot = new FakeBotApi();
+    queueProjectOpened(dir, "/work/shop", Date.now());
+    queueProjectOpened(dir, "/work/shop", Date.now());
+    await flushProjectsOpened({ bot, dir, telegram: TELEGRAM });
+    expect(readProjectTopic(dir, "/work/shop", TELEGRAM.chatId)?.name).toBe("shop");
+    await flushProjectsOpened({ bot, dir, telegram: TELEGRAM });
+    expect(bot.calls.filter((call) => call.method === "createForumTopic")).toHaveLength(1);
+  });
+
+  test("opening a project asks for its topic, but not for a temporary folder or an opted-out process", () => {
+    const options = { dir, env: {}, relayAvailable: () => true };
+    announceProjectOpened(options, path.join(dir, "scratch"));
+    announceProjectOpened({ ...options, env: { KERYX_ASSISTANT: "0" } }, "/work/shop");
+    announceProjectOpened({ ...options, relayAvailable: () => false }, "/work/shop");
+    expect(existsSync(path.join(assistantDirPath(dir), "project-opened"))).toBe(false);
+    announceProjectOpened(options, "/work/shop");
+    expect(readdirSync(path.join(assistantDirPath(dir), "project-opened"))).toHaveLength(1);
   });
 });

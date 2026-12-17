@@ -25,6 +25,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- A project gets its Telegram topic as soon as one of its sessions is opened in the desktop app, not only at its first
+  request. Temporary folders are left out.
 - The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
   is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
   means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
@@ -36,6 +38,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- A message written in the assistant's Telegram topic is delivered to the desktop chat once. The app's answer was
+  read at the wrong level, so an accepted message stayed waiting and was sent again every second.
 - Hidden key input (`keryx providers add`, `keryx auth`): a stray Esc no longer swallows the next key, so Enter, Ctrl+C and the key's first character work after it, and Backspace removes a whole character instead of half of an emoji or other astral character.
 - Desktop review: an untracked file whose added lines were not counted (over the size, file-count or time bound, local or over SSH) shows "+?" in the file tree instead of "+0", so it no longer reads as empty.
 - Desktop review: two quick clicks on Detach open one review window, not two, and a base picked while the bases were still loading no longer switches in later after that base was reported unavailable.

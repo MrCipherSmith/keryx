@@ -20,7 +20,7 @@ import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
-import { assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -1754,6 +1754,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly hold: number | undefined;
   }
   function beginHold(sessionId: string): void {
+    if (profile === "shell") announceProjectOpened({ ...options.assistant }, registry.get(sessionId)?.resolvedRoot ?? "");
     holdSeq += 1;
     holdGeneration.set(sessionId, holdSeq);
   }

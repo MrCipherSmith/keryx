@@ -4,6 +4,7 @@
 
 import { chatListening, listIncoming, queueMirror, removeChatListener, removeIncoming, writeChatListener } from "../assistant/chat-mailbox";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
+import type { AcpClientRequestOutcome } from "./client-requests";
 import { assistantOptedOut, type AcpAssistantOptions } from "./assistant-leg";
 
 /** One turn of the chat, as the mirror sees it. */
@@ -18,7 +19,7 @@ export interface MirroredTurn {
 export interface ChatBridge {
   turnStarted(userText: string): MirroredTurn;
   /** Start taking messages from the topic. Only for a client that handles the request. */
-  listen(deliver: (params: { id: string; text: string; at: string }) => Promise<unknown>): void;
+  listen(deliver: (params: { id: string; text: string; at: string }) => Promise<AcpClientRequestOutcome>): void;
   close(): void;
 }
 
@@ -90,17 +91,19 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
             const at = delivered.lastIndexOf(next.text.trim());
             if (at >= 0) delivered.splice(at, 1);
           };
+          const refused = (): void => {
+            forget();
+            removeIncoming(dir, next.id);
+            quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again."));
+          };
           void deliver({ id: next.id, text: next.text, at: next.at })
-            .then((answer) => {
-              if ((answer as { accepted?: unknown } | null)?.accepted === true) removeIncoming(dir, next.id);
-              // The app is not ready (still loading the chat): it stays in the inbox for the next poll.
+            .then((outcome) => {
+              if (outcome.kind === "error") refused();
+              else if (outcome.kind === "result" && (outcome.result as { accepted?: unknown } | null)?.accepted === true) removeIncoming(dir, next.id);
+              // The app is not ready (still loading the chat), or the connection closed: it stays in the inbox.
               else forget();
             })
-            .catch(() => {
-              forget();
-              removeIncoming(dir, next.id);
-              quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again."));
-            })
+            .catch(refused)
             .finally(() => inFlight.delete(next.id));
         });
       };
