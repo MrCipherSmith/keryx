@@ -5,8 +5,21 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `keryx assistant history [--json]`: the last requests the assistant relayed, newest first — project, session title, the command or question, how it ended and where it was answered.
+- Keryx Desktop, Assistant view: a **History** section in the status column shows the same list.
+- Keryx Desktop, Settings → Integrations: a card above Telegram names the assistant's own bot, shows its state and opens Settings → Assistant.
+
+### Changed
+
+- The assistant's Telegram message starts with the project and the session title, shows the command or path without JSON wrapping (other arguments in their own block), and ends with the class and full path; the request id and session id are no longer shown. A closed request is cut to one line: project, request, outcome.
+
 ### Fixed
 
+- A request settled in the session (desktop card, chat card, cancel) has its Telegram message edited on the assistant's next poll, so its buttons no longer stay until pressed.
+- ACP sessions pass their title to the assistant, so it no longer names a session by its id.
+- Keryx Desktop: the Assistant status column no longer cuts off badges and labels at narrow widths with large text.
 - A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
   no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
   auto-review and review-layers refresh.

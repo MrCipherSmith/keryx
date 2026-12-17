@@ -3430,6 +3430,7 @@ keryx assistant start
 keryx assistant stop
 keryx assistant status [--json]
 keryx assistant pending [--json]
+keryx assistant history [--json]
 keryx assistant revoke <request-id> --reason "<why>"
 keryx assistant telegram set-token
 keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -3448,6 +3449,7 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 | `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
 | `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
 | `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
+| `history` | The last requests the assistant relayed, newest first (at most 40): time, project, session title, the command or question (redacted), the outcome (`waiting`, `allowed`, `denied`, `dismissed`, `answered`, `settled`, `expired`, `undelivered`, `closed`) and where it was answered (`Telegram`, `assistant chat` or `session`). `--json` prints `{ entries: [...] }`, the shape Desktop reads. Built from the decision journal. |
 | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
 | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
 | `telegram set-chat <chatId> <allowedUserId,...>` | Save the supergroup (forum) the assistant's topic lives in and the Telegram user ids whose presses and replies count. Nobody else can answer; with no list, nobody can. `--expected-chat <id> --expected-users <list>` (both or neither) name the chat id and the user ids you read with `config show` (an empty value, `--expected-chat=`, for not set; the ids as a comma list): when the stored chat or users differ, the write is refused inside the config lock with `Not saved (stale): …`, exit 1, and nothing is written. Settings → Assistant always passes them. |
@@ -3481,6 +3483,12 @@ Telegram only while a running assistant reports its Telegram loop active. A
 token or chat saved after `start` is picked up on the next poll, with no restart;
 until then, and while the loop's lock is held elsewhere or Telegram reports a
 conflict, the chat card alone decides.
+
+The Telegram message of a request starts with the project's folder name and the
+session title, then the command, path or question, the reason you are asked and
+any suggested answer, and last the class and full path. Once the request is
+closed — answered, expired, or settled in the session — the assistant edits it
+down to one line with the outcome and no buttons.
 
 In `keryx shell`, `/assistant` prints the same status and `/assistant pending`
 the same list. Starting, stopping, revoking, the Telegram setup, `config set`

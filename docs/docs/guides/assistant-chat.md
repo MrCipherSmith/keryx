@@ -92,6 +92,7 @@ If the agent process exits, the view shows the error and a **Restart** action th
 An approval from the assistant chat appears as a card in the chat. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
 
 - The wait in Telegram is `deadlineSeconds` (120 by default, at most 3600). When it runs out, the Telegram message shows "Expired" without buttons, and the chat card stays the only place to answer. The deadline never allows or denies anything.
+- A closed request is cut to one line in Telegram: project, request and outcome, with no buttons. This also happens when a session settles it on its own card or cancels it.
 - If the assistant process is stopped, or its Telegram bot is not set up, only the chat card is used.
 - The assistant never answers its own chat's approvals. This holds under any rights file.
 - These approvals use the assistant's own bot, never the `keryx serve` bot.
@@ -104,7 +105,7 @@ Open **Settings** and choose the **Assistant** tab. It works without a project o
 
 ### Process
 
-Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions and pending requests, and points here.
+Shows whether the background assistant runs (with its pid) and a **Start** or **Stop** button. It is one process per machine; saving settings does not start it. The chat's side section shows the same process under **Background assistant**, in the row "Daemon (Telegram, inbox)", next to the live sessions, pending requests and **History** (each relayed request with its outcome and where it was answered; `keryx assistant history` prints the same list), and points here.
 
 The chat works without this process. You need it only to relay approvals to Telegram and to handle requests from other sessions.
 
