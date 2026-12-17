@@ -191,7 +191,11 @@ test("review_detach: a line comment in the detached window goes to the owner's c
   expect(host.querySelector(".detached-review-hint")).toBeNull();
   await commentOnOldLine("why was b removed");
   const expected: LineComment = { path: "src/a.ts", startLine: 2, endLine: 2, side: "old", text: "why was b removed" };
-  expect(owner.sent).toEqual([{ cwd: "/p", comment: expected }]);
+  expect(owner.sent).toHaveLength(1);
+  const { id, ...forwarded } = owner.sent[0]!;
+  expect(forwarded).toEqual({ cwd: "/p", comment: expected });
+  expect(typeof id).toBe("string");
+  expect(id).not.toBe("");
   // The owner stops taking comments: the window follows.
   await act(async () => owner.setState(false));
   expect(host.querySelector("[aria-label='Comment on old line 2']")).toBeNull();
