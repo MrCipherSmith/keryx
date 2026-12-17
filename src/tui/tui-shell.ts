@@ -3943,6 +3943,22 @@ async function runProviderConnectSequence(
   const envKey = prov.envKey;
   const label = prov.label ?? prov.name;
 
+  /** The one place an entered key goes, by the account's lifecycle: a new account holds it as a candidate (written with
+   * the record only after the live check passes), a further account keeps it on its record only (never `apiKeys`, the
+   * first account's slot, never `process.env`: flow 542), the first account persists it (0600) and exports it. */
+  const storeCredential = (key: string, value: string): void => {
+    if (newAccount !== undefined && !newAccount.created()) {
+      candidateKey = value;
+    } else if (furtherAccount) {
+      setProviderAccountKey(prov.name, value, deps.configDir);
+    } else {
+      process.env[key] = value;
+      // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
+      noteSavedCredentialEnv([key]);
+      saveApiKey(key, value, deps.configDir);
+    }
+  };
+
   /**
    * The credential step. `notice` is set only on the retry, where the
    * provider has already refused what we hold: a value in `env` is then
@@ -3991,18 +4007,7 @@ async function runProviderConnectSequence(
     if (kr.kind === "back") {
       return "back"; // Esc at the key step → nothing saved, back to the list
     }
-    if (kr.kind === "key" && newAccount !== undefined && !newAccount.created()) {
-      candidateKey = kr.value; // saved only after the live check below passes
-    } else if (kr.kind === "key" && furtherAccount) {
-      // A further account's key lives on its record only: never `apiKeys`
-      // (the first account's slot), never `process.env` (flow 542).
-      setProviderAccountKey(prov.name, kr.value, deps.configDir);
-    } else if (kr.kind === "key") {
-      process.env[envKey] = kr.value;
-      // Set here, not exported by the operator: `shell_exec` withholds it (K-015).
-      noteSavedCredentialEnv([envKey]);
-      saveApiKey(envKey, kr.value, deps.configDir); // persist (0600)
-    }
+    if (kr.kind === "key") storeCredential(envKey, kr.value);
     // kind === "skip" → proceed without a key (curated fallback models)
     if (
       kr.kind === "skip" &&

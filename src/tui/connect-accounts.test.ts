@@ -301,6 +301,11 @@ describe("rows, offers and navigation", () => {
     expect(stepConnectRowAction("label", "left", true)).toBe("rename");
     expect(stepConnectRowAction("disconnect", "right", false)).toBe("label");
     expect(stepConnectRowAction("label", "left", false)).toBe("disconnect");
+    // A stale Rename highlight on a row with no [Rename] button steps as if it were on Disconnect (TST-R5-W6-F-001).
+    for (const direction of ["left", "right"] as const) {
+      expect(stepConnectRowAction("rename", direction, false)).toBe(stepConnectRowAction("disconnect", direction, false));
+    }
+    expect(stepConnectRowAction("rename", "right", false)).toBe("label");
   });
 
   test("the custom-provider name check refuses account ids and <accountable type>-<n>", () => {
