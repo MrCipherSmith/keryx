@@ -145,6 +145,25 @@ export interface LoadAffectedInput {
   path: string;
   /** Changed line ranges of the new side of this file's diff. */
   changedRanges: readonly LineRange[];
+  /** True once the caller no longer wants this answer (another file opened); no further request is issued then. */
+  isStale?: () => boolean;
+}
+
+/** Callers are read by this many workers at a time: below the host's pool of 8 Review reads, which refuses rather than queues. */
+export const CALLERS_CONCURRENCY = 4;
+/** Pause before the one retry of a read the host refused because its pool was full. */
+export const POOL_RETRY_MS = 150;
+const isPoolRefusal = (e: unknown): boolean => /too many .*reads/i.test(e instanceof Error ? e.message : String(e));
+
+async function loadCallersRetrying(client: AffectedClient, symbolId: string, isStale: () => boolean) {
+  try {
+    return await loadCallers(client, symbolId);
+  } catch (e) {
+    if (!isPoolRefusal(e) || isStale()) throw e;
+    await new Promise((resolve) => setTimeout(resolve, POOL_RETRY_MS));
+    if (isStale()) throw e;
+    return loadCallers(client, symbolId);
+  }
 }
 
 /**
@@ -161,6 +180,7 @@ export async function loadAffected(client: AffectedClient, catalog: AffectedCata
     requests: 0, callersDeferred: false, partial: false,
   };
   if (catalog.graph === "missing") return result;
+  const isStale = input.isStale ?? (() => false);
 
   try {
     result.requests += 1;
@@ -170,7 +190,7 @@ export async function loadAffected(client: AffectedClient, catalog: AffectedCata
   } catch {
     result.partial = true;
   }
-  if (!catalog.hasSymbolLayer) return result;
+  if (!catalog.hasSymbolLayer || isStale()) return result;
 
   let symbols: AffectedSymbol[] = [];
   const root = fileNodeId(input.path);
@@ -185,21 +205,27 @@ export async function loadAffected(client: AffectedClient, catalog: AffectedCata
     result.partial = true;
   }
 
+  if (isStale()) return result;
   const budget = MAX_NEIGHBOR_REQUESTS - result.requests;
   const targets = symbols.length <= budget ? symbols : symbols.filter((symbol) => symbol.changed).slice(0, budget);
   result.callersDeferred = targets.length < symbols.length;
   result.requests += targets.length;
   const loaded = new Map<string, AffectedSymbol>();
-  await Promise.all(targets.map(async (symbol) => {
-    try {
-      const { callers, truncated } = await loadCallers(client, symbol.id);
-      if (truncated) result.partial = true;
-      loaded.set(symbol.id, { ...symbol, callers });
-    } catch {
-      result.partial = true;
-      loaded.set(symbol.id, { ...symbol, callersFailed: true });
+  let next = 0;
+  const worker = async () => {
+    while (next < targets.length && !isStale()) {
+      const symbol = targets[next++]!;
+      try {
+        const { callers, truncated } = await loadCallersRetrying(client, symbol.id, isStale);
+        if (truncated) result.partial = true;
+        loaded.set(symbol.id, { ...symbol, callers });
+      } catch {
+        result.partial = true;
+        loaded.set(symbol.id, { ...symbol, callersFailed: true });
+      }
     }
-  }));
+  };
+  await Promise.all(Array.from({ length: Math.min(CALLERS_CONCURRENCY, targets.length) }, worker));
   result.symbols = symbols.map((symbol) => loaded.get(symbol.id) ?? symbol);
   return result;
 }

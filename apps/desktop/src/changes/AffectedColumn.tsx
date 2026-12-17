@@ -67,12 +67,15 @@ export function AffectedColumn({ ctx, client: given, onOpenFile, onRebuildGraph 
     if (!hasDiff) { seq.current += 1; setError(null); setLoading(false); return; }
     const mine = ++seq.current;
     if (!catalog.current || catalog.current.client !== client || catalog.current.epoch !== catalogEpoch) {
-      catalog.current = { client, epoch: catalogEpoch, value: loadAffectedCatalog(client) };
+      const entry = { client, epoch: catalogEpoch, value: loadAffectedCatalog(client) };
+      catalog.current = entry;
+      // A failed read is not kept: the next file (or Refresh) reads the catalog again.
+      entry.value.catch(() => { if (catalog.current === entry) catalog.current = null; });
     }
     setLoading(true);
     setError(null);
     catalog.current.value
-      .then((c) => loadAffected(client, c, { path, changedRanges: ranges }))
+      .then((c) => loadAffected(client, c, { path, changedRanges: ranges, isStale: () => seq.current !== mine }))
       .then(
         (r) => { if (seq.current === mine) { setAnswer({ path, value: r }); setLoading(false); } },
         (e) => { if (seq.current === mine) { setError(errMessage(e)); setLoading(false); } },
