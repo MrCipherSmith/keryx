@@ -172,8 +172,9 @@ export interface ShellConfig {
    * into the process env (`envWithSavedApiKeys`/`applySavedApiKeys` do not read
    * this field). Owner-only plaintext, same file as `apiKeys`; never logged.
    * Read and written only through the account layer: `src/lib/provider-accounts.ts`
-   * and its read-only leaf `src/lib/provider-account-records.ts`, which look a
-   * record up by own property only. Malformed entries, and ids that would reach
+   * and its leaf `src/lib/provider-account-records.ts` (record lookups, plus the
+   * key-stripping copy `withoutAccountApiKey`), which look a record up by own
+   * property only. Malformed entries, and ids that would reach
    * the map's prototype, are dropped on load (best-effort, like every field above).
    */
   providerAccounts?: Record<string, ProviderAccountRecord>;
