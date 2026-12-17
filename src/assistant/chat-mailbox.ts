@@ -10,6 +10,7 @@
 // `chat-listener.json` names the chat process that reads the inbox. Without a live one nothing is queued: a task
 // written while nobody listens must not run whenever the chat happens to open.
 
+import { repositoryRoot } from "./project-topics";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +21,7 @@ import { type BotApi, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { processIsAlive } from "./telegram-runtime";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
 import type { AssistantTelegramConfig } from "./telegram-config";
 
 /** `you`: typed in the app. `assistant`: the chat's reply. `note`: keryx's own line. */
@@ -48,6 +49,7 @@ const PARTS_MAX = 5;
 
 const outbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-outbox");
 const inbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-inbox");
+const opened = (dir: string | undefined): string => path.join(assistantDirPath(dir), "project-opened");
 const listenerPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-listener.json");
 
 let sequence = 0;
@@ -154,6 +156,27 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
     sent += 1;
   }
   return sent;
+}
+
+/** A session of `project` was opened in the app: the assistant process gives the project its topic. */
+export function queueProjectOpened(dir: string | undefined, project: string, now: number = Date.now()): void {
+  put(opened(dir), dir, () => ({ text: project, at: new Date(now).toISOString() }), now);
+}
+
+/** Create the topic of every opened project that has none. A network or server error is tried again next poll. */
+export async function flushProjectsOpened(deps: MirrorDeps): Promise<void> {
+  const now = deps.now ?? Date.now;
+  for (const { file, value } of entries(opened(deps.dir))) {
+    if (!stale(value.at, now())) {
+      try {
+        await ensureProjectTopic(deps.bot, deps.dir, deps.telegram.chatId, repositoryRoot(value.text));
+      } catch (error) {
+        deps.onEvent?.("project-topic-failed", path.basename(file));
+        if (!isBotApiError(error) || error.kind !== "rejected") break;
+      }
+    }
+    remove(file);
+  }
 }
 
 export function queueIncoming(dir: string | undefined, text: string, now: number = Date.now()): void {

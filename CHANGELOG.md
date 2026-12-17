@@ -25,6 +25,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- A project gets its Telegram topic as soon as one of its sessions is opened in the desktop app, not only at its first
+  request. Temporary folders are left out.
 - The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
   is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
   means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
@@ -36,6 +38,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- A message written in the assistant's Telegram topic is delivered to the desktop chat once. The app's answer was
+  read at the wrong level, so an accepted message stayed waiting and was sent again every second.
 - A request settled in the session (desktop card, chat card, cancel) has its Telegram message edited on the assistant's next poll, so its buttons no longer stay until pressed.
 - ACP sessions pass their title to the assistant, so it no longer names a session by its id.
 - Keryx Desktop: the Assistant status column no longer cuts off badges and labels at narrow widths with large text.

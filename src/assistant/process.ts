@@ -30,7 +30,7 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
-import { flushMirror } from "./chat-mailbox";
+import { flushMirror, flushProjectsOpened } from "./chat-mailbox";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
@@ -299,6 +299,12 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
           if (current !== undefined) {
+            await flushProjectsOpened({
+              bot: telegram.bot,
+              telegram: current,
+              ...(options.dir === undefined ? {} : { dir: options.dir }),
+              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+            });
             await flushMirror({
               bot: telegram.bot,
               telegram: current,

@@ -35,6 +35,10 @@
 // `dropped` with the reason `answered-in-chat`, and the assistant edits the Telegram message into its
 // answered state on its next poll (src/assistant/callbacks.ts).
 
+import { realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { queueProjectOpened } from "../assistant/chat-mailbox";
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
 import { askViaAssistant } from "../assistant/answer-provider";
@@ -162,6 +166,33 @@ function clip(text: string, max: number): string {
 function desktopRelayOn(dir: string | undefined): boolean {
   const loaded = loadAssistantConfig(dir);
   return loaded.ok && loaded.config.relayDesktopSessions;
+}
+
+/**
+ * A desktop app session was opened on `project`: ask the assistant process for the project's topic. Temporary
+ * folders are left out, and nothing is written when the session would relay nothing.
+ */
+export function announceProjectOpened(options: AcpAssistantOptions, project: string): void {
+  const env = options.env ?? process.env;
+  if (project === "" || assistantOptedOut(env) || isTemporary(project)) return;
+  try {
+    const available = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
+    if (desktopRelayOn(options.dir) && available()) queueProjectOpened(options.dir, project);
+  } catch {
+    // Opening a session never depends on the assistant.
+  }
+}
+
+function isTemporary(project: string): boolean {
+  const resolved = (folder: string): string => {
+    try {
+      return realpathSync(folder);
+    } catch {
+      return path.resolve(folder);
+    }
+  };
+  const target = resolved(project);
+  return [tmpdir(), "/tmp"].some((root) => target.startsWith(resolved(root) + path.sep));
 }
 
 /**
