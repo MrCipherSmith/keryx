@@ -61,6 +61,7 @@ export function requestProblems(value: unknown): string[] {
   if (typeof value.sessionId === "string" && value.sessionId.length === 0) problems.push("sessionId is empty");
   if (!isRequestClass(value.class)) problems.push("class is not a request class");
   if (value.sessionName !== undefined && typeof value.sessionName !== "string") problems.push("sessionName is not a string");
+  if (value.sessionTask !== undefined && typeof value.sessionTask !== "string") problems.push("sessionTask is not a string");
   if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push("asker is not a known asker");
   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
   if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {

@@ -593,7 +593,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const shown = transcript.length > TRANSCRIPT_SHOWN_MAX ? `${transcript.slice(0, TRANSCRIPT_SHOWN_MAX - 1)}\u2026` : transcript;
     // The echo is a courtesy: if it cannot be sent, the spoken task is still queued.
     try {
-      await say(`\u{1F3A4} <i>${escapeHtml(shown)}</i>`);
+      // Folded: the speaker knows what they said; the transcript is there to check, not to read again.
+      await say(`\u{1F3A4} <blockquote expandable>${escapeHtml(shown)}</blockquote>`);
     } catch {
       event("voice-echo-failed", String(message.message_id));
     }

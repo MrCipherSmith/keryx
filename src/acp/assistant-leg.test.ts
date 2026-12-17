@@ -118,6 +118,27 @@ describe("the permission leg", () => {
     expect(requestStatus(row.id, dir)).toMatchObject({ status: "answered" });
   });
 
+  test("the turn's task is stamped on the row: redacted, collapsed and clipped; absent when empty", async () => {
+    const stamp = async (sessionTask: string | undefined) => {
+      const desktop = pendingDesktop();
+      const turn = new AbortController();
+      const result = race(seamOf(), desktop, { sessionTask }, turn);
+      const row = await waitFor(() => listPending(dir)[0]);
+      desktop.resolve({ kind: "result", result: allowOnce });
+      await result;
+      return row;
+    };
+    const long = await stamp(`fix   the\nlogin ${"x".repeat(400)}`);
+    expect(long.sessionTask?.startsWith("fix the login xxx")).toBe(true);
+    expect(long.sessionTask?.length).toBe(280);
+    expect(long.sessionTask?.endsWith("…")).toBe(true);
+    for (const row of listPending(dir)) resolveRequest(row.id, { status: "dropped", reason: "test" }, dir);
+    const secret = await stamp("use key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG to call");
+    expect(secret.sessionTask ?? "").not.toContain("abcdefghijklmnopqrstuvwxyz");
+    for (const row of listPending(dir)) resolveRequest(row.id, { status: "dropped", reason: "test" }, dir);
+    expect((await stamp("   ")).sessionTask).toBeUndefined();
+  });
+
   test("deny becomes reject_once, never an always option", async () => {
     const desktop = pendingDesktop();
     const result = race(seamOf(), desktop);

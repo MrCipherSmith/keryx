@@ -28,6 +28,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Changed
 
+- The assistant's Telegram messages are quieter: its replies carry no "Assistant" header (the bot's name says who speaks), and the transcript of a voice note is folded.
+- A request the assistant relays from a session shows, folded, what that session's turn was asked to do ("Working on"), redacted and cut to one short line, so the card says where it comes from. This text leaves the machine for Telegram with the rest of the card.
+- Keryx Desktop: a message that came from Telegram shows a Telegram mark, the topic name and a mic for a voice note, instead of the bracketed origin the model reads.
 - A project gets its Telegram topic as soon as one of its sessions is opened in the desktop app, not only at its first
   request. Temporary folders are left out.
 - The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it

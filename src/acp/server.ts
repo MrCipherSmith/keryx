@@ -707,6 +707,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
+    /** The user prompt this turn is working on, for the assistant card's context. Display only. */
+    readonly task?: string;
     readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
     /** A model turn's id for a shared Hub session (its Stop names it). Absent on a command's slot. */
     readonly hubTurnId?: string;
@@ -1020,7 +1022,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       turn?.permissionRequestIds.add(id);
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
-    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", sessionName: registry.get(sessionId)?.handle.summary.title, request, stateRef: stateRefOf(sessionId, turn) });
+    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", sessionName: registry.get(sessionId)?.handle.summary.title, sessionTask: turn?.task, request, stateRef: stateRefOf(sessionId, turn) });
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
@@ -1590,6 +1592,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
         sessionName: registry.get(sessionId)?.handle.summary.title,
+        sessionTask: turn.task,
         tool: ask.approval.tool,
         input: ask.approval.input,
         ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
@@ -3364,6 +3367,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       controller: new AbortController(),
       cancelled: false,
       permissionRequestIds: new Set(),
+      ...(wake === undefined && terminalResults === undefined && !resumePreparation ? { task: renderAcpPrompt(promptField).text } : {}),
       ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
       // A turn nobody typed is `automatic` to the Hub (review LOGIC-W35-001): a wake from a child agent, and the
