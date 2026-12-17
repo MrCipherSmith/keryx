@@ -18,7 +18,8 @@ providerAccounts?: Record<string /* account id */, {
   name: string;        // display name; default = account id
   apiKey?: string;     // key of a non-first account; never in apiKeys, never copied into process.env
   createdAt: string;
-}>
+}>;
+providerAccountCounters?: Record<string /* type */, number>; // highest n ever issued per type; ids are never reused (AC3)
 ```
 
 - OAuth grant of an account: `oauthGrants[accountId]`. Endpoint: `baseUrls[accountId]`.
@@ -27,7 +28,7 @@ providerAccounts?: Record<string /* account id */, {
 
 ### Resolver — new `src/lib/provider-accounts.ts`
 
-`providerTypeOf(id, dir)`, `providerAccountName(id, dir)`, `listProviderAccounts(dir)`, `addProviderAccount(type, {name?}, dir)` → id, `renameProviderAccount`, `removeProviderAccount`, `nextAccountId(type, dir)`, `accountCredentialEnv(id, env, dir)` (for a non-first account: the type's env key overridden by the account's key or OAuth access; first account: env unchanged), name validation (non-empty, ≤ 64 chars, no control characters, unique among accounts).
+`providerTypeOf(id, dir)`, `providerAccountName(id, dir)`, `listProviderAccounts(dir)`, `addProviderAccount(type, {name?}, dir)` → id, `renameProviderAccount`, `removeProviderAccount`, `nextAccountId(type, dir)`, `accountCredentialEnv(id, env, dir)` (for a non-first account: the type's env key overridden by the account's key or OAuth access; first account: env unchanged), name validation (non-empty, ≤ 64 chars, no control characters and no format characters `\p{Cf}`, not a reserved provider name — a built-in or custom provider id, or a type id — and unique among accounts, case-insensitively).
 
 ### Steps (each a flow task)
 
@@ -35,7 +36,7 @@ providerAccounts?: Record<string /* account id */, {
 2. **Provider construction and OAuth per account** — `makeProvider` (switch on type, credentials from `accountCredentialEnv`, codex grant by account), `providerDescriptorId`, `realMakeProvider`/`oauthCredentialsFor`, `grants.ts` type checks, `openai-subscription.ts` grant key + lock + in-flight map per account, `login.ts` (`loginDeviceCode`, `refreshProviderGrant` with an explicit copilot/grok check, `refreshSavedGrants` over accounts, copilot endpoint saved per account), `subscription-models.ts`/`live-codex-models.ts` per account.
 3. **Registry, discovery, catalogue, policies, per-type data** — `providerByName`/`connectionProviderByName` return the type entry with `name: id, label: <name>`; `catalog.ts` helpers by type; `single-turn.ts` `hasCredential`/`defaultModelFor`; `providerClass`; `isProviderIdExternal`/`externalBlockReason` match id **or** type; `detectProviders` emits one row per account; `provider-catalog.ts`; model profiles fall back to the type's; `turn-cost`, `shell-events`, `model-limits`, `provider-default`; `disconnectProvider` for an account removes key, grant, endpoint and record; reserved-name checks reject account ids.
 4. **CLI** — `keryx auth login <type> --new [--name <n>]`, `keryx auth login <accountId>`; `keryx providers add <type> [--name <n>] [--key-stdin]`; `keryx providers rename <id> <name>`; `list|status|test|remove` show accounts with name and type.
-5. **ACP + Desktop** — list rows `{id, label: name, accountOf?}`; `providers/connect` and `providers/login` accept `newAccount: {name?}` and return the created `providerId` (login challenges carry it); new `providers/rename`; ProvidersDialog "Add another account" with a Name field (default suggested id), rename and disconnect per account row; picker choices and the Composer provider chip show the account name.
+5. **ACP + Desktop** — list rows `{id, label: name, accountOf?}`; `_keryx/providers/connect` and `_keryx/providers/login` accept `newAccount: {name?}` and return the created `providerId` (login challenges carry it); new `_keryx/providers/rename`; ProvidersDialog "Add another account" with a Name field (default suggested id), rename and disconnect per account row; picker choices and the Composer provider chip show the account name.
 6. **TUI** — `/connect` Add tab: "+ another account" for a connected provider → name prompt → `runProviderConnectSequence` with the new id; `collectCredential`'s "already has a key" guard checks that account; Connected rows show the account name.
 7. **Verify** — focused tests per layer; `bun run typecheck`; lint; CI.
 

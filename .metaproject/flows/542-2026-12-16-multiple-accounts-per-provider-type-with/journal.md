@@ -113,3 +113,17 @@
 - 2026-12-16T22:29:18.722Z - task-done: T29: Round-3 fix C: TUI — one new-account lifecycle, endpoint written with the account, TUI test gaps
 - 2026-12-16T22:33:38.835Z - task-done: T30: Round-3 fix D: CLI — one raw key reader, option parsing, auth and providers test gaps, CLI reference
 - 2026-12-16T22:33:39.254Z - task-done: T31: Round-3 fix E: lib and harness — registry edge into commands, grant rules, round-2 remainders
+
+## 2026-12-17 — review round 4 (package r05, head 4ed57d33a)
+
+- Round 4 (delta d0a252aa1..4ed57d33a): 75 findings — 0 blocker, 0 major, 46 minor, 29 info; 55 dispatches over 14 slices with the operator's reduced roster, plus a sweep of the 32 round-3 findings no fix slice carried. Round-3 findings at the head: 39 closed, 8 partial, 27 open (24 of the open are info records); the round-3 major LOG-R3-W1-F-001 is closed.
+- Operator decision (host question): LOG-R4-W7-F-001 dismissed — the `--name` guards exist at auth.ts:127 and providers.ts:1679 and are pinned by tests.
+- Operator decision (host question): REG-R4-W3-F-001 — fix in this PR: Desktop SessionInfoPanel shows the account name (id kept as a tooltip). The ingest scope-B screen removed it from the package (file outside the changed set), so it is carried here for the next fix round.
+
+## 2026-12-17 — fix round 5 (round-4 findings, scope: the PR's own diff)
+
+- Operator decision: fix round 5 covers only round-4 findings in files the PR changes (plus SessionInfoPanel, REG-R4-W3-F-001, by the earlier decision); round-3 leftovers and files outside the diff (SEC-R4-W4-F-001, device-code.ts) are out of scope.
+- Seven lanes committed (Desktop, ACP, TUI, CLI providers/picker, CLI review/dispatch, harness, account layer/OAuth) plus a follow-up moving the last `"openai-codex"` literals to OPENAI_CODEX_TYPE. plan.md now lists `providerAccountCounters`, the `\p{Cf}` and reserved-name refusals and the `_keryx/` ACP method names (LOG-R4-W3-F-001..003).
+- Correction (LOG-R4-W3-F-004): the T8 note above ("any failed live check removes the new account" for the CLI) is superseded by the round-2 decision recorded later in this journal — `keryx providers add` checks the key before anything is saved, so a rejected key leaves nothing to remove.
+- Not fixed, with reasons: LOG-R4-W6-F-001 (an account orphaned by a hard kill mid device-login cannot be told from a legal key-less account without a persisted marker; the new unfinished-account filter shortens the window), TST-R4-W1-F-003 and TST-R4-W4-F-003 (the gates are unreachable — equivalent mutants; tests added for the scenarios), ARC-R4-W8-F-004 and ARC-R4-W10-F-002 (module moves across lanes), ARC-R4-W2-F-002 (needs saveProviderBaseUrl to report its outcome, outside the diff's intent).
+
