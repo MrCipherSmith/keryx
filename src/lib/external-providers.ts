@@ -12,8 +12,15 @@
 // (`harness/routing/table.ts`'s `ConnectedPredicate`, structurally matched
 // here without an import — see `ExternalConnectedPredicate` below) without
 // crossing a zone boundary.
+//
+// Flow 542: it also imports `./provider-account-records` (`providerTypeOf`), so
+// a listed provider TYPE blocks every account of that type. That module is a
+// leaf over `auth.json` (`./shell-config`): it reaches neither the provider
+// registry nor the commands, harness or OAuth layers, so this module still
+// crosses no zone boundary (review follow-up to ARC-W1-F-005).
 import path from "node:path";
 import { ensureKeryxConfigDir, isDefiniteAbsence, keryxConfigDir, readConfigFile, writeOwnerOnlyFileAtomic } from "./config-dir";
+import { providerTypeOf } from "./provider-account-records";
 
 export interface ExternalProviderEntry {
   /** A keryx provider id (`keryx providers list`) or the synthetic id `"jev"` (Jev/TypeSafe System One — not a `ProviderPort`, see `jev-client.ts`'s own header). Matched case-insensitively. */
@@ -227,20 +234,42 @@ function patternToRegExp(pattern: string): RegExp {
   return new RegExp(`^${escaped}$`, "i");
 }
 
-export function isProviderIdExternal(providerId: string, config: ExternalProvidersConfig): boolean {
-  const needle = providerId.toLowerCase();
-  return config.providers.some((entry) => entry.id.toLowerCase() === needle);
+function listedEntry(id: string, config: ExternalProvidersConfig): ExternalProviderEntry | undefined {
+  const needle = id.toLowerCase();
+  return config.providers.find((entry) => entry.id.toLowerCase() === needle);
+}
+
+/**
+ * The block-list entry for `providerId`: its own, else its TYPE's when it is a
+ * stored account (`deepseek-2` is blocked whenever `deepseek` is). The type
+ * comes from the account registry in `dir` (default: the real config dir),
+ * never from the shape of the id.
+ */
+function providerEntry(providerId: string, config: ExternalProvidersConfig, dir?: string): ExternalProviderEntry | undefined {
+  const own = listedEntry(providerId, config);
+  if (own !== undefined) return own;
+  const type = providerTypeOf(providerId, dir);
+  return type === providerId ? undefined : listedEntry(type, config);
+}
+
+/** Whether `providerId` — or, for an account, its type — is on the block list. */
+export function isProviderIdExternal(providerId: string, config: ExternalProvidersConfig, dir?: string): boolean {
+  return providerEntry(providerId, config, dir) !== undefined;
 }
 
 export function isModelIdExternal(modelId: string, config: ExternalProvidersConfig): boolean {
   return config.modelPatterns.some((entry) => patternToRegExp(entry.pattern).test(modelId));
 }
 
-/** The first matching entry's `reason`, provider match checked before model-pattern match. `undefined` when neither matches. */
-export function externalBlockReason(providerId: string | undefined, modelId: string | undefined, config: ExternalProvidersConfig): string | undefined {
+/** The first matching entry's `reason`, provider match (its own id, then an account's type) checked before model-pattern match. `undefined` when neither matches. */
+export function externalBlockReason(
+  providerId: string | undefined,
+  modelId: string | undefined,
+  config: ExternalProvidersConfig,
+  dir?: string,
+): string | undefined {
   if (providerId !== undefined) {
-    const needle = providerId.toLowerCase();
-    const hit = config.providers.find((entry) => entry.id.toLowerCase() === needle);
+    const hit = providerEntry(providerId, config, dir);
     if (hit !== undefined) return hit.reason;
   }
   if (modelId !== undefined) {
@@ -272,10 +301,11 @@ export function externalAllowedConnectedPredicate(
   base: ExternalConnectedPredicate,
   externalOn: boolean,
   config: ExternalProvidersConfig,
+  dir?: string,
 ): ExternalConnectedPredicate {
   if (externalOn) return base;
   return (providerId, modelId) => {
-    if (isProviderIdExternal(providerId, config)) return false;
+    if (isProviderIdExternal(providerId, config, dir)) return false;
     if (modelId !== undefined && isModelIdExternal(modelId, config)) return false;
     return base(providerId, modelId);
   };

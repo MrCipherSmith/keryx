@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Banner } from "../components/Status";
@@ -5,9 +6,10 @@ import { Spinner } from "../components/ui";
 import { MOD, usePrefs } from "../lib/prefs";
 import { modelOption } from "../acp/types";
 import { AskUserCard, AskUserDialog, PermissionDialog } from "../session/Approvals";
-import { Composer } from "../session/Composer";
+import { Composer, type ComposerHandle } from "../session/Composer";
 import { QueuePanel } from "../session/QueuePanel";
 import { Transcript } from "../session/Transcript";
+import { useReplyVoice } from "../session/useReplyVoice";
 import { ASSISTANT_DRAFT_IDENTITY, type ChatStatus } from "./assistantChatModel";
 import type { AssistantChat as Chat } from "./useAssistantChat";
 
@@ -71,6 +73,20 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
   const ask = visible && status.kind === "ready" && !permission ? chat.asks[0] : undefined;
   const inlineAsk = ask && ask.req._meta?.keryx?.irreversible !== true ? ask : undefined;
   const modalAsk = ask && !inlineAsk ? ask : undefined;
+  const composer = useRef<ComposerHandle>(null);
+  const { voice, composerVoice, renderTurnEnd } = useReplyVoice({
+    sessionId: state.sessionId,
+    items: state.items,
+    busy: state.busy,
+    replaying: state.replaying,
+    turnUsage: state.turnUsage,
+    recap: chat.recapReply,
+    insertText: (text) => composer.current?.insertText(text),
+  });
+  // A hidden view's microphone would stay open with nothing on screen to show it.
+  useEffect(() => {
+    if (!visible && (voice.dictation === "preparing" || voice.dictation === "listening" || voice.dictation === "transcribing")) voice.toggleDictation();
+  }, [visible, voice.dictation, voice.toggleDictation]);
   return (
     <section className="assistant-chat" aria-label="Assistant chat">
       <div className="session-banners">
@@ -92,6 +108,7 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
         items={state.items}
         busy={state.busy}
         replaying={state.replaying || (state.sessionId === null && status.kind === "connecting")}
+        renderTurnEnd={renderTurnEnd}
         empty={status.kind === "ready" ? (
           <p className="assistant-chat-empty">Ask the assistant about your projects and their sessions, or have it send a message to one of them.</p>
         ) : null}
@@ -102,6 +119,8 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
         <QueuePanel queue={state.queue} busy={state.busy} paused={state.queuePaused} onResume={chat.resumeQueue}
           onForce={chat.forceQueued} onRemove={chat.removeQueued} onEdit={chat.editQueued} />
         <Composer
+          ref={composer}
+          voice={composerVoice}
           projectIdentity={ASSISTANT_DRAFT_IDENTITY}
           sessionId={state.sessionId}
           busy={state.busy}

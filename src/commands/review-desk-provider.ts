@@ -11,6 +11,7 @@ import { externalBlockReason, loadExternalProvidersConfig } from "../lib/externa
 import { resolveExternalSetting } from "../lib/external-switch";
 import { envWithOAuthAccess, loadOAuthGrant } from "../lib/oauth/grants";
 import { envWithSavedApiKeys, loadShellConfig } from "../lib/shell-config";
+import { listFurtherAccounts, providerTypeOf } from "../lib/provider-accounts";
 
 export function makeDeskReviewProvider(provider: string, model: string, configDir?: string, sourceEnv = process.env) {
   const saved = loadShellConfig(configDir);
@@ -21,7 +22,7 @@ export function makeDeskReviewProvider(provider: string, model: string, configDi
     env, fetch: globalThis.fetch, ...(configDir ? { configDir } : {}), ...(baseUrl ? { baseUrl } : {}),
   });
   if (adapter instanceof FakeProvider || (compat && !isProviderPlatformSupported(compat)) ||
-      (provider === "openai-codex" && !loadOAuthGrant(provider, configDir))) {
+      (providerTypeOf(provider, configDir) === "openai-codex" && !loadOAuthGrant(provider, configDir))) {
     throw new Error("The selected review provider is unavailable. Connect it in Keryx Settings and select a model before retrying.");
   }
   return adapter;
@@ -38,13 +39,15 @@ export async function resolveDeskReviewModel(cwd: string, configDir?: string, en
   let model = assignment.mode === "model" ? assignment.target.modelId : saved.model;
   if (!provider && !model) {
     const credentials = envWithOAuthAccess(envWithSavedApiKeys(env, configDir), configDir);
-    const connected = new Set([...keyedProviderCandidates(), "openai-codex"].filter(name => hasCredential(name, credentials, configDir)));
+    // Further accounts count once they hold their own credential (`hasCredential` reads only theirs).
+    const accounts = listFurtherAccounts(configDir).map(account => account.id);
+    const connected = new Set([...keyedProviderCandidates(), "openai-codex", ...accounts].filter(name => hasCredential(name, credentials, configDir)));
     for (const custom of customCompatProviders(configDir)) {
       if (custom.apiKey || custom.requiresApiKey === false || (custom.envKey && credentials[custom.envKey])) connected.add(custom.name);
     }
     if (connected.size === 1) provider = [...connected][0];
   }
-  if (provider && !model) model = connectionProviderByName(provider, configDir)?.models[0] ?? defaultModelFor(provider);
+  if (provider && !model) model = connectionProviderByName(provider, configDir)?.models[0] ?? defaultModelFor(provider, configDir);
   if (!provider?.trim() || !model?.trim() || provider.startsWith("-") || model.startsWith("-") || model === "unknown" || model === "fake-echo") {
     throw new Error("Choose a connected provider and model with /model in Keryx shell, then retry the review.");
   }
@@ -54,7 +57,7 @@ export async function resolveDeskReviewModel(cwd: string, configDir?: string, en
     throw new Error("The selected review provider is outside the project's routing scope. Check Keryx routing settings and retry.");
   }
   const external = await resolveExternalSetting({ cwd, ...(configDir ? { dir: configDir } : {}) });
-  if (external.value === "off" && externalBlockReason(provider, model, loadExternalProvidersConfig(configDir).config) !== undefined) {
+  if (external.value === "off" && externalBlockReason(provider, model, loadExternalProvidersConfig(configDir).config, configDir) !== undefined) {
     throw new Error("The selected review model is blocked by this project's external provider settings. Choose an allowed review model and retry.");
   }
   makeDeskReviewProvider(provider, model, configDir, env);

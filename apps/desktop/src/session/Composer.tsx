@@ -137,11 +137,23 @@ function modelName(option: ConfigOption): string {
   return option.currentValue;
 }
 
-/** The provider a model option belongs to: keryx writes `<provider>/<model>` and describes it with the provider id. */
+/**
+ * The provider id a model option belongs to: keryx writes `<provider>/<model>` and describes it with the
+ * provider id — or, for a provider account, with the account's name, when the value's prefix decides.
+ */
 export function providerOf(o: ConfigSelectOption): string {
   if (o.description && o.value.startsWith(`${o.description}/`)) return o.description;
   const i = o.value.indexOf("/");
   return i > 0 ? o.value.slice(0, i) : "";
+}
+
+/**
+ * The name a model option's provider is shown under. keryx describes an account's models (flow 542)
+ * with the account's name while the value keeps the account id (`deepseek-2/<model>` described as
+ * "Work"); every other option is described with its provider id, which is then the name.
+ */
+export function providerLabelOf(o: ConfigSelectOption): string {
+  return o.description ? o.description : providerOf(o);
 }
 
 export function modelChoices(option: ConfigOption | undefined): ConfigSelectOption[] {
@@ -382,8 +394,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
 
   const choices = useMemo(() => modelChoices(model), [model]);
   const providers = useMemo(() => [...new Set(choices.map(providerOf).filter(Boolean))], [choices]);
+  // Provider id → the name it is shown under (an account's name; otherwise the id).
+  const providerLabels = useMemo(() => {
+    const labels = new Map<string, string>();
+    for (const c of choices) {
+      const p = providerOf(c);
+      if (p && !labels.has(p)) labels.set(p, providerLabelOf(c));
+    }
+    return labels;
+  }, [choices]);
   const currentChoice = choices.find((c) => c.value === model?.currentValue);
   const currentProvider = currentChoice ? providerOf(currentChoice) : "";
+  const currentProviderLabel = providerLabels.get(currentProvider) ?? currentProvider;
   if (currentProvider && currentChoice) lastModel.current.set(currentProvider, currentChoice.value);
   const pickProvider = (p: string) => {
     if (!model || p === currentProvider) return;
@@ -394,7 +416,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   };
   const providerItems: MenuItem[] = [
     { kind: "header", id: "h", label: "Provider" },
-    ...providers.map<MenuItem>((p) => ({ id: p, label: p, checked: p === currentProvider, onSelect: () => pickProvider(p) })),
+    ...providers.map<MenuItem>((p) => ({ id: p, label: providerLabels.get(p) ?? p, checked: p === currentProvider, onSelect: () => pickProvider(p) })),
   ];
   if (onProviders) {
     providerItems.push(
@@ -611,7 +633,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             title="Provider for this session"
           >
             <Icon name="globe" size={13} />
-            <span className="truncate chip-model" title={currentProvider || "provider"}>{currentProvider || "provider"}</span>
+            <span className="truncate chip-model" title={currentProviderLabel || "provider"}>{currentProviderLabel || "provider"}</span>
             <Icon name="chevronDown" size={11} />
           </button>
         ) : null}

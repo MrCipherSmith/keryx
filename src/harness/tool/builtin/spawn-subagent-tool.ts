@@ -77,7 +77,7 @@ import {
   type TierRankAgent,
   type TierRankCache,
 } from "../../../gdskills/model-tier";
-import { providerClass, resolveChildModel, type ChildModelRequest } from "../../child/model";
+import { providerClassIn, resolveChildModel, type ChildModelRequest } from "../../child/model";
 import { connectedPredicateFrom, type FlatPickerProvider } from "../../routing/table";
 import { canonicalExternalAgentId } from "../../external/registry";
 import { resolveExternalSetting } from "../../../lib/external-switch";
@@ -1888,7 +1888,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         const childAuthorized = (providerId: string, modelId: string): boolean => resolveChildModel(
           session,
           { kind: "explicit", providerId, modelId },
-          { allowedProviders, policy: childReadOnlyPolicy(), providerClass },
+          { allowedProviders, policy: childReadOnlyPolicy(), providerClass: providerClassIn(deps.routingConfigDir) },
         ).ok;
         const targetsByKey = new Map<string, ModelRef>();
         for (const provider of catalog) {
@@ -2079,7 +2079,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             const currentChildAuthorized = resolveChildModel(
               session,
               { kind: "explicit", providerId: target.providerId, modelId: target.modelId },
-              { allowedProviders: currentCredentialedProviders, policy: childReadOnlyPolicy(), providerClass },
+              { allowedProviders: currentCredentialedProviders, policy: childReadOnlyPolicy(), providerClass: providerClassIn(deps.routingConfigDir) },
             ).ok;
             if (!currentChildAuthorized) return { ok: false, reason: "policy-denied" };
 
@@ -2127,6 +2127,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         canonicalContractVersion: "1.0.0",
         parentModel: session,
         parentPolicy: parentShellPolicy(),
+        providerClass: providerClassIn(deps.routingConfigDir),
         ledger,
         detected: detected.length > 0 ? detected : [{ name: parent.providerId }],
         config: {

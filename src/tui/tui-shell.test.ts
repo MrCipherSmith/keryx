@@ -8,7 +8,7 @@
 import { APPROVAL_CAUSES, approvalCauseLine } from "../commands/approval-cause";
 import { buildMainQueueHelp, buildMainQueueRow } from "./main-queue-view";
 import { QUEUE_FORCE_HELP } from "./main-queue";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -74,6 +74,7 @@ import { executePlanCommand } from "../session/commands/plan";
 import { executeReasoningCommand } from "../session/commands/reasoning";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
 import { readTaskCostStore, taskCostKey } from "../harness/routing/task-cost";
+import * as modelProfiles from "../harness/routing/model-profile";
 import { setModelProfileField } from "../harness/routing/model-profile";
 import type { NormalizedEvent, NormalizedMessage, ProviderDescription } from "../harness/provider/types";
 import type { DetectedProvider } from "../commands/select";
@@ -94,6 +95,7 @@ import type { SearchFieldDescriptor } from "../harness/search/types";
 // instead of just tui-shell.ts, so they keep covering the code once the
 // god-file is split into src/tui/shell/*.ts.
 import { listSourceFiles } from "../lib/import-policy";
+import { addProviderAccount } from "../lib/provider-accounts";
 
 async function loadOpenTui(): Promise<{
   core: typeof import("@opentui/core");
@@ -853,6 +855,62 @@ test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-inpu
     // Treating every token as full price (the pre-fix behaviour) would be $1.25 — strictly more.
     expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
   } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-W3-F-011): a further openai account in THIS config dir
+// is billed like its type. The account and its aliased curated profile live in
+// `userConfigDir` only, so the type must be resolved there, not from the
+// default auth.json.
+test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir gets the openai cached-input rate", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-account-"));
+  try {
+    const account = addProviderAccount("openai", {}, dir);
+    await recordTurnTaskCostBestEffort({
+      providerId: account,
+      modelId: "gpt-5.6",
+      inputTokens: 1_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 400_000,
+      success: true,
+      userConfigDir: dir,
+    });
+    const store = readTaskCostStore(dir);
+    const key = taskCostKey(account, "gpt-5.6", "default");
+    expect(store[key]).toHaveLength(1);
+    // Same price as the first account's row above: $1.00, never the full-rate $1.25.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Flow 542 (review ARC-R2-W8-F-001): the recorder prices a turn through the one
+// estimate the busy footer uses. `loadModelProfiles` never throws on a real
+// unreadable store (it answers {}), so this pins the estimate's DEFENSIVE catch
+// only: if pricing throws anyway, the task is still recorded, just without a cost
+// (TST-R3-W2-F-004).
+test("recordTurnTaskCostBestEffort: pricing that throws records the task without a cost (the defensive catch)", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-broken-profiles-"));
+  const spy = spyOn(modelProfiles, "loadModelProfiles").mockImplementation(() => {
+    throw new Error("profile store unreadable");
+  });
+  try {
+    await recordTurnTaskCostBestEffort({
+      providerId: "openai",
+      modelId: "gpt-5.6",
+      inputTokens: 100,
+      outputTokens: 20,
+      success: true,
+      userConfigDir: dir,
+    });
+    const records = readTaskCostStore(dir)[taskCostKey("openai", "gpt-5.6", "default")];
+    expect(records).toHaveLength(1);
+    expect(records![0]).toMatchObject({ inputTokens: 100, outputTokens: 20, totalTokens: 120 });
+    expect(records![0]!.costUsd).toBeUndefined();
+  } finally {
+    spy.mockRestore();
     await rm(dir, { recursive: true, force: true });
   }
 });
@@ -3229,8 +3287,8 @@ describe("flow 163 AC8 — the TUI module tree never triggers the wrap-up compos
 // makeAgentDeps jobRegistry session-scope") to thread ONE session-scoped
 // `jobRegistry` across all three. This file's job is the OTHER half: the
 // real session-exit trigger this file owns (`/exit`, `r.destroy()` — there
-// is no `process.on(SIGINT/SIGTERM)` handler in this codebase, confirmed by
-// grep, so `/exit` IS the graceful-exit path for AC7) must call the
+// is no `process.on(SIGINT/SIGTERM)` handler in this codebase except the
+// record guard of a new account's device login (see the audit below), so `/exit` IS the graceful-exit path for AC7) must call the
 // `sweepBackgroundJobs` hook `makeAgentDeps` now returns on `AgentDeps`
 // (mirrors the already-existing `deps.resetSubagentBudget?.()` optional-hook
 // call-site precedent, used elsewhere in this same file).
@@ -3277,14 +3335,28 @@ describe("flow 173 F-002/AC7/AC9 — background-job sweep fires at every real ex
   // when a human should revisit this whole block's coverage. Scans every
   // production file under src/tui/ (not just tui-shell.ts) so a handler added
   // to a NEW file after the god-file split still trips this guard.
-  test("no process-level SIGINT/SIGTERM handler exists anywhere under src/tui/ — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
+  // The one allowed exception: a new account's device login guards its credential-less record
+  // against SIGTERM/SIGHUP (provider-accounts-flow.ts, RECORD_GUARD_SIGNALS). The guard removes the
+  // record and re-sends the signal, so it ends nothing by itself and is no graceful-exit trigger.
+  const SIGNAL_HANDLER = /process\.(on|once)\(\s*(["'](SIGINT|SIGTERM|SIGHUP)["']|signal\b)/;
+  const ALLOWED_SIGNAL_GUARD = "provider-accounts-flow.ts";
+  test("no process-level SIGINT/SIGTERM/SIGHUP handler exists anywhere under src/tui/ except the new-account record guard — /exit and onDestroy (Ctrl+C) are the real graceful-exit triggers this audit targets", () => {
     const tuiFiles = listSourceFiles(join(import.meta.dir));
     expect(tuiFiles.length).toBeGreaterThan(0);
     for (const file of tuiFiles) {
-      expect(readFileSync(file, "utf8")).not.toMatch(/process\.on\(\s*["'](SIGINT|SIGTERM)["']/);
+      if (file.endsWith(ALLOWED_SIGNAL_GUARD)) continue;
+      expect(readFileSync(file, "utf8")).not.toMatch(SIGNAL_HANDLER);
     }
   });
-
+  test("the one allowed signal handler is the record guard: SIGTERM and SIGHUP only, never SIGINT, and it re-sends the signal", () => {
+    const source = readFileSync(join(import.meta.dir, ALLOWED_SIGNAL_GUARD), "utf8");
+    // The audit above sees this handler (so a change of the pattern cannot hide it) ...
+    expect(source).toMatch(SIGNAL_HANDLER);
+    // ... and it stays this narrow.
+    expect(source).toContain('const RECORD_GUARD_SIGNALS = ["SIGTERM", "SIGHUP"] as const;');
+    expect(source).not.toContain("SIGINT");
+    expect(source).toContain("terminate(signal)");
+  });
   // Flow 415: wiring audits only. Executable barrier/failure/timeout checks
   // live in session/shell-finalizer.test.ts; exit sequencing in shell-exit.test.ts.
   test("both command exits await the shared preservation barrier", () => {

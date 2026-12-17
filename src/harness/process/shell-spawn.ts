@@ -17,7 +17,7 @@ import {
   resolveAllowedDomains,
   resolveMasksFromSandboxEnv,
 } from "./sandbox/mask-resolve";
-import { OPENAI_COMPAT_PROVIDERS } from "../../commands/providers";
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import { loadSandboxDefaults } from "../../lib/sandbox-config";
 import { prepareProjectGithubShell } from "../../review/project-github-shell";
 

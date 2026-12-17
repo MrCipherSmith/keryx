@@ -23,6 +23,7 @@
 // mirroring `./routing/table.ts`'s own "no TUI deps" posture.
 
 import { loadOAuthGrant } from "../lib/oauth/grants";
+import { accountCredentialEnv, codexAccountOption, providerTypeOf } from "../lib/provider-accounts";
 import { envWithSavedApiKeys } from "../lib/shell-config";
 import { fetchOpenAiCodexCatalog } from "../commands/subscription-models";
 import { detectProviders, type DetectedProvider, type DetectProvidersDeps } from "../commands/select";
@@ -112,9 +113,16 @@ async function buildCatalogEntry(
       ...(detected.label !== undefined ? { label: detected.label } : {}),
     };
   }
-  if (detected.name === "openai-codex") {
-    if (loadOAuthGrant("openai-codex", deps.dir) === undefined) return undefined;
-    const result = await fetchOpenAiCodexCatalog(deps.fetch, { ...(deps.dir !== undefined ? { configDir: deps.dir } : {}), timeoutMs: deps.timeoutMs ?? CATALOG_FETCH_TIMEOUT_MS });
+  // An account decides by its type and is probed with its OWN credential; the
+  // entry (and so the cache) stays keyed by the account id.
+  const type = providerTypeOf(detected.name, deps.dir);
+  if (type === "openai-codex") {
+    if (loadOAuthGrant(detected.name, deps.dir) === undefined) return undefined;
+    const result = await fetchOpenAiCodexCatalog(deps.fetch, {
+      ...(deps.dir !== undefined ? { configDir: deps.dir } : {}),
+      timeoutMs: deps.timeoutMs ?? CATALOG_FETCH_TIMEOUT_MS,
+      ...codexAccountOption(detected.name, type),
+    });
     if (result.source === "live") {
       await refreshModelProfiles(detected.name, result.models, Object.fromEntries(
         Object.entries(result.contextWindows).map(([model, contextLength]) => [model, { contextLength }]),
@@ -123,8 +131,9 @@ async function buildCatalogEntry(
     return { name: detected.name, status: classifyModelsStatus(result), models: result.models, fallbackModels: [...detected.models], fetchedAt, label: detected.label ?? "ChatGPT / Codex" };
   }
   const registry = providerByName(detected.name, deps.dir);
-  if (registry === undefined && detected.name === "anthropic") {
-    const key = envWithSavedApiKeys(deps.env, deps.dir)[detected.envKey ?? "ANTHROPIC_API_KEY"];
+  const credentials = accountCredentialEnv(detected.name, envWithSavedApiKeys(deps.env, deps.dir), deps.dir);
+  if (registry === undefined && type === "anthropic") {
+    const key = credentials[detected.envKey ?? "ANTHROPIC_API_KEY"];
     if (!key) return undefined;
     const result = await fetchAnthropicModels(deps.fetch, key, { timeoutMs: deps.timeoutMs ?? CATALOG_FETCH_TIMEOUT_MS });
     return {
@@ -137,6 +146,10 @@ async function buildCatalogEntry(
     };
   }
   if (registry === undefined) {
+    // A gemini account signs in only with an API key (no OAuth grant exists), so one with
+    // no key of its own is excluded like a key-less anthropic account: it would build the
+    // offline FakeProvider and answer nothing.
+    if (type === "gemini" && !(credentials.GEMINI_API_KEY || credentials.GOOGLE_API_KEY)) return undefined;
     // Native providers without an implemented listing use curated picker rows.
     return {
       name: detected.name,
@@ -153,7 +166,7 @@ async function buildCatalogEntry(
   // unconnected provider is excluded here and NEVER PROBED (AC1) rather than
   // inheriting `detected`'s "offer everything" posture.
   const requiresApiKey = registry.requiresApiKey ?? true;
-  const apiKey = providerApiKey(registry, envWithSavedApiKeys(deps.env, deps.dir)) ?? registry.apiKey;
+  const apiKey = providerApiKey(registry, credentials) ?? registry.apiKey;
   if (requiresApiKey && (apiKey === undefined || apiKey.length === 0)) {
     return undefined;
   }
@@ -163,7 +176,7 @@ async function buildCatalogEntry(
     ...(detected.chatPath !== undefined ? { chatPath: detected.chatPath } : {}),
     ...(detected.modelsPath !== undefined ? { modelsPath: detected.modelsPath } : {}),
   };
-  const capableOfBalance = balanceCapableProvider(detected.name) !== undefined;
+  const capableOfBalance = balanceCapableProvider(detected.name, deps.dir) !== undefined;
   const timeoutMs = deps.timeoutMs ?? CATALOG_FETCH_TIMEOUT_MS;
   const [result, balance] = await Promise.all([
     // Flow 327 (AC16) — refresh the model-profile store from this SAME live
@@ -172,6 +185,7 @@ async function buildCatalogEntry(
     // so profiles stay current without an explicit `/connect` Test.
     fetchOpenAiCompatModelsDetailed(deps.fetch, withBase, apiKey, {
       timeoutMs,
+      ...(deps.dir !== undefined ? { configDir: deps.dir } : {}),
       refreshProfiles: {
         ...(deps.dir !== undefined ? { dir: deps.dir } : {}),
         ...(deps.now !== undefined ? { now: deps.now } : {}),
