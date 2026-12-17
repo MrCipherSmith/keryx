@@ -18,8 +18,12 @@ import {
   type BotChatMemberInfo,
   type BotIdentity,
   type BotUpdate,
+  type BotFileInfo,
   type GetUpdatesParams,
+  type InlineKeyboard,
   type SendMessageParams,
+  type SendVoiceParams,
+  TELEGRAM_MAX_DOWNLOAD_BYTES,
 } from "./types";
 
 export const DEFAULT_BOT_API_BASE_URL = "https://api.telegram.org";
@@ -62,6 +66,24 @@ function safeJson(text: string): TelegramEnvelope | undefined {
   }
 }
 
+/** Telegram's wire form of a keyboard: `copyText` becomes `copy_text: { text }`, a style stays as is. */
+function wireKeyboard(keyboard: InlineKeyboard): Record<string, unknown>[][] {
+  return keyboard.map((row) =>
+    row.map((button) => {
+      const wire: Record<string, unknown> = { text: button.text };
+      if (button.copyText !== undefined) {
+        wire.copy_text = { text: button.copyText };
+      } else {
+        wire.callback_data = button.callback_data;
+      }
+      if (button.style !== undefined) {
+        wire.style = button.style;
+      }
+      return wire;
+    }),
+  );
+}
+
 export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
   const { token } = options;
   if (token.length === 0) {
@@ -72,15 +94,15 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
   const requestTimeoutMs = options.requestTimeoutMs ?? 30_000;
   const scrub = scrubber(token);
 
-  async function call<T>(method: string, body: Record<string, unknown>, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
+  async function call<T>(method: string, body: Record<string, unknown> | FormData, signal?: AbortSignal, timeoutMs?: number): Promise<T> {
     const timeout = AbortSignal.timeout(timeoutMs ?? requestTimeoutMs);
     const effective = signal === undefined ? timeout : AbortSignal.any([signal, timeout]);
     let response: Response;
     try {
       response = await doFetch(`${baseUrl}/bot${token}/${method}`, {
         method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
+        // FormData sets its own multipart content-type (with the boundary).
+        ...(body instanceof FormData ? { body } : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
         signal: effective,
       });
     } catch (error) {
@@ -151,7 +173,7 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         body.parse_mode = params.parseMode;
       }
       if (params.inlineKeyboard !== undefined) {
-        body.reply_markup = { inline_keyboard: params.inlineKeyboard };
+        body.reply_markup = { inline_keyboard: wireKeyboard(params.inlineKeyboard) };
       } else if (params.forceReply !== undefined) {
         body.reply_markup = {
           force_reply: true,
@@ -166,7 +188,7 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         body.message_thread_id = params.messageThreadId;
       }
       if (params.inlineKeyboard !== undefined) {
-        body.reply_markup = { inline_keyboard: params.inlineKeyboard };
+        body.reply_markup = { inline_keyboard: wireKeyboard(params.inlineKeyboard) };
       }
       return call<{ message_id: number }>("sendRichMessage", body);
     },
@@ -175,14 +197,14 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         chat_id: params.chatId,
         message_id: params.messageId,
         rich_message: params.richMessage,
-        reply_markup: { inline_keyboard: params.inlineKeyboard ?? [] },
+        reply_markup: { inline_keyboard: wireKeyboard(params.inlineKeyboard ?? []) },
       });
     },
     async editMessageReplyMarkup(params) {
       await call<unknown>("editMessageReplyMarkup", {
         chat_id: params.chatId,
         message_id: params.messageId,
-        reply_markup: { inline_keyboard: params.inlineKeyboard ?? [] },
+        reply_markup: { inline_keyboard: wireKeyboard(params.inlineKeyboard ?? []) },
       });
     },
     async editMessageText(params) {
@@ -190,7 +212,7 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         chat_id: params.chatId,
         message_id: params.messageId,
         text: params.text,
-        reply_markup: { inline_keyboard: params.inlineKeyboard ?? [] },
+        reply_markup: { inline_keyboard: wireKeyboard(params.inlineKeyboard ?? []) },
       };
       if (params.parseMode !== undefined) {
         body.parse_mode = params.parseMode;
@@ -210,6 +232,59 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         message_id: params.messageId,
         reaction: params.emoji === undefined ? [] : [{ type: "emoji", emoji: params.emoji }],
       });
+    },
+    async sendVoice(params: SendVoiceParams) {
+      const form = new FormData();
+      form.set("chat_id", String(params.chatId));
+      if (params.messageThreadId !== undefined) {
+        form.set("message_thread_id", String(params.messageThreadId));
+      }
+      if (params.caption !== undefined) {
+        form.set("caption", params.caption);
+      }
+      if (params.parseMode !== undefined) {
+        form.set("parse_mode", params.parseMode);
+      }
+      if (params.durationSeconds !== undefined) {
+        form.set("duration", String(Math.round(params.durationSeconds)));
+      }
+      form.set("voice", new Blob([params.voice as BlobPart], { type: "audio/ogg" }), params.filename ?? "voice.ogg");
+      return call<{ message_id: number }>("sendVoice", form);
+    },
+    async getFile(params) {
+      return call<BotFileInfo>("getFile", { file_id: params.fileId });
+    },
+    async downloadFile(params) {
+      const url = `${baseUrl}/file/bot${token}/${params.filePath.replace(/^\/+/, "")}`;
+      let response: Response;
+      try {
+        response = await doFetch(url, { method: "GET", signal: AbortSignal.timeout(requestTimeoutMs) });
+      } catch (error) {
+        const reason = error instanceof Error ? error.name : "error";
+        throw new BotApiError("network", scrub(`downloadFile: request failed (${reason})`));
+      }
+      if (!response.ok) {
+        const status = response.status;
+        const kind = status === 429 ? "rate-limited" : status >= 500 ? "server" : "rejected";
+        throw new BotApiError(kind, `downloadFile: ${status} HTTP ${status}`, {
+          status,
+          ...(kind === "rate-limited" ? { retryAfterSec: 1 } : {}),
+        });
+      }
+      const declared = Number(response.headers.get("content-length") ?? "0");
+      if (declared > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+        throw new BotApiError("rejected", "downloadFile: file is larger than 20 MB", { status: response.status });
+      }
+      let bytes: Uint8Array;
+      try {
+        bytes = new Uint8Array(await response.arrayBuffer());
+      } catch {
+        throw new BotApiError("network", "downloadFile: response body unreadable", { status: response.status });
+      }
+      if (bytes.byteLength > TELEGRAM_MAX_DOWNLOAD_BYTES) {
+        throw new BotApiError("rejected", "downloadFile: file is larger than 20 MB", { status: response.status });
+      }
+      return bytes;
     },
     async sendChatAction(params) {
       const body: Record<string, unknown> = { chat_id: params.chatId, action: params.action };

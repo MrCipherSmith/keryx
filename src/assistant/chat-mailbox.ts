@@ -15,23 +15,15 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { formatReply } from "../remote/format";
-import { checkTelegramHtml, escapeHtml, renderTelegramHtml } from "../remote/format-html";
 import { type BotApi, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { processIsAlive } from "./telegram-runtime";
 import { ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
 import type { AssistantTelegramConfig } from "./telegram-config";
+import { type MirrorEntry, type MirrorKind, renderMirror } from "./mirror-render";
 
-/** `you`: typed in the app. `assistant`: the chat's reply. `note`: keryx's own line. */
-export type MirrorKind = "you" | "assistant" | "note";
-
-export interface MirrorEntry {
-  kind: MirrorKind;
-  text: string;
-  at: string;
-}
+export { type MirrorEntry, type MirrorKind, renderMirror };
 
 export interface IncomingEntry {
   id: string;
@@ -44,8 +36,6 @@ export const MAILBOX_TTL_MS = 10 * 60_000;
 const TEXT_MAX = 16_000;
 /** Above what the parts below hold, so a long reply ends with the note rather than a silent cut. */
 const MIRROR_TEXT_MAX = 60_000;
-/** Longer replies are cut with a note: the whole text is in the app. */
-const PARTS_MAX = 5;
 
 const outbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-outbox");
 const inbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-inbox");
@@ -106,21 +96,6 @@ export function queueMirror(dir: string | undefined, kind: MirrorKind, text: str
 
 export function listMirror(dir: string | undefined): MirrorEntry[] {
   return entries(outbox(dir)).map(({ value }) => value as unknown as MirrorEntry);
-}
-
-const HEADER: Record<MirrorKind, string> = { you: "You, in the app", assistant: "Assistant", note: "" };
-
-/** One entry as Telegram messages: a bold speaker line, the text formatted as a session's replies are. */
-export function renderMirror(entry: MirrorEntry): Array<{ text: string; parseMode?: "HTML" }> {
-  const all = formatReply(entry.text, 3500);
-  const parts = all.length > PARTS_MAX ? [...all.slice(0, PARTS_MAX), "… the rest is in the app."] : all;
-  return parts.map((part, index) => {
-    const header = index === 0 && HEADER[entry.kind] !== "" ? HEADER[entry.kind] : "";
-    // The operator's own words are shown as written; only the reply is read as markdown.
-    const body = entry.kind === "assistant" ? renderTelegramHtml(part) : escapeHtml(part);
-    const html = header === "" ? body : `<b>${header}</b>\n${body}`;
-    return checkTelegramHtml(html).ok ? { text: html, parseMode: "HTML" } : { text: header === "" ? part : `${header}\n${part}` };
-  });
 }
 
 export interface MirrorDeps {
