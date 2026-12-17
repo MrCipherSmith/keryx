@@ -9,7 +9,7 @@
 // Every lookup is by OWN property: `auth.json`'s account map is a plain object,
 // so an id like `constructor` or `toString` would otherwise find an inherited
 // member and read as an account (review finding SEC-W4-F-002).
-import { loadShellConfig, type ProviderAccountRecord } from "./shell-config";
+import { loadShellConfig, type ProviderAccountRecord, type ShellConfig } from "./shell-config";
 
 /** `accounts[id]` when it is an own entry of the map; never an inherited member. */
 export function ownAccountRecord(
@@ -42,6 +42,20 @@ export function providerAccountName(id: string, dir?: string): string {
  */
 export function isFurtherAccount(id: string, dir?: string): boolean {
   return isFurtherRecord(accountRecord(id, dir), id);
+}
+
+/**
+ * `config` with account `id`'s own API key dropped from its record; `config`
+ * itself when `id` has no record or no key. The one place a record is edited
+ * outside the account layer's own writes: a new device login makes the grant the
+ * credential, so a stored key must not shadow it (`accountCredential` reads a
+ * stored key first). Pure over a config in hand, for use inside a write.
+ */
+export function withoutAccountApiKey(config: ShellConfig, id: string): ShellConfig {
+  const record = ownAccountRecord(config.providerAccounts, id);
+  if (record?.apiKey === undefined) return config;
+  const { apiKey: _dropped, ...rest } = record;
+  return { ...config, providerAccounts: { ...config.providerAccounts, [id]: rest } };
 }
 
 /**

@@ -30,21 +30,19 @@ import {
   accountCredentialEnv,
   addProviderAccount,
   codexAccountOption,
-  formatAccountRow,
   isAccountableType,
   isFurtherAccount,
   listFurtherAccounts,
   listProviderAccounts,
   ProviderAccountError,
   providerAccountName,
-  providerAccountRef,
   providerEnvKeys,
   providerTypeOf,
   removeProviderAccount,
   renameProviderAccount,
   validateAccountName,
-  withAccountRef,
 } from "../lib/provider-accounts";
+import { formatAccountRow, providerAccountRef, withAccountRef } from "../lib/provider-account-row";
 import { furtherAccountHasCredential } from "../lib/provider-account-rules";
 import { positionalArgs } from "../lib/positional-args";
 import {

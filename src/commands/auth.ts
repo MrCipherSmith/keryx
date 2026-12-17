@@ -6,14 +6,8 @@ import { applyOAuthAccessToEnv, listOAuthGrantProviders, oauthGrantStatus } from
 import { loginDeviceCode, logoutProvider, type DeviceLoginResult } from "../lib/oauth/login";
 import { openVerificationUrl } from "../lib/oauth/open-url";
 import { positionalArgs } from "../lib/positional-args";
-import {
-  formatAccountRow,
-  isAccountableType,
-  providerAccountName,
-  providerAccountRef,
-  validateAccountName,
-  withAccountRef,
-} from "../lib/provider-accounts";
+import { formatAccountRow, providerAccountRef, withAccountRef } from "../lib/provider-account-row";
+import { isAccountableType, providerAccountName, validateAccountName } from "../lib/provider-accounts";
 import { withNewProviderAccount } from "../lib/provider-account-rules";
 
 /** Seams for `keryx auth` tests: production passes none. */

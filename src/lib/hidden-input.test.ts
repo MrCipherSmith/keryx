@@ -72,12 +72,48 @@ describe("readHiddenLine", () => {
     expect(terminal.state()).toEqual({ raw: false, listeners: 0, paused: true });
   });
 
-  test("input after the line ended is ignored", async () => {
+  test("a chunk after the line ended is not appended (the terminal is already detached)", async () => {
     const terminal = fakeTerminal();
     const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
     terminal.type("one\r");
     terminal.type("two\r");
     expect(await pending).toBe("one");
+  });
+
+  test("late input reaching a listener that is still attached is ignored (done guard)", async () => {
+    // A terminal whose `off` is a no-op: the listener keeps receiving chunks after finish.
+    let listener: ((chunk: Buffer) => void) | undefined;
+    const input: HiddenInputStream = {
+      setRawMode: () => {},
+      resume: () => {},
+      pause: () => {},
+      on: (_event, fn) => {
+        listener = fn;
+      },
+      off: () => {},
+    };
+    const writes: string[] = [];
+    const pending = readHiddenLine({ question: "", input, output: { write: (text) => writes.push(text) } });
+    listener?.(Buffer.from("one\r", "utf8"));
+    listener?.(Buffer.from("two\r\u0003", "utf8"));
+    expect(await pending).toBe("one");
+    // The second Enter and the Ctrl+C must not run the teardown (or the closing newline) again.
+    expect(writes).toEqual(["", "\n"]);
+  });
+
+  test("terminal escape sequences (arrows, Home/End, SS3, Delete) are dropped, also when split across chunks", async () => {
+    const terminal = fakeTerminal();
+    const pending = readHiddenLine({ question: "", input: terminal.input, output: { write: () => {} } });
+    terminal.type("ab\u001b[A\u001b[1;5C");
+    terminal.type("c\u001bOH\u001b[3~d");
+    terminal.type("\u001b");
+    terminal.type("[");
+    terminal.type("2");
+    terminal.type("0~e\u001bOF");
+    terminal.type("\u001b");
+    terminal.type("O");
+    terminal.type("Af\r");
+    expect(await pending).toBe("abcdef");
   });
 });
 

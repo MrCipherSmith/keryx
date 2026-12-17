@@ -9,7 +9,7 @@
 // `../provider-account-records`, never from `provider-accounts` (which imports
 // this module), so there is no import cycle.
 import { codexTokenMetadata } from "./openai-token";
-import { ownAccountRecord, providerTypeOf } from "../provider-account-records";
+import { ownAccountRecord, providerTypeOf, withoutAccountApiKey } from "../provider-account-records";
 import { loadShellConfig, noteSavedCredentialEnv, updateShellConfig, withProviderBaseUrl, type ShellConfig } from "../shell-config";
 import { OPENAI_CODEX_TYPE as CODEX_TYPE } from "../codex-type";
 
@@ -133,11 +133,7 @@ export function saveOAuthGrantIf(
       }
     }
     let next: ShellConfig = { ...current, oauthGrants: { ...(current.oauthGrants ?? {}), [provider]: grant } };
-    const record = ownAccountRecord(current.providerAccounts, provider);
-    if (guard.replaceApiKey === true && record?.apiKey !== undefined) {
-      const { apiKey: _replaced, ...rest } = record;
-      next = { ...next, providerAccounts: { ...current.providerAccounts, [provider]: rest } };
-    }
+    if (guard.replaceApiKey === true) next = withoutAccountApiKey(next, provider);
     return guard.baseUrl !== undefined ? withProviderBaseUrl(next, provider, guard.baseUrl) : next;
   }, dir);
   if (refused !== undefined) return refused;
