@@ -143,6 +143,9 @@ const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistan
 /** The echoed transcript has to fit a message with its icon. */
 const TRANSCRIPT_SHOWN_MAX = 3_500;
 const VOICE_UNSUPPORTED = "Voice notes are not supported by this bot connection. Send it as text.";
+/** Put before a transcribed voice task: the reply's spoken recap is sent by the chat bridge, not by the model. */
+export const VOICE_TASK_TAG =
+  "[Voice note from Telegram, transcribed. A short spoken recap of your reply is sent back as a voice note automatically: answer in text as usual and do not say you cannot reply by voice.]";
 /** Voice notes transcribed at the same time; more wait in line. */
 const MAX_TRANSCRIPTIONS = 2;
 
@@ -506,7 +509,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         await say(escapeHtml(refusal));
         return;
       }
-      const prefixed = project === undefined ? task : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] ${task}`;
+      const projectTag = project === undefined ? "" : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] `;
+      // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
+      const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
+      const prefixed = `${projectTag}${voiceTag}${task}`;
       if (voice === undefined) await react(message, "\u{1F440}");
       queueIncoming(deps.dir, prefixed, now(), metaOf());
     };

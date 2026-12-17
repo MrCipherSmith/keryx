@@ -41,6 +41,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- A voice note sent to the assistant in Telegram tells the model that its reply is spoken back, so it no longer answers that it cannot reply by voice.
 - A message written in the assistant's Telegram topic is delivered to the desktop chat once. The app's answer was
   read at the wrong level, so an accepted message stayed waiting and was sent again every second.
 - Hidden key input (`keryx providers add`, `keryx auth`): a stray Esc no longer swallows the next key, so Enter, Ctrl+C and the key's first character work after it, and Backspace removes a whole character instead of half of an emoji or other astral character.

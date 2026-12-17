@@ -8,7 +8,7 @@ import { announceProjectOpened } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
 import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
-import { createCallbackHandler } from "./callbacks";
+import { createCallbackHandler, VOICE_TASK_TAG } from "./callbacks";
 import {
   flushAccepted,
   flushMirror,
@@ -324,7 +324,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(seen).toEqual(["--format transcript -q"]);
     expect(api.sent.at(-1)?.text).toBe("🎤 <i>what is &lt;running&gt; now</i>");
     expect(api.chatActions.some((action) => action.action === "typing")).toBe(true);
-    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice])).toEqual([["what is <running> now", true]]);
+    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice])).toEqual([[`${VOICE_TASK_TAG} what is <running> now`, true]]);
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀"]);
     expect(tempFilesLeft()).toEqual([]);
   });
@@ -335,7 +335,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     api.registerFile("f2", new Uint8Array([1]));
     await handler(transcriber("start a new session")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f2", duration: 2, threadId, kind: "audio" })]);
     await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
-    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice, entry.project])).toEqual([[`${SHOP} start a new session`, true, "/work/shop"]]);
+    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice, entry.project])).toEqual([[`${SHOP} ${VOICE_TASK_TAG} start a new session`, true, "/work/shop"]]);
   });
 
   test("a failed transcription is reported and nothing is queued", async () => {
@@ -431,7 +431,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀"]);
     release();
     await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
-    expect(listIncoming(dir)[0]?.text).toBe("slow words");
+    expect(listIncoming(dir)[0]?.text).toBe(`${VOICE_TASK_TAG} slow words`);
   });
 
   test("at most two transcriptions run at once; the others wait in line", async () => {
@@ -483,7 +483,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
       onEvent: (kind) => events.push(kind),
     }).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "e1", duration: 1, threadId })]);
     await wait(() => listIncoming(dir).length === 1, "the task to be queued");
-    expect(listIncoming(dir)[0]?.text).toBe("do the thing");
+    expect(listIncoming(dir)[0]?.text).toBe(`${VOICE_TASK_TAG} do the thing`);
     expect(events).toContain("voice-echo-failed");
   });
 
