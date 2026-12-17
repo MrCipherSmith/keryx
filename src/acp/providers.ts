@@ -40,7 +40,7 @@
 import { randomUUID } from "node:crypto";
 import { httpUrl, isCustomProviderName } from "./provider-input";
 import { detectProviders, type DetectedProvider } from "../commands/select";
-import { GEMINI_MODELS } from "../commands/curated-model-lists";
+import { GEMINI_MODELS } from "../lib/curated-model-lists";
 import {
   ANTHROPIC_PICKER,
   connectionProviderByName,
@@ -107,7 +107,11 @@ export interface ProviderRow {
   readonly typeLabel: string;
   /** A further account (`deepseek-2`): the provider type it is an account of. Absent on a type's own row. */
   readonly accountOf?: string;
-  /** A connected type that can have more accounts: the id the next one would get, to prefill its name. */
+  /**
+   * A connected type that can have more accounts: the id the next one would get, to prefill its name.
+   * Also a contract the client relies on: with `accountOf`, it marks a row whose account record may be
+   * renamed (a type row without it, or a custom provider, has no record to rename).
+   */
   readonly nextAccountId?: string;
   readonly connected: boolean;
   readonly authMethods: readonly ProviderAuthMethod[];

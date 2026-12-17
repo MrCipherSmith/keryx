@@ -15,6 +15,7 @@ import * as providersCommands from "../commands/providers";
 import { detectProviders } from "../commands/select";
 import type { ProviderPort } from "../harness/provider/types";
 import type { SearchProviderController } from "../harness/search";
+import { loadCustomCompatProviders } from "../lib/provider-config";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { addProviderAccount } from "../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../lib/provider-registry";
@@ -1015,12 +1016,18 @@ test("accounts: a new account of a locked-endpoint type ignores a client-chosen 
   expect(outbound(h)).not.toContain(KEY);
 });
 test("accounts: list — an account that took the name of a custom provider is the account's row, not the custom one's (TST-R4-W4-F-003)", async () => {
-  writeFileSync(
-    path.join(configDir, "llm-providers.json"),
-    JSON.stringify({ providers: [{ name: "deepseek-2", baseUrl: "http://127.0.0.1:8123/v1", models: ["local-1"] }] }),
-  );
   const id = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
   expect(id).toBe("deepseek-2");
+  // A custom provider with the same name arrives later (a hand-edited file); the account owns the id.
+  writeFileSync(
+    path.join(configDir, "llm-providers.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      providers: { "deepseek-2": { name: "deepseek-2", baseUrl: "http://127.0.0.1:8123/v1", models: ["local-1"] } },
+    }),
+  );
+  // The fixture is a file the loader accepts, so the custom entry really exists beside the account.
+  expect(loadCustomCompatProviders(configDir).map((entry) => entry.name)).toEqual(["deepseek-2"]);
   const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
   const rows = rowsOf(await call(h, M.providersList, {})) as (Row & { authMethods: string[] })[];
   const matching = rows.filter((row) => row.id === id);
@@ -1035,6 +1042,18 @@ test("accounts: a further account's type endpoint override is read from the host
   const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
   expect((await call(h, M.providersTest, { providerId: second })).result).toMatchObject({ ok: true });
   expect(seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url)).toEqual(["https://host-override.example/v1/models"]);
+});
+test("accounts: a further account's key check goes to its own endpoint, not to an override keyed by its id (TST-R5-W3-F-001)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-6" }, configDir);
+  // The override env key is per account id: it would redirect the check if the account's entry did not already carry its endpoint.
+  env["KERYX_DEEPSEEK_2_BASE_URL"] = "https://id-override.example";
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  const reply = await call(h, M.providersConnect, { providerId: second, method: "api-key", apiKey: KEY });
+  expect(reply.result).toMatchObject({ ok: true });
+  const urls = seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url);
+  expect(urls.length).toBeGreaterThan(0);
+  for (const url of urls) expect(url).not.toContain("id-override.example");
 });
 test("accounts: a failed reconnect of a further account never asks for a base URL it would ignore (LOG-R3-W6-F-001)", async () => {
   const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-5" }, configDir);

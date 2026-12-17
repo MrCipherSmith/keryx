@@ -336,7 +336,11 @@ of its own (`deepseek-2`). A list row's `label` is the account's name, and
 `typeLabel` is the display name of its provider type (`DeepSeek`), never an
 account's name. A further account's row carries `accountOf`, its type's id. A
 connected type that can have more accounts carries `nextAccountId`, the id the
-next account would get, which the client uses to prefill its Name field.
+next account would get, which the client uses to prefill its Name field. The
+two fields are also the rename contract: a row may be renamed
+(`_keryx/providers/rename`) exactly when it carries `accountOf` (a further
+account) or `nextAccountId` (a connected type whose own record is its first
+account), and a client without that signal offers no rename.
 `newAccount` on `connect` or `login` adds a further account of `providerId`'s
 type, optionally named. `connect` checks the key live before it saves anything,
 and `login` removes the account again unless the login connects. The result's
