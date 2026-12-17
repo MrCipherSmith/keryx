@@ -167,7 +167,8 @@ export function reviewReducer(s: ReviewState, a: ReviewAction): ReviewState {
       const ref = baseRefFor(a.value, kind);
       // A re-read of the bases that leaves the base as it was only re-reads the list.
       if (ref && kind === s.baseKind && s.base && s.base.fromRev === ref.fromRev && s.base.toRev === ref.toRev) {
-        return readList(loaded, true);
+        // The queued choice (if any) was answered by this read; it must not apply to a later one.
+        return readList({ ...loaded, pendingKind: null }, true);
       }
       return applyBase(loaded, a.value, kind);
     }
