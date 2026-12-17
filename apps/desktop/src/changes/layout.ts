@@ -24,26 +24,35 @@ export function patchChangesReview(current: ChangesReviewSettings, patch: Partia
   return { ...current, ...patch };
 }
 
+/** Every save of this window waits for the one before it, so a save's re-read sees the previous write. */
+let saveQueue: Promise<unknown> = Promise.resolve();
+
 /**
  * Apply `patch` and save it through the narrow setter; resolves with what the host stored.
  * With `load`, the stored settings are re-read first and `patch` is applied to those, so a field another
  * window changed since `current` was read is kept; `current` is the base only when the re-read fails.
+ * Saves run one at a time, in call order: two quick toggles of different fields both persist.
  */
-export async function saveChangesReview(
+export function saveChangesReview(
   current: ChangesReviewSettings,
   patch: Partial<ChangesReviewSettings>,
   save: (next: ChangesReviewSettings) => Promise<{ changesReview?: ChangesReviewSettings }>,
   load?: () => Promise<{ changesReview?: ChangesReviewSettings }>,
 ): Promise<ChangesReviewSettings> {
-  let base = current;
-  if (load) {
-    try {
-      base = (await load()).changesReview ?? current;
-    } catch {
-      base = current;
+  const run = saveQueue.then(async () => {
+    let base = current;
+    if (load) {
+      try {
+        base = (await load()).changesReview ?? current;
+      } catch {
+        base = current;
+      }
     }
-  }
-  const next = patchChangesReview(base, patch);
-  const stored = await save(next);
-  return stored.changesReview ?? next;
+    const next = patchChangesReview(base, patch);
+    const stored = await save(next);
+    return stored.changesReview ?? next;
+  });
+  // A failed save must not block the ones behind it.
+  saveQueue = run.catch(() => undefined);
+  return run;
 }
