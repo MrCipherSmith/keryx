@@ -24,13 +24,26 @@ export function patchChangesReview(current: ChangesReviewSettings, patch: Partia
   return { ...current, ...patch };
 }
 
-/** Apply `patch` and save it through the narrow setter; resolves with what the host stored. */
+/**
+ * Apply `patch` and save it through the narrow setter; resolves with what the host stored.
+ * With `load`, the stored settings are re-read first and `patch` is applied to those, so a field another
+ * window changed since `current` was read is kept; `current` is the base only when the re-read fails.
+ */
 export async function saveChangesReview(
   current: ChangesReviewSettings,
   patch: Partial<ChangesReviewSettings>,
   save: (next: ChangesReviewSettings) => Promise<{ changesReview?: ChangesReviewSettings }>,
+  load?: () => Promise<{ changesReview?: ChangesReviewSettings }>,
 ): Promise<ChangesReviewSettings> {
-  const next = patchChangesReview(current, patch);
+  let base = current;
+  if (load) {
+    try {
+      base = (await load()).changesReview ?? current;
+    } catch {
+      base = current;
+    }
+  }
+  const next = patchChangesReview(base, patch);
   const stored = await save(next);
   return stored.changesReview ?? next;
 }

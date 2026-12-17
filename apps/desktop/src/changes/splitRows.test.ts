@@ -61,4 +61,33 @@ describe("saveChangesReview", () => {
     expect(saved).toEqual([{ layout: "split", wrap: true, blame: false }]);
     expect(stored).toEqual({ layout: "split", wrap: true, blame: false });
   });
+
+  test("a field another window changed since the copy was read is kept", async () => {
+    const hostValue = { layout: "split" as const, wrap: false, blame: false };
+    const saved: unknown[] = [];
+    // This window still holds layout=unified; another window has saved split meanwhile.
+    const stored = await saveChangesReview(
+      DEFAULT_CHANGES_REVIEW,
+      { wrap: true },
+      async (next) => {
+        saved.push(next);
+        return { changesReview: next };
+      },
+      async () => ({ changesReview: hostValue }),
+    );
+    expect(saved).toEqual([{ layout: "split", wrap: true, blame: false }]);
+    expect(stored).toEqual({ layout: "split", wrap: true, blame: false });
+  });
+
+  test("a failed re-read falls back to the local copy", async () => {
+    const stored = await saveChangesReview(
+      DEFAULT_CHANGES_REVIEW,
+      { wrap: true },
+      async (next) => ({ changesReview: next }),
+      async () => {
+        throw new Error("offline");
+      },
+    );
+    expect(stored).toEqual({ layout: "unified", wrap: true, blame: false });
+  });
 });

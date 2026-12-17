@@ -40,12 +40,14 @@ export function useChangesReviewSettings(deps: ChangesReviewSettingsDeps = HOST)
   }, []);
 
   const update = useCallback((patch: Partial<ChangesReviewSettings>) => {
-    const next = { ...current.current, ...patch };
+    const base = current.current;
+    const next = { ...base, ...patch };
     current.current = next;
     touched.current = true;
     const mine = ++saveSeq.current;
     setSettings(next);
-    saveChangesReview(next, {}, depsRef.current.save).then(
+    // Only the changed fields go on top of the host's current value, so another window's change is kept.
+    saveChangesReview(base, patch, depsRef.current.save, depsRef.current.load).then(
       (stored) => {
         if (saveSeq.current !== mine) return;
         current.current = stored;
