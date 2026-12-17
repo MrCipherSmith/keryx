@@ -32,7 +32,7 @@ async function untilPicker(threadId: number): Promise<{ message: FakeSentMessage
   const find = (): FakeSentMessage | undefined => rig.api.sentTo(threadId).find((message) => message.inlineKeyboard !== undefined);
   await until(() => find() !== undefined, "the picker in the topic");
   const message = find() as FakeSentMessage;
-  return { message, data: (message.inlineKeyboard ?? []).flat().map((button) => button.callback_data) };
+  return { message, data: (message.inlineKeyboard ?? []).flat().map((button) => button.callback_data ?? "") };
 }
 
 function press(threadId: number, data: string, messageId: number, fromId = OWNER_ID): void {

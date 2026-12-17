@@ -79,6 +79,11 @@ export function readProjectTopic(dir: string | undefined, project: string, chatI
   return readRecords(dir).find((record) => same(record, project, chatId));
 }
 
+/** The project a topic of `chatId` belongs to, read from disk now; `undefined` for any other topic. */
+export function projectOfThread(dir: string | undefined, chatId: number, threadId: number): ProjectTopicRecord | undefined {
+  return readRecords(dir).find((record) => record.chatId === chatId && record.threadId === threadId);
+}
+
 export function saveProjectTopic(dir: string | undefined, saved: ProjectTopicRecord): void {
   writeRecords(dir, [...readRecords(dir).filter((record) => !same(record, saved.project, saved.chatId)), saved]);
 }

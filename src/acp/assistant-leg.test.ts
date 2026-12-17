@@ -320,7 +320,7 @@ describe("each verb on each kind, pressed in Telegram", () => {
     await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 120_000 });
     const record = readEscalation(row.id, dir);
     if (record === undefined) throw new Error("expected a posted escalation");
-    const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => button.callback_data.split(":")[1] ?? "");
+    const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1] ?? "");
     const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: 120_000 });
     await handler.handle([press(api, verb, row.id, { messageId: record.messageId })]);
     if (verb === "other" && text !== undefined) {
@@ -377,7 +377,8 @@ describe("each verb on each kind, pressed in Telegram", () => {
       const raced = start(ask, pendingDesktop());
       const pressed = await pressThrough(api, "allow");
       expect(pressed.offered).toEqual(["allow", "deny", "other"]);
-      expect(api.sent[0]?.text).toContain("<b>Answered</b>: allowed by you: a: Concise");
+      expect(api.sent[0]?.text).toContain("✅ <b>Allowed</b>");
+      expect(api.sent[0]?.text).toContain("<i>allowed by you: a: Concise</i>");
       expect(await raced).toEqual({ from: "assistant", answer: "a" });
       expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "allow" } }]);
     });

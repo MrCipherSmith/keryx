@@ -34,6 +34,18 @@ export interface BotMessage {
   migrate_to_chat_id?: number;
   /** The matching service message on the new supergroup: the old group's chat id. */
   migrate_from_chat_id?: number;
+  /** A voice note (OGG/Opus). */
+  voice?: BotAudioFile;
+  /** An audio file. */
+  audio?: BotAudioFile;
+}
+
+/** The part of a Telegram `Voice` / `Audio` object that is read. */
+export interface BotAudioFile {
+  file_id: string;
+  duration: number;
+  mime_type?: string;
+  file_size?: number;
 }
 
 /** The part of a Telegram `my_chat_member` update the pairing reads: who changed the bot's membership, and where. */
@@ -77,9 +89,21 @@ export interface BotUpdate {
   my_chat_member?: BotChatMemberUpdate;
 }
 
-export interface InlineButton {
-  text: string;
-  callback_data: string;
+/** Bot API 9.4+ button colour. */
+export type InlineButtonStyle = "primary" | "success" | "danger";
+
+/**
+ * One inline button: exactly one of `callback_data` (the usual form) or `copyText` (copies that text, 1-256
+ * code points, to the clipboard; build it with `copyTextButton`). A copy button has no `callback_data`, so a
+ * reader of `callback_data` must handle `undefined`.
+ */
+export type InlineButton =
+  | { text: string; callback_data: string; style?: InlineButtonStyle; copyText?: never }
+  | { text: string; copyText: string; style?: InlineButtonStyle; callback_data?: never };
+
+/** A copy-to-clipboard button. */
+export function copyTextButton(text: string, copyText: string, style?: InlineButtonStyle): InlineButton {
+  return { text, copyText, ...(style === undefined ? {} : { style }) };
 }
 
 /** Rows of buttons, as Telegram's `inline_keyboard`. */
@@ -124,6 +148,27 @@ export interface EditRichMessageParams {
   inlineKeyboard?: InlineKeyboard;
 }
 
+export interface SendVoiceParams {
+  chatId: number;
+  messageThreadId?: number;
+  /** OGG/Opus bytes. */
+  voice: Uint8Array;
+  filename?: string;
+  caption?: string;
+  parseMode?: "HTML";
+  durationSeconds?: number;
+}
+
+/** `getFile` answer: `file_path` feeds `downloadFile`. */
+export interface BotFileInfo {
+  file_id: string;
+  file_path?: string;
+  file_size?: number;
+}
+
+/** Telegram's cap for a file a bot downloads. */
+export const TELEGRAM_MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
+
 /** One entry of the bot's command menu (`setMyCommands`). Telegram: 1-32 chars of a-z, 0-9, `_`; description 1-256. */
 export interface BotCommandMenuEntry {
   command: string;
@@ -134,7 +179,7 @@ export interface BotCommandMenuEntry {
 export type BotReactionEmoji = string;
 
 /** The chat actions this package sends. */
-export type BotChatAction = "typing";
+export type BotChatAction = "typing" | "record_voice" | "upload_voice";
 
 export interface BotApi {
   getUpdates(params: GetUpdatesParams): Promise<BotUpdate[]>;
@@ -163,6 +208,12 @@ export interface BotApi {
   setMyCommands(params: { commands: BotCommandMenuEntry[]; chatId?: number }): Promise<void>;
   /** Put one reaction on a message, or clear it when `emoji` is undefined. */
   setMessageReaction(params: { chatId: number; messageId: number; emoji?: BotReactionEmoji }): Promise<void>;
+  /** Upload a voice note (OGG/Opus) as multipart/form-data. Optional, like `sendRichMessage`: a client without it cannot speak. */
+  sendVoice?(params: SendVoiceParams): Promise<{ message_id: number }>;
+  /** Resolve a `file_id` to a downloadable `file_path`. Optional. */
+  getFile?(params: { fileId: string }): Promise<BotFileInfo>;
+  /** Fetch the bytes of a `file_path` from `getFile`. Refuses files over 20 MB. Optional. */
+  downloadFile?(params: { filePath: string }): Promise<Uint8Array>;
   /** Show a chat action (the "typing" indicator) in a chat, or in one forum topic. */
   sendChatAction(params: { chatId: number; action: BotChatAction; messageThreadId?: number }): Promise<void>;
   createForumTopic(params: { chatId: number; name: string }): Promise<{ message_thread_id: number }>;

@@ -44,8 +44,8 @@
 // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
 // delivery gives us. It is not a cryptographic proof that a person pressed it.
 
-import { isNotModified } from "../remote/format-html";
-import { isBotApiError, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
+import { escapeHtml, isNotModified } from "../remote/format-html";
+import { isBotApiError, TELEGRAM_MAX_DOWNLOAD_BYTES, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
 import { listPending, requestStatus, resolveRequest } from "./broker";
 import { dropOrphaned, isOrphaned } from "./stale";
@@ -72,8 +72,9 @@ import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
-import { chatListening, queueIncoming } from "./chat-mailbox";
-import { topicProject } from "./project-topics";
+import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
+import { projectOfThread, topicProject } from "./project-topics";
+import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { ANSWERED_IN_CHAT_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
@@ -118,6 +119,8 @@ export interface CallbackDeps {
   /** How long an `other` prompt waits for the operator's text. */
   otherWaitMs?: number;
   onEvent?: TelegramEventSink;
+  /** Test seam: the process that turns a voice note into text (`kesha`). */
+  voice?: VoiceDeps;
 }
 
 export interface SweepReport {
@@ -135,6 +138,13 @@ export interface CallbackHandler {
 }
 
 const OTHER_PROMPT = "Reply here with your answer to:";
+const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request in words.";
+const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
+/** The echoed transcript has to fit a message with its icon. */
+const TRANSCRIPT_SHOWN_MAX = 3_500;
+const VOICE_UNSUPPORTED = "Voice notes are not supported by this bot connection. Send it as text.";
+/** Voice notes transcribed at the same time; more wait in line. */
+const MAX_TRANSCRIPTIONS = 2;
 
 interface AwaitingOther {
   requestId: string;
@@ -450,40 +460,154 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     await notice(query.id, outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.");
   };
 
+  /** 👀 on a message of the topic that was taken. A reaction that fails is harmless. */
+  const react = async (message: BotMessage, emoji: string): Promise<void> => {
+    try {
+      await deps.bot.setMessageReaction({ chatId: message.chat.id, messageId: message.message_id, emoji });
+    } catch {
+      event("reaction-failed", String(message.message_id));
+    }
+  };
+
   /**
-   * A message an allowed user wrote in the machine topic, with no "Other answer" waiting for it, goes to the app's
-   * assistant chat (chat-mailbox.ts). Messages anywhere else are not read.
+   * A message an allowed user wrote in the machine topic or in a project topic, with no "Other answer" waiting for
+   * it, goes to the app's assistant chat (chat-mailbox.ts). A project topic's message carries its project, so the
+   * agent sends the work there. Messages anywhere else (General included) are not read.
    */
-  const handleChatMessage = async (message: BotMessage, fromId: number, text: string): Promise<void> => {
+  const handleChatMessage = async (message: BotMessage, fromId: number, text: string | undefined): Promise<void> => {
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
-    if (message.message_thread_id === undefined || message.message_thread_id !== readAssistantTopicId(deps.dir, telegram)) return;
+    const threadId = message.message_thread_id;
+    if (threadId === undefined) return;
+    let project: { root: string; name: string } | undefined;
+    if (threadId !== readAssistantTopicId(deps.dir, telegram)) {
+      const record = projectOfThread(deps.dir, telegram.chatId, threadId);
+      if (record === undefined) return;
+      project = { root: record.project, name: record.name };
+    }
     // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
     if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
-    const refusal = text.startsWith("/")
-      ? "Commands are not run from Telegram. Write the request in words."
-      : !chatListening(deps.dir)
-        ? "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued."
-        : undefined;
+    const topic = { bot: deps.bot, ...dirOption, telegram };
+    const say = async (note: string): Promise<void> => {
+      await sendToAssistantTopic(topic, { text: note, parseMode: "HTML" }, project?.root);
+    };
+    const voice = text === undefined ? (message.voice ?? message.audio) : undefined;
+    const metaOf = (): IncomingMeta => ({
+      chatId: message.chat.id,
+      messageId: message.message_id,
+      threadId,
+      ...(voice === undefined ? {} : { voice: true }),
+      ...(project === undefined ? {} : { project: project.root }),
+    });
+    /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
+    const submit = async (task: string): Promise<void> => {
+      const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatListening(deps.dir) ? NOT_OPEN : undefined;
+      if (refusal !== undefined) {
+        await say(escapeHtml(refusal));
+        return;
+      }
+      const prefixed = project === undefined ? task : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] ${task}`;
+      if (voice === undefined) await react(message, "\u{1F440}");
+      queueIncoming(deps.dir, prefixed, now(), metaOf());
+    };
     try {
-      if (refusal === undefined) queueIncoming(deps.dir, text, now());
-      else await sendToAssistantTopic({ bot: deps.bot, ...dirOption, telegram }, { text: refusal });
+      if (voice === undefined) {
+        if (text !== undefined) await submit(text);
+        return;
+      }
+      // Nothing is downloaded for a chat that is not there to take it.
+      if (!chatListening(deps.dir)) {
+        await say(escapeHtml(NOT_OPEN));
+        return;
+      }
+      if (deps.bot.getFile === undefined || deps.bot.downloadFile === undefined) {
+        event("voice-unsupported", String(message.message_id));
+        await say(escapeHtml(VOICE_UNSUPPORTED));
+        return;
+      }
+      await react(message, "\u{1F440}");
+      // Transcription takes seconds to minutes: it runs apart from the update loop, so a button press is not held up.
+      runTranscription(message, async () => {
+        const task = await transcribe(message, voice, say);
+        if (task !== undefined) await submit(task);
+      });
     } catch {
       event("chat-message-failed", String(message.message_id));
     }
   };
 
+  /** Voice jobs run at most `MAX_TRANSCRIPTIONS` at a time; the rest wait their turn. Every error ends in an event. */
+  const transcriptionQueue: Array<() => Promise<void>> = [];
+  let transcribing = 0;
+  const pumpTranscriptions = (): void => {
+    while (transcribing < MAX_TRANSCRIPTIONS) {
+      const job = transcriptionQueue.shift();
+      if (job === undefined) return;
+      transcribing += 1;
+      void job().finally(() => {
+        transcribing -= 1;
+        pumpTranscriptions();
+      });
+    }
+  };
+  const runTranscription = (message: BotMessage, work: () => Promise<void>): void => {
+    transcriptionQueue.push(async () => {
+      try {
+        await work();
+      } catch {
+        event("chat-message-failed", String(message.message_id));
+      }
+    });
+    pumpTranscriptions();
+  };
+
+  /** The text of a voice note, or undefined after the operator was told why there is none. */
+  const transcribe = async (message: BotMessage, voice: NonNullable<BotMessage["voice"]>, say: (note: string) => Promise<void>): Promise<string | undefined> => {
+    const failed = async (reason: string): Promise<undefined> => {
+      event("voice-failed", String(message.message_id));
+      await say(`\u26A0\uFE0F Voice could not be transcribed: ${escapeHtml(reason)}. Send it as text.`);
+      return undefined;
+    };
+    if (voice.file_size !== undefined && voice.file_size > TELEGRAM_MAX_DOWNLOAD_BYTES) return failed("the file is larger than 20 MB");
+    try {
+      await deps.bot.sendChatAction({ chatId: message.chat.id, action: "typing", ...(message.message_thread_id === undefined ? {} : { messageThreadId: message.message_thread_id }) });
+    } catch {
+      // Only a sign that something is happening.
+    }
+    let transcript: string;
+    try {
+      if (deps.bot.getFile === undefined || deps.bot.downloadFile === undefined) return failed("this bot connection cannot download files");
+      const file = await deps.bot.getFile({ fileId: voice.file_id });
+      if (file.file_path === undefined) return failed("Telegram gave no file to download");
+      const bytes = await deps.bot.downloadFile({ filePath: file.file_path });
+      transcript = await transcribeAudio(deps.dir, bytes, deps.voice, voice.mime_type?.includes("mpeg") === true ? "mp3" : "ogg");
+    } catch (error) {
+      return failed(error instanceof VoiceError ? error.message : isBotApiError(error) ? "the file could not be downloaded" : "the speech step failed");
+    }
+    const shown = transcript.length > TRANSCRIPT_SHOWN_MAX ? `${transcript.slice(0, TRANSCRIPT_SHOWN_MAX - 1)}\u2026` : transcript;
+    // The echo is a courtesy: if it cannot be sent, the spoken task is still queued.
+    try {
+      await say(`\u{1F3A4} <i>${escapeHtml(shown)}</i>`);
+    } catch {
+      event("voice-echo-failed", String(message.message_id));
+    }
+    return transcript;
+  };
+
   const handleMessage = async (message: BotMessage): Promise<void> => {
     const fromId = message.from?.id;
     const text = message.text?.trim();
-    if (fromId === undefined || text === undefined || text.length === 0) return;
+    const hasAudio = (message.voice ?? message.audio) !== undefined;
+    if (fromId === undefined || ((text === undefined || text.length === 0) && !hasAudio)) return;
     // Only a message in the topic the prompt went to counts as the reply.
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
     if (waiting === undefined) {
-      await handleChatMessage(message, fromId, text);
+      await handleChatMessage(message, fromId, text === undefined || text.length === 0 ? undefined : text);
       return;
     }
+    // A voice note is not an answer to an "Other answer" prompt: it is left alone, and the prompt keeps waiting.
+    if (text === undefined || text.length === 0) return;
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     if (waiting.expiresAt <= now()) {

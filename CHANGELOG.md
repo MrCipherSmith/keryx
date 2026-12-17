@@ -7,6 +7,9 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
+- The assistant's Telegram messages start with an icon and a bold header (👤 You, 🤖 Assistant, 🔐 Allow?, ❓ Question); long details and the tail of a long reply fold into an expandable quote; Allow and Deny buttons are green and red, a short shell command gets a 📋 Copy button, and a closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
+- Voice messages in the assistant's Telegram topics are transcribed locally with `kesha` and handled like text; a turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote).
+- A message in a project's Telegram topic reaches the assistant chat with that project named as the target, so it can send the work there or start a new session. A taken message gets 👀, and 👍 once the app has accepted it.
 - Keryx Desktop: the assistant chat has the voice controls of a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
 - **The desktop assistant chat is in Telegram too.** What you type and what the assistant replies are posted to the
   machine topic, and a message an allowed user writes in that topic is sent into the same chat, shown in the app and

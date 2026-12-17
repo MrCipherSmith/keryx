@@ -55,7 +55,7 @@ import { existsSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
-import { isBotApiError, type BotApi, type InlineKeyboard } from "../remote/types";
+import { copyTextButton, isBotApiError, type BotApi, type InlineButtonStyle, type InlineKeyboard } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { decidedBeforeModel, effectiveClass, type AnswerOutcome, type AnswerProvider } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest } from "./broker";
@@ -432,7 +432,10 @@ export interface RenderedEscalation {
   hiddenChars: boolean;
 }
 
-const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "Allow", deny: "Deny", other: "Other answer" };
+const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "✅ Allow", deny: "❌ Deny", other: "✏️ Other answer" };
+const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: "success", deny: "danger" };
+/** Telegram's copy_text limit, in characters. */
+const COPY_MAX = 256;
 
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
@@ -448,23 +451,30 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const ask = isAskRow(request);
   // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here.
   const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || (fullyShown && !hiddenChars));
-  const block = (text: string): string => `<pre>${escapeHtml(text)}</pre>`;
+  const block = (text: string, language?: string): string =>
+    language === undefined ? `<pre>${escapeHtml(text)}</pre>` : `<pre><code class="language-${language}">${escapeHtml(text)}</code></pre>`;
   const { main, rest } = fullRequest(request);
+  const isShell = request.tool === "shell_exec" && !ask;
   const blocks: string[] = [];
   if (!fitsHere) blocks.push(block(`${clipSafe(full, DETAIL_MAX)}…`));
   else if (full.length === 0) blocks.push(block(request.tool));
   else {
-    if (main.length > 0) blocks.push(block(shownText(main)));
+    if (main.length > 0) blocks.push(block(shownText(main), isShell ? "bash" : undefined));
     if (rest.length > 0) blocks.push("Other arguments:", block(shownText(rest)));
   }
+  // What the operator may copy: a short shell command exactly as it is shown (redacted), never one with hidden characters.
+  const shownCommand = shownText(main);
+  const copyable = isShell && fitsHere && !hiddenChars && shownCommand.length >= 1 && Array.from(shownCommand).length <= COPY_MAX;
   const lines = [
-    `<b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
+    `${ask ? "❓ <b>Question</b>" : "🔐 <b>Allow?</b>"} · <b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
     escapeHtml(wantText(request)),
     ...blocks,
-    `<b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}`,
-    ...(view.suggestion === undefined
-      ? []
-      : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`]),
+    // The reason and the suggestion are secondary: folded, plain text only (entities cannot nest in a quote).
+    `<blockquote expandable><b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}${
+      view.suggestion === undefined
+        ? ""
+        : `\n<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`
+    }</blockquote>`,
   ];
   if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
@@ -484,20 +494,49 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     lines.push(`<b>Deny</b>: ${escapeHtml("dismisses the question.")} <b>Other answer</b>: ${escapeHtml("reply with an option id or label, or your own answer if the question takes one.")}`);
   }
   lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(request.project, FIELD_MAX)}`)}</i>`);
-  const row = (list: CallbackVerb[]) => list.map((verb) => ({ text: BUTTON_TEXT[verb], callback_data: callbackData(verb, request.id) }));
+  const row = (list: CallbackVerb[]) => list.map((verb) => ({
+      text: BUTTON_TEXT[verb],
+      callback_data: callbackData(verb, request.id),
+      ...(BUTTON_STYLE[verb] === undefined ? {} : { style: BUTTON_STYLE[verb] }),
+    }));
   const firstRow = row(verbs.filter((verb) => verb !== "other"));
   const inlineKeyboard: InlineKeyboard = [
     ...(firstRow.length === 0 ? [] : [firstRow]),
     ...(verbs.includes("other") ? [row(["other"])] : []),
+    ...(copyable ? [[copyTextButton("📋 Copy", shownCommand)]] : []),
   ];
   return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
 }
 
-/** The closed message: the headline and the outcome on one line, no buttons. `closing` is plain text. */
+/**
+ * The icon and word a closed request shows, from the closure's label and its plain-text reason. Every label that
+ * reaches here is mapped on purpose: "Expired" (no answer in time), "Answered" (an operator press, or the assistant
+ * chat answered it), "Closed" (the session settled it itself, or it was closed with no answer: the session is gone,
+ * the request could not be recorded, it was cancelled). Only an answer given elsewhere reads "Answered in the app";
+ * a card closed without any answer never claims one.
+ */
+function outcomeOf(label: string, closing: string): { icon: string; word: string } {
+  if (label === "Expired") return { icon: "⏰", word: "Expired" };
+  if (label === "Answered") {
+    if (/^allowed by you/.test(closing)) return { icon: "✅", word: "Allowed" };
+    if (/^(denied|dismissed) by you/.test(closing)) return { icon: "❌", word: "Denied" };
+    if (/^answered by you/.test(closing)) return { icon: "✅", word: "Answered" };
+    return { icon: "↩️", word: "Answered in the app" };
+  }
+  // The session settled the request itself (answered there or cancelled): the same words sessionClosure writes.
+  if (label === "Closed" && /^settled in the session/.test(closing)) return { icon: "↩️", word: "Answered in the app" };
+  return { icon: "⏹️", word: "Closed" };
+}
+
+/** The closed message: the outcome, the headline and the reason, no buttons. `closing` is plain text. */
 export function finalText(record: Pick<EscalationRecord, "text" | "headline">, label: string, closing: string): string {
-  const head = record.headline ?? record.text;
-  const gap = record.headline === undefined ? "\n\n" : " — ";
-  return `${head}${gap}<b>${escapeHtml(label)}</b>: ${escapeHtml(oneLine(closing, REASON_MAX))}`;
+  const { icon, word } = outcomeOf(label, closing);
+  const detail = oneLine(closing, REASON_MAX);
+  const reason = /^(allowed|denied|dismissed) by you$/.test(detail) ? "" : `\n<i>${escapeHtml(detail)}</i>`;
+  if (record.headline !== undefined) return `${icon} <b>${word}</b> · ${record.headline}${reason}`;
+  // No headline kept: the posted card's own header line takes the outcome.
+  const swapped = record.text.replace(/^(🔐 <b>Allow\?<\/b>|❓ <b>Question<\/b>)/, `${icon} <b>${word}</b>`);
+  return swapped === record.text ? `${swapped}\n\n${icon} <b>${word}</b>${reason}` : `${swapped}${reason}`;
 }
 
 // ---------------------------------------------------------------------------------------------
