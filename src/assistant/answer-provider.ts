@@ -227,7 +227,12 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
     const deadlineMs = deps.deadlineMs ?? currentDeadlineMs(deps.dir);
     // The row carries the deadline this session waits with, so the assistant never answers it after the session
     // gave up, whatever config.json says by the time the row is posted (review r2 F-020).
-    const stamped: AssistantRequest = Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { ...request, deadlineMs } : request;
+    // No deadline is not stamped. The pid lets the assistant close the row if this process dies while it waits.
+    const stamped: AssistantRequest = {
+      ...request,
+      askerPid: process.pid,
+      ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
+    };
     const submitted = submitRequest(stamped, deps.dir);
     if (!submitted.ok) {
       journalRefusal(request, submitted.reason, deps.dir);

@@ -34,6 +34,7 @@ import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
+import { dropOrphaned, isOrphaned } from "./stale";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import {
@@ -271,7 +272,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       const first = ticks === 0;
       let tick: AssistantTick;
       try {
-        const { rows, malformed } = recoverPending(options.dir);
+        const recovered = recoverPending(options.dir);
+        const { malformed } = recovered;
+        // Without a Telegram side nothing else closes the rows of a session that died; with one, the sweep and the
+        // escalation step do, and take the buttons away.
+        const rows = telegram === undefined ? recovered.rows.filter((row) => !(isOrphaned(row, isAlive) && dropOrphaned(row, options.dir))) : recovered.rows;
         tick = { at: new Date().toISOString(), pending: rows, malformed, recovered: first, telegram: telegramBase };
       } catch (error) {
         tick = { at: new Date().toISOString(), pending: [], malformed: [], recovered: first, error: error instanceof Error ? error.message : String(error), telegram: telegramBase };
@@ -288,6 +293,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   provider,
                   deadlineMs: liveDeadlineMs(),
                   isStopped: aborted,
+                  isAlive,
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });

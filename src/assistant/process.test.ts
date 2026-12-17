@@ -286,7 +286,7 @@ describe("loadAssistantConfig", () => {
     const loaded = loadAssistantConfig(dir);
     expect(loaded).toMatchObject({ ok: true, source: "defaults" });
     if (loaded.ok) {
-      expect(loaded.config.deadlineSeconds).toBe(120);
+      expect(loaded.config.deadlineSeconds).toBe(0);
       expect(loaded.config.tiers).toEqual({ triage: "light", judgement: "standard" });
       expect(loaded.config.telegram.topicName).toBe(null);
       expect(loaded.config.breaker).toEqual({ consecutive: 3, flood: 20 });
@@ -314,7 +314,7 @@ describe("loadAssistantConfig", () => {
       "{ not json",
       JSON.stringify({ model: "gpt-x" }),
       JSON.stringify({ tiers: { triage: "gpt-x" } }),
-      JSON.stringify({ deadlineSeconds: 0 }),
+      JSON.stringify({ deadlineSeconds: -1 }),
       JSON.stringify({ deadlineSeconds: "120" }),
       JSON.stringify({ breaker: { consecutive: -1 } }),
       JSON.stringify([]),

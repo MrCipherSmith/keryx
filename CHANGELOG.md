@@ -5,6 +5,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The background assistant has no answer deadline by default: a request relayed to Telegram stays answerable until it
+  is answered or its session settles it, and a request whose session process is gone is closed. `deadlineSeconds` 0
+  means none (the new default); 1–3600 still sets one. A `config.json` that names a number keeps it.
+
 ### Fixed
 
 - A request from an opted-in session (`KERYX_ASSISTANT=1`) is no longer dropped because its project path has a
