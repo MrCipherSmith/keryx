@@ -7,7 +7,7 @@
 // reads or writes the developer's real `auth.json`, and `process.env` keeps what it had.
 
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { shellModelSource } from "../commands/acp";
@@ -17,6 +17,7 @@ import type { ProviderPort } from "../harness/provider/types";
 import type { SearchProviderController } from "../harness/search";
 import { loadOAuthGrant } from "../lib/oauth/grants";
 import { addProviderAccount } from "../lib/provider-accounts";
+import { OPENAI_COMPAT_PROVIDERS } from "../lib/provider-registry";
 import * as shellConfigModule from "../lib/shell-config";
 import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl, shellConfigPath } from "../lib/shell-config";
 import { acpModelChoice, type AcpModelChoice } from "./models";
@@ -953,6 +954,88 @@ test("accounts: ending the connection during a new account's device login remove
   expect(loadShellConfig(configDir).providerAccounts ?? {}).toEqual({});
 });
 
+test("accounts: a new account whose device login is running is neither listed nor open to connect, rename, test or disconnect (REG-R4-W4-F-001)", async () => {
+  const h = await start({}, { oauthFetch: codexPendingDevice(), sleep: () => new Promise((resolve) => setTimeout(resolve, 5)) });
+  const added = h.request(M.providersLogin, { providerId: "openai-codex", newAccount: { name: "Team" } });
+  const challenge = await h.waitFor((f) => f.method === M.providersLoginChallenge);
+  expect(loadShellConfig(configDir).providerAccounts?.["openai-codex-2"]).toMatchObject({ name: "Team" });
+
+  expect(rowsOf(await call(h, M.providersList, {})).map((row) => row.id)).not.toContain("openai-codex-2");
+  const id = "openai-codex-2";
+  const refusals = [
+    await call(h, M.providersRename, { providerId: id, name: "Other" }),
+    await call(h, M.providersDisconnect, { providerId: id }),
+    await call(h, M.providersTest, { providerId: id }),
+    await call(h, M.providersConnect, { providerId: id, method: "api-key", apiKey: KEY }),
+  ];
+  for (const reply of refusals) expect(reply.error?.code).toBe(-32602);
+  // The refused calls changed nothing: the account is still the login's own, under its own name.
+  expect(loadShellConfig(configDir).providerAccounts?.[id]).toMatchObject({ name: "Team" });
+
+  await call(h, M.providersLoginCancel, { loginId: (challenge.params as { loginId: string }).loginId });
+  expect((await h.waitFor((f) => f.id === added && f.method === undefined)).result).toMatchObject({ outcome: "cancelled" });
+  expect(outbound(h)).not.toContain(KEY);
+});
+test("accounts: a new account given its type's default endpoint, or the type's env override, saves no endpoint of its own (TST-R4-W4-F-002)", async () => {
+  const defaultUrl = (OPENAI_COMPAT_PROVIDERS.find((entry) => entry.name === "deepseek") as { baseUrl: string }).baseUrl;
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  const byDefault = await call(h, M.providersConnect, { providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: defaultUrl, newAccount: {} });
+  expect(byDefault.result).toMatchObject({ ok: true, providerId: "deepseek-2" });
+  expect(seen.some((s) => s.authorization === `Bearer ${KEY}` && s.url.startsWith(defaultUrl))).toBe(true);
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-2"]).toBeUndefined();
+
+  // The type's env override is the endpoint such an account gets by default, so it is not saved either.
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://override.example";
+  const byOverride = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://override.example", newAccount: {},
+  });
+  expect(byOverride.result).toMatchObject({ ok: true, providerId: "deepseek-3" });
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-3"]).toBeUndefined();
+
+  // Another endpoint is the account's own and is saved.
+  const other = await call(h, M.providersConnect, {
+    providerId: "deepseek", method: "api-key", apiKey: KEY, baseUrl: "https://second.example", newAccount: {},
+  });
+  expect(other.result).toMatchObject({ ok: true, providerId: "deepseek-4" });
+  expect(loadShellConfig(configDir).baseUrls?.["deepseek-4"]).toBe("https://second.example");
+});
+test("accounts: a new account of a locked-endpoint type ignores a client-chosen base URL (TST-R4-W4-F-001)", async () => {
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("gpt-x"), seen) });
+  const reply = await call(h, M.providersConnect, {
+    providerId: "openai", method: "api-key", apiKey: KEY, baseUrl: "https://elsewhere.example", newAccount: {},
+  });
+  expect(reply.result).toMatchObject({ ok: true, providerId: "openai-2" });
+  // The key went to the type's own endpoint only, and no endpoint was recorded for the account.
+  const withKey = seen.filter((s) => s.authorization === `Bearer ${KEY}`);
+  expect(withKey.length).toBeGreaterThan(0);
+  for (const call of withKey) expect(call.url).not.toContain("elsewhere.example");
+  expect(loadShellConfig(configDir).baseUrls?.["openai-2"]).toBeUndefined();
+  expect(outbound(h)).not.toContain(KEY);
+});
+test("accounts: list — an account that took the name of a custom provider is the account's row, not the custom one's (TST-R4-W4-F-003)", async () => {
+  writeFileSync(
+    path.join(configDir, "llm-providers.json"),
+    JSON.stringify({ providers: [{ name: "deepseek-2", baseUrl: "http://127.0.0.1:8123/v1", models: ["local-1"] }] }),
+  );
+  const id = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  expect(id).toBe("deepseek-2");
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat")) });
+  const rows = rowsOf(await call(h, M.providersList, {})) as (Row & { authMethods: string[] })[];
+  const matching = rows.filter((row) => row.id === id);
+  expect(matching).toHaveLength(1);
+  expect(matching[0]).toMatchObject({ accountOf: "deepseek", label: "Work", connected: true, authMethods: ["api-key"] });
+});
+test("accounts: a further account's type endpoint override is read from the host env, not process.env (LOG-R4-W1-F-002)", async () => {
+  const second = addProviderAccount("deepseek", { name: "Work", apiKey: KEY }, configDir);
+  env["KERYX_DEEPSEEK_BASE_URL"] = "https://host-override.example";
+  expect(process.env["KERYX_DEEPSEEK_BASE_URL"]).toBeUndefined();
+  const seen: Fetched[] = [];
+  const h = await start({}, { fetch: modelsFetch(liveModels("deepseek-chat"), seen) });
+  expect((await call(h, M.providersTest, { providerId: second })).result).toMatchObject({ ok: true });
+  expect(seen.filter((s) => s.authorization === `Bearer ${KEY}`).map((s) => s.url)).toEqual(["https://host-override.example/v1/models"]);
+});
 test("accounts: a failed reconnect of a further account never asks for a base URL it would ignore (LOG-R3-W6-F-001)", async () => {
   const second = addProviderAccount("deepseek", { name: "Work", apiKey: "sk-second-account-OLD-KEY-5" }, configDir);
   const h = await start({}, {

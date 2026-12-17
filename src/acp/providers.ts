@@ -266,7 +266,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     } else if (typeOf(id) === "gemini") {
       found = account === undefined ? GEMINI_ENTRY : { ...GEMINI_ENTRY, name: id, label: account.name };
     } else {
-      const registry = connectionProviderByName(id, dir) ?? (id === "anthropic" ? ANTHROPIC_PICKER : undefined);
+      const registry = connectionProviderByName(id, dir, env) ?? (id === "anthropic" ? ANTHROPIC_PICKER : undefined);
       if (registry === undefined) return undefined;
       found = {
         name: registry.name,
@@ -292,6 +292,8 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
   }
 
   function requireProvider(method: string, id: string): DetectedProvider {
+    // A new account whose device login is still running is not a provider yet: it exists only for that login.
+    if (unfinishedAccounts.has(id)) refuse(`${method}: the account "${id}" is still signing in`, { providerId: id });
     const provider = lookup(id);
     if (provider === undefined) refuse(`${method}: keryx does not know a provider "${id}"`, { providerId: id });
     return provider;
@@ -301,7 +303,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
 
   /** Secrets a provider's reply could repeat: the key the shell holds for it, and an in-file custom key. */
   function secretsFor(provider: DetectedProvider, extra: readonly (string | undefined)[] = []): (string | undefined)[] {
-    const registry = providerByName(provider.name, dir);
+    const registry = providerByName(provider.name, dir, env);
     const held = provider.envKey === undefined ? undefined : credentialEnv()[provider.envKey];
     // A further account's own key or access token.
     const own = furtherAccountCredential(provider.name, dir);
@@ -321,7 +323,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     const accountOf = account !== undefined && furtherAccount(provider.name) ? account.type : undefined;
     // A first account renamed `Main` has a record too: its label is the name, its type label the type's.
     const typeLabel = typeLabelOf(accountOf ?? provider.name);
-    const registry = providerByName(provider.name, dir);
+    const registry = providerByName(provider.name, dir, env);
     const custom = accountOf === undefined && customCompatProviders(dir).some((entry) => entry.name === provider.name);
     const keyless = provider.name === "ollama" || registry?.requiresApiKey === false;
     const fallback: readonly ProviderAuthMethod[] = keyless ? ["none"] : provider.envKey !== undefined ? ["api-key"] : [];
@@ -389,7 +391,8 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
       ...(savedBaseUrl("ollama") !== undefined ? { baseUrl: savedBaseUrl("ollama") as string } : {}),
     });
     const ollamaAnswered = detected.some((entry) => entry.name === "ollama");
-    const entries = detected.filter((entry) => entry.name !== "fake");
+    // An unfinished new account (its login is running) is not listed: it may still be removed.
+    const entries = detected.filter((entry) => entry.name !== "fake" && !unfinishedAccounts.has(entry.name));
     if (!entries.some((entry) => entry.name === "gemini")) entries.push(GEMINI_ENTRY);
     if (!entries.some((entry) => entry.name === "ollama")) {
       // Not running now: still offered, so its endpoint can be set.
@@ -429,7 +432,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
           ? { ok: false, error: `${label} could not be reached` }
           : { ok: true, models: found.models.length };
       }
-      const registry = connectionProviderByName(provider.name, dir);
+      const registry = connectionProviderByName(provider.name, dir, env);
       if (registry === undefined) return { ok: false, error: `${label} has no model list to test` };
       const result = await testProviderConnection(registry, fetchImpl, credentialEnv(), dir !== undefined ? { dir } : undefined);
       return verdict(label, result, secretsFor(provider));
@@ -611,7 +614,7 @@ export function createProvidersHandlers(host: AcpProvidersHost): AcpProvidersHan
     // The endpoint a new account of this type gets when none is given: the type's default under
     // the type's env override, never the first account's saved endpoint. Derived once: the check
     // below and the decision to save an override both read it.
-    const registry = connectionProviderByName(type, dir);
+    const registry = connectionProviderByName(type, dir, env);
     const defaultEndpoint = registry === undefined ? undefined : resolveProviderBaseUrl(registry, env);
     // A type that cannot have accounts is refused by the add below, in the account layer's words.
     if (accountable) {

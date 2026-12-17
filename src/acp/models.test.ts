@@ -46,9 +46,9 @@ describe("an account's choices (flow 542)", () => {
 
   test("a label that is the id itself, or none, leaves the choice as it was", () => {
     const plain = acpModelChoice("deepseek", "deepseek-chat", "https://api.example/v1");
-    expect(withProviderLabel(plain, "deepseek")).toEqual(plain);
-    expect(withProviderLabel(plain, undefined)).toEqual(plain);
-    expect(withProviderLabel(plain, "")).toEqual(plain);
+    expect(withProviderLabel(plain, "deepseek")).toBe(plain);
+    expect(withProviderLabel(plain, undefined)).toBe(plain);
+    expect(withProviderLabel(plain, "")).toBe(plain);
   });
 });
 
