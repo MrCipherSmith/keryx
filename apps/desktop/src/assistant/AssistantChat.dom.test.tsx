@@ -3,7 +3,7 @@
 // (one process, the last view to start it owns it, the others hear `detached`) and keryx (initialize, session/new,
 // session/load with its replay, session/prompt, agent → client requests).
 
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
@@ -13,7 +13,12 @@ let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
 let AssistantView: typeof import("./AssistantView").AssistantView;
 
+/** What kesha reports to the view under test; `null` (no voice) everywhere else. */
+let fakeVoice: { kesha: boolean; dictation: boolean; speech: boolean } | null = null;
+
 beforeAll(async () => {
+  const voice = await import("../platform/voice");
+  mock.module("../platform/voice", () => ({ ...voice, voiceStatus: async () => fakeVoice }));
   registerDom();
   React = await import("react");
   createRoot = (await import("react-dom/client")).createRoot;
@@ -946,4 +951,23 @@ test("r1 F-FE-001: the New chat question is not drawn, and holds no Esc layer, w
   await a.render(true);
   expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   expect(fake.news).toBe(1);
+});
+
+test("the chat has the same voice buttons as a project session, and none where voice is not available", async () => {
+  const button = (el: HTMLElement, label: string) => el.querySelector(`button[aria-label="${label}"]`);
+  const silent = await mount(new FakeAssistant(), "no-voice");
+  await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  expect(button(silent.el, "Dictate")).toBeNull();
+  expect(button(silent.el, "Read replies aloud")).toBeNull();
+  await silent.unmount();
+
+  fakeVoice = { kesha: true, dictation: true, speech: true };
+  try {
+    const spoken = await mount(new FakeAssistant(), "voice");
+    await React.act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    expect(button(spoken.el, "Dictate")).not.toBeNull();
+    expect(button(spoken.el, "Read replies aloud")).not.toBeNull();
+  } finally {
+    fakeVoice = null;
+  }
 });

@@ -18,6 +18,7 @@
 // connects again (Use here, Restart, opening the view again) the queue comes back paused: the chat may have moved on
 // in another window meanwhile, so the operator resumes it (or sends one now) rather than it going out by itself.
 
+import { VOICE_RECAP } from "../acp/providers";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { AcpClient, NO_REPLY, RpcError, type Transport } from "../acp/client";
 import { isBusyRefusal, stopReasonNotice } from "../session/clientRules";
@@ -568,6 +569,13 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }
   }, [dispatch]);
 
+  /** The spoken recap of a reply, written by the chat's own model; rejects when no keryx can be asked. */
+  const recapReply = useCallback((sessionId: string, text: string): Promise<string> => {
+    const client = live.current.client;
+    if (!client) return Promise.reject(new Error("the assistant chat is not running"));
+    return client.request<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap);
+  }, []);
+
   const state = useMemo(() => shownView(win), [win]);
   const shownDialogs = useMemo(
     () => dialogs.forSession(state.sessionId),
@@ -583,6 +591,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     permissions: shownDialogs.permissions,
     asks: shownDialogs.asks,
     restarting: restartBusy,
+    recapReply,
     sendPrompt,
     submit,
     cancel,

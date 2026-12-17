@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Keryx Desktop: the assistant chat has the voice controls of a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
+
 ### Fixed
 
 - A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
