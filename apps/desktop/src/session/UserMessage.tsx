@@ -8,6 +8,7 @@ import { reviewLaunchReceipt } from "../review/reviewTurn";
 import { AttachmentImage } from "./AttachmentImage";
 import type { MessageSource } from "./reducer";
 import { sourceMark } from "./remoteTurn";
+import { parseTelegramOrigin } from "./telegramOrigin";
 import { replayHasFlattenedContext, type UserPromptContext } from "./userPrompt";
 
 const NO_IMAGES: readonly string[] = [];
@@ -27,6 +28,8 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
 }) {
   const paths = context?.images ?? NO_IMAGES;
   const review = reviewLaunchReceipt(text);
+  const origin = parseTelegramOrigin(text);
+  const shown = origin?.text ?? text;
   const unavailable = !context && replayHasFlattenedContext(text);
   const hasContext = Boolean(context?.blocks.length);
   const noteId = useId();
@@ -44,7 +47,7 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
   const cancel = () => { returnFocus.current = true; setDraft(null); };
   const toast = useToast();
   const copy = async () => {
-    const ok = await copyText(text || [...paths, ...(context?.local.map((item) => item.path) ?? [])].join("\n") || pickedLabel);
+    const ok = await copyText(shown ||[...paths, ...(context?.local.map((item) => item.path) ?? [])].join("\n") || pickedLabel);
     toast({ level: ok ? "ok" : "error", title: ok ? "Message copied" : "Could not copy message" });
   };
   return (
@@ -54,7 +57,16 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
         {paths.length ? <div className="sent-images">{paths.map((path, i) => <AttachmentImage key={`${i}:${path}`} path={path} alt="Attached image" />)}</div> : null}
         {context?.local.map((item) => <div className="sent-image-label" key={item.path} title={item.path}>{item.kind === "folder" ? "Folder" : "File"}: {item.label}</div>)}
         {pickedLabel ? <div className="sent-image-label">{pickedLabel}</div> : null}
-        {draft === null ? review ? <ReviewLaunchReceipt receipt={review} text={text} /> : text : (
+        {draft === null ? review ? <ReviewLaunchReceipt receipt={review} text={text} /> : origin ? (
+          <>
+            <span className="tg-origin">
+              <Icon name="telegram" size={12} label="From Telegram" />
+              {origin.topic ? <span className="tg-origin-topic">{origin.topic}</span> : null}
+              {origin.voice ? <Icon name="mic" size={12} label="Voice note" /> : null}
+            </span>{" "}
+            {origin.text}
+          </>
+        ) : text : (
           <form className="user-msg-edit" onSubmit={(e) => {
             e.preventDefault();
             if ((draft.trim() || hasContext) && onEdit?.(draft, context, itemId)) { returnFocus.current = true; setDraft(null); }

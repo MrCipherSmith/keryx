@@ -89,6 +89,8 @@ export interface AssistantRequest {
   sessionStateRef: string;
   /** Session name for display only; never an input to a decision. */
   sessionName?: string;
+  /** What the session's current turn was asked to do, redacted and clipped; for display only, never an input to a decision. */
+  sessionTask?: string;
   /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
   asker?: AssistantAsker;
   /**

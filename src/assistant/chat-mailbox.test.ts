@@ -56,7 +56,7 @@ describe("mirroring the app chat", () => {
     queueMirror(dir, "assistant", "**Done**, see `a.ts`", T0);
     expect(await flush()).toBe(2);
 
-    expect(sentTexts()).toEqual(["👤 <b>You</b> · in the app\nrun &lt;the&gt; tests", "🤖 <b>Assistant</b>\n<b>Done</b>, see <code>a.ts</code>"]);
+    expect(sentTexts()).toEqual(["👤 <b>You</b> · in the app\nrun &lt;the&gt; tests", "<b>Done</b>, see <code>a.ts</code>"]);
     expect(api.topics().map((topic) => topic.name)).toEqual([TELEGRAM.topicName]);
     expect(listMirror(dir)).toEqual([]);
   });
@@ -322,7 +322,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
 
     expect(seen).toEqual(["--format transcript -q"]);
-    expect(api.sent.at(-1)?.text).toBe("🎤 <i>what is &lt;running&gt; now</i>");
+    expect(api.sent.at(-1)?.text).toBe("🎤 <blockquote expandable>what is &lt;running&gt; now</blockquote>");
     expect(api.chatActions.some((action) => action.action === "typing")).toBe(true);
     expect(listIncoming(dir).map((entry) => [entry.text, entry.voice])).toEqual([[`${VOICE_TASK_TAG} what is <running> now`, true]]);
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀"]);
@@ -522,7 +522,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     const deps = { bot: api, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } };
     await flushMirror(deps);
     await flushVoice(deps);
-    const text = api.sent.find((message) => message.text.includes("Two tests fail.") && message.text.includes("Assistant"));
+    const text = api.sent.find((message) => message.text === "Two tests fail.");
     expect(text?.messageThreadId).toBe(threadId);
     expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
     expect(api.sent.find((message) => message.text.includes("Said aloud"))?.messageThreadId).toBe(threadId);

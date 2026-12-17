@@ -345,7 +345,7 @@ describe("a voice note through a live run", () => {
     await until(() => api.sentVoices.length === 1, "the voice note");
     await until(() => api.sent.some((message) => message.text.startsWith("🔊 <b>Said aloud</b>")), "the quote");
 
-    expect(api.sent.map((message) => message.text)).toContain("🎤 <i>how many tests fail</i>");
+    expect(api.sent.map((message) => message.text)).toContain("🎤 <blockquote expandable>how many tests fail</blockquote>");
     expect(api.reactions.map((reaction) => reaction.emoji)).toEqual(["👀", "👍"]);
     expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
     expect(api.sent.at(-1)?.text).toBe("🔊 <b>Said aloud</b>\n<blockquote expandable>Two tests fail in the cart module.</blockquote>");

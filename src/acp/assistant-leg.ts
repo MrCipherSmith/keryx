@@ -119,6 +119,8 @@ export interface ApprovalLegContext {
   sessionId: string;
   project: string;
   sessionName?: string | undefined;
+  /** What the session's current turn was asked to do; display only. */
+  sessionTask?: string | undefined;
   tool: string;
   input: string;
   meta?: ApprovalMeta;
@@ -132,6 +134,8 @@ export interface AskLegContext {
   sessionId: string;
   project: string;
   sessionName?: string | undefined;
+  /** What the session's current turn was asked to do; display only. */
+  sessionTask?: string | undefined;
   request: AskUserRequest;
   stateRef: string;
 }
@@ -151,6 +155,19 @@ const UNNAMED_TITLES: ReadonlySet<string> = new Set(["", "New session", "Untitle
 function sessionNameField(title: string | undefined): { sessionName?: string } {
   const name = clip(title?.trim() ?? "", 200);
   return UNNAMED_TITLES.has(name) || redactSensitiveText(name) !== name ? {} : { sessionName: name };
+}
+
+/** Longest task text a card carries, in characters. */
+const SESSION_TASK_MAX = 280;
+
+/**
+ * The turn's prompt as a short "working on" line: redacted, whitespace collapsed, clipped with an ellipsis.
+ * Left out when nothing is left. Display only; it never reaches the model proposal.
+ */
+function sessionTaskField(task: string | undefined): { sessionTask?: string } {
+  const text = redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
+  if (text.length === 0) return {};
+  return { sessionTask: text.length > SESSION_TASK_MAX ? `${text.slice(0, SESSION_TASK_MAX - 1).trimEnd()}…` : text };
 }
 
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
@@ -269,6 +286,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...sessionNameField(context.sessionName),
+          ...sessionTaskField(context.sessionTask),
           ...askerField,
         };
         void askViaAssistant(request, { ...base, signal }).then((result) => {
@@ -323,6 +341,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...sessionNameField(context.sessionName),
+          ...sessionTaskField(context.sessionTask),
           ...askerField,
         };
         const pending = askViaAssistant(request, { ...base, signal });

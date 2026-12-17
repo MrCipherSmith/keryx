@@ -26,7 +26,8 @@ const FOLDED_MAX = 4000;
 
 const HEADER: Record<MirrorKind, string> = {
   you: "👤 <b>You</b> · in the app",
-  assistant: "🤖 <b>Assistant</b>",
+  // The bot's own name already says who speaks: the reply needs no header of its own.
+  assistant: "",
   note: "",
 };
 
@@ -53,7 +54,7 @@ function foldedReply(text: string): string | undefined {
   const tailHtml = renderTelegramHtml(tail);
   // Entities cannot nest in a blockquote: code and quotes stay outside, so such a tail is not folded.
   if (/<pre|<blockquote/.test(tailHtml)) return undefined;
-  const html = `${HEADER.assistant}\n${headHtml}\n<blockquote expandable>${tailHtml}</blockquote>`;
+  const html = `${HEADER.assistant === "" ? "" : `${HEADER.assistant}\n`}${headHtml}\n<blockquote expandable>${tailHtml}</blockquote>`;
   return html.length <= FOLDED_MAX && checkTelegramHtml(html).ok ? html : undefined;
 }
 

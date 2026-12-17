@@ -12,7 +12,7 @@ const entry = (kind: "you" | "assistant" | "note", text: string) => ({ kind, tex
 describe("mirrored chat lines", () => {
   test("headers carry one icon and a bold speaker; a note is an italic info line", () => {
     expect(renderMirror(entry("you", "hi <b>")).map((m) => m.text)).toEqual(["👤 <b>You</b> · in the app\nhi &lt;b&gt;"]);
-    expect(renderMirror(entry("assistant", "**ok**")).map((m) => m.text)).toEqual(["🤖 <b>Assistant</b>\n<b>ok</b>"]);
+    expect(renderMirror(entry("assistant", "**ok**")).map((m) => m.text)).toEqual(["<b>ok</b>"]);
     expect(renderMirror(entry("note", "paused <now>"))[0]).toEqual({ text: "ℹ️ <i>paused &lt;now&gt;</i>", parseMode: "HTML" });
   });
 
@@ -20,7 +20,7 @@ describe("mirrored chat lines", () => {
     const text = `${"First paragraph, readable at once. ".repeat(14)}\n\n${"Second paragraph with more detail. ".repeat(20)}`;
     const [message, ...more] = renderMirror(entry("assistant", text));
     expect(more).toEqual([]);
-    expect(message?.text.startsWith("🤖 <b>Assistant</b>\nFirst paragraph")).toBe(true);
+    expect(message?.text.startsWith("First paragraph")).toBe(true);
     expect(message?.text).toContain("<blockquote expandable>Second paragraph");
     expect(message?.text.endsWith("</blockquote>")).toBe(true);
     expect(checkTelegramHtml(message?.text ?? "").ok).toBe(true);
@@ -60,6 +60,20 @@ describe("the approval card", () => {
       { text: "❌ Deny", callback_data: "ast:deny:r1", style: "danger" },
     ]);
     expect(card.inlineKeyboard.at(-1)).toEqual([{ text: "📋 Copy", copyText: "bun test src/a.test.ts" }]);
+  });
+
+  test("the session's task opens the fold, before the reason, and is escaped", () => {
+    const card = shell("bun test", { sessionTask: "Fix the <login> bug & add tests" });
+    expect(card.text).toContain("<blockquote expandable><b>Working on</b>: Fix the &lt;login&gt; bug &amp; add tests\n<b>Why you are asked</b>");
+    expect(card.text.match(/<blockquote/g)).toHaveLength(1);
+    expect(card.text.indexOf("<pre>")).toBeLessThan(card.text.indexOf("Working on"));
+    expect(checkTelegramHtml(card.text).ok).toBe(true);
+  });
+
+  test("no task, no Working on line", () => {
+    const card = shell("bun test");
+    expect(card.text).not.toContain("Working on");
+    expect(card.text).toContain("<blockquote expandable><b>Why you are asked</b>");
   });
 
   test("the copy button exists at 256 characters and is gone at 257", () => {

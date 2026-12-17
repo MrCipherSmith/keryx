@@ -66,6 +66,24 @@ test("keryx's gate note renders apart from the reply, with its tag and its list 
   expect(Array.from(note?.querySelectorAll("li") ?? []).map((li) => li.textContent)).toEqual(["census incomplete", "observations not reconciled"]);
 });
 
+test("a Telegram-origin user message shows a chip with the topic and a voice mark, not the bracket text", async () => {
+  const voice = "[Voice note from Telegram, transcribed. A short spoken recap of your reply is sent back as a voice note automatically: answer in text as usual and do not say you cannot reply by voice.]";
+  await show([
+    { kind: "user", id: 1, text: `[Telegram, project topic "keryx-demo" — /Users/x/.cache/keryx-demo] ${voice} Пришли мне ответ` },
+    { kind: "user", id: 2, text: "plain message" },
+  ]);
+  const bubbles = host.querySelectorAll(".user-msg");
+  const first = bubbles[0]!;
+  expect(first.querySelector('[aria-label="From Telegram"]')).not.toBeNull();
+  expect(first.querySelector(".tg-origin-topic")?.textContent).toBe("keryx-demo");
+  expect(first.querySelector('[aria-label="Voice note"]')).not.toBeNull();
+  expect(first.textContent).toContain("Пришли мне ответ");
+  expect(first.textContent).not.toContain("[Telegram");
+  expect(first.textContent).not.toContain("Voice note from Telegram");
+  expect(bubbles[1]!.querySelector(".tg-origin")).toBeNull();
+  expect(bubbles[1]!.textContent).toBe("plain message");
+});
+
 test("the app's own notice stays plain text", async () => {
   await show([{ kind: "notice", id: 1, level: "error", text: "**not** markdown" }]);
   const note = host.querySelector(".notice.notice-error");

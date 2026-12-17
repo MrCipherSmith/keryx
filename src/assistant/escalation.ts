@@ -436,10 +436,13 @@ const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "✅ Allow", deny: "�
 const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: "success", deny: "danger" };
 /** Telegram's copy_text limit, in characters. */
 const COPY_MAX = 256;
+/** Longest "Working on" text the card shows, in characters. */
+const TASK_MAX = 300;
 
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
   const session = request.sessionName?.trim() ?? "";
+  const task = oneLine(request.sessionTask ?? "", TASK_MAX);
   const raw = fullRequestText(request);
   const hiddenChars = hasHiddenChars(raw);
   const shownText = (text: string): string => markHidden(redactSensitiveText(text));
@@ -469,12 +472,14 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     `${ask ? "❓ <b>Question</b>" : "🔐 <b>Allow?</b>"} · <b>${escapeHtml(projectTitle(request))}</b>${session.length === 0 ? "" : ` · ${escapeHtml(oneLine(session, FIELD_MAX))}`}`,
     escapeHtml(wantText(request)),
     ...blocks,
-    // The reason and the suggestion are secondary: folded, plain text only (entities cannot nest in a quote).
-    `<blockquote expandable><b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}${
-      view.suggestion === undefined
-        ? ""
-        : `\n<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`
-    }</blockquote>`,
+    // The context, the reason and the suggestion are secondary: one fold, plain text only (entities cannot nest in a quote).
+    `<blockquote expandable>${[
+      ...(task.length === 0 ? [] : [`<b>Working on</b>: ${escapeHtml(task)}`]),
+      `<b>Why you are asked</b>: ${escapeHtml(escalationReasonText(view.reason))}`,
+      ...(view.suggestion === undefined
+        ? []
+        : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`]),
+    ].join("\n")}</blockquote>`,
   ];
   if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
