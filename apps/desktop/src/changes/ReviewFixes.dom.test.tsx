@@ -196,3 +196,21 @@ test("F3: closeReviewFor closes the view of that project only", async () => {
   store.closeReviewFor("/p");
   expect(store.reviewOpenState().open).toBeFalse();
 });
+
+test("GX4: the old-side blame under the Local base is read again when HEAD moves and the diff is re-read", async () => {
+  const blamed: string[] = [];
+  let reads = 0;
+  const api: ReviewApi = {
+    ...apiOf(),
+    fileDiff: async (_cwd, _base, path): Promise<FileDiff> => ({ path, status: "M", binary: false, tooLarge: false, text: TWO_HUNKS + "\n".repeat(reads++) }),
+    blame: async (_cwd, rev) => (void blamed.push(rev), { rev, lines: {}, timedOut: false }),
+    settings: { load: async () => ({ changesReview: { layout: "unified", wrap: false, blame: true } }) as unknown as Settings, save: SETTINGS.save },
+  };
+  await act(async () => root.render(React.createElement(ReviewMode, { cwd: "/p", onClose: () => {}, api, diffWidth: 1200 })));
+  await flush();
+  const before = blamed.filter((rev) => rev === "HEAD").length;
+  expect(before > 0).toBeTrue();
+  await click(host.querySelector("[aria-label=\"Refresh review\"]")!);
+  await flush();
+  expect(blamed.filter((rev) => rev === "HEAD").length > before).toBeTrue();
+});
