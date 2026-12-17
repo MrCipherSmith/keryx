@@ -28,7 +28,7 @@ providerAccountCounters?: Record<string /* type */, number>; // highest n ever i
 
 ### Resolver — new `src/lib/provider-accounts.ts`
 
-`providerTypeOf(id, dir)`, `providerAccountName(id, dir)`, `listProviderAccounts(dir)`, `addProviderAccount(type, {name?}, dir)` → id, `renameProviderAccount`, `removeProviderAccount`, `nextAccountId(type, dir)`, `accountCredentialEnv(id, env, dir)` (for a non-first account: the type's env key overridden by the account's key or OAuth access; first account: env unchanged), name validation (non-empty, ≤ 64 chars, no control characters and no format characters `\p{Cf}`, not a reserved provider name — a built-in or custom provider id, or a type id — and unique among accounts, case-insensitively).
+`providerTypeOf(id, dir)`, `providerAccountName(id, dir)`, `listProviderAccounts(dir)`, `addProviderAccount(type, {name?}, dir)` → id, `renameProviderAccount`, `removeProviderAccount`, `nextAccountId(type, dir)`, `accountCredentialEnv(id, env, dir)` (for a non-first account: the type's env key overridden by the account's key or OAuth access; first account: env unchanged), name validation (the name is trimmed and NFC-normalised, then: non-empty, ≤ 64 chars, no control characters, no format characters `\p{Cf}`, no line or paragraph separators U+2028/U+2029; unique among accounts and not equal to any account id — a stored account id, the type of a stored account, or the id of any type that can have accounts — both compared case-insensitively. Names of other built-in providers and of custom providers are not refused).
 
 ### Steps (each a flow task)
 
