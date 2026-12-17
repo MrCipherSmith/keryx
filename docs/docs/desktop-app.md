@@ -585,6 +585,13 @@ project's topic, or as a voice note) comes back into the chat with a Telegram
 mark. The chat has the same voice controls as a project session. See the guide
 for what leaves the machine.
 
+The chat starts in trust mode, and the mode you pick is remembered; a turn with
+untrusted content still asks. When the chat sends text to a project session,
+that session's reply, or a note that its turn failed, was stopped or closed,
+comes back to the assistant and is passed on to you. In Telegram the replies
+are threaded under your message, and a live status message (time, tokens, phase
+and the last steps) is pinned while a turn runs.
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves
