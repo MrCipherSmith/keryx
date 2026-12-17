@@ -91,6 +91,22 @@ describe("Next to check", () => {
   });
 });
 
+describe("a target that cannot be shown", () => {
+  test("is forgotten so the next ⌘J moves on; a shown one is not", async () => {
+    const forgotten: string[] = [];
+    const forget = async (id: string) => { forgotten.push(id); };
+    m.forgetUnshown(true, "s1", forget);
+    expect(forgotten).toEqual([]);
+    m.forgetUnshown(false, "s2", forget);
+    expect(forgotten).toEqual(["s2"]);
+  });
+
+  test("a host that fails to forget is ignored", async () => {
+    m.forgetUnshown(false, "s3", async () => { throw new Error("no host"); });
+    await Promise.resolve();
+  });
+});
+
 describe("the ⌘J key", () => {
   test("matches Meta+J only", () => {
     expect(m.isNextToCheckKey(key())).toBe(true);

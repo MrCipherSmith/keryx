@@ -15,7 +15,7 @@ import {
 import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
-import { checkNext, useNextToCheckShortcut } from "./session/nextToCheck";
+import { checkNext, forgetUnshown, useNextToCheckShortcut } from "./session/nextToCheck";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { openReview } from "./changes/reviewOpen";
@@ -522,12 +522,16 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   }, [revealSession]);
   // ⌘J and the palette's "Next to check": the host picks the session (waiting first, then not viewed, oldest first).
   const nextToCheckAct = useMemo(() => ({
-    open: (sessionId: string) => openListedSession(sessionId),
+    open: (sessionId: string) => {
+      revealSession();
+      void acp.current.loadSession(sessionId).then(shown => forgetUnshown(shown, sessionId));
+    },
     notice: (text: string) => acp.current.notify("info", text),
-  }), [openListedSession]);
+  }), [revealSession]);
   useNextToCheckShortcut(nextToCheckAct.open, nextToCheckAct.notice);
   useEffect(() => watchNativeOpenSession(id => {
     if (acp.current.showHeldSession(id)) revealSession();
+    else forgetUnshown(false, id);
   }), [revealSession]);
   const flowCards = useRef(flows.cards);
   flowCards.current = flows.cards;

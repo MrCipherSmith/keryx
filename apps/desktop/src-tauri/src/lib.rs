@@ -196,6 +196,7 @@ pub fn run() {
             projects::attention_next,
             projects::session_shown,
             projects::not_viewed_list,
+            projects::session_forgotten,
             review_window::review_detach,
             review_window::review_reattach,
             review_window::review_close,
