@@ -25,7 +25,6 @@ import { randomBytes } from "node:crypto";
 import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
-import { isCompiledBinaryEntry } from "../lib/self-invocation";
 import type { BotApi } from "../remote/types";
 import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
@@ -48,6 +47,7 @@ import {
   type TelegramLoopState,
 } from "./telegram-runtime";
 import type { AssistantRequest } from "./types";
+import { selfEntryArgs } from "../lib/self-invocation";
 
 // The relay probe and the pid and state files live in ./telegram-runtime, which a chat session can import
 // without the runner; they stay importable from here for the callers that already do.
@@ -408,9 +408,8 @@ export async function startAssistant(options: StartAssistantOptions = {}): Promi
 
   const entry = options.entry ?? process.argv[1];
   // Without the safe flags the child re-execs itself (src/lib/safe-exec.ts), and the process that writes the
-  // pid file is then not the one spawned here. A compiled binary takes no Bun flags.
-  const flags = entry === undefined || isCompiledBinaryEntry(entry) ? [] : SAFE_BUN_SPAWN_ARGS;
-  const args = [...flags, ...(entry === undefined ? [] : [entry]), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
+  // pid file is then not the one spawned here. A compiled binary gets neither the flags nor an entry.
+  const args = [...selfEntryArgs(entry, SAFE_BUN_SPAWN_ARGS), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
   let child: SpawnedChild;
   try {
     child = (options.spawn ?? defaultSpawn)(process.execPath, args, { detached: true, stdio: "ignore", env: process.env });

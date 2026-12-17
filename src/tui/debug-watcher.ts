@@ -18,6 +18,7 @@ import { closeSync, constants, openSync, readdirSync, readFileSync, readlinkSync
 import path from "node:path";
 import { appendOwnerOnlyLine } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+import { selfEntryArgs } from "../lib/self-invocation";
 import type { DebugRun } from "./debug-log";
 
 const EPOLLIN = 0x1;
@@ -265,8 +266,8 @@ export function spawnDebugWatcher(run: DebugRun): number | undefined {
     // R1-01: when `entry` is a bun-run source/bundle path, this respawns
     // `bun <entry>` directly, bypassing the shebang — the safe flags must
     // ride along too (they would be nonsense args to a compiled `keryx`
-    // binary, so only added alongside `entry`). See `src/lib/safe-exec.ts`.
-    ...(entry !== undefined ? [...SAFE_BUN_SPAWN_ARGS, entry] : []),
+    // binary, which gets neither). See `src/lib/safe-exec.ts`.
+    ...selfEntryArgs(entry, SAFE_BUN_SPAWN_ARGS),
     "shell",
     "--debug-watcher",
     "--pid",

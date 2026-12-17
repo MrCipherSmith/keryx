@@ -13,6 +13,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- A compiled `keryx` (the one bundled with Keryx Desktop) starts its own background processes again: `assistant start`
+  no longer fails with "did not report ready in time", and the same fault is fixed for the shell's debug watcher,
+  auto-review and review-layers refresh.
+- A reopened ACP session shows a refused or failed tool call as failed, not as completed.
+- Keryx Desktop: bringing a project to the front takes the assistant chat back instead of leaving its last state
+  with "open in another window".
 - A request from an opted-in session (`KERYX_ASSISTANT=1`) is no longer dropped because its project path has a
   digit-only folder name, which the redactor read as a phone number. A request the assistant inbox does refuse now
   leaves an `undelivered` line with the reason in the assistant journal.
