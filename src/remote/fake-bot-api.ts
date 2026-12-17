@@ -71,6 +71,8 @@ export interface FakeSentMessage {
   inlineKeyboard?: InlineKeyboard;
   /** Set when the message was sent with `force_reply` (flow 401). */
   forceReply?: { placeholder?: string };
+  /** The message this one answers (`reply_parameters.message_id`). */
+  replyToMessageId?: number;
   at: number;
 }
 
@@ -95,6 +97,16 @@ export interface FakeReaction {
   at: number;
 }
 
+/** One pin or unpin of a message. */
+export interface FakePin {
+  kind: "pin" | "unpin";
+  messageId: number;
+  chatId: number;
+  /** For a pin: whether it was pinned silently. */
+  disableNotification?: boolean;
+  at: number;
+}
+
 export interface FakeChatAction {
   chatId: number;
   action: BotChatAction;
@@ -108,6 +120,7 @@ export interface FakeSentVoice {
   chatId: number;
   messageThreadId?: number;
   bytes: number;
+  replyToMessageId?: number;
   filename?: string;
   caption?: string;
   parseMode?: "HTML";
@@ -144,6 +157,8 @@ export type FakeMethod =
   | "setMyCommands"
   | "setMessageReaction"
   | "sendChatAction"
+  | "pinChatMessage"
+  | "unpinChatMessage"
   | "sendVoice"
   | "getFile"
   | "downloadFile"
@@ -182,6 +197,10 @@ export class FakeBotApi implements BotApi {
   private readonly files = new Map<string, { filePath: string; bytes: Uint8Array }>();
   /** Every successful chat action, in order. */
   readonly chatActions: FakeChatAction[] = [];
+  /** Every successful pin and unpin, in order. */
+  readonly pins: FakePin[] = [];
+  /** The messages pinned now. */
+  readonly pinned = new Set<number>();
   /** The last command menu the bot set, and every call. */
   myCommands: BotCommandMenuEntry[] = [];
   readonly myCommandsCalls: BotCommandMenuEntry[][] = [];
@@ -206,6 +225,7 @@ export class FakeBotApi implements BotApi {
   private botCanManageTopics = true;
   private botStatus = "administrator";
   private botCanReact = true;
+  private botCanPin = true;
   private richSupport: FakeRichSupport = "allowed";
   private readonly botId: number;
   private readonly botUsername: string;
@@ -238,6 +258,8 @@ export class FakeBotApi implements BotApi {
       setMyCommands: (params) => this.setCommandsFor(label, params),
       setMessageReaction: (params) => this.reactFor(label, params),
       sendChatAction: (params) => this.chatActionFor(label, params),
+      pinChatMessage: (params) => this.pinFor(label, params),
+      unpinChatMessage: (params) => this.unpinFor(label, params),
       sendVoice: (params) => this.sendVoiceFor(label, params),
       getFile: (params) => this.getFileFor(label, params),
       downloadFile: (params) => this.downloadFileFor(label, params),
@@ -340,6 +362,11 @@ export class FakeBotApi implements BotApi {
   /** Whether the bot may put reactions on messages. Off: `setMessageReaction` is a 400, as in a group that forbids it. */
   setBotCanReact(canReact: boolean): void {
     this.botCanReact = canReact;
+  }
+
+  /** Whether the bot may pin messages. Off: `pinChatMessage` and `unpinChatMessage` are a 400, as for a bot without the right. */
+  setBotCanPin(canPin: boolean): void {
+    this.botCanPin = canPin;
   }
 
   /** The reaction currently on a message (the last call wins), if any. */
@@ -499,6 +526,14 @@ export class FakeBotApi implements BotApi {
 
   sendChatAction(params: { chatId: number; action: BotChatAction; messageThreadId?: number }): Promise<void> {
     return this.defaultClient.sendChatAction(params);
+  }
+
+  pinChatMessage(params: { chatId: number; messageId: number; disableNotification?: boolean }): Promise<void> {
+    return this.pinFor("default", params);
+  }
+
+  unpinChatMessage(params: { chatId: number; messageId: number }): Promise<void> {
+    return this.unpinFor("default", params);
   }
 
   sendVoice(params: SendVoiceParams): Promise<{ message_id: number }> {
@@ -667,6 +702,7 @@ export class FakeBotApi implements BotApi {
       ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),
       ...(params.inlineKeyboard === undefined ? {} : { inlineKeyboard: params.inlineKeyboard }),
       ...(params.forceReply === undefined ? {} : { forceReply: params.forceReply }),
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
       at: this.now(),
     });
     return { message_id: messageId };
@@ -870,6 +906,33 @@ export class FakeBotApi implements BotApi {
     });
   }
 
+  private async pinFor(label: string, params: { chatId: number; messageId: number; disableNotification?: boolean }): Promise<void> {
+    this.begin("pinChatMessage", label);
+    if (params.chatId !== this.chatId) {
+      throw rejected("pinChatMessage", 400, "Bad Request: chat not found");
+    }
+    if (!this.botCanPin) {
+      throw rejected("pinChatMessage", 400, "Bad Request: not enough rights to manage pinned messages in the chat");
+    }
+    if (params.messageId > this.messageSeq || params.messageId <= 0) {
+      throw rejected("pinChatMessage", 400, "Bad Request: message to pin not found");
+    }
+    this.pinned.add(params.messageId);
+    this.pins.push({ kind: "pin", messageId: params.messageId, chatId: params.chatId, disableNotification: params.disableNotification ?? true, at: this.now() });
+  }
+
+  private async unpinFor(label: string, params: { chatId: number; messageId: number }): Promise<void> {
+    this.begin("unpinChatMessage", label);
+    if (params.chatId !== this.chatId) {
+      throw rejected("unpinChatMessage", 400, "Bad Request: chat not found");
+    }
+    if (!this.botCanPin) {
+      throw rejected("unpinChatMessage", 400, "Bad Request: not enough rights to manage pinned messages in the chat");
+    }
+    this.pinned.delete(params.messageId);
+    this.pins.push({ kind: "unpin", messageId: params.messageId, chatId: params.chatId, at: this.now() });
+  }
+
   private async sendVoiceFor(label: string, params: SendVoiceParams): Promise<{ message_id: number }> {
     this.begin("sendVoice", label);
     if (params.chatId !== this.chatId) {
@@ -903,6 +966,7 @@ export class FakeBotApi implements BotApi {
       chatId: params.chatId,
       ...(params.messageThreadId === undefined ? {} : { messageThreadId: params.messageThreadId }),
       bytes: params.voice.byteLength,
+      ...(params.replyToMessageId === undefined ? {} : { replyToMessageId: params.replyToMessageId }),
       ...(params.filename === undefined ? {} : { filename: params.filename }),
       ...(params.caption === undefined ? {} : { caption: params.caption }),
       ...(params.parseMode === undefined ? {} : { parseMode: params.parseMode }),

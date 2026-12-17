@@ -36,7 +36,7 @@ import {
 } from "../platform/assistant";
 import { answerAgentRequest } from "../session/agentRequests";
 import { DialogQueue, type PendingAsk, type PendingPermission } from "../session/dialogQueue";
-import { initialState, pendingQueueSend, reducer, shownView, type Action, type QueueEdit, type RoutedUpdate } from "../session/reducer";
+import { initialState, pendingQueueSend, reducer, shownView, type Action, type ConvState, type QueueEdit, type RoutedUpdate } from "../session/reducer";
 import { buildUserPrompt } from "../session/userPrompt";
 import {
   ASSISTANT_CWD,
@@ -48,6 +48,7 @@ import {
   type ChatSessionStore,
   type ChatStatus,
 } from "./assistantChatModel";
+import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
 
 /** What the chat needs from the host; the platform by default, a fake in tests. */
@@ -85,6 +86,14 @@ const INCOMING_METHOD = "_keryx/assistant/incoming";
 const INCOMING_MAX_AGE_MS = 10 * 60_000;
 /** The composer's hold while New chat waits for keryx's new session. */
 const NEW_CHAT_STARTING = "Starting a new chat… Send once it opens.";
+
+/**
+ * A turn runs in the chat: this view's, or one keryx started by itself (a project session's reply coming back,
+ * `remoteTurn`). A prompt sent meanwhile would be refused as busy, so it joins the queue instead.
+ */
+function chatBusy(conv: ConvState | undefined): boolean {
+  return conv !== undefined && (conv.busy || !!conv.remoteTurn);
+}
 
 interface Live {
   client: AcpClient | null;
@@ -160,6 +169,18 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     dispatch({ t: "connectionReset" });
   }, [dialogs, dispatch]);
 
+  /** The assistant runs in trust unless the operator chose another mode: move a session that opened elsewhere. */
+  const applyDefaultMode = useCallback(async (client: AcpClient, sessionId: string, modes: { currentModeId?: string; availableModes?: Array<{ id: string }> } | null | undefined) => {
+    const wanted = assistantModeToApply(modes);
+    if (wanted === undefined) return;
+    try {
+      await client.request("session/set_mode", { sessionId, modeId: wanted });
+      if (live.current.client === client) dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: wanted } }] });
+    } catch {
+      // The chip keeps showing what the session really runs in.
+    }
+  }, [dispatch]);
+
   /** Load the chat's session; while a turn another view started is still running keryx refuses, so try again later. */
   const loadSession = useCallback(async (client: AcpClient, gen: number, sessionId: string): Promise<"loaded" | "busy" | "gone"> => {
     const l = live.current;
@@ -168,6 +189,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       const r = await client.request<LoadSessionResult>("session/load", { sessionId, cwd: ASSISTANT_CWD, mcpServers: [] });
       if (l.gen !== gen || l.client !== client) return "gone";
       dispatch({ t: "loadDone", sessionId, modes: r?.modes, configOptions: r?.configOptions, show: true });
+      void applyDefaultMode(client, sessionId, r?.modes);
       return "loaded";
     } catch (e) {
       // The connection ended under the load (an exit, a detach): its own handler says so.
@@ -179,7 +201,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
       return "gone";
     }
-  }, [dispatch]);
+  }, [dispatch, applyDefaultMode]);
 
   const scheduleReload = useCallback((client: AcpClient, gen: number, sessionId: string) => {
     const l = live.current;
@@ -338,6 +360,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
         sessionId = r.sessionId;
         dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+        void applyDefaultMode(client, sessionId, r.modes);
       }
       l.sessionId = sessionId;
       host.sessions.write(sessionId);
@@ -428,7 +451,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const l = live.current;
     const client = l.client;
     const previous = l.sessionId;
-    if (startingChat.current || !client || !l.initialized || l.turn || (previous && winRef.current.convs[previous]?.busy)) return false;
+    if (startingChat.current || !client || !l.initialized || l.turn || (previous && chatBusy(winRef.current.convs[previous]))) return false;
     startingChat.current = true;
     setNewChatBusy(true);
     try {
@@ -436,6 +459,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (l.client !== client) return false;
       if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
       dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+      void applyDefaultMode(client, r.sessionId, r.modes);
       // What Stop left in the queue goes with the operator into the new chat, paused: they send it or delete it.
       const carried = previous && previous !== r.sessionId ? (winRef.current.convs[previous]?.queue ?? []).map((q) => q.text) : [];
       for (const t of carried) dispatch({ t: "queueAdd", sessionId: r.sessionId, text: t });
@@ -462,7 +486,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const client = l.client;
     const sessionId = l.sessionId;
     if (startingChat.current || !client || !l.initialized || !sessionId || l.turn || !text.trim()) return false;
-    if (winRef.current.convs[sessionId]?.busy) return false;
+    if (chatBusy(winRef.current.convs[sessionId])) return false;
     const sendId = ++sendSequence.current;
     l.turn = true;
     dispatch({ t: "userSent", sessionId, sendId, text });
@@ -500,7 +524,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const sessionId = l.sessionId;
     // New chat is switching sessions: the message is neither sent nor queued into the session it leaves.
     if (startingChat.current || !l.client || !l.initialized || !sessionId || !text.trim()) return false;
-    if (l.turn || winRef.current.convs[sessionId]?.busy) {
+    if (l.turn || chatBusy(winRef.current.convs[sessionId])) {
       dispatch({ t: "queueAdd", sessionId, text });
       return true;
     }
@@ -564,6 +588,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (!client || !sessionId) return;
     try {
       await client.request("session/set_mode", { sessionId, modeId });
+      rememberAssistantMode(modeId);
       if (l.client === client) dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: modeId } }] });
     } catch (e) {
       if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change mode: ${errMessage(e)}` });

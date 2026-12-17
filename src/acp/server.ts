@@ -91,7 +91,7 @@ import {
   type AcpTurnSettings,
 } from "./models";
 import { buildAcpSessionTools } from "./roster";
-import { AcpClientRequests, type LateAnswerListener } from "./client-requests";
+import { AcpClientRequests, type AcpClientRequestOutcome, type LateAnswerListener } from "./client-requests";
 import { AcpDispatcher, type AcpDispatchOutcome } from "./dispatch";
 import { AcpLineFramer, encodeAcpMessage } from "./framing";
 import {
@@ -133,6 +133,7 @@ import {
   type AcpSetSessionConfigOptionResponse,
   type AcpStopReason,
   ACP_CANCEL_REQUEST_METHOD,
+  KERYX_ASSISTANT_PROJECT_TURN_UPDATE,
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
@@ -182,6 +183,14 @@ import {
   type AcpAssistantToolsInput,
   type SendToProjectFn,
 } from "./assistant-tools";
+import {
+  clientReturnsProjectReplies,
+  parseProjectReply,
+  projectFollowUpHeadline,
+  projectFollowUpPrompt,
+  ProjectReplyWaits,
+  type ProjectFollowUp,
+} from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
@@ -716,6 +725,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     hubPreview?: string;
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
+    /**
+     * Assistant profile: the Telegram project topic the turn's message came from, so a project session's reply to a
+     * send this turn makes goes back to the same topic (`assistant-project-replies.ts`).
+     */
+    assistantTopic?: string;
   }
   const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
@@ -723,7 +737,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** Who started a turn, when it was not the client's own `session/prompt`. */
   type PromptOrigin =
     | { source: "telegram"; sessionId: string; generation: string; actorId: number; updateId: number; text: string }
-    | { source: "hub"; text: string };
+    | { source: "hub"; text: string }
+    // Assistant profile: a project session's reply to the assistant's `project_session_send` came back.
+    | { source: "project-reply"; followUp: ProjectFollowUp };
 
   // Shell profile, per session, off until `/remote-control hub on`: nothing is sent and no preview text is kept
   // before that. A model turn's `hubTurnId` is minted either way, so a share opened mid-turn can name the turn.
@@ -913,6 +929,64 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     },
     logError: (message) => options.logError(`acp: ${message}`),
   });
+  /**
+   * Assistant profile (`assistant-project-replies.ts`): the sends whose project session's reply keryx waits on, and the
+   * replies that wait for their assistant session to be free. A reply starts a turn of origin `project-reply`.
+   */
+  const projectReplies = new ProjectReplyWaits();
+  let followUpRetry: ReturnType<typeof setTimeout> | undefined;
+  /**
+   * Start the oldest reply held for `sessionId` when the session is free. A running turn starts it when it ends; a
+   * session that is only opening (a load) is looked at again shortly.
+   */
+  const startFollowUp = (sessionId: string): void => {
+    if (stopping || !projectReplies.holds(sessionId)) return;
+    const state = registry.get(sessionId);
+    if (state === undefined || !registry.canPersist(sessionId)) {
+      const dropped = projectReplies.dropSession(sessionId);
+      if (dropped > 0) options.logError(`acp: session ${sessionId}: ${dropped} project repl${dropped === 1 ? "y" : "ies"} dropped: the session is not held here`);
+      return;
+    }
+    if (activeTurns.has(sessionId)) return;
+    if (opening.has(sessionId) || childWakes.isWaking(sessionId)) {
+      if (followUpRetry === undefined) {
+        followUpRetry = setTimeout(() => {
+          followUpRetry = undefined;
+          startFollowUp(sessionId);
+        }, 1000);
+        followUpRetry.unref?.();
+      }
+      return;
+    }
+    const followUp = projectReplies.next(sessionId);
+    if (followUp === undefined) return;
+    // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
+    void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
+      options.logError(`acp: session ${sessionId}: the project reply turn failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
+  };
+
+  /**
+   * `_keryx/assistant/project_reply` (assistant profile): the turn a send started in a project's session ended. A reply
+   * to a send keryx is not waiting on (never sent, already answered, a client that did not declare the capability) is
+   * ignored.
+   */
+  function handleProjectReply(params: unknown): void {
+    const reply = parseProjectReply(params);
+    if ("invalid" in reply) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: ${reply.invalid}`);
+      return;
+    }
+    const followUp = projectReplies.settle(reply);
+    if (followUp === undefined) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
+      return;
+    }
+    const dropped = projectReplies.hold(followUp);
+    if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project replies waiting; the oldest was dropped`);
+    startFollowUp(followUp.wait.sessionId);
+  }
+
   /** Delegate-result notes that arrived while the session's turn was running; they join the history when it ends. */
   const pendingDelegateNotes = new Map<string, string[]>();
   /**
@@ -1097,7 +1171,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
     const { project, newSession } = request;
+    // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
+    // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
+    const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
+    const topic = turn?.assistantTopic;
+    const settleWait = (outcome: AcpClientRequestOutcome): void => {
+      if (requestId === undefined || !repliesFollow) return;
+      const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
+      if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) projectReplies.forget(requestId);
+    };
     const reportLate: LateAnswerListener = (late) => {
+      settleWait(late);
       const note = lateSendToProjectNote(project, late, newSession);
       options.logError(`acp: session ${sessionId}: ${note}`);
       sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
@@ -1108,11 +1192,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
+      if (repliesFollow) projectReplies.expect(id, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
     try {
-      return await pending;
+      const outcome = await pending;
+      settleWait(outcome);
+      return outcome;
     } finally {
       signal.removeEventListener("abort", withdraw);
       if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
@@ -1131,7 +1218,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }),
     // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
     ...(clientSendsToProject(state.clientCapabilities)
-      ? { sendToProject: sendToProjectFor(sessionId), sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities) }
+      ? {
+          sendToProject: sendToProjectFor(sessionId),
+          sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
+          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
+        }
       : {}),
   });
 
@@ -3152,6 +3243,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   ): Promise<AcpPromptResponse> {
     const telegram = origin?.source === "telegram" ? origin : undefined;
     const hubText = origin?.source === "hub" ? origin.text : undefined;
+    const projectReply = origin?.source === "project-reply" ? origin.followUp : undefined;
     requireInitialized(ACP_AGENT_METHODS.sessionPrompt);
     const obj = requireObjectParams(params, ACP_AGENT_METHODS.sessionPrompt);
     const sessionId = requireStringField(obj, "sessionId", ACP_AGENT_METHODS.sessionPrompt);
@@ -3215,7 +3307,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     touch(sessionId);
     // §6.3: an operator prompt (the client's, or a Telegram line) resets the session's count of automatic wakes.
     // A Run-results continuation is keryx's turn, not the operator's.
-    if (wake === undefined && terminalResults === undefined) childWakes.operatorPrompt(sessionId);
+    if (wake === undefined && terminalResults === undefined && projectReply === undefined) childWakes.operatorPrompt(sessionId);
     // A review's turn replaces what the session held for the review before it; one sent without settings holds none,
     // so an earlier review's model pools never route a later review's reviewers.
     if (managedReview) {
@@ -3261,7 +3353,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // prompt slipping in beside it would race the switch. A terminal-results prompt's text is the
     // client's display text, never read: it is not a command either.
     // A Hub message is literal input, as in the terminal: a remote line never runs a command.
-    const command = terminalResults === undefined && !resumePreparation && hubText === undefined ? parseAcpSlashPrompt(promptField) : undefined;
+    const command = terminalResults === undefined && !resumePreparation && hubText === undefined && projectReply === undefined ? parseAcpSlashPrompt(promptField) : undefined;
     if (command !== undefined) {
       const slot: AcpActiveTurn = { controller: new AbortController(), cancelled: false, permissionRequestIds: new Set() };
       activeTurns.set(sessionId, slot);
@@ -3279,6 +3371,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           activeTurns.delete(sessionId);
         }
         touch(sessionId);
+        // A project's reply that came while the command held the slot.
+        startFollowUp(sessionId);
       }
     }
 
@@ -3299,7 +3393,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         resource: { uri: bound.launch.issue.url, text: `GitHub issue (updated ${bound.updatedAt})\n${bound.body}` } }] : input);
     const userLine = rendered.text;
     // The operator's own words only: a wake, a Run-results continuation and a recovery turn are keryx's text.
-    if (wake === undefined && terminalResults === undefined && !resumePreparation && !fromAssistant) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
+    if (wake === undefined && terminalResults === undefined && !resumePreparation && !fromAssistant && projectReply === undefined) nameSessionFromPrompt(sessionId, state, renderAcpPrompt(promptField).text);
     // The roster, and why it is exactly what it is: `roster.ts`.
     const tools = sessionTools(sessionId, state);
     const toolNames = tools.map((tool) => tool.definition.name);
@@ -3367,12 +3461,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       controller: new AbortController(),
       cancelled: false,
       permissionRequestIds: new Set(),
-      ...(wake === undefined && terminalResults === undefined && !resumePreparation ? { task: renderAcpPrompt(promptField).text } : {}),
+      ...(wake === undefined && terminalResults === undefined && !resumePreparation
+        ? { task: projectReply !== undefined ? projectFollowUpHeadline(projectReply) : renderAcpPrompt(promptField).text }
+        : {}),
       ...(managedReview && { managedReview }),
       ...(telegram === undefined ? {} : { telegramGeneration: telegram.generation }),
-      // A turn nobody typed is `automatic` to the Hub (review LOGIC-W35-001): a wake from a child agent, and the
-      // turn the client starts by itself to hand back the results of commands the operator ran.
-      ...(wake !== undefined || terminalResults !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
+      // A turn nobody typed is `automatic` to the Hub (review LOGIC-W35-001): a wake from a child agent, the turn the
+      // client starts by itself to hand back the results of commands the operator ran, and a project's reply.
+      ...(wake !== undefined || terminalResults !== undefined || projectReply !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
     };
     activeTurns.set(sessionId, turn);
@@ -3395,16 +3491,28 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_TURN_UPDATE, phase: "started", turnId: hubTurnId });
       sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(hubText) });
     }
+    if (projectReply !== undefined) {
+      // The client did not send this turn either: it is told it began, and shown one line naming the project (the
+      // reply's own text reaches the model only, inside its untrusted boundary).
+      sendUpdate(sessionId, { sessionUpdate: KERYX_ASSISTANT_PROJECT_TURN_UPDATE, phase: "started", turnId: hubTurnId });
+      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(projectFollowUpHeadline(projectReply)) });
+    }
     let finishIssueActivity: (() => void) | undefined;
-    // The assistant chat only: a turn the operator started, from the app or from the Telegram topic.
-    const chatTurn = wake === undefined && terminalResults === undefined && !resumePreparation
-      ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
-      : undefined;
+    // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
+    // reply, which is answered in the topic the send came from.
+    const chatTurn = projectReply !== undefined
+      ? chatBridge?.followUpStarted(projectReply.wait.topic)
+      : wake === undefined && terminalResults === undefined && !resumePreparation
+        ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
+        : undefined;
+    if (chatTurn?.topic !== undefined) turn.assistantTopic = chatTurn.topic;
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
     const turnMark = sessionTurnMarker();
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
+    /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
+    let turnReturned = false;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -3450,8 +3558,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       };
       const turnUpdates = (id: string, update: AcpSessionUpdate): void => {
         sendUpdate(id, update);
-        if (update.sessionUpdate === "tool_call") chatTurn?.boundary();
+        if (update.sessionUpdate === "tool_call") chatTurn?.tool(update.name ?? update.title, update.rawInput);
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) chatTurn?.text(update.content.text);
+        else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") chatTurn?.thought(update.content.text);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
         if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) trackHubPreview(turn, hubShares.state(id) !== "off", { text: update.content.text });
@@ -3512,6 +3621,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         let turnUsage: TokenTally = NO_TOKENS;
         const contextWindow = agentContextWindow(deps) ?? 0;
         io.onUsage = (usage) => {
+          chatTurn?.usage(usage.outputTokens ?? 0);
           turnUsage = addUsage(turnUsage, usage);
           const session = addUsage(sessionUsage.get(sessionId) ?? NO_TOKENS, usage);
           sessionUsage.set(sessionId, session);
@@ -3642,6 +3752,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // `finishReasonToStopReason` alone would read as `end_turn`. (An abort
       // during a `submit_result` wrap-up returns `"interrupted"`, which already
       // maps to `cancelled`.)
+      turnReturned = true;
       return {
         stopReason: turn.cancelled ? "cancelled" : finishReasonToStopReason(result.finishReason),
         ...(timedOut || pendingIssuePreparation !== undefined ? { _meta: { keryx: { ...storedAnswer._meta?.keryx,
@@ -3650,7 +3761,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
-      chatTurn?.finish(turn.cancelled);
+      chatTurn?.finish(turn.cancelled, !turnReturned);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();
       // Released on EVERY exit path — a normal finish, a thrown error, and a
@@ -3676,6 +3787,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           if (turn.cancelled) void telegramBindings.send(sessionId, telegram.generation, "The Telegram turn stopped.").catch(() => false);
         }
         if (hubText !== undefined) sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_TURN_UPDATE, phase: "finished", turnId: hubTurnId });
+        if (projectReply !== undefined) sendUpdate(sessionId, { sessionUpdate: KERYX_ASSISTANT_PROJECT_TURN_UPDATE, phase: "finished", turnId: hubTurnId });
         const notes = pendingDelegateNotes.get(sessionId);
         if (notes !== undefined) {
           pendingDelegateNotes.delete(sessionId);
@@ -3698,6 +3810,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // A turn whose slot was no longer its own still clears its mark (a no-op once closed above).
       turnMark.close();
       touch(sessionId);
+      // A project's reply that came while this turn ran starts its own turn now, before this turn's answer is written,
+      // so the client hears that turn begin before it sees this one end.
+      startFollowUp(sessionId);
     }
   }
 
@@ -4354,6 +4469,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.sessionShown]: (params: unknown) => handleSessionShown(params),
               [KERYX_ACP_EXTENSION_METHODS.delegateExited]: (params: unknown) => handleDelegateExited(params),
               [ACP_CANCEL_REQUEST_METHOD]: (params: unknown) => handleCancelRequest(params),
+              ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params) } : {}),
             }
           : {}),
       },

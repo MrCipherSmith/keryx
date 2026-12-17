@@ -1606,6 +1606,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
 
   return {
     state,
+    /** Every session the window has, by id (read-only): the assistant's deliveries watch the turns they start here. */
+    convs: win.convs,
     /** The shown session's dialogs; other sessions keep theirs queued. */
     supportsReviewDeadline: live.current.reviewDeadline,
     queuedMessages: Object.values(win.convs).reduce((total, conversation) => total + conversation.queue.length, 0),

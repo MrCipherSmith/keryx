@@ -54,6 +54,7 @@ const inbox = (dir: string | undefined): string => path.join(assistantDirPath(di
 const opened = (dir: string | undefined): string => path.join(assistantDirPath(dir), "project-opened");
 const accepted = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-accepted");
 const voiceBox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-voice");
+const youSentPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-you-sent.json");
 const listenerPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-listener.json");
 
 let sequence = 0;
@@ -100,15 +101,104 @@ function entries(box: string): Array<{ file: string; value: Record<string, unkno
 
 const stale = (at: string, now: number): boolean => !(now - Date.parse(at) <= MAILBOX_TTL_MS);
 
+// Which Telegram message each reply answers (operator request, 2026-12-17). The chat process knows it when the turn
+// starts and carries it through the turn (assistant-chat-bridge.ts), so the status, the reply, the voice note and its
+// quote of one turn all answer the same message: a message of the topic that the app took, or the "You · in the app"
+// mirror of a message typed in the app, whose Telegram id the assistant process records when it posts it.
+
+const YOU_SENT_KEEP = 30;
+
+/** The message one turn of the chat answers. */
+export interface TurnReplyTarget {
+  /** A message of the topic, in `chatId`. */
+  chatId?: number;
+  messageId?: number;
+  /** A message typed in the app: the key of its mirror entry. */
+  key?: string;
+}
+
+/** The turn a line of the chat belongs to. */
+export interface MirrorTurnRef {
+  /** The message the turn answers. */
+  reply?: TurnReplyTarget;
+  /** The turn's id: its reply waits until the turn's status message is in the topic (turn-status.ts). */
+  turnId?: string;
+}
+
+/** The fields of an outbox, voice or status entry that name the message it answers. */
+export function replyFields(reply: TurnReplyTarget | undefined): { replyTo?: number; replyChat?: number; replyToKey?: string } {
+  if (reply?.messageId !== undefined) return { replyTo: reply.messageId, ...(reply.chatId === undefined ? {} : { replyChat: reply.chatId }) };
+  if (reply?.key !== undefined) return { replyToKey: reply.key };
+  return {};
+}
+
+function readJson<T>(file: string): T | undefined {
+  const read = readConfigFile(file);
+  if (!read.ok) return undefined;
+  try {
+    return JSON.parse(read.text) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Letters and digits only, lower case: what is left of a text once markdown marks, spacing and punctuation are gone. */
+function normalizedForCompare(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
 /**
  * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. `project` is the
- * project topic the turn came from (the machine topic when absent), so the text lands where the user wrote.
+ * project topic the turn came from (the machine topic when absent), so the text lands where the user wrote. `reply`:
+ * `turn`: the turn it ends, and the message that turn answers. Returns the key of a "you" line, which the turn it starts answers.
  */
-export function queueMirror(dir: string | undefined, kind: MirrorKind, text: string, now: number = Date.now(), project?: string): void {
+export function queueMirror(
+  dir: string | undefined,
+  kind: MirrorKind,
+  text: string,
+  now: number = Date.now(),
+  project?: string,
+  turn: MirrorTurnRef = {},
+): string | undefined {
   const safe = redactSensitiveText(text).trim();
-  if (safe.length === 0) return;
+  if (safe.length === 0) return undefined;
   const clipped = safe.length > MIRROR_TEXT_MAX ? `${safe.slice(0, MIRROR_TEXT_MAX)}…` : safe;
-  put(outbox(dir), dir, () => ({ kind, text: clipped, at: new Date(now).toISOString(), ...(project === undefined ? {} : { project }) }) satisfies MirrorEntry & { project?: string }, now);
+  const key = kind === "you" ? randomBytes(6).toString("hex") : undefined;
+  put(
+    outbox(dir),
+    dir,
+    () =>
+      ({
+        kind,
+        text: clipped,
+        at: new Date(now).toISOString(),
+        ...(project === undefined ? {} : { project }),
+        ...(key === undefined ? {} : { key }),
+        ...(kind === "assistant" ? replyFields(turn.reply) : {}),
+        ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
+      }) satisfies MirrorEntry & Record<string, unknown>,
+    now,
+  );
+  return key;
+}
+
+/** The Telegram ids of the "You · in the app" messages posted, by entry key; the newest few. */
+function recordYouSent(dir: string | undefined, key: string, messageId: number): void {
+  const map = readJson<Record<string, number>>(youSentPath(dir)) ?? {};
+  map[key] = messageId;
+  const keys = Object.keys(map);
+  for (const old of keys.slice(0, Math.max(0, keys.length - YOU_SENT_KEEP))) delete map[old];
+  writeOwnerOnlyFileAtomic(youSentPath(dir), `${JSON.stringify(map)}\n`);
+}
+
+/** The message a mirror, voice or status entry answers, when it names one that can be used here. */
+export function replyTarget(dir: string | undefined, value: Record<string, unknown>, chatId: number): number | undefined {
+  if (typeof value["replyTo"] === "number") return value["replyChat"] === undefined || value["replyChat"] === chatId ? value["replyTo"] : undefined;
+  if (typeof value["replyToKey"] === "string") {
+    const id = readJson<Record<string, unknown>>(youSentPath(dir))?.[value["replyToKey"]];
+    return typeof id === "number" ? id : undefined;
+  }
+  return undefined;
 }
 
 export function listMirror(dir: string | undefined): MirrorEntry[] {
@@ -121,6 +211,8 @@ export interface MirrorDeps {
   dir?: string;
   now?: () => number;
   onEvent?: (event: string, detail: string) => void;
+  /** True while the status message of turn `turnId` is not in the topic yet: its lines wait, so the status comes first. */
+  holdTurn?: (turnId: string) => boolean;
 }
 
 /**
@@ -137,9 +229,26 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
       remove(file);
       continue;
     }
+    if (typeof value["turnId"] === "string" && deps.holdTurn?.(value["turnId"]) === true) break;
     try {
+      // Only the first part answers the message: a long reply is not quoted at every part.
+      const replyToMessageId = entry.kind === "assistant" ? replyTarget(deps.dir, value, deps.telegram.chatId) : undefined;
+      const key = entry.kind === "you" && typeof value["key"] === "string" ? value["key"] : undefined;
+      let first = true;
       for (const message of renderMirror(entry)) {
-        await sendToAssistantTopic({ bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) }, message, project);
+        const sent = await sendToAssistantTopic(
+          { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) },
+          { ...message, ...(first && replyToMessageId !== undefined ? { replyToMessageId } : {}) },
+          project,
+        );
+        if (first && key !== undefined) {
+          try {
+            recordYouSent(deps.dir, key, sent.messageId);
+          } catch {
+            // Only spares the quote of the reply.
+          }
+        }
+        first = false;
       }
     } catch (error) {
       deps.onEvent?.("mirror-failed", path.basename(file));
@@ -208,13 +317,40 @@ export interface VoiceEntry {
   at: string;
   /** The project topic to speak into; absent for the machine topic. */
   project?: string;
+  /** The message of the topic the note and its quote answer. Absent in entries queued before this field. */
+  replyTo?: number;
+  replyChat?: number;
+  /** The "You · in the app" mirror the note and its quote answer, by its entry key. */
+  replyToKey?: string;
+  /** False: the recap only repeats the reply above it, so the quote is left out and the note goes alone. */
+  quote?: boolean;
+}
+
+/** What a recap answers: the turn's message, and the reply it retells (to leave out a quote that only repeats it). */
+export interface VoiceTurn {
+  reply?: TurnReplyTarget;
+  replyText?: string;
 }
 
 /** Queue a spoken recap for the topic. Redacted here, so a secret never reaches the disk or the speech engine. */
-export function queueVoice(dir: string | undefined, recap: string, project: string | undefined, now: number = Date.now()): void {
+export function queueVoice(dir: string | undefined, recap: string, project: string | undefined, now: number = Date.now(), turn: VoiceTurn = {}): void {
   const safe = redactSensitiveText(recap).trim();
   if (safe.length === 0) return;
-  put(voiceBox(dir), dir, () => ({ text: safe, at: new Date(now).toISOString(), ...(project === undefined ? {} : { project }) }), now);
+  const spoken = normalizedForCompare(safe);
+  // A recap taken from the reply's own first sentences says nothing new: quoting it would print the reply twice.
+  const repeats = spoken.length > 0 && turn.replyText !== undefined && normalizedForCompare(redactSensitiveText(turn.replyText)).includes(spoken);
+  put(
+    voiceBox(dir),
+    dir,
+    () => ({
+      text: safe,
+      at: new Date(now).toISOString(),
+      ...(project === undefined ? {} : { project }),
+      ...replyFields(turn.reply),
+      ...(repeats ? { quote: false } : {}),
+    }),
+    now,
+  );
 }
 
 export function listVoice(dir: string | undefined): VoiceEntry[] {
@@ -305,6 +441,8 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
     }
     const hold = voiceHolds.get(file);
     if (hold !== undefined && hold.notBefore > now()) break;
+    const replyToMessageId = replyTarget(deps.dir, entry as unknown as Record<string, unknown>, deps.telegram.chatId);
+    const reply = replyToMessageId === undefined ? {} : { replyToMessageId };
     let voiceSent = existsSync(sentMarkOf(file));
     try {
       const threadId =
@@ -314,7 +452,7 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
       if (!voiceSent && deps.bot.sendVoice !== undefined) {
         await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
         const audio = await voiceAudio(deps, file, entry.text);
-        await deps.bot.sendVoice({ chatId: deps.telegram.chatId, messageThreadId: threadId, voice: audio, filename: "recap.ogg" });
+        await deps.bot.sendVoice({ chatId: deps.telegram.chatId, messageThreadId: threadId, voice: audio, filename: "recap.ogg", ...reply });
         voiceSent = true;
         try {
           writeFileSync(sentMarkOf(file), "", { mode: 0o600 });
@@ -323,7 +461,9 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
         }
       }
       const quoted = entry.text.length > SAID_ALOUD_MAX ? `${entry.text.slice(0, SAID_ALOUD_MAX - 1)}…` : entry.text;
-      await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML" }, entry.project);
+      if (entry.quote !== false) {
+        await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML", ...reply }, entry.project);
+      }
       sent += 1;
     } catch (error) {
       deps.onEvent?.("voice-failed", path.basename(file));

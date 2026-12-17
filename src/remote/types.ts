@@ -130,6 +130,8 @@ export interface SendMessageParams {
   forceReply?: { placeholder?: string };
   /** Left out: plain text. "HTML": `text` is Telegram HTML (see `format-html.ts`). */
   parseMode?: "HTML";
+  /** Send as a reply to this message of the chat (`reply_parameters`, still sent when that message is gone). */
+  replyToMessageId?: number;
 }
 
 /** `sendRichMessage` (Bot API 10.3): a message made of rich blocks instead of text. */
@@ -153,6 +155,8 @@ export interface SendVoiceParams {
   messageThreadId?: number;
   /** OGG/Opus bytes. */
   voice: Uint8Array;
+  /** Send as a reply to this message of the chat (`reply_parameters`, still sent when that message is gone). */
+  replyToMessageId?: number;
   filename?: string;
   caption?: string;
   parseMode?: "HTML";
@@ -214,6 +218,13 @@ export interface BotApi {
   getFile?(params: { fileId: string }): Promise<BotFileInfo>;
   /** Fetch the bytes of a `file_path` from `getFile`. Refuses files over 20 MB. Optional. */
   downloadFile?(params: { filePath: string }): Promise<Uint8Array>;
+  /**
+   * Pin a message of the chat; `disableNotification` (default true) pins it without telling the members. Optional, like
+   * `sendVoice`: a client without it does not pin. A bot without the right to pin gets a `rejected` error.
+   */
+  pinChatMessage?(params: { chatId: number; messageId: number; disableNotification?: boolean }): Promise<void>;
+  /** Unpin one pinned message of the chat. Optional, like `pinChatMessage`. */
+  unpinChatMessage?(params: { chatId: number; messageId: number }): Promise<void>;
   /** Show a chat action (the "typing" indicator) in a chat, or in one forum topic. */
   sendChatAction(params: { chatId: number; action: BotChatAction; messageThreadId?: number }): Promise<void>;
   createForumTopic(params: { chatId: number; name: string }): Promise<{ message_thread_id: number }>;

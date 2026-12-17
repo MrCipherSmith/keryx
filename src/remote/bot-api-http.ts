@@ -188,6 +188,9 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       if (params.parseMode !== undefined) {
         body.parse_mode = params.parseMode;
       }
+      if (params.replyToMessageId !== undefined) {
+        body.reply_parameters = { message_id: params.replyToMessageId, allow_sending_without_reply: true };
+      }
       if (params.inlineKeyboard !== undefined) {
         body.reply_markup = { inline_keyboard: wireKeyboard(params.inlineKeyboard) };
       } else if (params.forceReply !== undefined) {
@@ -254,6 +257,9 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
       form.set("chat_id", String(params.chatId));
       if (params.messageThreadId !== undefined) {
         form.set("message_thread_id", String(params.messageThreadId));
+      }
+      if (params.replyToMessageId !== undefined) {
+        form.set("reply_parameters", JSON.stringify({ message_id: params.replyToMessageId, allow_sending_without_reply: true }));
       }
       if (params.caption !== undefined) {
         form.set("caption", params.caption);
@@ -327,6 +333,16 @@ export function createHttpBotApi(options: HttpBotApiOptions): BotApi {
         offset += chunk.byteLength;
       }
       return bytes;
+    },
+    async pinChatMessage(params) {
+      await call<boolean>("pinChatMessage", {
+        chat_id: params.chatId,
+        message_id: params.messageId,
+        disable_notification: params.disableNotification ?? true,
+      });
+    },
+    async unpinChatMessage(params) {
+      await call<boolean>("unpinChatMessage", { chat_id: params.chatId, message_id: params.messageId });
     },
     async sendChatAction(params) {
       const body: Record<string, unknown> = { chat_id: params.chatId, action: params.action };

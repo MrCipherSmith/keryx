@@ -961,7 +961,7 @@ fn release(app: &AppHandle, label: &str, close_tabs: bool) {
     // Never wait out the stop grace period here.
     app.state::<bridge::AppState>().view_closed(label);
     // The assistant chat's process is app-wide and keeps running; this view only stops driving it.
-    app.state::<crate::assistant_chat::AssistantChat>().view_closed(label);
+    app.state::<crate::assistant_chat::AssistantChat>().view_closed(app, label);
     // Unsent chat attachments of a closed view go with it; sent ones stay until the app exits.
     crate::images::release_view(app, label);
     app.state::<flows::watch::FlowWatchers>().stop_window(label);

@@ -1,12 +1,15 @@
-// A turn the window did not send: keryx started it for a message typed in Telegram or in the Team Hub.
-// It is told when the turn starts and ends (there is no `session/prompt` reply), and the session is busy
-// in between, as for a turn of its own.
+// A turn the window did not send: keryx started it for a message typed in Telegram or in the Team Hub, or (in the
+// assistant chat) to hand the assistant a project session's reply to a text it sent there. It is told when the turn
+// starts and ends (there is no `session/prompt` reply), and the session is busy in between, as for a turn of its own.
 
 import type { SessionUpdate } from "../acp/types";
 import { HUB_SHARE_TURN } from "./hubShare";
 import { readTelegramTurn, TELEGRAM_TURN, type TelegramTurn } from "./telegramSession";
 
-export type RemoteTurn = ({ source: "telegram" } & TelegramTurn) | { source: "hub"; turnId: string };
+/** keryx's assistant profile: the turn that relays a project session's reply (`_keryx/assistant/project_turn`). */
+export const PROJECT_REPLY_TURN = "_keryx/assistant/project_turn";
+
+export type RemoteTurn = ({ source: "telegram" } & TelegramTurn) | { source: "hub" | "project"; turnId: string };
 
 export interface RemoteTurnEvent {
   phase: "started" | "finished";
@@ -20,16 +23,17 @@ export function readRemoteTurn(update: SessionUpdate): RemoteTurnEvent | null {
     const turn = readTelegramTurn(fields);
     return turn && { phase: turn.phase, turn: { source: "telegram", generation: turn.generation, updateId: turn.updateId } };
   }
-  if (update.sessionUpdate !== HUB_SHARE_TURN) return null;
+  const source = update.sessionUpdate === HUB_SHARE_TURN ? "hub" : update.sessionUpdate === PROJECT_REPLY_TURN ? "project" : null;
+  if (source === null) return null;
   const { phase, turnId } = fields;
   if ((phase !== "started" && phase !== "finished") || typeof turnId !== "string" || !turnId) return null;
-  return { phase, turn: { source: "hub", turnId } };
+  return { phase, turn: { source, turnId } };
 }
 
 /** A `finished` ends only the turn its `started` named. */
 export function sameRemoteTurn(a: RemoteTurn, b: RemoteTurn): boolean {
   if (a.source === "telegram") return b.source === "telegram" && a.generation === b.generation && a.updateId === b.updateId;
-  return b.source === "hub" && a.turnId === b.turnId;
+  return b.source === a.source && a.turnId === b.turnId;
 }
 
 /**
@@ -43,6 +47,7 @@ const SOURCE_MARK: Readonly<Record<MessageSource, string>> = {
   telegram: "Via Telegram",
   hub: "Via Team Hub",
   assistant: "From the assistant",
+  project: "Reply from a project session",
 };
 
 /** Whether a value keryx stored with a message names a source this window has a mark for. */
@@ -57,5 +62,5 @@ export function sourceMark(source: string | undefined): string | null {
 
 /** The message id of the text that started the turn, when keryx sent none. */
 export function remoteTurnMessageId(turn: RemoteTurn): string {
-  return turn.source === "telegram" ? `telegram:${turn.generation}:${turn.updateId}` : `hub:${turn.turnId}`;
+  return turn.source === "telegram" ? `telegram:${turn.generation}:${turn.updateId}` : `${turn.source}:${turn.turnId}`;
 }

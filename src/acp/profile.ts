@@ -184,6 +184,16 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    */
   assistantSendToProject: "_keryx/assistant/send_to_project",
   /**
+   * Client → agent notification, assistant profile, from a client that declared
+   * `initialize.clientCapabilities._meta.keryx.assistantProjectReplies: true` (`assistant-project-replies.ts`):
+   * `{ requestId, status, projectSessionId?, text?, reason? }`. The turn a `send_to_project` request (`requestId`, the
+   * id keryx gave it) started in the project's session has ended: `status` `answered` with that session's final
+   * message in `text`, or `failed`, `cancelled` or `closed` (the session or its view closed first) with `reason`.
+   * keryx starts a turn of the asking assistant session on it, the reply framed as untrusted data, once that session
+   * is free. An id keryx is not waiting on is ignored.
+   */
+  assistantProjectReply: "_keryx/assistant/project_reply",
+  /**
    * Agent → client request, assistant profile, only when the client advertised `_meta.keryx.assistantIncoming`:
    * `{ id, text, at }`, a message an allowed user wrote in the assistant's Telegram topic. The client sends it into
    * its chat like a typed message and answers `{ accepted: true }`, or `false` while it cannot yet.
@@ -205,10 +215,17 @@ export const CHILD_CHANNEL_EXTENSIONS: readonly string[] = [
 
 /**
  * The extensions a profile speaks, as `initialize._meta.keryx.extensions` and `_keryx/info` list them: the
- * shell profile's, plus `_keryx/assistant/send_to_project` for the assistant profile.
+ * shell profile's, plus the assistant's own (`send_to_project`, `incoming`, `project_reply`) for the assistant profile.
  */
 export function acpProfileExtensions(profile: AcpProfile): string[] {
-  return profile === "assistant" ? [...shellProfileExtensions(profile), KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, KERYX_ACP_EXTENSION_METHODS.assistantIncoming] : shellProfileExtensions(profile);
+  return profile === "assistant"
+    ? [
+        ...shellProfileExtensions(profile),
+        KERYX_ACP_EXTENSION_METHODS.assistantSendToProject,
+        KERYX_ACP_EXTENSION_METHODS.assistantIncoming,
+        KERYX_ACP_EXTENSION_METHODS.assistantProjectReply,
+      ]
+    : shellProfileExtensions(profile);
 }
 
 function shellProfileExtensions(profile: AcpProfile): string[] {

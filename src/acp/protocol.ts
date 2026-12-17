@@ -917,6 +917,12 @@ export const KERYX_HUB_SHARE_UPDATE = "_keryx/hub_share";
  */
 export const KERYX_HUB_SHARE_TURN_UPDATE = "_keryx/hub_share/turn";
 /**
+ * Assistant profile: a turn keryx started to hand the assistant a project session's reply to its
+ * `project_session_send` (`assistant-project-replies.ts`) begins (`started`, followed by a one-line
+ * `user_message_chunk` naming the project) and ends (`finished`). `turnId` pairs the two.
+ */
+export const KERYX_ASSISTANT_PROJECT_TURN_UPDATE = "_keryx/assistant/project_turn";
+/**
  * Shell profile, also the extension name in `initialize._meta.keryx.extensions`: how the copy of a session's
  * history to the Team Hub stands, sent when it changes and again after a load. `reason` is a short code,
  * `message` one line for a person; neither ever holds a token or a line of history.
@@ -932,6 +938,7 @@ export interface AcpSessionSyncState {
 export type AcpSessionUpdate =
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
+  | { readonly sessionUpdate: typeof KERYX_ASSISTANT_PROJECT_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: typeof KERYX_SESSION_SYNC_UPDATE; readonly sessionSync: AcpSessionSyncState }
   | { readonly sessionUpdate: "_keryx/telegram/decision"; readonly requestId: string; readonly phase: "closed" }
   | { readonly sessionUpdate: "_keryx/telegram/delivery"; readonly status: "unconfirmed" }

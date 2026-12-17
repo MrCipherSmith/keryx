@@ -31,6 +31,7 @@ import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { flushAccepted, flushMirror, flushProjectsOpened, flushVoice } from "./chat-mailbox";
+import { createTurnStatusPublisher } from "./turn-status-message";
 import type { VoiceDeps } from "./voice";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
@@ -263,6 +264,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         options.onTelegramEvent?.("state-write-failed", state);
       }
     };
+    /** The live status message of each assistant-chat turn (turn-status-message.ts). */
+    const turnStatus = createTurnStatusPublisher();
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
     while (!aborted()) {
@@ -315,7 +318,12 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
               ...(options.dir === undefined ? {} : { dir: options.dir }),
               ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
             };
-            await flushMirror(topicDeps);
+            // A reply waits for the status message of its turn; the status of a typed turn answers the "You · in the
+            // app" message, which the first flush posts. So: the chat's lines, the turns' statuses, then the replies.
+            const mirrorDeps = { ...topicDeps, holdTurn: (turnId: string) => turnStatus.holdTurn(options.dir, turnId) };
+            await flushMirror(mirrorDeps);
+            await turnStatus.flush(topicDeps);
+            await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.

@@ -11,7 +11,7 @@
 //   assistant_status / assistant_history / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
 //   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_wanted(id)
-//   assistant_delivery_result(id, ...)
+//   assistant_delivery_result(id, ...) / assistant_project_reply(id, sessionId, status, text?, reason?)
 //   assistant_attention
 //
 // and receives the same events: acp://message, acp://exit, acp://error,
@@ -870,11 +870,40 @@ async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
   return answer;
 }
 
+/**
+ * By delivery id: texts a connection delivered whose turn's reply keryx waits on (assistant_chat.rs `Awaited`). The
+ * connection reports how the turn ended with `assistant_project_reply`; this writes `_keryx/assistant/project_reply`.
+ */
+const awaitedReplies = new Map<number, { ws: ServerWebSocket<Conn>; gen: number; requestId: unknown }>();
+const MAX_AWAITED_REPLIES = 64;
+
+function assistantProjectReply(ws: ServerWebSocket<Conn>, args: Json): boolean {
+  const id = typeof args.id === "number" ? args.id : -1;
+  const awaited = awaitedReplies.get(id);
+  const status = args.status;
+  if (!awaited || awaited.ws !== ws || !["answered", "failed", "cancelled", "closed"].includes(String(status))) return false;
+  awaitedReplies.delete(id);
+  if (awaited.gen !== assistantChat.gen || !assistantChat.proc) return false;
+  const params: Json = { requestId: awaited.requestId, status };
+  for (const key of ["text", "reason"] as const) if (typeof args[key] === "string" && args[key]) params[key] = args[key];
+  if (typeof args.sessionId === "string" && args.sessionId) params.projectSessionId = args.sessionId;
+  assistantChat.proc.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "_keryx/assistant/project_reply", params })}\n`);
+  assistantChat.proc.stdin.flush();
+  return true;
+}
+
 function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean {
   const delivery = deliveries.get(ws)?.[0];
   if (!delivery || delivery.id !== args.id) return false;
   const sessionId = typeof args.sessionId === "string" && args.sessionId ? args.sessionId : null;
   const error = typeof args.error === "string" && args.error ? args.error : null;
+  if (sessionId && !error) {
+    const flight = [...assistantChat.inFlight.values()].find((f) => f.delivery?.target === ws && f.delivery.id === delivery.id);
+    if (flight) {
+      awaitedReplies.set(delivery.id, { ws, gen: flight.gen, requestId: flight.id });
+      for (const old of [...awaitedReplies.keys()].slice(0, Math.max(0, awaitedReplies.size - MAX_AWAITED_REPLIES))) awaitedReplies.delete(old);
+    }
+  }
   // `queued`: the session was running a turn and the text waits in its queue (`paused`: until the operator resumes it).
   // The answer is final.
   const queued = args.queued === true;
@@ -1081,6 +1110,8 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       return (deliveries.get(ws) ?? []).some((d) => d.id === args.id);
     case "assistant_delivery_result":
       return assistantDeliveryResult(ws, args);
+    case "assistant_project_reply":
+      return assistantProjectReply(ws, args);
     case "assistant_attention":
       return assistantAttentionNow();
     case "settings_get":
