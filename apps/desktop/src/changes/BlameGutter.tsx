@@ -4,6 +4,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { type ChangesReviewSettings, gitBlame, settingsGet, settingsSetChangesReview } from "../platform/commands";
+import { saveChangesReview } from "./layout";
 import type { BlameLine, BlameLines } from "./types";
 
 export type BlameState = "off" | "loading" | "ready" | "timedOut" | "error";
@@ -133,10 +134,9 @@ export function useBlameToggle(): BlameToggle {
 
   const setBlame = useCallback(
     async (on: boolean) => {
-      const next: ChangesReviewSettings = { ...settings, blame: on };
       try {
-        const saved = await settingsSetChangesReview(next);
-        setSettings(saved.changesReview ?? next);
+        const stored = await saveChangesReview(settings, { blame: on }, settingsSetChangesReview, settingsGet);
+        setSettings(stored);
         setError(null);
       } catch (failure: unknown) {
         setError(reasonOf(failure));
