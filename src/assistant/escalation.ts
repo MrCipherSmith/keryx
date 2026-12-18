@@ -307,6 +307,12 @@ export interface EscalationRecord {
    * message is made to the copy as well.
    */
   copies?: EscalationCopy[];
+  /**
+   * The closing edit some copies still owe: their edit failed on the network or a server error while the card was
+   * closed. The sweep tries them again with backoff, up to the close-attempt cap; a copy edited, refused or already
+   * reading so leaves the list, and the field goes once the list is empty.
+   */
+  copyEdit?: CopyEdit;
 }
 
 /** One more message showing the same card. */
@@ -314,6 +320,15 @@ export interface EscalationCopy {
   chatId: number;
   threadId: number;
   messageId: number;
+}
+
+/** A closing edit not yet made to some copies of a card. */
+export interface CopyEdit {
+  text: string;
+  parseMode?: "HTML";
+  copies: EscalationCopy[];
+  /** Failed retries so far (the first, failed edit not counted). */
+  attempts: number;
 }
 
 export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as const;
@@ -361,6 +376,7 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
     if (value.closeAttempts !== undefined && (typeof value.closeAttempts !== "number" || !Number.isSafeInteger(value.closeAttempts) || value.closeAttempts < 0)) return undefined;
     if (value.copies !== undefined && (!Array.isArray(value.copies) || !value.copies.every(isCopy))) return undefined;
+    if (value.copyEdit !== undefined && !isCopyEdit(value.copyEdit)) return undefined;
     return value as unknown as EscalationRecord;
   } catch {
     return undefined;
@@ -371,15 +387,21 @@ function isCopy(value: unknown): value is EscalationCopy {
   return isRecord(value) && typeof value.chatId === "number" && typeof value.threadId === "number" && typeof value.messageId === "number";
 }
 
+function isCopyEdit(value: unknown): value is CopyEdit {
+  return isRecord(value) && typeof value.text === "string" && (value.parseMode === undefined || value.parseMode === "HTML")
+    && Array.isArray(value.copies) && value.copies.every(isCopy)
+    && typeof value.attempts === "number" && Number.isSafeInteger(value.attempts) && value.attempts >= 0;
+}
+
 /**
  * Edit every message of a card (the one in the machine topic, then its copies) the same way. The machine topic's
- * message decides the outcome; a copy that cannot be edited is only reported through `onCopyFailed`.
+ * message decides the outcome; a copy that cannot be edited is only reported through `onCopyFailed`, with the copy.
  */
 export async function editCardMessages(
   bot: BotApi,
   record: Pick<EscalationRecord, "chatId" | "messageId" | "copies">,
   edit: { text: string; parseMode?: "HTML" },
-  onCopyFailed?: (error: unknown) => void,
+  onCopyFailed?: (error: unknown, copy: EscalationCopy) => void,
 ): Promise<void> {
   try {
     await bot.editMessageText({ chatId: record.chatId, messageId: record.messageId, ...edit });
@@ -388,7 +410,7 @@ export async function editCardMessages(
       try {
         await bot.editMessageText({ chatId: copy.chatId, messageId: copy.messageId, ...edit });
       } catch (error) {
-        onCopyFailed?.(error);
+        onCopyFailed?.(error, copy);
       }
     }
   }

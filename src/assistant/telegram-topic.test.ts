@@ -156,6 +156,17 @@ describe("ensureWriteHerePinned", () => {
     expect(api.sentTo(second).map((message) => message.text)).toEqual(["news", WRITE_HERE_TEXT]);
   });
 
+  test("a stored topic Telegram no longer has is forgotten, and the next call pins in a topic created anew", async () => {
+    const first = await ensureAssistantTopic(api, dir, TELEGRAM);
+    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: first });
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    const second = readAssistantTopicId(dir, TELEGRAM);
+    expect(second).not.toBe(first);
+    expect(api.sentTo(second ?? 0).map((message) => message.text)).toEqual([WRITE_HERE_TEXT]);
+  });
+
   test("a bot that may not pin still posts the message, once", async () => {
     api.failNext("pinChatMessage", new BotApiError("rejected", "pinChatMessage: 400 Bad Request: not enough rights", { status: 400 }));
     expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);

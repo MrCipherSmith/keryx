@@ -8,7 +8,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { requestStatus, resolveRequest } from "./broker";
-import { createCallbackHandler } from "./callbacks";
+import { createCallbackHandler, MAX_CLOSE_ATTEMPTS } from "./callbacks";
 import { readEscalation } from "./escalation";
 import { listProjectTopics, repositoryRoot, saveProjectTopic } from "./project-topics";
 import { listSessionTopics, readSessionTopic, sessionTopicName } from "./session-topics";
@@ -82,6 +82,52 @@ describe("topic per driven session", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" } } });
   });
 
+  test("a copy whose closing edit failed on the network is recorded and edited by a later sweep, even after a restart", async () => {
+    await drive("driven-1");
+    await post(api, dir, "r1", { sessionId: "driven-1" });
+    const copy = readEscalation("r1", dir)?.copies?.[0];
+    const realEdit = api.editMessageText.bind(api);
+    let copyEditsFailing = true;
+    api.editMessageText = async (params) => {
+      if (copyEditsFailing && params.messageId === copy?.messageId) throw unavailable("editMessageText");
+      return realEdit(params);
+    };
+    await handler().handle([press(api, "allow", "r1")]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
+    const copyEdited = () => api.edits.filter((edit) => edit.kind === "text" && edit.messageId === copy?.messageId);
+    expect(copyEdited()).toEqual([]);
+    expect(readEscalation("r1", dir)?.copyEdit?.copies.map((owed) => owed.messageId)).toEqual([copy?.messageId ?? -1]);
+
+    // The network is back; a restarted process's sweep finds the owed edit on the record and makes it.
+    copyEditsFailing = false;
+    await handler().sweep();
+    expect(copyEdited()).toHaveLength(1);
+    expect(readEscalation("r1", dir)?.copyEdit).toBeUndefined();
+    // Nothing is owed any more: a further sweep edits nothing.
+    await handler().sweep();
+    expect(copyEdited()).toHaveLength(1);
+  });
+
+  test("a copy that keeps failing is given up after the attempt cap", async () => {
+    await drive("driven-1");
+    await post(api, dir, "r1", { sessionId: "driven-1" });
+    const copy = readEscalation("r1", dir)?.copies?.[0];
+    const realEdit = api.editMessageText.bind(api);
+    let copyTries = 0;
+    api.editMessageText = async (params) => {
+      if (params.messageId === copy?.messageId) {
+        copyTries += 1;
+        throw unavailable("editMessageText");
+      }
+      return realEdit(params);
+    };
+    await handler().handle([press(api, "allow", "r1")]);
+    // A fresh handler each pass: no backoff carried over, as after a restart.
+    for (let pass = 0; pass < MAX_CLOSE_ATTEMPTS + 2; pass += 1) await handler().sweep();
+    expect(copyTries).toBe(1 + MAX_CLOSE_ATTEMPTS);
+    expect(readEscalation("r1", dir)?.copyEdit).toBeUndefined();
+  });
+
   test("a row its session closed elsewhere is closed in both topics by the sweep", async () => {
     await drive("driven-1");
     await post(api, dir, "r1", { sessionId: "driven-1" });
@@ -138,6 +184,35 @@ describe("topic per driven session", () => {
 });
 
 describe("closeGoneTopics", () => {
+  // One set per test, as the assistant process keeps one for its life.
+  let missing: Set<string>;
+  beforeEach(() => {
+    missing = new Set();
+  });
+  /** Two passes: a folder must be missing on two consecutive ones before its topic is retired. */
+  const closeGone = async (): Promise<number[]> => [...(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })), ...(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing }))];
+
+  test("a folder missing on one pass only is not retired: it may be back on the next", async () => {
+    const project = path.join(dir, "flaky");
+    const thread = await drive("s-flaky", project);
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
+    mkdirSync(project);
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
+    rmSync(project, { recursive: true });
+    // Missing again: this is a first sighting, not the second.
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([thread]);
+    expect(api.closedTopics).toHaveLength(1);
+  });
+
+  test("a project on a volume that is not mounted (its parent folder missing too) is never retired", async () => {
+    await drive("s-volume", path.join(dir, "unmounted-volume", "code", "app"));
+    expect(await closeGone()).toEqual([]);
+    expect(await closeGone()).toEqual([]);
+    expect(api.renamedTopics).toEqual([]);
+    expect(api.closedTopics).toEqual([]);
+  });
+
   test("renames and closes the topics of gone projects, session and earlier-design ones, once", async () => {
     const live = path.join(dir, "live-project");
     mkdirSync(live);
@@ -146,7 +221,9 @@ describe("closeGoneTopics", () => {
     const oldProject = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "legacy" })).message_thread_id;
     saveProjectTopic(dir, { project: path.join(dir, "legacy-gone"), chatId: TELEGRAM.chatId, threadId: oldProject, name: "legacy" });
 
-    const closed = await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir });
+    // The first pass only notes the missing folders.
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toEqual([]);
+    const closed = await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing });
     expect(closed.sort()).toEqual([goneThread, oldProject].sort());
     expect(api.renamedTopics).toEqual([
       { messageThreadId: goneThread, name: "gone-project · Old (gone)" },
@@ -157,19 +234,19 @@ describe("closeGoneTopics", () => {
     // Closed records are not offered for posting any more, and a second pass does nothing.
     expect(readSessionTopic(dir, "s-gone", TELEGRAM.chatId)).toBeUndefined();
     expect(listProjectTopics(dir)[0]?.closed).toBe(true);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir })).toEqual([]);
+    expect(await closeGone()).toEqual([]);
   });
 
   test("a network failure leaves the topic open for the next pass", async () => {
     await drive("s-gone", path.join(dir, "gone"));
     api.failNext("editForumTopic", unavailable("editForumTopic"));
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir })).toEqual([]);
-    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir })).toHaveLength(1);
+    expect(await closeGone()).toEqual([]);
+    expect(await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir, missing })).toHaveLength(1);
   });
 
   test("a message in a closed topic gets the hint instead of reaching the chat", async () => {
     const thread = await drive("s-gone", path.join(dir, "gone"));
-    await closeGoneTopics({ bot: api, telegram: TELEGRAM, dir });
+    await closeGone();
     await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "still there?", threadId: thread })]);
     expect(api.sent.at(-1)?.text).toContain("The assistant does not read this topic");
     expect(api.sent.at(-1)?.messageThreadId).toBe(thread);
