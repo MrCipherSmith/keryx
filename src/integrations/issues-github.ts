@@ -10,8 +10,25 @@ export const invalidInput = "configuration: Invalid Issues request.";
 export const issuesDisabled = "configuration: GitHub has Issues turned off for this repository.";
 export type FetchIssues = (url: URL, options: RequestInit) => Promise<Response>;
 
-function failure(response: Response, diagnostic: string): Error {
+/** The token lacks an OAuth scope (GraphQL INSUFFICIENT_SCOPES, or a 403 naming scopes). Names the fix, never a token. */
+export function missingScopeError(diagnostic: string, login?: string): Error | null {
+  if (!/INSUFFICIENT_SCOPES|requires one of the following scopes/i.test(diagnostic)) return null;
+  const needed = /requires one of the following scopes:\s*\[([^\]]*)\]/i.exec(diagnostic)?.[1]
+    ?.match(/[A-Za-z:_]+(?=['"\\])/g)?.join(", ");
+  const scope = /project/i.test(needed ?? diagnostic) ? "project" : (needed?.split(", ")[0] ?? "project");
+  const account = login && validGithubLogin(login) ? login : "<login>";
+  return new Error(
+    "access: The GitHub token of this account is missing the '" + scope + "' scope" +
+      (needed ? " (GitHub requires one of: " + needed + ")" : "") +
+      ". The owner runs `env -u GH_TOKEN gh auth refresh -h github.com -u " + account + " -s " + scope +
+      "` and approves it in the browser. Agents must not read stored tokens such as ~/.config/gh/hosts.yml.",
+  );
+}
+
+function failure(response: Response, diagnostic: string, login?: string): Error {
   if (response.status === 410) return new Error(issuesDisabled);
+  const scopes = missingScopeError(diagnostic, login);
+  if (scopes) return scopes;
   if (
     response.status === 401 ||
     response.status === 404 ||
@@ -41,6 +58,7 @@ export class IssueGithub {
   constructor(
     private readonly token: string,
     private readonly fetcher: FetchIssues = fetch,
+    private readonly login?: string,
   ) {}
 
   private async request(url: URL, body?: string) {
@@ -64,7 +82,7 @@ export class IssueGithub {
     } catch {
       throw new Error("offline: Could not reach GitHub. Check the connection and refresh.");
     }
-    if (!response.ok) throw failure(response, text);
+    if (!response.ok) throw failure(response, text, this.login);
     let json: unknown;
     try {
       json = JSON.parse(text);
@@ -87,7 +105,7 @@ export class IssueGithub {
     const missingField = notFoundAt && errors?.every(error =>
       error?.type === "NOT_FOUND" && error.path?.length === notFoundAt.length &&
       notFoundAt.every((segment, i) => error.path?.[i] === segment));
-    if (!data || (errors?.length && !missingField)) throw failure(response, JSON.stringify(errors));
+    if (!data || (errors?.length && !missingField)) throw failure(response, JSON.stringify(errors), this.login);
     return data;
   }
 }
@@ -106,7 +124,7 @@ export async function authenticatedAccount(login: string, api: IssueGithub): Pro
 
 export async function connectIssueAccount(cwd: string, login: string): Promise<IssueAccount> {
   const env = await namedGithubEnvironment(cwd, login, process.env);
-  return authenticatedAccount(login, new IssueGithub(env.GH_TOKEN!));
+  return authenticatedAccount(login, new IssueGithub(env.GH_TOKEN!, fetch, login));
 }
 
 export function cursorScope(viewer: IssueViewer, ...filter: unknown[]): string {
