@@ -617,9 +617,14 @@ differences:
   is allowed does keryx send the agent → client request
   `_keryx/assistant/send_to_project {sessionId, project, text, newSession,
   mode?, model?}` (`project` is the project's path; `model`, for a new
-  session only, is the one the call names or else the chat session's own),
-  which the client answers `{opened: true, sessionId?, model?: {value,
-  applied, reason?}}` or `{opened: false, reason}`. keryx sends it only to a
+  session only, is the one the call names, else keryx shell's saved
+  provider/model read at the send, else the chat session's own; none when
+  that value is not a model value of at most 200 characters without control
+  characters), which the client answers `{opened: true, sessionId?, model?:
+  {value, applied, reason?}}` or `{opened: false, reason}`. The tool result
+  of a new session carries `model` and `modelSource` (`requested`,
+  `project-default` or `chat`), or `model: "default"` and `modelNote` when
+  the session could not run it or none was sent. keryx sends it only to a
   client that set `clientCapabilities._meta.keryx.assistantSendToProject: true`
   at `initialize`; for any other client, and for a project neither list
   holds or whose folder is gone, the tool returns an error and nothing is
