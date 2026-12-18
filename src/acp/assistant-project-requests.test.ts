@@ -435,7 +435,8 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.waitFor(() => finishedProjectTurns(h) >= 1);
       expect(h.frames.filter((f) => f.method === SEND).length).toBe(sends);
       const notes = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
-      expect(notes).toContain("was not answered within 1 min, so it was denied");
+      // Under a minute the note says seconds, never a rounded-up "1 min".
+      expect(notes).toContain("was not answered within 1 s, so it was denied");
       // The app's card for the ask is closed.
       expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
       expect(listMirror(brokerDir).some((entry) => entry.kind === "note" && entry.text.startsWith("⏱ Permission for project_session_send"))).toBe(true);

@@ -104,6 +104,60 @@ export function permissionWaitMsOf(options: AcpAssistantOptions = {}): number {
   return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : DEFAULT_PERMISSION_WAIT_MS;
 }
 
+/** A permission wait as the chat note says it: whole seconds under a minute, whole minutes from a minute on. */
+export function permissionWaitText(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
+/** The timers a permission wait runs on; the real ones by default, a recording pair in tests. */
+export interface PermissionWaitTimers<H> {
+  set(fire: () => void, ms: number): H;
+  clear(handle: H): void;
+}
+
+const REAL_TIMERS: PermissionWaitTimers<ReturnType<typeof setTimeout>> = {
+  set: (fire, ms) => {
+    const handle = setTimeout(fire, ms);
+    // A wait must never keep the process alive on its own.
+    handle.unref?.();
+    return handle;
+  },
+  clear: (handle) => clearTimeout(handle),
+};
+
+/**
+ * One permission ask of a project request's turn, raced against its wait. `ask` records its own client request id
+ * in `own` once minted; on expiry only that request is closed (`closeOwn`): the turn's other open requests (another
+ * ask, an ask_user, a project send) are not this ask's to close. The timer is cleared on every exit, a throw included.
+ */
+export async function raceWithPermissionWait<T, H = ReturnType<typeof setTimeout>>(input: {
+  readonly ms: number;
+  readonly ask: (own: { requestId?: string }) => Promise<T>;
+  readonly closeOwn: (requestId: string) => void;
+  readonly timedOut: () => void;
+  readonly timers?: PermissionWaitTimers<H>;
+}): Promise<T | undefined> {
+  // The default pair's handle type is the real one; a caller that passes its own pair names its own.
+  const timers = (input.timers ?? REAL_TIMERS) as PermissionWaitTimers<H>;
+  let timer: H | undefined;
+  try {
+    const expired = new Promise<"expired">((resolve) => {
+      timer = timers.set(() => resolve("expired"), input.ms);
+    });
+    const own: { requestId?: string } = {};
+    const asked = input.ask(own);
+    const first = await Promise.race([asked, expired]);
+    if (first !== "expired") return first;
+    if (own.requestId !== undefined) input.closeOwn(own.requestId);
+    void asked.catch(() => undefined);
+    input.timedOut();
+    return undefined;
+  } finally {
+    if (timer !== undefined) timers.clear(timer);
+  }
+}
+
 /** The seam options the server uses for a connection of `profile`: the assistant profile is the relay, `shell` is the desktop app. */
 export function assistantSeamOptionsFor(profile: AcpProfile, options: AcpAssistantOptions = {}): AcpAssistantOptions {
   if (profile === "assistant") return { ...options, asker: ASSISTANT_CHAT_ASKER };
