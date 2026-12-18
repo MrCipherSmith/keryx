@@ -189,6 +189,7 @@ const VERBS = [
 ];
 
 const ALLOWED: Readonly<Record<string, readonly [sites: number, reason: string]>> = {
+  "assistant/shell-answerable.ts": [9, "the option tables of git verbs the assistant may allow, not argv: nothing is run"],
   "commands/agent.ts": [1, "a word list, not git"],
   "commands/ctx.ts": [1, "ctx diff runs assertNoWritingDiffOption first; base comes from defaultDiffBase"],
   "commands/research-sync.ts": [1, "git archive writes keryx's own temp file; the revision is the literal HEAD"],
