@@ -31,10 +31,10 @@ export interface HistoryEntry {
   what: string;
   tool: string;
   outcome: HistoryOutcome;
-  /** "you" when the operator answered through the assistant; null otherwise. */
-  answeredBy: "you" | null;
+  /** "you" when the operator answered through the assistant, "assistant" when the assistant chat answered it; null otherwise. */
+  answeredBy: "you" | "assistant" | null;
   /** Where it was answered; null when nobody answered. */
-  via: "Telegram" | "assistant chat" | "session" | null;
+  via: "Telegram" | "Keryx Desktop" | "assistant chat" | "session" | null;
   /** The operator's own words, for an Other answer. */
   answerText: string | null;
   revoked: boolean;
@@ -59,7 +59,9 @@ function endingOf(decision: DecisionView, request: AssistantRequest | undefined,
   if (decision.outcome === "answered" && decision.answer !== null) {
     const answer = decision.answer;
     const outcome: HistoryOutcome = answer.decision === "allow" ? "allowed" : answer.decision === "other" ? "answered" : request?.kind === "ask" ? "dismissed" : "denied";
-    return { outcome, answeredBy: "you", via: "Telegram", answerText: answer.decision === "other" ? clean(answer.text) : null };
+    const answerText = answer.decision === "other" ? clean(answer.text) : null;
+    if (decision.decidedBy === "assistant") return { outcome, answeredBy: "assistant", via: "assistant chat", answerText };
+    return { outcome, answeredBy: "you", via: decision.via === "desktop" ? "Keryx Desktop" : "Telegram", answerText };
   }
   if (decision.outcome === "undelivered") return { outcome: "undelivered", ...UNANSWERED };
   const reason = resolution?.reason;

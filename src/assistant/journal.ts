@@ -12,8 +12,11 @@
 //     not deliver it. None is an answer. A row closed `undelivered` is journaled `undelivered`, so the
 //     journal and the row store agree on the status of the same request.
 //   - `journalOperatorAnswer` is the ONLY writer of `decidedBy: "operator"`. It demands a verified
-//     press (the callback path in callbacks.ts is its sole caller; a test scans the sources for any
-//     other writer) and refuses a press whose ids are not real numbers.
+//     press: a Telegram press whose ids are real numbers (callbacks.ts), or an answer the operator gave in
+//     Keryx Desktop's Status panel (request-answer.ts, through `keryx assistant answer`). A test scans the
+//     sources for any other writer.
+//   - `journalAssistantAnswer` records an answer the assistant chat gave to a request of a project session it
+//     drove (`decidedBy: "assistant"`, never a floor class; request-answer.ts).
 //   - There is no generic append in the exports, so no caller can pick `decidedBy` itself.
 //
 // Revocation: `revokeDecision` appends a revocation record that marks the ANSWER revoked in the
@@ -39,8 +42,8 @@ export interface JournalDecision extends AssistantDecision {
   sessionId: string;
   project: string;
   class: RequestClass;
-  /** How the operator's answer arrived. Present on operator answers only. */
-  via?: "telegram";
+  /** How the answer arrived: a Telegram press, Keryx Desktop's Status panel, or the assistant chat's own tool. */
+  via?: "telegram" | "desktop" | "assistant-chat";
   /** Why a request was dropped, or other free text for the reader. Redacted. */
   note?: string;
 }
@@ -64,11 +67,10 @@ export interface DecisionBase {
 }
 
 /** Evidence that the operator pressed a button or replied: ids that Telegram supplied and the allow-check passed. */
-export interface OperatorPress {
-  via: "telegram";
-  fromId: number;
-  chatId: number;
-}
+export type OperatorPress =
+  | { via: "telegram"; fromId: number; chatId: number }
+  /** The operator answered in Keryx Desktop (`keryx assistant answer`, run by the local user's own app). */
+  | { via: "desktop" };
 
 const NOTE_MAX = 500;
 const ANSWER_TEXT_MAX = 2_000;
@@ -130,11 +132,22 @@ export function journalUndelivered(base: DecisionBase & { note: string }, dir?: 
  */
 export function journalOperatorAnswer(base: DecisionBase & { answer: AssistantAnswer; press: OperatorPress }, dir?: string): JournalDecision {
   const { press } = base;
-  if (press.via !== "telegram" || !Number.isSafeInteger(press.fromId) || !Number.isSafeInteger(press.chatId)) {
+  if (press.via === "telegram" ? !Number.isSafeInteger(press.fromId) || !Number.isSafeInteger(press.chatId) : press.via !== "desktop") {
     throw new Error("an operator answer needs a verified press");
   }
   const answer: AssistantAnswer = base.answer.decision === "other" ? { decision: "other", text: clean(base.answer.text, ANSWER_TEXT_MAX) } : { decision: base.answer.decision };
   const entry: JournalDecision = { ...decisionOf(base, "answered", answer, "operator"), via: press.via };
+  append(entry, dir);
+  return entry;
+}
+
+/**
+ * The assistant chat answered a request of a project session it drove (`project_request_answer`, owner decision
+ * 2026-12-18). Never a floor class: request-answer.ts refuses those before anything is written.
+ */
+export function journalAssistantAnswer(base: DecisionBase & { answer: AssistantAnswer }, dir?: string): JournalDecision {
+  const answer: AssistantAnswer = base.answer.decision === "other" ? { decision: "other", text: clean(base.answer.text, ANSWER_TEXT_MAX) } : { decision: base.answer.decision };
+  const entry: JournalDecision = { ...decisionOf(base, "answered", answer, "assistant"), via: "assistant-chat" };
   append(entry, dir);
   return entry;
 }

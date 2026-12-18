@@ -121,7 +121,7 @@ describe("a press that must change nothing", () => {
     await handler().handle([press(api, "allow", "r1", { messageId })]);
 
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "deny" }, reason: "desktop" } });
-    expect(noticeTexts()).toEqual(["Already answered."]);
+    expect(noticeTexts()).toEqual(["Already answered in Keryx Desktop."]);
     expect(operatorAnswers()).toHaveLength(0);
   });
 

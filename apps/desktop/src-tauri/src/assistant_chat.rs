@@ -269,6 +269,18 @@ pub struct DeliveryRequest {
     pub id: u64,
     pub text: String,
     pub new_session: bool,
+    /// The assistant chat's permission mode, for a new session to start in (owner decision 2026-12-18). Absent: the
+    /// session's own default. Only a mode named in [`SESSION_MODES`] is ever set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+/// The session modes a delivery may carry: keryx's `session/set_mode` ids.
+pub(crate) const SESSION_MODES: [&str; 3] = ["ask", "trust", "auto"];
+
+/// `mode` when it names a session mode, else None: an unknown mode starts the session in its default, it never fails the send.
+pub(crate) fn session_mode(mode: Option<String>) -> Option<String> {
+    mode.filter(|mode| SESSION_MODES.contains(&mode.as_str()))
 }
 
 struct Delivery {
@@ -639,8 +651,16 @@ impl ChatInner {
         self.next_delivery += 1;
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session }, reply, taken_by: None });
+        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session, mode: None }, reply, taken_by: None });
         Ok((id, waiter))
+    }
+
+    /// The mode a new session opened for delivery `id` to `target` starts in. A delivery already taken keeps what it had.
+    fn set_delivery_mode(&mut self, target: &str, id: u64, mode: Option<String>) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.mode = session_mode(mode);
+        }
     }
 
     /// The oldest text waiting for `label`, now taken by its page `mount`; None while that page still has one taken.
@@ -1140,6 +1160,7 @@ pub async fn assistant_send_to_project(
     project: String,
     text: String,
     new_session: Option<bool>,
+    mode: Option<String>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1152,7 +1173,7 @@ pub async fn assistant_send_to_project(
         inner.claim_send(&key, request_id)
     };
     let Some(generation) = claimed else { return Ok(false) };
-    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false)).await;
+    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode).await;
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
 }
@@ -1188,7 +1209,15 @@ async fn open_project(app: &AppHandle, webview: Webview, project: &str) -> Resul
         .unwrap_or_else(|error| Err(SendOutcome::refused(format!("open-failed: the wait for the project ended: {error}"))))
 }
 
-async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: String, text: String, new_session: bool) -> SendAnswer {
+async fn send_claimed(
+    app: &AppHandle,
+    webview: Webview,
+    key: &str,
+    project: String,
+    text: String,
+    new_session: bool,
+    mode: Option<String>,
+) -> SendAnswer {
     if let Err(refused) = check_send(&project, &text) {
         return SendAnswer::Outcome(refused);
     }
@@ -1196,7 +1225,15 @@ async fn send_claimed(app: &AppHandle, webview: Webview, key: &str, project: Str
         Ok(label) => label,
         Err(refused) => return SendAnswer::Outcome(refused),
     };
-    let queued = app.state::<AssistantChat>().inner.lock().unwrap().queue_send(key, &target, text, new_session);
+    let queued = {
+        let chat = app.state::<AssistantChat>();
+        let mut inner = chat.inner.lock().unwrap();
+        let queued = inner.queue_send(key, &target, text, new_session);
+        if let Ok((id, _)) = &queued {
+            inner.set_delivery_mode(&target, *id, mode);
+        }
+        queued
+    };
     let (id, waiter) = match queued {
         Ok(queued) => queued,
         Err(refused) => return SendAnswer::Outcome(refused),
@@ -1395,11 +1432,26 @@ mod tests {
     }
 
     #[test]
+    fn assistant_delivery_carries_the_chats_mode_and_only_a_known_one() {
+        let mut inner = ChatInner::default();
+        let (id, _waiter) = inner.queue_delivery("project-3", "update keryx".into(), true).unwrap();
+        inner.set_delivery_mode("project-3", id, Some("trust".into()));
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert_eq!(taken.mode.as_deref(), Some("trust"));
+        assert_eq!(serde_json::to_value(&taken).unwrap()["mode"], "trust");
+        let (other, _w) = inner.queue_delivery("project-5", "x".into(), true).unwrap();
+        inner.set_delivery_mode("project-5", other, Some("root".into()));
+        let unknown = inner.take_delivery("project-5", PAGE).unwrap();
+        assert_eq!(unknown.mode, None, "an unknown mode is dropped, never passed on");
+        assert!(serde_json::to_value(&unknown).unwrap().get("mode").is_none(), "an absent mode is left out of the JSON");
+    }
+
+    #[test]
     fn assistant_delivery_is_taken_by_its_view_and_answered_once() {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "run the tests".into(), true).unwrap();
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
-        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true }));
+        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None }));
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));

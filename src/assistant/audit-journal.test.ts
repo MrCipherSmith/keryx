@@ -140,7 +140,7 @@ describe("who may write `decidedBy: operator`", () => {
 
   test("the journal module offers no generic writer", () => {
     expect(Object.keys(journalModule).sort()).toEqual(
-      ["journalDropped", "journalEscalation", "journalOperatorAnswer", "journalUndelivered", "listDecisions", "readJournal", "revokeDecision"],
+      ["journalAssistantAnswer", "journalDropped", "journalEscalation", "journalOperatorAnswer", "journalUndelivered", "listDecisions", "readJournal", "revokeDecision"],
     );
   });
 
@@ -171,7 +171,8 @@ describe("who may write `decidedBy: operator`", () => {
           .some((line) => /decidedBy\s*:\s*"operator"/.test(line)),
       )
       .sort();
-    // answer-provider.ts only RETURNS an operator answer to a session; callbacks.ts is the one writer.
-    expect(writers).toEqual(["answer-provider.ts", "callbacks.ts"]);
+    // answer-provider.ts only RETURNS an operator answer to a session; callbacks.ts writes a Telegram press and
+    // request-answer.ts an answer given in Keryx Desktop's Status panel (`keryx assistant answer`).
+    expect(writers).toEqual(["answer-provider.ts", "callbacks.ts", "request-answer.ts"]);
   });
 });

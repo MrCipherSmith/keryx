@@ -142,8 +142,8 @@ describe("the reply, its waits and its prompt", () => {
     waits.hold(followUp("1", "s"));
     waits.hold(followUp("2", "t"));
     waits.hold(followUp("3", "s"));
-    expect(waits.next("s")?.reply.requestId).toBe("1");
-    expect(waits.next("s")?.reply.requestId).toBe("3");
+    expect(waits.next("s")?.reply?.requestId).toBe("1");
+    expect(waits.next("s")?.reply?.requestId).toBe("3");
     expect(waits.holds("s")).toBe(false);
     expect(waits.holds("t")).toBe(true);
   });

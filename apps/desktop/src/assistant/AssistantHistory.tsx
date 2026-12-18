@@ -23,7 +23,7 @@ const OUTCOME: Record<AssistantHistoryEntry["outcome"], { label: string; tone: "
 
 function answeredLine(entry: AssistantHistoryEntry): string {
   if (entry.via === null) return entry.outcome === "waiting" ? "No answer yet" : "Nobody answered";
-  const who = entry.answeredBy === "you" ? `You, in ${entry.via}` : entry.via === "session" ? "In the session" : "In the assistant chat";
+  const who = entry.answeredBy === "you" ? `You, in ${entry.via}` : entry.answeredBy === "assistant" ? "The assistant, for a session it drove" : entry.via === "session" ? "In the session" : "In the assistant chat";
   return entry.answerText ? `${who}: ${entry.answerText}` : who;
 }
 

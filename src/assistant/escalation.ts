@@ -69,7 +69,7 @@ import { topicProject } from "./project-topics";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
-import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
@@ -314,10 +314,24 @@ export interface SessionClosure {
   notice: string;
 }
 
+/** An answer written elsewhere, in the words of a closed message. */
+function answerWords(resolution: AssistantResolution): string {
+  const answer = resolution.answer;
+  if (answer === undefined) return "answered";
+  if (answer.decision !== "other") return answer.decision === "allow" ? "allowed" : "denied";
+  return `answered "${oneLine(answer.text, 120)}"`;
+}
+
 /** The final state of a message whose row was closed some way other than an answer given here. */
 export function sessionClosure(status: ResolvedStatus, resolution: AssistantResolution | undefined): SessionClosure {
   if (status === "dropped" && resolution?.reason === ANSWERED_IN_CHAT_REASON) {
     return { label: "Answered", closing: "answered in the assistant chat", notice: "Already answered in the chat." };
+  }
+  if (status === "answered" && resolution?.reason === ANSWERED_IN_DESKTOP_REASON) {
+    return { label: "Answered", closing: `${answerWords(resolution)} by you in Keryx Desktop`, notice: "Already answered in Keryx Desktop." };
+  }
+  if (status === "answered" && resolution?.reason === ANSWERED_BY_ASSISTANT_REASON) {
+    return { label: "Answered", closing: `${answerWords(resolution)} by the assistant`, notice: "Already answered by the assistant." };
   }
   const closing = resolution?.reason === SETTLED_BY_SESSION_REASON ? "settled in the session (answered there or cancelled)" : (resolution?.reason ?? status);
   return { label: "Closed", closing, notice: `Already ${status}.` };
@@ -416,7 +430,8 @@ function fullRequest(request: AssistantRequest): ReadableArgs {
   return readableArgs(request.args);
 }
 
-function fullRequestText(request: AssistantRequest): string {
+/** Every argument of the request as the operator reads it before answering; not yet redacted or marked. */
+export function fullRequestText(request: AssistantRequest): string {
   const { main, rest } = fullRequest(request);
   return [main, rest].filter((part) => part.length > 0).join("\n");
 }

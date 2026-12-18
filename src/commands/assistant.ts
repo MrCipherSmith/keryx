@@ -4,6 +4,7 @@
 // the thin verb layer over it:
 //
 //   start | stop | status [--json] | pending [--json] | history [--json] | revoke <id> --reason <why>
+//   answer <id> allow|deny|answer [--json] (the answer text on stdin; Keryx Desktop's Status panel runs it)
 //   telegram set-token | telegram set-chat <chatId> <userId,...> [--expected-chat <id> --expected-users <list>]
 //   telegram set-users <userId,...> [--expected-users <list>] | telegram set-topic <name> [--expected-topic <name>]
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
@@ -29,6 +30,7 @@ import { buildPendingView, buildStatusView, renderPendingText, renderStatusText 
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { revokeDecision } from "../assistant/journal";
+import { answerRequest, ANSWER_VERBS, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
@@ -50,14 +52,29 @@ export interface SignalTarget {
 export interface AssistantCommandDeps {
   /** Reads the bot token from stdin or a prompt without echo. */
   readSecret?: () => Promise<string>;
-  /** Reads a whole piped document from stdin (`rights set`). */
+  /** Reads a whole piped document from stdin (`rights set`, the text of `answer`). */
   readInput?: () => Promise<string>;
   /** The rights writer of `rights set`. Default: `replaceRightsFile`; tests inject a result the real one cannot reach. */
   replaceRights?: typeof replaceRightsFile;
   run?: (options: RunAssistantOptions) => Promise<RunAssistantResult>;
   /** The process that receives SIGTERM and SIGINT for `run`. Default: the real process. */
   signalTarget?: SignalTarget;
+  /** Whether a person runs `answer` at a terminal (stdout is one). Default: `process.stdout.isTTY`. */
+  isTerminal?: boolean;
+  /** The environment `answer` reads its caller from. Default: `process.env`. */
+  env?: Readonly<Record<string, string | undefined>>;
 }
+
+/**
+ * The environment variable Keryx Desktop sets, to `desktop`, when its Status panel runs `keryx assistant answer`
+ * (src-tauri `assistant.rs`). Without it, or a terminal, `answer` refuses: an agent's shell has neither.
+ *
+ * It is a marker, not a secret: any process of this user could set it. What keeps an agent from answering as the
+ * operator is keryx's permission floor: a `shell_exec` naming `keryx assistant answer` asks the operator in every mode
+ * (command-risk.ts `touchesOperatorDecision`), whatever its environment. A script an agent wrote and then ran is not
+ * read by that floor; that limit is the same as for every other operator-only command.
+ */
+export const ASSISTANT_ANSWER_FROM_ENV = "KERYX_ASSISTANT_ANSWER_FROM";
 
 function fail(message: string): void {
   console.error(message);
@@ -165,6 +182,43 @@ function runRevoke(args: string[]): void {
     return;
   }
   fail(REVOKE_REFUSALS[result.reason] ?? "The answer could not be revoked.");
+}
+
+const ANSWER_USAGE = "Usage: keryx assistant answer <request-id> allow|deny|answer [--json] (the answer text on stdin)";
+const ANSWER_TEXT_MAX = 4_000;
+
+/**
+ * The operator answers pending request `<id>` (Keryx Desktop's Status panel). `answer` reads its text, an option id or
+ * label or an own answer, from stdin. Checked as a Telegram press is (src/assistant/request-answer.ts); a refusal
+ * names its reason and writes nothing.
+ */
+async function runAnswer(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  rejectUnknownFlags(args, JSON_FLAGS, "assistant answer", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const [id, verb, extra] = positionals(args, [HIDDEN_DIR_FLAG]);
+  const json = args.includes("--json");
+  const refuse = (reason: string): void => {
+    if (json) console.log(JSON.stringify({ ok: false, reason }));
+    fail(`The answer was not recorded: ${reason}.`);
+  };
+  if (id === undefined || verb === undefined || extra !== undefined || !(ANSWER_VERBS as readonly string[]).includes(verb)) {
+    fail(ANSWER_USAGE);
+    return;
+  }
+  const atTerminal = deps.isTerminal ?? process.stdout.isTTY === true;
+  if (!atTerminal && (deps.env ?? process.env)[ASSISTANT_ANSWER_FROM_ENV] !== "desktop") {
+    return refuse("it answers as you, so it runs only at a terminal or from Keryx Desktop's Status panel");
+  }
+  let text: string | undefined;
+  if (verb === "answer") {
+    text = (await (deps.readInput ?? readPipedStdin)()).trim();
+    if (text.length === 0) return refuse("the answer text is empty (pipe it on stdin)");
+    if (text.length > ANSWER_TEXT_MAX) return refuse(`the answer text is longer than ${ANSWER_TEXT_MAX} characters`);
+  }
+  const dir = dirOf(args);
+  const result = answerRequest(id, { verb: verb as AnswerVerb, ...(text === undefined ? {} : { text }) }, "operator", dir === undefined ? {} : { dir });
+  if (!result.ok) return refuse(result.reason);
+  if (json) console.log(JSON.stringify({ ok: true }));
+  else console.log(`Answered ${id}.`);
 }
 
 /** Read a whole piped stdin, or prompt on a terminal without echoing what is typed. */
@@ -666,6 +720,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "pending") return runPending(rest);
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
+  if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
@@ -690,6 +745,7 @@ Usage:
   keryx assistant pending [--json]
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
+  keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
   keryx assistant telegram set-users <allowedUserId,allowedUserId,...> [--expected-users <list>]
@@ -702,9 +758,11 @@ Usage:
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
-the session). It never answers on its own in this release: every request goes to you in its
+the session). The background process never answers on its own: every request goes to you in its
 own Telegram topic with a suggested answer, and a session whose request is not answered in time
-falls back to its usual prompts.
+falls back to its usual prompts. The assistant chat in Keryx Desktop may answer the requests of a
+session it gave a task to (project_request_answer), only ordinary project work by a fail-closed rule:
+anything deleting, publishing, forcing or reaching outside the project stays yours. The first answer wins.
 
 start runs it as a detached background process; stop sends SIGTERM and waits, and never kills
 by force. status shows whether it runs, whether its Telegram bot is set up and the chat id it is
@@ -714,6 +772,12 @@ Desktop panel read.
 
 history lists the last requests the assistant relayed, newest first: project, what was asked,
 how it ended and where it was answered.
+
+answer gives your answer to a pending request, as a Telegram button would (Keryx Desktop's Status panel
+runs it): allow or deny a permission, or answer a question with an option id or label, or your own words when it
+takes them, piped on stdin; deny dismisses a question. A request already answered, no longer waited for, or a verb
+it does not take is refused and nothing is written. It answers as you, so it runs only at a terminal or
+from Keryx Desktop (which sets KERYX_ASSISTANT_ANSWER_FROM=desktop); an agent's shell_exec of it always asks you.
 
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.

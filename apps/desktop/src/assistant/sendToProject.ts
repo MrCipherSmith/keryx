@@ -51,10 +51,16 @@ export interface SendToProjectParams {
   project: string;
   text: string;
   newSession: boolean;
+  /** The assistant chat's permission mode: a new session opened for the text starts in it. Absent: its own default. */
+  mode?: SessionMode;
 }
 
+/** The session modes a send may carry (keryx's `session/set_mode` ids). */
+export const SESSION_MODES = ["ask", "trust", "auto"] as const;
+export type SessionMode = (typeof SESSION_MODES)[number];
+
 /** Hands the request to the host, which answers keryx; false when the request is answered elsewhere already. */
-export type Forward = (project: string, text: string, newSession: boolean, requestId: RequestId) => Promise<boolean>;
+export type Forward = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: SessionMode) => Promise<boolean>;
 
 /** The request's params, or what is wrong with them. */
 export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
@@ -63,7 +69,9 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   if (typeof p.project !== "string" || !p.project.trim()) return { invalid: "`project` is missing" };
   if (typeof p.text !== "string" || !p.text.trim()) return { invalid: "`text` is missing" };
   if (p.newSession !== undefined && typeof p.newSession !== "boolean") return { invalid: "`newSession` is not a boolean" };
-  return { sessionId: typeof p.sessionId === "string" ? p.sessionId : "", project: p.project, text: p.text, newSession: p.newSession === true };
+  // An unknown mode is dropped, not refused: the session then starts in its own default, as before keryx sent one.
+  const mode = SESSION_MODES.find((known) => known === p.mode);
+  return { sessionId: typeof p.sessionId === "string" ? p.sessionId : "", project: p.project, text: p.text, newSession: p.newSession === true, ...(mode ? { mode } : {}) };
 }
 
 /**
@@ -76,7 +84,8 @@ export async function answerSendToProject(params: unknown, id: RequestId, forwar
   const parsed = parseSendToProject(params);
   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
   try {
-    await forward(parsed.project, parsed.text, parsed.newSession, id);
+    if (parsed.mode === undefined) await forward(parsed.project, parsed.text, parsed.newSession, id);
+    else await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
     return NO_REPLY;
   } catch (error) {
     return { opened: false, reason: `open-failed: ${errMessage(error) || "Desktop could not forward the text"}` };
@@ -91,6 +100,8 @@ export interface DeliverySurface {
   shownSessionId(): string | null;
   /** A new session, shown when it opens; null when it could not start. */
   newSession(): Promise<string | null>;
+  /** Sets a held session's mode exactly; false when it could not. Absent: a delivery's mode is not applied. */
+  setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   /**
    * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
    * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
@@ -175,6 +186,9 @@ export async function deliverToSession(delivery: AssistantDelivery, surface: Del
       return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
     }
     if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
+    // The new session starts in the assistant chat's mode, so a Trust chat's task does not stop on every tool call. A
+    // mode that could not be set leaves the session in its default (it then asks), and the text still goes.
+    if (delivery.mode !== undefined && surface.setSessionMode) await surface.setSessionMode(sessionId, delivery.mode);
   } else {
     sessionId = surface.shownSessionId();
     if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };

@@ -12,6 +12,14 @@ export interface PendingView {
   tool: string;
   raisedAt: string;
   status: string;
+  /** The fields below are absent from a keryx older than the answerable pending list: the card is then display-only. */
+  sessionName?: string;
+  requestKind?: "permission" | "question";
+  summary?: string;
+  detail?: string;
+  verbs?: ("allow" | "deny" | "answer")[];
+  options?: { id: string; label: string; description: string; recommended: boolean }[];
+  allowFreeform?: boolean;
 }
 export interface AssistantSessionView {
   sessionId: string;
@@ -40,6 +48,8 @@ export interface AssistantStatusView {
 }
 
 export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
+/** `keryx assistant pending --json`: the cheap list the status panel polls faster than the full status. */
+export const assistantPending = () => invoke<PendingView[]>("assistant_pending");
 
 /** `keryx assistant history --json`: the relayed requests, newest first. */
 export interface AssistantHistoryEntry {
@@ -51,8 +61,8 @@ export interface AssistantHistoryEntry {
   what: string;
   tool: string;
   outcome: "waiting" | "allowed" | "denied" | "dismissed" | "answered" | "settled" | "expired" | "undelivered" | "closed";
-  answeredBy: "you" | null;
-  via: "Telegram" | "assistant chat" | "session" | null;
+  answeredBy: "you" | "assistant" | null;
+  via: "Telegram" | "Keryx Desktop" | "assistant chat" | "session" | null;
   answerText: string | null;
   revoked: boolean;
 }
@@ -126,8 +136,8 @@ export type RequestId = string | number;
  * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
  * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
  */
-export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId) =>
-  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId });
+export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: string) =>
+  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId, ...(mode !== undefined ? { mode } : {}) });
 
 /** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
 export interface AssistantAttention {
@@ -147,6 +157,8 @@ export interface AssistantDelivery {
   id: number;
   text: string;
   newSession: boolean;
+  /** The assistant chat's mode, for a new session to start in (owner decision 2026-12-18). Absent: the session's default. */
+  mode?: string;
 }
 
 /**
@@ -207,7 +219,9 @@ export type AssistantSettingsAction =
   | { type: "telegramSetTopic"; name: string; expectedTopic: string }
   | { type: "rightsShow" }
   /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
-  | { type: "rightsSet"; rights: string; expectedRevision?: number };
+  | { type: "rightsSet"; rights: string; expectedRevision?: number }
+  /** `answer <requestId> <decision>`; `text` (an option id or free text) goes on stdin and only with `answer`. */
+  | { type: "answer"; requestId: string; decision: "allow" | "deny" | "answer"; text?: string };
 
 /** What the CLI did. `stdout` and `stderr` never carry the bot token. */
 export interface AssistantCliOutput {
@@ -272,6 +286,10 @@ export type AssistantRightsView =
       rights: { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>>; revision?: number };
     }
   | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
+
+/** Answers a pending request; a refusal ("already answered", ...) rejects with the CLI's own message. */
+export const assistantAnswer = (requestId: string, decision: "allow" | "deny" | "answer", text?: string) =>
+  assistantSettings(text === undefined ? { type: "answer", requestId, decision } : { type: "answer", requestId, decision, text });
 
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });

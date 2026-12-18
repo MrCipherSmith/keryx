@@ -67,6 +67,18 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     expect(forwarded).toBe(false);
     expect(parseSendToProject({ project: "/p", text: "t" })).toEqual({ sessionId: "", project: "/p", text: "t", newSession: false });
   });
+
+  test("the chat's mode goes to the host with the send; an unknown mode is dropped, never refused", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "update keryx", newSession: true, mode: "trust" }, 5, forward);
+    await answerSendToProject({ project: "/work/app", text: "again", newSession: true, mode: "root" }, 6, forward);
+    expect(calls).toEqual([["/work/app", "update keryx", true, 5, "trust"], ["/work/app", "again", true, 6]]);
+    expect(parseSendToProject({ project: "/p", text: "t", mode: "ask" })).toMatchObject({ mode: "ask" });
+  });
 });
 
 const ready: DeliveryState = { phase: "ready", sessionId: "s1", held: true, replaying: false, opening: false };
@@ -142,6 +154,29 @@ describe("deliverToSession", () => {
   test("starts a new session first when asked", async () => {
     const s = surface();
     expect(await deliverToSession({ id: 2, text: "hello", newSession: true }, s)).toEqual({ sessionId: "fresh" });
+    expect(s.sent).toEqual([["hello", "fresh"]]);
+  });
+
+  test("a new session takes the chat's mode before the text goes; the shown session keeps its own", async () => {
+    const order: string[] = [];
+    const s = surface({
+      setSessionMode: async (sessionId, modeId) => {
+        order.push(`mode ${sessionId} ${modeId}`);
+        return true;
+      },
+      sendPrompt: (text, sessionId) => {
+        order.push(`send ${sessionId} ${text}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 10, text: "update keryx", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
+    expect(await deliverToSession({ id: 11, text: "status?", newSession: false, mode: "trust" }, s)).toEqual({ sessionId: "shown" });
+    expect(order).toEqual(["mode fresh trust", "send fresh update keryx", "send shown status?"]);
+  });
+
+  test("a mode that could not be set still sends the text: the session asks as its default mode does", async () => {
+    const s = surface({ setSessionMode: async () => false });
+    expect(await deliverToSession({ id: 12, text: "hello", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
     expect(s.sent).toEqual([["hello", "fresh"]]);
   });
 

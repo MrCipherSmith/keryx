@@ -4,7 +4,10 @@
 //   projects_list         the project registry (`lib/project-registry.ts`), each entry's state refreshed
 //   sessions_list         the machine's live sessions (`assistant/session-feed.ts`) with the sources it covers
 //   project_session_send  asks the client (Keryx Desktop) to submit text to a project's session, through the
-//                         agent → client request `_keryx/assistant/send_to_project`
+//                         agent → client request `_keryx/assistant/send_to_project`; a new session starts in this
+//                         chat's permission mode
+//   project_request_answer answers a permission request or question a project session raised while working on what
+//                         this chat sent it (`assistant-project-requests.ts`); dangerous ones stay the operator's
 //
 // `project_session_send` is `write`-risk, so the session's permission mode gates it exactly as it gates every
 // other mutating tool: `ask` asks; `trust` and `auto` let it run unless the turn holds untrusted content. What it
@@ -20,6 +23,7 @@
 // every name a directory or a session supplied.
 
 import path from "node:path";
+import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
@@ -78,6 +82,11 @@ export interface SendToProjectRequest {
   readonly project: string;
   readonly text: string;
   readonly newSession: boolean;
+  /**
+   * The asking chat's permission mode, added by the server: Keryx Desktop starts a NEW session in it (owner decision
+   * 2026-12-18). A session that already runs keeps the mode it has.
+   */
+  readonly mode?: string;
 }
 
 /** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
@@ -101,6 +110,16 @@ export interface AcpAssistantToolsInput {
   readonly sendToProject?: SendToProjectFn;
   /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
   readonly sendTimeoutMs?: number;
+  /**
+   * Requests of driven project sessions (`assistant-project-requests.ts`): `check` refuses before any approval, `answer`
+   * writes the answer. Absent: `project_request_answer` refuses.
+   */
+  readonly projectRequests?: {
+    readonly check: (requestId: string, input: AnswerInput) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
+    readonly answer: (requestId: string, input: AnswerInput) => AnswerResult;
+    /** One line naming the request (project and what it asks), for the approval card; undefined when unknown. */
+    readonly summary?: (requestId: string) => string | undefined;
+  };
   /**
    * The client returns the project session's reply as a later turn (`assistant-project-replies.ts`): a send's result
    * says so, and the model tells the operator it will report back instead of saying no result came.
@@ -337,7 +356,9 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       description:
         "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
-        "submits the text to its session, or to a new session with newSession: true. The result says `sent: true` when the " +
+        "submits the text to its session, or to a new session with newSession: true (a new session runs in this chat's permission mode). " +
+        "While that session works on the text, its permission requests and questions come to you as [project request] turns: " +
+        "answer them with project_request_answer. The result says `sent: true` when the " +
         "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
         "until the session is free; and `paused: true` beside that when the project's queue is paused, so the text is not " +
         "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
@@ -378,9 +399,80 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
   };
 }
 
-/** The three tools, in roster order. */
+function parseAnswerInput(input: Record<string, unknown>): Parsed<{ requestId: string; answer: AnswerInput }> {
+  const { requestId, verb, text } = input;
+  if (typeof requestId !== "string" || requestId.trim().length === 0) {
+    return { ok: false, error: "project_request_answer refused: `requestId` is empty; use the requestId of the [project request] turn" };
+  }
+  if (typeof verb !== "string" || !(ANSWER_VERBS as readonly string[]).includes(verb)) {
+    return { ok: false, error: "project_request_answer refused: `verb` must be allow, deny or answer" };
+  }
+  if (text !== undefined && typeof text !== "string") return { ok: false, error: "project_request_answer refused: `text` must be a string" };
+  if (verb === "answer" && (typeof text !== "string" || text.trim().length === 0)) {
+    return { ok: false, error: "project_request_answer refused: verb `answer` needs `text` (an option id, or your own words)" };
+  }
+  return { ok: true, value: { requestId: requestId.trim(), answer: { verb: verb as AnswerVerb, ...(typeof text === "string" ? { text } : {}) } } };
+}
+
+const NO_PROJECT_REQUESTS = "project_request_answer refused: this chat watches no project session's requests; nothing was answered";
+
+function projectRequestAnswerTool(deps: AcpAssistantToolsInput): InteractiveTool {
+  const check = (input: Record<string, unknown>): InteractiveToolResult | undefined => {
+    const requests = deps.projectRequests;
+    if (requests === undefined) return failure(NO_PROJECT_REQUESTS);
+    const parsed = parseAnswerInput(input);
+    if (!parsed.ok) return failure(parsed.error);
+    const checked = requests.check(parsed.value.requestId, parsed.value.answer);
+    return checked.ok ? undefined : failure(`project_request_answer refused: ${display(checked.reason)}; nothing was answered`);
+  };
+  return {
+    definition: {
+      name: "project_request_answer",
+      description:
+        "Answer a request a project session raised while working on what you sent it: { requestId, verb, text? }. Use the " +
+        "requestId of the [project request] turn. A permission request takes verb `allow` (once) or `deny`; a question takes " +
+        "`answer` with `text` (an option id or label, or your own words when the question accepts them) or `deny` to dismiss it. " +
+        "Answer only what the task you sent needs. Dangerous requests (deleting, publishing such as git push, actions outside the " +
+        "project, anything keryx escalates) are refused: the operator answers those. The operator may answer first; then this is " +
+        "refused as already answered.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          requestId: { type: "string", description: "The requestId of the [project request] turn." },
+          verb: { type: "string", enum: [...ANSWER_VERBS], description: "allow or deny a permission; answer or deny a question." },
+          text: { type: "string", description: "With verb answer: an option id or label, or your own words." },
+        },
+        required: ["requestId", "verb"],
+        additionalProperties: false,
+      },
+      risk: "write",
+    },
+    refuseBeforeApproval: check,
+    approvalSummary: (input) => {
+      const parsed = parseAnswerInput(input);
+      if (!parsed.ok) return undefined;
+      const about = deps.projectRequests?.summary?.(parsed.value.requestId);
+      if (about === undefined) return undefined;
+      const { verb, text } = parsed.value.answer;
+      const what = verb === "answer" ? `Answer "${display(text ?? "")}" to` : verb === "allow" ? "Allow" : "Deny";
+      return `${what} ${about}`;
+    },
+    invoke: async (input) => {
+      const refused = check(input);
+      if (refused !== undefined) return refused;
+      const parsed = parseAnswerInput(input);
+      if (!parsed.ok || deps.projectRequests === undefined) return failure(NO_PROJECT_REQUESTS);
+      const result = deps.projectRequests.answer(parsed.value.requestId, parsed.value.answer);
+      if (!result.ok) return failure(`project_request_answer refused: ${display(result.reason)}; nothing was answered`);
+      const answered = result.answer.decision === "other" ? { answered: display(result.answer.text) } : { answered: result.answer.decision };
+      return { output: JSON.stringify({ ok: true, requestId: parsed.value.requestId, ...answered }), isError: false };
+    },
+  };
+}
+
+/** The four tools, in roster order. */
 export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] {
-  return [projectsListTool(deps), sessionsListTool(deps), projectSessionSendTool(deps)];
+  return [projectsListTool(deps), sessionsListTool(deps), projectSessionSendTool(deps), projectRequestAnswerTool(deps)];
 }
 
 /** The agent → client request `project_session_send` sends (documented with the other extension methods). */

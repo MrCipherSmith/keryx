@@ -77,7 +77,7 @@ import { projectOfThread, topicProject } from "./project-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { ANSWERED_IN_CHAT_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -157,6 +157,15 @@ interface AwaitingOther {
 /** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
 function closedBySession(reason: string | undefined): boolean {
   return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
+}
+
+/**
+ * A row closed somewhere other than this topic whose message still shows its buttons: dropped by its session, or
+ * answered in Keryx Desktop or by the assistant chat (src/assistant/request-answer.ts).
+ */
+function closedElsewhere(status: string, reason: string | undefined): boolean {
+  if (status === "dropped") return closedBySession(reason);
+  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON);
 }
 
 function clip(text: string, max: number): string {
@@ -285,7 +294,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       if (status.status === "pending") continue;
       const record = readEscalation(id, deps.dir);
       // An operator answer, an expiry and a failed record each edited the message when they closed the row.
-      if (record === undefined || record.closedAt !== undefined || status.status !== "dropped" || !closedBySession(status.resolution?.reason)) {
+      if (record === undefined || record.closedAt !== undefined || !closedElsewhere(status.status, status.resolution?.reason)) {
         settledChecked.add(id);
         unsettled.delete(id);
         openRows.delete(id);

@@ -8,9 +8,9 @@
 //   settings_get / settings_set / settings_add_recent / version_check(found)
 //   app_update_check (always null: dev mode runs no Keryx.app) / app_update_run (refused)
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
-//   assistant_status / assistant_history / assistant_settings(action)
+//   assistant_status / assistant_pending / assistant_history / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
-//   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_wanted(id)
+//   assistant_send_to_project(project, text, newSession, requestId, mode?) / assistant_take_delivery / assistant_delivery_wanted(id)
 //   assistant_delivery_result(id, ...) / assistant_project_reply(id, sessionId, status, text?, reason?)
 //   assistant_attention
 //
@@ -783,7 +783,10 @@ const TAKEN_REPORT_TIMEOUT_MS = 120_000;
 const MAX_DELIVERIES_PER_VIEW = 16;
 let nextDelivery = 0;
 /** `taken`: the connection took it, so it is never dropped as "nothing was sent". `unknown` answers keryx with an error. */
-type Delivery = { id: number; text: string; newSession: boolean; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
+type Delivery = { id: number; text: string; newSession: boolean; mode?: string; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
+
+/** The session modes a delivery may carry, as the host (`assistant_chat.rs` `SESSION_MODES`) keeps them: any other is dropped. */
+const DELIVERY_MODES = new Set(["ask", "trust", "auto"]);
 type SendAnswer = { result: Json } | { unknown: string };
 /** By target connection: the texts waiting for it, oldest first (src-tauri/src/assistant_chat.rs ChatInner). */
 const deliveries = new Map<ServerWebSocket<Conn>, Delivery[]>();
@@ -849,6 +852,7 @@ async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
     let timer: ReturnType<typeof setTimeout>;
     const delivery: Delivery = {
       id, text, newSession: args.newSession === true, taken: false,
+      ...(typeof args.mode === "string" && DELIVERY_MODES.has(args.mode) ? { mode: args.mode } : {}),
       finish: (result, unknown) => {
         clearTimeout(timer);
         leaveLine(target, id);
@@ -925,6 +929,8 @@ async function assistantSettings(action: Json): Promise<Json> {
     cwd: REPO_ROOT,
     stdin: call.stdin === undefined ? "ignore" : new TextEncoder().encode(call.stdin),
     stdout: "pipe", stderr: "pipe", signal,
+    // As the host does (src-tauri `ANSWER_FROM_ENV`): `keryx assistant answer` runs only at a terminal or with this marker.
+    ...(call.argv[1] === "answer" ? { env: { ...process.env, KERYX_ASSISTANT_ANSWER_FROM: "desktop" } } : {}),
   });
   const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (signal.aborted) throw new Error(`\`keryx ${call.argv.slice(0, 3).join(" ")}\` did not finish within 30 s and was stopped.`);
@@ -1086,6 +1092,8 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "assistant_status":
       return assistantRead("status");
+    case "assistant_pending":
+      return assistantRead("pending");
     case "assistant_history":
       return assistantRead("history");
     case "assistant_settings":
@@ -1103,7 +1111,7 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       const delivery = deliveries.get(ws)?.[0];
       if (!delivery || delivery.taken) return null;
       delivery.taken = true;
-      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession };
+      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession, ...(delivery.mode ? { mode: delivery.mode } : {}) };
     }
     case "assistant_delivery_wanted":
       // A text this connection took is wanted while it waits for its report; gone once the chat that sent it ended.

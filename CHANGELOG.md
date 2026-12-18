@@ -5,6 +5,16 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The assistant chat now handles the requests of the project sessions it gives tasks to. While it waits for a session's reply, a permission request or question from that session comes to the chat as a turn of its own, and the assistant answers it with the new `project_request_answer` tool. It may allow only ordinary project work (`keryx update`, tests, installs, everyday git), by a fail-closed rule: anything that deletes or overwrites files, pushes, rewrites history, forces, runs inline code, reaches outside the project or cannot be read plainly stays yours, and a request cut before the assistant saw it whole may only be denied. The rule checks each program's options too (an unknown option is yours), allows a package script only when its own command passes, and leaves you the edits that decide what runs next (`.git/`, `package.json`, build scripts, package-manager config). You can answer first in Desktop or Telegram; the first answer wins.
+- Keryx Desktop: the Assistant view's Status panel lists pending requests as live cards with Allow, Deny or the question's options, and a dialog with the full request. `keryx assistant answer <request-id> allow|deny|answer` answers a pending request from a terminal (only at a terminal or from Desktop; an agent's `shell_exec` of it asks in every mode); the Telegram card then closes as answered by you in Keryx Desktop.
+
+### Changed
+
+- A new project session the assistant chat opens starts in the chat's mode (trust by default, ask when the chat is in ask), so a task no longer stops on every tool call. Sessions that are already open keep their own mode.
+- The assistant's history and journal name who answered: you in Telegram, you in Keryx Desktop, or the assistant for a session it drove.
+
 ### Fixed
 
 - Keryx Desktop: picking a project in the rail, the palette or the recent list always shows that project's sessions; an Assistant view left open in that project no longer comes back with it. Clicking the Assistant button opens the chat, and re-focusing the window keeps it.

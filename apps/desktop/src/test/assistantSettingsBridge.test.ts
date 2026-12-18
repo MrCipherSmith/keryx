@@ -154,6 +154,24 @@ test("the bridge refuses what the host refuses before anything runs", () => {
   expect(refusal({ type: "revoke" })).toContain("not allowed");
 });
 
+test("the bridge builds the host's answer argv with the text on stdin and refuses what the host refuses", () => {
+  expect(assistantSettingsCall({ type: "answer", requestId: "req_1-a", decision: "allow" })).toEqual({ argv: ["assistant", "answer", "req_1-a", "allow"] });
+  expect(argv({ type: "answer", requestId: "r2", decision: "deny" })).toEqual(["assistant", "answer", "r2", "deny"]);
+  const call = assistantSettingsCall({ type: "answer", requestId: "r3", decision: "answer", text: "use --force\nline 2" });
+  expect(call.argv).toEqual(["assistant", "answer", "r3", "answer"]);
+  expect(call.stdin).toBe("use --force\nline 2");
+  for (const requestId of ["", "--x", "a b", "a;b", "x".repeat(41)]) {
+    expect(refusal({ type: "answer", requestId, decision: "allow" })).toContain("request id");
+  }
+  expect(refusal({ type: "answer", requestId: "r", decision: "approve" })).toContain("decision");
+  expect(refusal({ type: "answer", requestId: "r", decision: "answer" })).toContain("missing");
+  expect(refusal({ type: "answer", requestId: "r", decision: "answer", text: "  " })).toContain("empty");
+  expect(refusal({ type: "answer", requestId: "r", decision: "answer", text: "x".repeat(4001) })).toContain("longer");
+  expect(refusal({ type: "answer", requestId: "r", decision: "allow", text: "x" })).toContain("Only an answer");
+  expect(refusal({ type: "answer", requestId: "r", decision: "deny", text: "" })).toContain("Only an answer");
+  expect(assistantSettingsCall({ type: "answer", requestId: "r", decision: "answer", text: "x".repeat(4000) }).stdin).toHaveLength(4000);
+});
+
 test("configSet: a lone chat key is refused for any value, and no chat.* key takes an empty value or expected value", () => {
   for (const key of ["chat.provider", "chat.model"]) {
     const wording = loneChatPairKeyProblem(key);

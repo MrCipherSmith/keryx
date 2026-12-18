@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { AssistantStatusView } from "../platform/assistant";
+import type { AssistantStatusView, PendingView } from "../platform/assistant";
 
 let root: Root;
 let host: HTMLElement;
@@ -58,27 +58,28 @@ async function waitFor(done: () => boolean, timeoutMs = 2000) {
  */
 let realSetInterval: typeof window.setInterval | null = null;
 let realClearInterval: typeof window.clearInterval | null = null;
-let timers = new Map<number, () => void>();
+let timers = new Map<number, { callback: () => void; ms: number }>();
 function installManualTimers() {
   realSetInterval ??= window.setInterval;
   realClearInterval ??= window.clearInterval;
   timers = new Map();
   let next = 1;
-  window.setInterval = ((callback: () => void) => { timers.set(next, callback); return next++; }) as typeof window.setInterval;
+  window.setInterval = ((callback: () => void, ms?: number) => { timers.set(next, { callback, ms: ms ?? 0 }); return next++; }) as typeof window.setInterval;
   window.clearInterval = ((id: number) => { timers.delete(id); }) as typeof window.clearInterval;
 }
 function restoreTimers() {
   if (realSetInterval) window.setInterval = realSetInterval;
   if (realClearInterval) window.clearInterval = realClearInterval;
 }
-/** One poll interval passes. */
-const tick = () => React.act(async () => { for (const callback of [...timers.values()]) callback(); await Promise.resolve(); });
+/** One poll interval passes: the status poll (`pollMs`), or the pending poll when `ms` is its interval. */
+const tick = (ms?: number) => React.act(async () => { for (const t of [...timers.values()]) if (ms === undefined ? t.ms !== FAST : t.ms === ms) t.callback(); await Promise.resolve(); });
+const FAST = 1500;
 function setVisibility(state: "visible" | "hidden") {
   Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
 }
 beforeEach(() => { restoreTimers(); setVisibility("visible"); });
-async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG, visible = true) {
-  await React.act(async () => { root.render(<AssistantStatus load={load} pollMs={pollMs} visible={visible} />); });
+async function mount(load: () => Promise<AssistantStatusView>, pollMs = LONG, visible = true, extra: Partial<React.ComponentProps<typeof AssistantStatus>> = {}) {
+  await React.act(async () => { root.render(<AssistantStatus load={load} pollMs={pollMs} visible={visible} loadPending={async () => []} pendingPollMs={LONG} {...extra} />); });
   await React.act(async () => { await Promise.resolve(); });
 }
 
@@ -96,8 +97,8 @@ test("renders the process, Telegram error, sessions with sources and the pending
   expect(sessions[0]!.textContent).toContain("2 pending");
   const pending = Array.from(host.querySelectorAll('ul[aria-label="Pending requests"] li'));
   expect(pending).toHaveLength(1);
-  // The row names the request id and the session (by its name), like the Shell's pending line.
-  for (const part of ["p1", "Fix login", "permission", "tool", "Bash", "/dev/alpha", "waiting"]) expect(pending[0]!.textContent).toContain(part);
+  // An older keryx sends no summary: the card names the class, kind and tool, the project folder and the session by name.
+  for (const part of ["permission", "tool", "Bash", "alpha", "Fix login"]) expect(pending[0]!.textContent).toContain(part);
   expect(pending[0]!.querySelector("time")).not.toBeNull();
 });
 
@@ -164,7 +165,7 @@ test("polling pauses while the window is hidden and refreshes once when it becom
   await mount(async () => { calls += 1; return status; }, 10);
   const afterMount = calls;
   // The poll is under the fake: without this a view that stopped using the timer would pass the check below.
-  expect(timers.size).toBe(1);
+  expect(timers.size).toBe(2);
   await tick();
   await tick();
   expect(calls).toBe(afterMount);
@@ -202,11 +203,14 @@ test("a running assistant whose pid is unknown shows Running without a pid", asy
   expect(text).not.toContain("pid");
 });
 
-test("the side section only reads: no form fields, no action beyond Refresh and Retry, and no read-only phase note", async () => {
+test("a status without answerable requests has no form fields and no answer buttons, and no read-only phase note", async () => {
   await mount(async () => status);
   expect(host.querySelectorAll("input, textarea, select, form")).toHaveLength(0);
-  const labels = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim());
-  expect(labels).toEqual(["Refresh"]);
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+  const labels = Array.from(host.querySelectorAll("button")).map((b) => b.textContent?.trim() ?? "");
+  expect(labels).toHaveLength(2);
+  expect(labels[0]).toBe("Refresh");
+  expect(labels[1]).toContain("Bash");
   expect(host.textContent).not.toContain("Read-only");
   expect(host.textContent).not.toContain("later phase");
 });
@@ -217,7 +221,7 @@ test("a hidden (retained) view does not poll, and showing it again reads once", 
   installManualTimers();
   await mount(load, 10, false);
   const afterMount = calls;
-  expect(timers.size).toBe(1);
+  expect(timers.size).toBe(2);
   await tick();
   await tick();
   expect(calls).toBe(afterMount);
@@ -252,4 +256,216 @@ test("r1 F-040: the 320px column keeps a row's badge beside its text", () => {
   expect(row).toMatch(/flex-wrap:\s*nowrap/);
   const text = /\.assistant-side \.settings-row-text\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
   expect(text).toMatch(/flex:\s*1 1 0/);
+});
+
+// ---- pending requests: cards, dialog, answers, fast poll ---------------------------------------------------------
+
+const raised = new Date(Date.now() - 120_000).toISOString();
+const permission: PendingView = {
+  id: "perm1", sessionId: "s1", project: "/dev/alpha", class: "permission", kind: "tool", tool: "Bash", raisedAt: raised, status: "waiting",
+  sessionName: "Login work", requestKind: "permission", summary: "Run bun test in alpha", detail: "bun test --watch\nin /dev/alpha",
+  verbs: ["allow", "deny"],
+};
+const question: PendingView = {
+  id: "q1", sessionId: "s2", project: "/dev/beta/", class: "question", kind: "ask", tool: "AskUserQuestion", raisedAt: raised, status: "waiting",
+  requestKind: "question", summary: "Which database?", detail: "Which database should the migration target?",
+  verbs: ["answer", "deny"], allowFreeform: true,
+  options: [
+    { id: "pg", label: "Postgres", description: "The shared server", recommended: true },
+    { id: "sqlite", label: "SQLite", description: "", recommended: false },
+  ],
+};
+const withPending = (pending: PendingView[]): AssistantStatusView => ({ ...status, pending });
+type Call = [string, string, string | undefined];
+function recorder(fail?: string) {
+  const calls: Call[] = [];
+  const answer = async (id: string, decision: string, text?: string) => {
+    calls.push([id, decision, text]);
+    if (fail) throw new Error(fail);
+    return {};
+  };
+  return { calls, answer };
+}
+const dialog = () => host.querySelector<HTMLElement>('[role="dialog"]');
+const card = (index = 0) => host.querySelectorAll<HTMLButtonElement>("button.assistant-pending-open")[index]!;
+async function openCard(index = 0) {
+  const el = card(index);
+  el.focus();
+  await React.act(async () => { el.click(); });
+}
+const settle = () => React.act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+test("a pending card shows the project folder, the session, the kind, the excerpt and the age", async () => {
+  await mount(async () => withPending([permission, question]));
+  const cards = Array.from(host.querySelectorAll('ul[aria-label="Pending requests"] > li'));
+  expect(cards).toHaveLength(2);
+  const first = cards[0]!.textContent ?? "";
+  for (const part of ["Permission", "alpha", "Login work", "Run bun test in alpha", "2 min"]) expect(first).toContain(part);
+  expect(first).not.toContain("/dev/alpha");
+  const second = cards[1]!.textContent ?? "";
+  // A session without a name of its own is named by the status's session list, else by its id.
+  for (const part of ["Question", "beta", "Docs pass", "Which database?"]) expect(second).toContain(part);
+  expect(cards[0]!.querySelector("time")).not.toBeNull();
+});
+
+test("clicking a card opens the dialog with the full text and moves focus inside; Escape closes and focus returns to the card", async () => {
+  await mount(async () => withPending([permission]));
+  expect(dialog()).toBeNull();
+  await openCard();
+  const d = dialog()!;
+  expect(d.getAttribute("aria-modal")).toBe("true");
+  expect(d.getAttribute("aria-labelledby")).not.toBe(null);
+  expect(document.getElementById(d.getAttribute("aria-labelledby")!)?.textContent).toBe("Permission request");
+  expect(d.querySelector("pre")?.textContent).toBe("bun test --watch\nin /dev/alpha");
+  expect(d.contains(document.activeElement)).toBe(true);
+  await React.act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+  expect(dialog()).toBeNull();
+  expect(document.activeElement).toBe(card());
+});
+
+test("Allow once and Reject on a permission call the answer with allow and deny, from the card and from the dialog", async () => {
+  const { calls, answer } = recorder();
+  await mount(async () => withPending([permission]), LONG, true, { answer, loadPending: async () => [permission] });
+  await React.act(async () => { button("Allow once")!.click(); });
+  await React.act(async () => { button("Reject")!.click(); });
+  expect(calls).toEqual([["perm1", "allow", undefined], ["perm1", "deny", undefined]]);
+  await openCard();
+  const inDialog = (label: string) => Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent?.trim() === label)!;
+  await React.act(async () => { inDialog("Allow once").click(); });
+  expect(calls[2]).toEqual(["perm1", "allow", undefined]);
+  // A recorded answer closes the dialog.
+  expect(dialog()).toBeNull();
+});
+
+test("a question: an option answers with its id, the recommended one is marked, Dismiss denies", async () => {
+  const { calls, answer } = recorder();
+  await mount(async () => withPending([question]), LONG, true, { answer, loadPending: async () => [question] });
+  expect(host.querySelector(".assistant-pending-actions")).toBeNull();
+  await openCard();
+  const d = dialog()!;
+  expect(d.textContent).toContain("Postgres (recommended)");
+  expect(d.textContent).not.toContain("SQLite (recommended)");
+  const option = Array.from(d.querySelectorAll("button")).find((b) => b.textContent?.startsWith("Postgres"))!;
+  await React.act(async () => { option.click(); });
+  expect(calls).toEqual([["q1", "answer", "pg"]]);
+  await openCard();
+  await React.act(async () => { Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Dismiss")!.click(); });
+  expect(calls[1]).toEqual(["q1", "deny", undefined]);
+});
+
+test("free text goes to the answer as typed, and Send answer stays off while the field is empty", async () => {
+  const { calls, answer } = recorder();
+  await mount(async () => withPending([question]), LONG, true, { answer, loadPending: async () => [question] });
+  await openCard();
+  const send = Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Send answer")!;
+  expect(send.disabled).toBe(true);
+  const field = dialog()!.querySelector("textarea")!;
+  await React.act(async () => {
+    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    set.call(field, "Use DuckDB, please");
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  expect(send.disabled).toBe(false);
+  await React.act(async () => { send.click(); });
+  expect(calls).toEqual([["q1", "answer", "Use DuckDB, please"]]);
+});
+
+test("a question without freeform offers no text field", async () => {
+  await mount(async () => withPending([{ ...question, allowFreeform: false }]));
+  await openCard();
+  expect(dialog()!.querySelector("textarea")).toBeNull();
+});
+
+test("the CLI's refusal shows inline in the dialog, the dialog stays open, and the list is read again", async () => {
+  const { calls, answer } = recorder("already answered");
+  let reads = 0;
+  await mount(async () => withPending([permission]), LONG, true, { answer, loadPending: async () => { reads += 1; return [permission]; } });
+  await openCard();
+  await React.act(async () => { Array.from(dialog()!.querySelectorAll("button")).find((b) => b.textContent === "Reject")!.click(); });
+  await settle();
+  expect(calls).toHaveLength(1);
+  expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe("already answered");
+  expect(reads).toBe(1);
+  // The buttons work again after the refusal.
+  expect(Array.from(dialog()!.querySelectorAll("button")).every((b) => !b.disabled)).toBe(true);
+});
+
+test("a refusal of a quick answer shows on the card", async () => {
+  const { answer } = recorder("no longer waiting");
+  await mount(async () => withPending([permission]), LONG, true, { answer, loadPending: async () => [permission] });
+  await React.act(async () => { button("Allow once")!.click(); });
+  await settle();
+  expect(host.querySelector('li [role="alert"]')?.textContent).toBe("no longer waiting");
+});
+
+test("while an answer is in flight the request's buttons are disabled and busy", async () => {
+  let release: () => void = () => {};
+  const answer = () => new Promise<unknown>((resolve) => { release = () => resolve({}); });
+  await mount(async () => withPending([permission]), LONG, true, { answer, loadPending: async () => [permission] });
+  await React.act(async () => { button("Allow once")!.click(); });
+  for (const label of ["Allow once", "Reject"]) {
+    expect(button(label)!.disabled).toBe(true);
+    expect(button(label)!.getAttribute("aria-busy")).toBe("true");
+  }
+  await React.act(async () => { release(); });
+  expect(button("Allow once")!.disabled).toBe(false);
+});
+
+test("without verbs (an older keryx) the card opens its dialog but offers no answer", async () => {
+  const old: PendingView = { ...permission };
+  delete old.verbs;
+  await mount(async () => withPending([old]));
+  expect(button("Allow once")).toBeUndefined();
+  expect(button("Reject")).toBeUndefined();
+  await openCard();
+  expect(dialog()).not.toBeNull();
+  expect(dialog()!.querySelector("pre")?.textContent).toContain("bun test");
+  expect(Array.from(dialog()!.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Close"]);
+  await React.act(async () => { Array.from(dialog()!.querySelectorAll("button"))[0]!.click(); });
+  expect(dialog()).toBeNull();
+});
+
+test("a request that leaves the list while its dialog is open turns the controls off", async () => {
+  let list: PendingView[] = [permission];
+  installManualTimers();
+  await mount(async () => withPending(list), LONG, true, { loadPending: async () => list, pendingPollMs: FAST });
+  await openCard();
+  list = [];
+  await tick(FAST);
+  expect(dialog()!.textContent).toContain("no longer waiting");
+  expect(Array.from(dialog()!.querySelectorAll("button")).map((b) => b.textContent)).toEqual(["Close"]);
+});
+
+test("the fast pending poll replaces the pending list between status reads, and skips a tick while hidden or in flight", async () => {
+  let statusReads = 0;
+  let pendingReads = 0;
+  let list: PendingView[] = [];
+  installManualTimers();
+  await mount(async () => { statusReads += 1; return withPending([]); }, 5000, true, { loadPending: async () => { pendingReads += 1; return list; }, pendingPollMs: FAST });
+  expect(host.textContent).toContain("Nothing is waiting for an answer.");
+  const reads = statusReads;
+  list = [permission];
+  await tick(FAST);
+  expect(pendingReads).toBe(1);
+  expect(statusReads).toBe(reads);
+  expect(host.textContent).toContain("Run bun test in alpha");
+  setVisibility("hidden");
+  await tick(FAST);
+  expect(pendingReads).toBe(1);
+  setVisibility("visible");
+  list = [];
+  await tick(FAST);
+  expect(host.textContent).toContain("Nothing is waiting for an answer.");
+});
+
+test("after an answer the list is read again at once, not at the next tick", async () => {
+  const { answer } = recorder();
+  let list: PendingView[] = [permission];
+  let reads = 0;
+  await mount(async () => withPending([permission]), LONG, true, { answer, loadPending: async () => { reads += 1; return list; } });
+  list = [];
+  await React.act(async () => { button("Allow once")!.click(); });
+  await settle();
+  expect(reads).toBe(1);
+  expect(host.textContent).toContain("Nothing is waiting for an answer.");
 });

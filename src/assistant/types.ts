@@ -67,6 +67,16 @@ export function isAssistantChatRequest(request: Pick<AssistantRequest, "asker">)
 export const ANSWERED_IN_CHAT_REASON = "answered-in-chat";
 export const SETTLED_BY_SESSION_REASON = "settled-by-session";
 
+/**
+ * The `reason` of an `answered` resolution written outside Telegram (src/assistant/request-answer.ts): the operator
+ * answered from Keryx Desktop's Status panel (`decidedBy: "operator"`), or the assistant chat answered a request of a
+ * project session it drove (`decidedBy: "assistant"`). Telegram's own answers carry `telegram`.
+ */
+export const ANSWERED_IN_DESKTOP_REASON = "desktop";
+export const ANSWERED_BY_ASSISTANT_REASON = "assistant-chat";
+/** The most of a permission request's arguments a row carries; a row at this length was cut (src/acp/assistant-leg.ts). */
+export const REQUEST_ARGS_MAX = 16_000;
+
 /** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
 export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
@@ -93,6 +103,11 @@ export interface AssistantRequest {
   sessionTask?: string;
   /** Absent for an ordinary session. `assistant-chat` puts the row in the floor whatever its stored class. */
   asker?: AssistantAsker;
+  /**
+   * Set on a request raised again after the session refused the assistant chat's answer to it (assistant-leg.ts
+   * `relay`): only the operator answers it, so its card and buttons stay live for them. Absent otherwise.
+   */
+  operatorOnly?: true;
   /**
    * How long the asking session waits, in ms, stamped when it asks (review r2 F-020). The assistant posts and
    * answers the row under the shorter of this and the deadline config.json holds now, so a deadline raised between

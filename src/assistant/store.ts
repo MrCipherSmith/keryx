@@ -63,6 +63,7 @@ export function requestProblems(value: unknown): string[] {
   if (value.sessionName !== undefined && typeof value.sessionName !== "string") problems.push("sessionName is not a string");
   if (value.sessionTask !== undefined && typeof value.sessionTask !== "string") problems.push("sessionTask is not a string");
   if (value.asker !== undefined && !isAssistantAsker(value.asker)) problems.push("asker is not a known asker");
+  if (value.operatorOnly !== undefined && value.operatorOnly !== true) problems.push("operatorOnly is not true");
   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
   if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {
     problems.push("deadlineMs is not a positive whole number");

@@ -45,6 +45,19 @@ Session names come from other processes, so `sessions_list` results are treated 
 
 When the chat sends text to a project session with `project_session_send`, Desktop follows the turn that text starts. At its end, the session's final reply comes back to the assistant as a follow-up turn, and the assistant passes it on to you in the chat (and in Telegram, when it is mirrored there). A turn that failed, was stopped or was closed comes back as a short note instead of silence. The reply is handled as untrusted data, so the follow-up turn is subject to the rule above. This needs Keryx Desktop to be running.
 
+### Sessions the assistant drives
+
+- **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. A session that is already open keeps its own mode; the chat never changes it.
+- **Their requests come to the assistant.** While the chat waits for the reply of a task it sent, a permission request or question that session raises comes to the chat as a turn of its own, marked "<project> asks for permission" or "<project> asks a question". The request text is untrusted data.
+- **The assistant answers what it may.** It answers with `project_request_answer` (allow, deny, or an answer to a question). Only this tool stays usable in such a turn without asking you again, and in **ask** mode it asks you first. It asks you as well once the same turn read other untrusted content (for example `sessions_list`), and its approval card names the request it answers. The first answer wins: you can answer the same request earlier in Desktop's Status panel or in Telegram.
+- **What stays yours.** The assistant may allow a shell command only when keryx reads it as ordinary project work: `keryx update` and other everyday `keryx` commands, `bun test`, `bun install`/`npm ci` without package names, `git status`, `diff`, `log`, `add`, `commit`, `fetch`, `pull`, and read-only file tools. The rule is fail-closed, and it checks options as well as commands: each allowed program has a short list of options, and any other option makes the command yours (for example `rg --pre`, `git fetch --upload-pack`, `git log --output`, `sort -o`, `tsc --outFile`).
+- **Package scripts.** `bun run <name>`, `npm test` and the like are allowed only when `<name>` is a script in the project's `package.json` whose own command (and its `pre`/`post` scripts) passes the same rule. `run` of a file, `install <package>` and a script after a `cd` are yours. `cd` is allowed only into one folder inside the project. `git fetch`/`pull` only from no remote or a remote the repository already has.
+- **Edits that decide what runs.** The assistant may allow ordinary source and test edits, but an edit to `.git/`, a hook folder (`.husky`), any `package.json`, `build.rs`, `.cargo/config*`, `.npmrc`, `bunfig.toml` or similar is yours, because the next test or build it allows would run it. Running the tests still runs the project's own code; that is the price of letting the assistant run tests. Everything else is yours to answer: deleting or overwriting files (`rm`, `mv`, `cp`, `truncate`, `dd`, `>` redirection), any `git push`, history rewrites and `git checkout`/`restore`/`stash drop`, anything forced (`-f`, `--force`), commands wrapped in `sh -c`, `eval`, `env`, `xargs` or an interpreter's inline code, quoted, escaped or `$`-built command words, network tools, and paths outside the project (absolute, `~`, `..`). Reads outside the project, calls keryx cannot place and the assistant's own requests are yours too. The tool refuses such a request and names why, and the assistant tells you to answer it. A rights file that sets a class to `never` also keeps it yours.
+- **Cut requests.** A request whose text was cut before the assistant saw all of it (very long arguments or questions) may only be denied by the assistant, never allowed.
+- **The session checks again.** The project session judges an answer the assistant wrote by the same rule. If it refuses the answer, it raises the request again for you only: your card and the Telegram buttons come back, and the assistant cannot answer it a second time.
+- **Only the task's own requests.** A request raised by a turn you typed into that session yourself (its task is another text) is not handed to the assistant.
+- **What it needs.** A session hands its requests on only while the background assistant runs with Telegram set up and **Send requests from app sessions to Telegram** is on. Otherwise the session asks you on its own card, as before. A text that went into a busy session's queue is not followed for requests.
+
 ## Send a message to a project
 
 1. Ask the chat to tell a project something, for example "Tell the billing project to rerun its tests."
@@ -105,6 +118,10 @@ An approval from the assistant chat appears as a card in the chat. When the back
 - These approvals use the assistant's own bot, never the `keryx serve` bot.
 
 To set up the bot, see the next section.
+
+### Pending requests in the Status panel
+
+The Assistant view's **Status** panel lists every pending request as a card: the project, what is asked (a command, a file, or the question) and buttons to answer it (**Allow** and **Deny**, or the options of a question). **Open** shows the full request in a dialog, with a field for your own answer where the question takes one. The panel refreshes on its own. An answer here is the same as a Telegram button press: it is recorded as yours, the Telegram card closes as answered "by you in Keryx Desktop", and the first answer wins. `keryx assistant answer <request-id> allow|deny|answer` does the same from a terminal (the answer text on standard input). Because it answers as you, it runs only at a terminal or from Keryx Desktop's Status panel, and an agent's `shell_exec` of it asks you in every permission mode.
 
 ## The chat in Telegram
 
@@ -196,11 +213,13 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Show rights | `keryx assistant rights show [--json]` |
 | Replace rights | `keryx assistant rights set < rights.json` |
 | Start, stop, status | `keryx assistant start`, `stop`, `status` |
+| Answer a pending request | `keryx assistant answer <request-id> allow\|deny\|answer` (answer text on standard input) |
 
 ## Limits and what is not done
 
 - The Telegram path has not been run against real Telegram; it is tested only against a fake Bot API.
-- Automatic answers are not enabled. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Nothing is answered without your button press.
+- The background assistant does not answer on its own. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Only the assistant chat answers, and only the requests of sessions it drives, within the limits above.
+- Pending requests come to the assistant chat only while the background assistant relays them (see "Sessions the assistant drives").
 - The model does not see the late-delivery system note. It goes to you and to the log only.
 - If the owner view shows the chat while a send is delivered, the text still goes to the project session behind it. Desktop does not switch the view.
 - Hub session sync drops the "assistant" source mark and keeps only "telegram".
