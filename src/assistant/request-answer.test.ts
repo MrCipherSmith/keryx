@@ -213,7 +213,7 @@ describe("answerRequest", () => {
 
   test("the assistant answers a question with an option; a dangerous request is refused for it but not for the operator", () => {
     put(question());
-    expect(answerRequest("ask1", { verb: "answer", text: "Dev" }, "assistant", { dir, ...alive })).toEqual({ ok: true, answer: { decision: "other", text: "dev" } });
+    expect(answerRequest("ask1", { verb: "answer", text: "Dev" }, "assistant", { dir, ...alive })).toEqual({ ok: true, answer: { decision: "other", text: "dev" }, option: { id: "dev", label: "Dev" } });
     expect(listDecisions(dir)).toMatchObject([{ requestId: "ask1", decidedBy: "assistant", via: "assistant-chat" }]);
     put(row({ id: "rm1", args: "rm -rf dist" }));
     expect(answerRequest("rm1", { verb: "allow" }, "assistant", { dir, ...alive }).ok).toBe(false);
@@ -228,6 +228,35 @@ describe("answerRequest", () => {
     expect(checkAnswer("ask1", { verb: "allow" }, "operator", { dir, ...alive }).ok).toBe(false);
     expect(checkAnswer("ask1", { verb: "answer", text: "staging" }, "operator", { dir, ...alive })).toMatchObject({ ok: false, reason: expect.stringContaining("names no option") });
     expect(checkAnswer("ask1", { verb: "deny" }, "operator", { dir, ...alive })).toMatchObject({ ok: true, answer: { decision: "deny" } });
+  });
+
+  test("`option` names an option strictly: by id, exact label or 1-based number; anything else is refused with the list", () => {
+    put(question());
+    const check = (option: string) => checkAnswer("ask1", { verb: "answer", option }, "operator", { dir, ...alive });
+    expect(check("dev")).toMatchObject({ ok: true, answer: { decision: "other", text: "dev" }, option: { id: "dev", label: "Dev" } });
+    expect(check("Main")).toMatchObject({ ok: true, option: { id: "main" } });
+    expect(check("2")).toMatchObject({ ok: true, option: { id: "dev" } });
+    for (const option of ["3", "0", "de", "the dev line", "main branch"]) {
+      expect(check(option)).toMatchObject({ ok: false, reason: expect.stringContaining("main") });
+    }
+    expect(checkAnswer("ask1", { verb: "answer", option: "dev", text: "Dev" }, "operator", { dir, ...alive }).ok).toBe(false);
+    expect(checkAnswer("ask1", { verb: "deny", option: "dev" }, "operator", { dir, ...alive }).ok).toBe(false);
+    put(row({ id: "perm1" }));
+    expect(checkAnswer("perm1", { verb: "answer", option: "1" }, "operator", { dir, ...alive }).ok).toBe(false);
+  });
+
+  test("own text (`textIsOwn`) is refused on a question that takes none, even when it spells an option", () => {
+    put(question());
+    expect(checkAnswer("ask1", { verb: "answer", text: "Dev", textIsOwn: true }, "assistant", { dir, ...alive })).toMatchObject({ ok: false, reason: expect.stringContaining("choose one of its options with `option`") });
+    put(question({ id: "ask2", args: { question: "Which branch?", options: [{ id: "main", label: "Main", description: "", recommended: true }], allowFreeform: true } }));
+    expect(checkAnswer("ask2", { verb: "answer", text: "a new branch", textIsOwn: true }, "assistant", { dir, ...alive })).toMatchObject({ ok: true, answer: { decision: "other", text: "a new branch" } });
+  });
+
+  test("an answer the operator confirmed in the assistant chat is theirs: decidedBy operator, reason assistant-chat-confirmed", () => {
+    put(row({ id: "rm1", args: "rm -rf dist" }));
+    expect(answerRequest("rm1", { verb: "allow" }, "operator-via-chat", { dir, ...alive })).toEqual({ ok: true, answer: { decision: "allow" } });
+    expect(requestStatus("rm1", dir)).toMatchObject({ status: "answered", resolution: { decidedBy: "operator", reason: "assistant-chat-confirmed" } });
+    expect(listDecisions(dir)).toMatchObject([{ requestId: "rm1", decidedBy: "operator", via: "assistant-chat-confirmed" }]);
   });
 
   test("a row whose session gave up or is gone is not answered", () => {

@@ -61,7 +61,8 @@ function endingOf(decision: DecisionView, request: AssistantRequest | undefined,
     const outcome: HistoryOutcome = answer.decision === "allow" ? "allowed" : answer.decision === "other" ? "answered" : request?.kind === "ask" ? "dismissed" : "denied";
     const answerText = answer.decision === "other" ? clean(answer.text) : null;
     if (decision.decidedBy === "assistant") return { outcome, answeredBy: "assistant", via: "assistant chat", answerText };
-    return { outcome, answeredBy: "you", via: decision.via === "desktop" ? "Keryx Desktop" : "Telegram", answerText };
+    const via = decision.via === "desktop" ? "Keryx Desktop" : decision.via === "assistant-chat-confirmed" ? "assistant chat" : "Telegram";
+    return { outcome, answeredBy: "you", via, answerText };
   }
   if (decision.outcome === "undelivered") return { outcome: "undelivered", ...UNANSWERED };
   const reason = resolution?.reason;
