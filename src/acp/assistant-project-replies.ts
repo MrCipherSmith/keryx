@@ -11,6 +11,7 @@
 
 import path from "node:path";
 import { sanitizeForDisplay } from "../lib/project-registry";
+import { projectRequestHeadline, projectRequestPrompt, projectRequestReplayHeadline, type ProjectRequestNotice } from "./assistant-project-requests";
 import type { AcpClientCapabilities, AcpContentBlock } from "./protocol";
 
 /** The `initialize.clientCapabilities._meta.keryx` flag of a client that returns project sessions' replies. */
@@ -47,11 +48,13 @@ export interface ProjectReplyWait {
   readonly topic?: string;
 }
 
-/** A reply matched to its send: what the follow-up turn is made of. */
-export interface ProjectFollowUp {
-  readonly wait: ProjectReplyWait;
-  readonly reply: ProjectReply;
-}
+/**
+ * What a follow-up turn is made of: a reply matched to its send, or a request a driven project session raised while it
+ * works on the send (`assistant-project-requests.ts`).
+ */
+export type ProjectFollowUp =
+  | { readonly wait: ProjectReplyWait; readonly reply: ProjectReply; readonly request?: undefined }
+  | { readonly wait: ProjectReplyWait; readonly request: ProjectRequestNotice; readonly reply?: undefined };
 
 function keryxMeta(capabilities: AcpClientCapabilities | undefined): Record<string, unknown> | undefined {
   const meta = capabilities?._meta?.["keryx"];
@@ -187,6 +190,7 @@ function outcomeWords(status: ProjectReplyStatus): string {
 
 /** The line the chat shows for the follow-up turn, in place of the operator's message. Never the reply's own text. */
 export function projectFollowUpHeadline(followUp: ProjectFollowUp): string {
+  if (followUp.request !== undefined) return projectRequestHeadline(followUp.wait, followUp.request.request);
   return headline(projectName(followUp.wait.project), followUp.reply.status);
 }
 
@@ -199,6 +203,8 @@ function headline(name: string, status: ProjectReplyStatus): string {
  * project and the outcome come from keryx's own framing line (see `projectFollowUpPrompt`), never from the reply.
  */
 export function projectFollowUpReplayHeadline(content: string): string {
+  const request = projectRequestReplayHeadline(content);
+  if (request !== undefined) return request;
   const framing = /\[project reply\] The project session in (.+?) \(.*?project_session_send (.+?)\. /s.exec(content);
   const status = STATUSES.find((candidate) => outcomeWords(candidate) === framing?.[2]);
   return framing?.[1] && status ? headline(framing[1], status) : "Reply from a project session";
@@ -210,6 +216,7 @@ export function projectFollowUpReplayHeadline(content: string): string {
  * tells the model to relay it, not to act on it.
  */
 export function projectFollowUpPrompt(followUp: ProjectFollowUp): AcpContentBlock[] {
+  if (followUp.request !== undefined) return projectRequestPrompt(followUp.wait, followUp.request);
   const { reply, wait } = followUp;
   const name = projectName(wait.project);
   const session = reply.projectSessionId !== undefined ? ` (session ${reply.projectSessionId})` : "";

@@ -241,7 +241,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       expect(sends).toHaveLength(1);
       // The ask came first, and the request went out only after it was answered.
       expect(h.frames.indexOf(asks[0] as Frame)).toBeLessThan(h.frames.indexOf(sends[0] as Frame));
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "run the tests", newSession: false, mode: "ask" });
 
       const result = resultOf(h, "project_session_send");
       expect(result.status).toBe("completed");
@@ -283,7 +283,7 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       await h.waitFor((f) => f.id === setMode);
       const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
       expect(asks).toEqual([]);
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true });
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust" });
       expect(resultOf(h, "project_session_send").status).toBe("completed");
       const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
       expect(notice).toBeDefined();

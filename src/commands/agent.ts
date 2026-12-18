@@ -164,6 +164,12 @@ const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose"
  * and the session's permission mode applies to them as to any tool.
  */
 export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
+/**
+ * The tools a turn holding only managed text (a managed child's message, or a request a project session the assistant
+ * drove raised) may still call without the operator: the child channel's, and the assistant chat's
+ * `project_request_answer`, whose own rule keeps every dangerous request for the operator (src/assistant/request-answer.ts).
+ */
+export const MANAGED_TEXT_TOOL_NAMES: ReadonlySet<string> = new Set([...CHILD_CHANNEL_TOOL_NAMES, "project_request_answer"]);
 
 /**
  * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
@@ -1038,6 +1044,13 @@ export interface RunAgentTurnOptions {
    * untrusted content from its start, as an agent message does.
    */
   untrustedPrompt?: boolean;
+  /**
+   * With `untrustedPrompt`: whose text the untrusted part is. `managed-session`: only what a project session this
+   * session drove raised (the assistant chat's request turn, `assistant-project-requests.ts`). It is kept apart like a
+   * managed child's message: the tools in {@link MANAGED_TEXT_TOOL_NAMES} stay usable on it under the permission mode,
+   * every other non-read call still asks. Absent: external content, which gates every non-read call.
+   */
+  untrustedPromptSource?: "managed-session";
   /** Host-supplied content, already framed as an external resource, appended separately from the operator's line. */
   externalContext?: string;
   /**
@@ -3760,9 +3773,10 @@ async function runAgentTurnCore(
   // Flow 486: so does a report from a process that is not a keryx shell (`keryx report`), at any of the three bus drains
   // (the turn-start drain above, the text-only drain and the round boundary below). A keryx peer's message does not.
   // Flow 523: a turn a Run's result started reads that untrusted output from its first round.
+  const managedSessionPrompt = options.untrustedPrompt === true && options.untrustedPromptSource === "managed-session";
   let untrustedFromOtherSources =
-    options.origin === "agent-message" || options.origin === "terminal-results" || options.untrustedPrompt === true || externalReportAtTurnStart;
-  let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart;
+    options.origin === "agent-message" || options.origin === "terminal-results" || (options.untrustedPrompt === true && !managedSessionPrompt) || externalReportAtTurnStart;
+  let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart || managedSessionPrompt;
   // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
   // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
   // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
@@ -5044,7 +5058,7 @@ async function runAgentTurnCore(
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
       // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
-      const childChannelCallOnChildText = CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !untrustedFromOtherSources;
+      const childChannelCallOnChildText = MANAGED_TEXT_TOOL_NAMES.has(call.name) && !untrustedFromOtherSources;
       const untrustedOrigin =
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
