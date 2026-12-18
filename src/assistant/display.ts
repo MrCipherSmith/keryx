@@ -3,14 +3,17 @@
 // `keryx assistant status --json` prints an `AssistantStatusView` and `keryx assistant pending --json`
 // prints a `PendingView[]`, exactly. The Shell `/assistant` command builds its text from the same
 // builders, and the Desktop panel parses the same JSON, so the same state reads the same on every
-// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id, no request arguments; the
-// saved chat id is shown (flow 541 AC15), as the operator's own setting. The free
+// surface. The shapes carry no secret: no token (only whether one is set), no Telegram user id; the
+// saved chat id is shown (flow 541 AC15), as the operator's own setting. A pending row carries what the request asks
+// (`summary`, `detail`, a question's options) so Desktop can show and answer it, as the Telegram message shows it: a
+// row holding a credential-shaped string never got into the inbox (broker.ts), and the text is redacted again here. The free
 // text fields that do come from a session (name, project, tool, kind) are redacted and clipped. The one exception is
 // `projects`: the raw project paths the rights file is keyed by, which the operator's own Settings needs exact.
 
 import { listProjects } from "../lib/project-registry";
 import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
+import { requestDetailView, type RequestDetailView } from "./request-answer";
 import { loadAssistantConfig } from "./config";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
 import type { TelegramStatus } from "./telegram-config";
@@ -30,6 +33,15 @@ export interface PendingView {
   tool: string;
   raisedAt: string;
   status: string;
+  /** The session's title, redacted; absent when it had none. */
+  sessionName?: string;
+  /** What the request is, how it reads and how Desktop may answer it (`keryx assistant answer`). */
+  requestKind: RequestDetailView["requestKind"];
+  summary: string;
+  detail: string;
+  verbs: RequestDetailView["verbs"];
+  options?: RequestDetailView["options"];
+  allowFreeform?: boolean;
 }
 
 export interface SessionView {
@@ -85,6 +97,8 @@ export function pendingViewOf(request: AssistantRequest): PendingView {
     raisedAt: request.raisedAt,
     // Only rows with no resolution file are listed, so every row shown here is still waiting.
     status: "pending",
+    ...(request.sessionName !== undefined && request.sessionName.trim().length > 0 ? { sessionName: clean(request.sessionName) } : {}),
+    ...requestDetailView(request),
   };
 }
 

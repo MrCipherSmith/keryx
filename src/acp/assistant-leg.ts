@@ -47,6 +47,7 @@ import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
+import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
@@ -170,6 +171,26 @@ function sessionTaskField(task: string | undefined): { sessionTask?: string } {
   return { sessionTask: text.length > SESSION_TASK_MAX ? `${text.slice(0, SESSION_TASK_MAX - 1).trimEnd()}…` : text };
 }
 
+/**
+ * The paths an edit call names (`apply_patch`'s diff targets, or a `path`, `file_path` or `paths` argument), so the
+ * classifier can tell an edit inside the project (`project-write`) from one it cannot place (`unknown`). A call whose
+ * input names none gives none.
+ */
+export function editPathsField(input: string): { paths?: string[] } {
+  const paths = parsePatchTargets(extractPatchText(input)).map((target) => target.path).filter((target) => target !== "/dev/null");
+  try {
+    const value: unknown = JSON.parse(input);
+    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+      const record = value as Record<string, unknown>;
+      for (const key of ["path", "file_path"]) if (typeof record[key] === "string") paths.push(record[key] as string);
+      if (Array.isArray(record["paths"])) for (const entry of record["paths"]) if (typeof entry === "string") paths.push(entry);
+    }
+  } catch {
+    // Not JSON: only the diff targets, if any.
+  }
+  return paths.length > 0 ? { paths } : {};
+}
+
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
 function newRequestId(): string {
   return `ast${randomBytes(15).toString("hex")}`;
@@ -277,6 +298,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
             project: context.project,
             ...(context.meta === undefined ? {} : { meta: context.meta }),
             ...(context.tool === "shell_exec" ? { command: context.input } : {}),
+            ...(kind === "edit" ? editPathsField(context.input) : {}),
             ...askerField,
           }),
           kind,
@@ -336,6 +358,8 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
             options,
             allowFreeform: ask.allowFreeform === true,
             ...(truncated ? { truncated: true } : {}),
+            // Read by request-answer.ts: a question raised after untrusted content is never the assistant's to answer.
+            ...(ask.untrustedContent === true ? { untrustedContent: true } : {}),
           },
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),

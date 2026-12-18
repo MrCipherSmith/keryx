@@ -147,14 +147,38 @@ describe("the permission leg", () => {
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
   });
 
-  test("an answer the assistant wrote itself is not accepted in this phase", async () => {
+  test("the assistant chat's answer settles a request it may answer (a read inside the project)", async () => {
     const desktop = pendingDesktop();
     const result = race(seamOf(), desktop);
     const row = await waitFor(() => listPending(dir)[0]);
-    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant" }, dir);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
+    expect(await result).toEqual(allowOnce);
+    expect(desktop.cancelled()).toBe(1);
+  });
+
+  test("an answer the assistant wrote for a dangerous request is not accepted: the human legs decide", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "rm -rf build", reason: "clean" });
+    const row = await waitFor(() => listPending(dir)[0]);
+    // keryx's classifier keeps `rm -rf build` routine; the assistant's own rule keeps every deletion for the operator.
+    expect(row.class).toBe("project-shell");
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
     await Bun.sleep(50);
     desktop.resolve({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  });
+
+  test("an edit names its paths, so an edit inside the project is project-write and one outside stays unknown", async () => {
+    for (const [file, cls] of [["src/a.ts", "project-write"], ["/etc/hosts", "unknown"]] as const) {
+      const desktop = pendingDesktop();
+      const patch = `--- a/${file.replace(/^\//, "")}\n+++ b/${file.replace(/^\//, "")}\n@@ -1 +1 @@\n-a\n+b\n`;
+      const result = race(seamOf(), desktop, { tool: "apply_patch", input: JSON.stringify(file.startsWith("/") ? { path: file } : { patch }) });
+      const row = await waitFor(() => listPending(dir)[0]);
+      expect(row.class).toBe(cls);
+      desktop.resolve({ kind: "result", result: allowOnce });
+      await result;
+      for (const left of listPending(dir)) resolveRequest(left.id, { status: "dropped", reason: "test" }, dir);
+    }
   });
 
   test("an own-text answer is not a permission answer", async () => {

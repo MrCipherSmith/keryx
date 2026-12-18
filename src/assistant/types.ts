@@ -67,6 +67,14 @@ export function isAssistantChatRequest(request: Pick<AssistantRequest, "asker">)
 export const ANSWERED_IN_CHAT_REASON = "answered-in-chat";
 export const SETTLED_BY_SESSION_REASON = "settled-by-session";
 
+/**
+ * The `reason` of an `answered` resolution written outside Telegram (src/assistant/request-answer.ts): the operator
+ * answered from Keryx Desktop's Status panel (`decidedBy: "operator"`), or the assistant chat answered a request of a
+ * project session it drove (`decidedBy: "assistant"`). Telegram's own answers carry `telegram`.
+ */
+export const ANSWERED_IN_DESKTOP_REASON = "desktop";
+export const ANSWERED_BY_ASSISTANT_REASON = "assistant-chat";
+
 /** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
 export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];

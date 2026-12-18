@@ -61,8 +61,8 @@ export interface AssistantHistoryEntry {
   what: string;
   tool: string;
   outcome: "waiting" | "allowed" | "denied" | "dismissed" | "answered" | "settled" | "expired" | "undelivered" | "closed";
-  answeredBy: "you" | null;
-  via: "Telegram" | "assistant chat" | "session" | null;
+  answeredBy: "you" | "assistant" | null;
+  via: "Telegram" | "Keryx Desktop" | "assistant chat" | "session" | null;
   answerText: string | null;
   revoked: boolean;
 }
@@ -136,8 +136,8 @@ export type RequestId = string | number;
  * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
  * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
  */
-export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId) =>
-  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId });
+export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: string) =>
+  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId, ...(mode !== undefined ? { mode } : {}) });
 
 /** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
 export interface AssistantAttention {
@@ -157,6 +157,8 @@ export interface AssistantDelivery {
   id: number;
   text: string;
   newSession: boolean;
+  /** The assistant chat's mode, for a new session to start in (owner decision 2026-12-18). Absent: the session's default. */
+  mode?: string;
 }
 
 /**
