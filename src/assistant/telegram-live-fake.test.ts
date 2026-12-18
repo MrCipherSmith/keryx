@@ -22,7 +22,7 @@ import { readRequest } from "./store";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
-import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
+import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM, cardsSent } from "./telegram.test-helpers";
 
 let dir: string;
 let api: FakeBotApi;
@@ -77,11 +77,11 @@ describe("a live run against the fake Bot API", () => {
       },
     );
 
-    // One escalation, in the project's topic, and nothing answered yet.
-    await until(() => api.sent.length === 1, "the escalation message");
-    const message = api.sent[0];
+    // One escalation, in the assistant's topic (the session is not one the assistant chat drives), nothing answered yet.
+    await until(() => cardsSent(api).length === 1, "the escalation message");
+    const message = cardsSent(api)[0];
     const topic = api.topics()[0];
-    expect(topic?.name).toBe("app");
+    expect(topic?.name).toBe("live assistant");
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
     // A permission offers Allow and Deny only: an own text means nothing to a permission.
     expect((message?.inlineKeyboard ?? []).flat().map((button) => button.text)).toEqual(["✅ Allow", "❌ Deny"]);
@@ -99,7 +99,7 @@ describe("a live run against the fake Bot API", () => {
     expect(claims).toEqual([{ decision: "allow" }]);
     expect(requestStatus(id, dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" }, decidedBy: "operator" } });
     expect(api.answeredCallbacks.map((entry) => entry.text)).toEqual(["Allowed.", "Already answered."]);
-    expect(api.sent).toHaveLength(1);
+    expect(cardsSent(api)).toHaveLength(1);
     expect(api.message(message?.messageId ?? 0)?.inlineKeyboard).toBeUndefined();
     expect(listDecisions(dir).map((entry) => `${entry.outcome}:${entry.decidedBy}`)).toEqual(["escalated:assistant", "answered:operator"]);
 
@@ -119,9 +119,9 @@ describe("a live run against the fake Bot API", () => {
     const ticks: AssistantTick[] = [];
     const running = start(ticks);
     submitRequest(request("r1", { raisedAt: new Date().toISOString() }), dir);
-    await until(() => api.sent.length === 1, "the escalation message");
+    await until(() => cardsSent(api).length === 1, "the escalation message");
 
-    api.pushCallback({ fromId: 999_001, data: callbackData("allow", "r1"), messageId: api.sent[0]?.messageId ?? 0 });
+    api.pushCallback({ fromId: 999_001, data: callbackData("allow", "r1"), messageId: cardsSent(api)[0]?.messageId ?? 0 });
     await until(() => api.answeredCallbacks.length === 1, "the press handled");
     expect(api.answeredCallbacks[0]?.text).toBe("Not allowed.");
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
@@ -136,11 +136,11 @@ describe("a live run against the fake Bot API", () => {
     const ticks: AssistantTick[] = [];
     const running = start(ticks);
     submitRequest(request("r1", { raisedAt: new Date().toISOString() }), dir);
-    await until(() => api.sent.length === 1, "the escalation message");
+    await until(() => cardsSent(api).length === 1, "the escalation message");
 
     // `keryx assistant telegram set-chat` while the assistant runs: the next press reads the new list.
     expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir)).toEqual({ ok: true });
-    api.pushCallback({ fromId: removed, data: callbackData("allow", "r1"), messageId: api.sent[0]?.messageId ?? 0 });
+    api.pushCallback({ fromId: removed, data: callbackData("allow", "r1"), messageId: cardsSent(api)[0]?.messageId ?? 0 });
     await until(() => api.answeredCallbacks.length === 1, "the press handled");
     expect(api.answeredCallbacks[0]?.text).toBe("Not allowed.");
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
@@ -161,11 +161,11 @@ describe("F-015: the deadline is read live", () => {
     const running = start(ticks);
     await until(() => ticks.length >= 1, "the first poll");
     expect(submitRequest(request("late1", { raisedAt: new Date(Date.now() - 300_000).toISOString() }), dir)).toEqual({ ok: true });
-    await until(() => api.sent.length === 1, "the escalation message");
+    await until(() => cardsSent(api).length === 1, "the escalation message");
 
     // A session asking now waits 60 s; the 300 s old row is past that.
     expect(setAssistantConfigValue("deadlineSeconds", "60", dir)).toMatchObject({ ok: true });
-    api.pushCallback({ fromId: OWNER_ID, data: callbackData("deny", "late1"), messageId: api.sent[0]?.messageId ?? 0 });
+    api.pushCallback({ fromId: OWNER_ID, data: callbackData("deny", "late1"), messageId: cardsSent(api)[0]?.messageId ?? 0 });
     await until(() => api.answeredCallbacks.length >= 1, "the press handled");
     controller.abort();
     await running;
@@ -184,8 +184,8 @@ describe("F-015: the deadline is read live", () => {
     // A session asking now waits 600 s; a row raised 120 s ago is well inside that.
     expect(setAssistantConfigValue("deadlineSeconds", "600", dir)).toMatchObject({ ok: true });
     expect(submitRequest(request("long1", { raisedAt: new Date(Date.now() - 120_000).toISOString() }), dir)).toEqual({ ok: true });
-    await until(() => api.sent.length === 1, "the escalation message");
-    api.pushCallback({ fromId: OWNER_ID, data: callbackData("allow", "long1"), messageId: api.sent[0]?.messageId ?? 0 });
+    await until(() => cardsSent(api).length === 1, "the escalation message");
+    api.pushCallback({ fromId: OWNER_ID, data: callbackData("allow", "long1"), messageId: cardsSent(api)[0]?.messageId ?? 0 });
     await until(() => api.answeredCallbacks.length >= 1, "the press handled");
     controller.abort();
     await running;
@@ -218,7 +218,7 @@ describe("F-020: the deadline is the one the session asked with", () => {
     const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 600_000, rightsVersion: () => 3 });
     expect(report.sent).toEqual([]);
     expect(report.expired).toEqual(["gaveup1"]);
-    expect(api.sent).toHaveLength(0);
+    expect(cardsSent(api)).toHaveLength(0);
     expect(requestStatus("gaveup1", dir)).toMatchObject({ ok: true, status: "dropped", resolution: { reason: "deadline-passed-before-send" } });
     expect(listDecisions(dir).filter((entry) => entry.decidedBy === "operator")).toEqual([]);
   });
@@ -253,7 +253,7 @@ describe("F-020: the deadline is the one the session asked with", () => {
     expect(submitRequest(request("r1", { deadlineMs: 600_000 }), dir)).toEqual({ ok: true });
     const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 60_000, now: () => T0 + 90_000, rightsVersion: () => 3 });
     expect(report.expired).toEqual(["r1"]);
-    expect(api.sent).toHaveLength(0);
+    expect(cardsSent(api)).toHaveLength(0);
   });
 
   test("a request whose deadline is not a positive whole number is refused at the door", () => {
@@ -289,7 +289,7 @@ describe("when Telegram is not set up", () => {
     await until(() => ticks.length >= 2, "two polls");
 
     expect(ticks[0]?.telegram).toMatchObject({ state: "lock-held" });
-    expect(api.sent).toHaveLength(0);
+    expect(cardsSent(api)).toHaveLength(0);
     expect(api.callCount("getUpdates")).toBe(0);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
 

@@ -1,18 +1,15 @@
-// One forum topic per project (operator choice, 2026-12-17): a relayed request is posted to the topic of its
-// project; the assistant's own chat and anything without a project stay in the machine topic (telegram-topic.ts).
+// The project topics of the earlier design (operator choice 2026-12-17, replaced 2026-12-18 by one topic per driven
+// session, session-topics.ts). Nothing new is posted to them and none is created any more. What is kept: a message an
+// allowed user writes in one still reaches the assistant chat with its project named (callbacks.ts), and a topic
+// whose project folder is gone is renamed "(gone)" and closed like a session topic (topic-cleanup.ts).
 //
-// The store is the assistant's own file, not the hub's `service-topics.json`: only the assistant process writes it,
-// and it is keyed by project PATH, so two folders with one name keep two topics. Like the machine topic id, a
-// record is read from disk on every use, never cached.
+// The store is the assistant's own file, keyed by project PATH. Like the machine topic id, a record is read from disk
+// on every use, never cached.
 
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantProjectTopicsPath, ensureAssistantDir } from "./paths";
-import { isAssistantChatRequest, type AssistantRequest } from "./types";
-
-/** Telegram caps a forum topic name at 128 characters. */
-const TOPIC_NAME_MAX = 128;
 const AGENT_WORKTREE = /^(.*?)[/\\]\.(?:claude|keryx)[/\\]worktrees[/\\][^/\\]+/;
 const GIT_WORKTREE_DIR = /^(.*)[/\\]\.git[/\\]worktrees[/\\][^/\\]+[/\\]?$/;
 
@@ -35,28 +32,28 @@ export function repositoryRoot(project: string): string {
   return root;
 }
 
-/** The project whose topic a request goes to; `undefined`: the machine topic. */
-export function topicProject(request: AssistantRequest): string | undefined {
-  if (isAssistantChatRequest(request) || !path.isAbsolute(request.project)) return undefined;
-  return repositoryRoot(request.project);
-}
-
 export interface ProjectTopicRecord {
   project: string;
   chatId: number;
   threadId: number;
   name: string;
+  /** Renamed "(gone)" and closed. */
+  closed?: true;
 }
 
 function parse(value: unknown): ProjectTopicRecord | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const raw = value as Record<string, unknown>;
-  const { project, chatId, threadId, name } = raw;
+  const { project, chatId, threadId, name, closed } = raw;
   if (typeof project !== "string" || typeof name !== "string" || !Number.isFinite(chatId) || !Number.isFinite(threadId)) return undefined;
-  return { project, name, chatId: chatId as number, threadId: threadId as number };
+  return { project, name, chatId: chatId as number, threadId: threadId as number, ...(closed === true ? { closed: true as const } : {}) };
 }
 
 /** A missing or unreadable file is an empty set: the topics are simply created again. */
+export function listProjectTopics(dir: string | undefined): ProjectTopicRecord[] {
+  return readRecords(dir);
+}
+
 function readRecords(dir: string | undefined): ProjectTopicRecord[] {
   const read = readConfigFile(assistantProjectTopicsPath(dir));
   if (!read.ok) return [];
@@ -90,13 +87,4 @@ export function saveProjectTopic(dir: string | undefined, saved: ProjectTopicRec
 
 export function forgetProjectTopic(dir: string | undefined, project: string, chatId: number): void {
   writeRecords(dir, readRecords(dir).filter((record) => !same(record, project, chatId)));
-}
-
-/** The folder name; with the parent folder added when another project's topic already has it. */
-export function projectTopicName(dir: string | undefined, project: string, chatId: number): string {
-  const clean = (text: string): string => text.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
-  const folder = clean(path.basename(project)) || "project";
-  const taken = readRecords(dir).some((record) => record.chatId === chatId && record.project !== project && record.name.toLowerCase() === folder.toLowerCase());
-  const parent = clean(path.basename(path.dirname(project)));
-  return (taken && parent !== "" ? `${folder} (${parent})` : folder).slice(0, TOPIC_NAME_MAX);
 }

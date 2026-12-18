@@ -23,7 +23,7 @@ import { createChatBridge } from "./assistant-chat-bridge";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -743,10 +743,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
     /**
-     * Assistant profile: the Telegram project topic the turn's message came from, so a project session's reply to a
-     * send this turn makes goes back to the same topic (`assistant-project-replies.ts`).
+     * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
+     * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
      */
-    assistantTopic?: string;
+    permissionWait?: { readonly ms: number; readonly timedOut: (tool: string) => void };
   }
   const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
@@ -1009,6 +1009,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  const followUpGraceMs = options.assistant?.followUpGraceMs ?? DEFAULT_FOLLOW_UP_GRACE_MS;
+  /**
+   * After a turn or a command freed the session: a held follow-up starts once the grace has passed, if the session is
+   * still free then. A queued operator message that took the slot meanwhile goes first; its own end defers again.
+   */
+  const deferFollowUp = (sessionId: string): void => {
+    if (!projectReplies.holds(sessionId)) return;
+    if (followUpGraceMs <= 0) {
+      startFollowUp(sessionId);
+      return;
+    }
+    const timer = setTimeout(() => startFollowUp(sessionId), followUpGraceMs);
+    timer.unref?.();
+  };
+
   /**
    * `_keryx/assistant/project_reply` (assistant profile): the turn a send started in a project's session ended. A reply
    * to a send keryx is not waiting on (never sent, already answered, a client that did not declare the capability) is
@@ -1222,7 +1237,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
-    const topic = turn?.assistantTopic;
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
       if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
@@ -1235,7 +1249,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // a queued text is sent belongs to the turn it waits behind: its task tells them apart (`DrivenSessions.ownerOf`).
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
-      const wait = { sessionId, project, ...(topic !== undefined ? { topic } : {}) };
+      const wait = { sessionId, project };
+      // The session gets a Telegram topic of its own, which gets a copy of everything about it.
+      const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
+      chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
       if (repliesFollow && projectReplies.awaits(requestId)) {
         drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
@@ -1258,7 +1275,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
-      if (repliesFollow) projectReplies.expect(id, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
+      if (repliesFollow) projectReplies.expect(id, { sessionId, project });
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
@@ -1968,7 +1985,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       try {
-        return await askClient(ask, hub);
+        const wait = turn.permissionWait;
+        if (wait === undefined) return await askClient(ask, hub);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const expired = new Promise<"expired">((resolve) => {
+          timer = setTimeout(() => resolve("expired"), wait.ms);
+        });
+        const asked = askClient(ask, hub);
+        const first = await Promise.race([asked, expired]);
+        clearTimeout(timer);
+        if (first !== "expired") return first;
+        // Nobody answered in time: the open asks are closed (the app's card too) and the call is denied.
+        for (const id of [...turn.permissionRequestIds]) {
+          if (clientRequests.cancel(id, "the permission wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+        }
+        void asked.catch(() => undefined);
+        wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call");
+        return undefined;
       } finally {
         hub?.close();
       }
@@ -2059,7 +2092,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly hold: number | undefined;
   }
   function beginHold(sessionId: string): void {
-    if (profile === "shell") announceProjectOpened({ ...options.assistant }, registry.get(sessionId)?.resolvedRoot ?? "");
     holdSeq += 1;
     holdGeneration.set(sessionId, holdSeq);
   }
@@ -3575,8 +3607,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           activeTurns.delete(sessionId);
         }
         touch(sessionId);
-        // A project's reply that came while the command held the slot.
-        startFollowUp(sessionId);
+        // A project's reply that came while the command held the slot, after the grace a queued message gets.
+        deferFollowUp(sessionId);
       }
     }
 
@@ -3705,11 +3737,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
     // reply, which is answered in the topic the send came from.
     const chatTurn = projectReply !== undefined
-      ? chatBridge?.followUpStarted(projectReply.wait.topic)
+      ? chatBridge?.followUpStarted(projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId)
       : wake === undefined && terminalResults === undefined && !resumePreparation
         ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
         : undefined;
-    if (chatTurn?.topic !== undefined) turn.assistantTopic = chatTurn.topic;
+    if (projectReply?.request !== undefined) {
+      const ms = permissionWaitMsOf(options.assistant);
+      turn.permissionWait = {
+        ms,
+        timedOut: (tool) => {
+          const note = `Permission for ${tool} was not answered within ${Math.max(1, Math.round(ms / 60_000))} min, so it was denied. A project session's request cannot keep the chat waiting longer.`;
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+          options.logError(`acp: session ${sessionId}: ${note}`);
+          chatTurn?.note(`⏱ ${note}`);
+        },
+      };
+    }
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
@@ -3764,6 +3807,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         sendUpdate(id, update);
         if (update.sessionUpdate === "tool_call") chatTurn?.tool(update.name ?? update.title, update.rawInput);
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) chatTurn?.text(update.content.text);
+        // keryx's own `[error]` note (a model call failed): the Telegram mirror says so instead of "no reply".
+        else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === SYSTEM_NOTE_META && /^\s*\[error\]/.test(update.content.text)) chatTurn?.error(update.content.text);
         else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") chatTurn?.thought(update.content.text);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
         if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
@@ -3923,6 +3968,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(shellProfile ? { planDir: () => (registry.canPersist(sessionId) ? state.handle.dir : undefined) } : {}),
       });
       syncAcpArchive(archive, state.history);
+      if (result.providerError !== undefined) {
+        // Said in the chat already (its `[error]` note); stderr keeps it for the app's log, and the mirror reports the turn failed.
+        options.logError(`acp: session ${sessionId}: the model call failed: ${result.providerError.message}`);
+        chatTurn?.error(result.providerError.message);
+      }
       if (!registry.canPersist(sessionId)) {
         // Another instance took the lease over mid-turn: its transcript is not
         // ours to rewrite. Said to the client instead of writing silently.
@@ -4017,9 +4067,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // A turn whose slot was no longer its own still clears its mark (a no-op once closed above).
       turnMark.close();
       touch(sessionId);
-      // A project's reply that came while this turn ran starts its own turn now, before this turn's answer is written,
-      // so the client hears that turn begin before it sees this one end.
-      startFollowUp(sessionId);
+      // A project's reply that came while this turn ran starts its own turn after a short grace: a message the app
+      // queued behind this turn sends when it sees this one end, and must find the session free (it is refused as
+      // busy otherwise). With no grace the follow-up starts now, before this turn's answer is written.
+      deferFollowUp(sessionId);
     }
   }
 
@@ -4686,6 +4737,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               ...(profile === "assistant"
                 ? {
                     [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params),
+                    [KERYX_ACP_EXTENSION_METHODS.assistantIncomingUndelivered]: (params: unknown) => {
+                      const id = (params as { id?: unknown } | null)?.id;
+                      if (typeof id === "string") chatBridge?.undelivered(id);
+                    },
                     [KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects]: (params: unknown) => handleDesktopProjects(params),
                   }
                 : {}),

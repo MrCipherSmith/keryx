@@ -97,6 +97,7 @@ When the chat sends text to a project session with `project_session_send`, Deskt
 - **Cut requests.** A request whose text was cut before the assistant saw all of it (very long arguments or questions) may only be denied by the assistant, never allowed.
 - **The session checks again.** The project session judges an answer the assistant wrote by the same rule. If it refuses the answer, it raises the request again for you only: your card and the Telegram buttons come back, and the assistant cannot answer it a second time.
 - **Only the task's own requests.** A request raised by a turn you typed into that session yourself (its task is another text) is not handed to the assistant as a turn. `project_requests_list` shows it with `mayAnswer: false`; it stays yours unless you confirm the chat's relay.
+- **A wait that runs out.** In a turn a request started, an approval nobody answers is denied after 5 minutes, so one unanswered card does not hold the chat for hours. The chat shows a note ("Permission for … was not answered within 5 min, so it was denied."), the session's topic in Telegram gets it too, and keryx's stderr logs it. Set the wait with `KERYX_ASSISTANT_PERMISSION_WAIT_SEC` (seconds) in the environment of the app.
 - **What it needs.** A session hands its requests on only while the background assistant runs with Telegram set up and **Send requests from app sessions to Telegram** is on. Otherwise the session asks you on its own card, as before. A text that went into a busy session's queue is remembered: the requests of the turn it starts are the chat's, told apart from the turn it waited behind by the turn's task.
 
 ## Send a message to a project
@@ -171,8 +172,9 @@ While the background assistant runs with Telegram set up, the chat is mirrored i
 It works the other way too. A message an allowed user writes in that topic is sent into the same chat as if typed there, shows in the app, and is answered in the topic. It runs under the chat's current permission mode, and approvals come with buttons as usual.
 
 - Keryx Desktop must be running with the Assistant view opened at least once since it started. Otherwise the bot says the chat is not open, and nothing is queued for later.
-- While a turn runs, the message joins the chat's queue.
-- Messages starting with `/` are refused. The General topic is not read.
+- While a turn runs, the message joins the chat's queue. When a turn keryx starts by itself (a project session's reply coming back) takes the chat first, the app tries the message again for about five minutes. A follow-up turn also waits a moment after a turn ends, so a queued message goes first. If the message still cannot be sent, the app says so and the topic gets "Not delivered, send it again." quoting it.
+- Messages starting with `/` are refused. The General topic and other topics the assistant does not read get a short hint naming the topic to write in (once per topic every 10 minutes). The machine topic has a pinned "Write to the assistant here" message.
+- **Errors reach the topic.** When a model call fails, the turn's status ends with ❌ and the topic gets "The model call failed: <error>" (redacted), instead of "ended the turn without a reply". The error is also written to keryx's stderr, which Desktop keeps in its log. When several turns in a row end without a reply (follow-ups of project sessions, for example), the topic gets that notice once, until a reply is posted again.
 - The bot must be able to read group messages: turn privacy mode off with BotFather, or make the bot an administrator.
 
 ### Threaded replies and the live status message
@@ -181,16 +183,18 @@ The assistant's replies, voice notes and recaps in Telegram are threaded as repl
 
 Each turn mirrored to Telegram also gets a live status message, sent as a reply to your message and pinned while the turn runs. It reads `⏳ 12s · ↓ 2.5k 🧠`: elapsed time, output tokens and the phase (thinking, running a tool or writing). Below it, folded, are the last steps: shell commands, file reads and the first line of the reasoning. It is edited at most every 3 seconds and backs off when Telegram limits the rate. When the turn ends it shows ✅, ❌ or ⏹ with the time, tokens and number of tool calls, and the answer follows.
 
-### Project topics, voice and reactions
+### Session topics, voice and reactions
 
 The assistant's Telegram messages start with an icon and a bold header: 👤 You, 🔐 Allow?, ❓ Question. Its own replies carry no header, because the bot's name says who speaks. Long details and the tail of a long reply fold into an expandable quote. Allow is green and Deny is red; a short shell command also gets a 📋 Copy button. A question has one button per option (at most six; ★ marks the recommended one), plus **Cancel question** and, when the question takes your own words, **Other answer**. The card lists every option whole; a long question's text is cut, never the list. When an option could not be shown whole, or holds hidden characters, the option buttons are left out and you answer by replying with an option id or label. A closed request's header shows its outcome (✅ Allowed, ❌ Denied, ⏰ Expired, ↩️ Answered in the app).
 
-- **Project topics.** A message an allowed user writes in a project's topic reaches the assistant chat with that project named as the target. The assistant can then send the work to that project's sessions or start a new session there. A message that was taken gets 👀, and 👍 once the app has accepted it.
+- **One topic per session the assistant drives.** When the chat sends work to a project session, that session gets a topic of its own, named "<project folder> · <session title>" (the start of the session id when it has no title yet). The machine topic stays the place for everything: every card and reply about that session is posted there, and a copy goes to the session's topic, so each topic reads as the whole conversation about its session. The two copies of a card stay in step: the first answer, pressed in either topic, counts, and both messages show the outcome. A session nobody drives through the chat has no topic; its cards go to the machine topic only.
+- **Writing in a session topic.** A message an allowed user writes in a session's topic goes to the assistant chat (never straight to the session), with the project and session named, so the assistant knows which session you mean. The answer is posted in that topic and mirrored to the machine topic. A message that was taken gets 👀, and 👍 once the app has accepted it.
+- **Topics that are gone.** Every 10 minutes the background assistant looks for topics whose project folder no longer exists. Such a topic is renamed "<name> (gone)" and closed; a message written there gets the hint. Deleting or archiving topics together with their sessions is not done yet.
+- **Topics of the earlier design.** A project topic made by an earlier version gets no new posts. A message written there still reaches the chat with the project named, and it is closed the same way once its folder is gone.
 - **Context on a request card.** A request relayed from a session shows, folded, what that session's turn was asked to do ("Working on"): one short line, redacted. This text leaves the machine for Telegram with the rest of the card, but is not sent to the model.
 - **Voice in.** A voice or audio message (up to 20 MB) is transcribed locally with the optional `kesha` tool, shown as a folded transcript and handled like text.
 - **Voice out.** A turn that came from a voice message is answered with a short spoken recap (a voice note and a 🔊 quote). The model is told this, so it does not say it cannot reply by voice.
 - **In the app.** A message that came from Telegram shows a Telegram mark, the topic name and, for a voice note, a mic. The assistant chat has the same voice controls as a project session: dictation into the composer, reading replies aloud, and the speaker button under each reply.
-- A project gets its topic as soon as one of its sessions is opened in the desktop app, not only at its first request. Temporary folders are left out.
 
 ## Configure it in Settings → Assistant
 
@@ -206,7 +210,7 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 - **Token.** It shows only whether a token is set. Desktop hands a new token to keryx on standard input and never shows it again.
 - **Chat id and allowed users.** The supergroup (forum) for the assistant's topic, and the Telegram user ids whose presses and replies count. Nobody else can answer.
-- **Topic name.** The machine topic, for the assistant's own chat and anything without a project; default is `<hostname> assistant`. Every project has a topic of its own, named after its folder, created on first use and recreated if you delete it in Telegram. Worktrees of one repository share it. Press buttons and reply to **Other answer** in any of these topics.
+- **Topic name.** The machine topic, where the assistant's chat and every card go; default is `<hostname> assistant`. Each session the chat drives also gets a topic of its own (see "Session topics, voice and reactions"), created on first use and recreated if you delete it in Telegram. Press buttons and reply to **Other answer** in any of these topics: the **Other answer** prompt comes in the topic you pressed it in.
 - **Last connection error,** if any: `token-invalid`, `proxy-blocked`, `tls-untrusted` or `network-down`.
 
 ### Requests from app sessions
@@ -275,5 +279,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | The chat says it is open elsewhere | Another window holds it. Choose **Use here**. |
 | Queued text does not go out | The queue came back paused after you moved the chat. Resume it. |
 | No approval appears in Telegram | Check that the process is running, the token and chat are saved, and the status shows no connection error. Until then the chat card alone decides. |
+| "The model call failed: …" in Telegram | The provider refused or could not be reached (a key, a balance, the network). The same error is in keryx's stderr (Desktop's `keryx-acp-assistant.log`). |
+| "Not delivered, send it again." | The chat stayed busy with turns keryx started itself for about five minutes. Send the message again. |
 | A save says "Saved elsewhere" | Read the shown values, edit if needed, and press Save again. |
 | The chat reports an unknown outcome | Ask it to check `sessions_list` before it sends again. |

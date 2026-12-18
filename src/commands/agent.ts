@@ -1241,6 +1241,20 @@ export interface RunAgentTurnResult {
    * child as `STATUS: RATE_LIMITED`, the signal the review orchestrator halves its wave on.
    */
   rateLimited?: { retryAfterMs?: number };
+  /**
+   * The turn ended because a model call failed (a provider error or a transport failure) and nothing retried it.
+   * `message` is what the `[error]` note said, redacted. A host that shows the turn elsewhere (the assistant chat's
+   * Telegram mirror) reports the turn failed with it instead of as one that ended without a reply.
+   */
+  providerError?: { message: string; kind?: string };
+}
+
+/** The `providerError` result of a turn that ended on `error` (or on the transport failure `cause`). */
+function providerErrorResult(error: NormalizedError | undefined, cause?: unknown): Pick<RunAgentTurnResult, "providerError"> {
+  if (error === undefined && cause === undefined) return {};
+  const raw = error !== undefined ? (error.message || error.kind) : cause instanceof Error ? cause.message : String(cause);
+  const message = redactSensitiveText(raw).trim() || "provider error";
+  return { providerError: { message, ...(error?.kind === undefined ? {} : { kind: error.kind }) } };
 }
 
 /** The `rateLimited` result for a turn that ended on `error`, or nothing when the error was not a load refusal. */
@@ -4252,6 +4266,7 @@ async function runAgentTurnCore(
     let pendingOverflowError: NormalizedError | undefined;
     // The provider error the round's final attempt ended on, read after the attempt loop.
     let roundError: NormalizedError | undefined;
+    let roundTransportCause: unknown;
 
     let recoveryAttempt = 0;
     // Separate from generic recovery; reset only after a completed round.
@@ -4461,7 +4476,7 @@ async function runAgentTurnCore(
             if (["authentication", "invalid_request"].includes(attemptError?.kind ?? "") || /\b403\b/.test(attemptError?.message ?? "")) {
               system("Check /connect and your provider account, model entitlement and access policy; reconnect after correcting access. This error is not retried automatically.\n");
             }
-            return { finishReason: "interrupted" };
+            return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
           }
         } else if (assistantMessage !== undefined) {
           history.push(assistantMessage);
@@ -4469,6 +4484,7 @@ async function runAgentTurnCore(
       }
       attemptComplete = !errored;
       roundError = attemptError;
+      roundTransportCause = transportCause;
       break;
     }
 
@@ -4567,7 +4583,7 @@ async function runAgentTurnCore(
         }
         system(formatProviderErrorMessage(pendingOverflowError));
       }
-      return rateLimitedResult(roundError);
+      return { ...rateLimitedResult(roundError), ...providerErrorResult(pendingOverflowError ?? roundError, roundTransportCause) };
     }
     overflowRetried = false;
     let reviewScan: ReturnType<typeof scanReviewGate> | undefined;

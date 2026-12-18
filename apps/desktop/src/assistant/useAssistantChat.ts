@@ -90,6 +90,8 @@ export interface AssistantChatOptions {
   busyRetryMs?: number;
   /** The longest `initialize` may take before the chat counts as failed. */
   initializeTimeoutMs?: number;
+  /** The waits before each new try of a send keryx refused as busy; when they run out the send has failed. */
+  sendRetryMs?: readonly number[];
 }
 
 const BUSY_RETRY_MS = 2000;
@@ -97,6 +99,15 @@ const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
 /** A message written in the assistant's Telegram topic (`KERYX_ACP_EXTENSION_METHODS.assistantIncoming`). */
 const INCOMING_METHOD = "_keryx/assistant/incoming";
+/** A Telegram message this view took and then could not send: keryx tells its topic to send it again. */
+const INCOMING_UNDELIVERED_METHOD = "_keryx/assistant/incoming_undelivered";
+/**
+ * A send refused as busy (a turn keryx started by itself took the chat first, e.g. a project's reply) is tried again
+ * after each of these waits, about five minutes in all, before it counts as failed.
+ */
+const SEND_RETRY_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 30_000, 60_000, 60_000, 60_000];
+/** Telegram messages taken and not yet sent, at most this many remembered. */
+const INCOMING_IDS_KEEP = 32;
 /** One handed over later than this is not sent: the operator no longer expects it to run. */
 const INCOMING_MAX_AGE_MS = 10 * 60_000;
 /** The composer's hold while New chat waits for keryx's new session. */
@@ -125,6 +136,7 @@ interface Live {
 export function useAssistantChat(host: AssistantChatHost = platformChatHost, options: AssistantChatOptions = {}) {
   const busyRetryMs = options.busyRetryMs ?? BUSY_RETRY_MS;
   const initializeTimeoutMs = options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS;
+  const sendRetryMs = options.sendRetryMs ?? SEND_RETRY_MS;
   const [win, rawDispatch] = useReducer(reducer, initialState);
   const winRef = useRef(win);
   winRef.current = win;
@@ -137,6 +149,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const sendSequence = useRef(0);
   /** `submit` and "the chat is loaded", for a message that arrives from Telegram. */
   const incoming = useRef<{ submit: (text: string) => boolean; ready: boolean }>({ submit: () => false, ready: false });
+  /** The Telegram messages this view took, by text, until they are sent: one that never goes out is reported back. */
+  const incomingIds = useRef(new Map<string, string>());
   /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
   const connectRef = useRef<((banner?: string) => Promise<void>) | null>(null);
 
@@ -316,12 +330,18 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         seenRequests.add(key);
       }
       if (method === INCOMING_METHOD) {
-        const { text, at } = (params ?? {}) as { text?: unknown; at?: unknown };
+        const { text, at, id: incomingId } = (params ?? {}) as { text?: unknown; at?: unknown; id?: unknown };
         if (typeof text !== "string" || typeof at !== "string" || Date.now() - Date.parse(at) > INCOMING_MAX_AGE_MS) {
           return Promise.reject(new RpcError(-32602, "that message is too old or malformed"));
         }
         // Not loaded yet: keryx keeps it and asks again.
-        return Promise.resolve({ accepted: current() && incoming.current.ready && incoming.current.submit(text) });
+        const accepted = current() && incoming.current.ready && incoming.current.submit(text);
+        if (accepted && typeof incomingId === "string") {
+          const ids = incomingIds.current;
+          ids.set(text, incomingId);
+          while (ids.size > INCOMING_IDS_KEEP) ids.delete(ids.keys().next().value as string);
+        }
+        return Promise.resolve({ accepted });
       }
       return method === SEND_TO_PROJECT_METHOD
         ? answerSendToProject(params, id, host.sendToProject)
@@ -536,19 +556,38 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     l.turn = true;
     dispatch({ t: "userSent", sessionId, sendId, text });
     dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
+    const prompt = () => client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
     void (async () => {
       try {
-        const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
+        let r: { stopReason?: string } | undefined;
+        for (let attempt = 0; ; attempt += 1) {
+          try {
+            r = await prompt();
+            break;
+          } catch (e) {
+            // A turn keryx started by itself (a project's reply) took the chat first: the message waits and goes again,
+            // still shown as sent, while this view holds the chat. Anything else, or the waits running out, fails it.
+            const wait = sendRetryMs[attempt];
+            if (!isBusyRefusal(e) || wait === undefined || l.client !== client) throw e;
+            await new Promise<void>((resolve) => window.setTimeout(resolve, wait));
+            if (l.client !== client) throw e;
+          }
+        }
+        incomingIds.current.delete(text);
         if (l.client !== client) return;
         const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
         const stop = stopReasonNotice(r?.stopReason);
         if (stop) notice(stop.level, stop.text);
       } catch (e) {
+        const incomingId = incomingIds.current.get(text);
+        incomingIds.current.delete(text);
         if (l.client !== client) return;
         const busyRefusal = isBusyRefusal(e);
+        // A message from Telegram: its topic is told it was not delivered, so it is not lost silently.
+        if (incomingId !== undefined) client.notify(INCOMING_UNDELIVERED_METHOD, { id: incomingId });
         dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
         dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
-          text: busyRefusal ? "The assistant is already answering. Send again once it finishes." : errMessage(e) });
+          text: busyRefusal ? "The assistant stayed busy and the message was not sent. Send it again." : errMessage(e) });
       } finally {
         if (l.client === client) {
           l.turn = false;
@@ -558,7 +597,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
     })();
     return true;
-  }, [dialogs, dispatch]);
+  }, [dialogs, dispatch, sendRetryMs]);
 
   /**
    * The composer's send: while a turn runs (this view's, or one another window started) the message joins the queue,

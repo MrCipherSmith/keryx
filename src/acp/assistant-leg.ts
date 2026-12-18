@@ -35,10 +35,6 @@
 // `dropped` with the reason `answered-in-chat`, and the assistant edits the Telegram message into its
 // answered state on its next poll (src/assistant/callbacks.ts).
 
-import { realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { queueProjectOpened } from "../assistant/chat-mailbox";
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant, type AskViaAssistantResult } from "../assistant/answer-provider";
@@ -83,6 +79,29 @@ export interface AcpAssistantOptions {
   readonly desktop?: true;
   /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
   readonly relayAvailable?: () => boolean;
+  /**
+   * Assistant profile: how long a permission ask waits inside a turn a driven project session's request started,
+   * before it is denied and the operator told. `KERYX_ASSISTANT_PERMISSION_WAIT_SEC` (in `env`), else 5 minutes.
+   */
+  readonly permissionWaitMs?: number;
+  /**
+   * Assistant profile: how long a project's follow-up waits after a turn ends before it takes the session, so a
+   * message the app queued meanwhile goes first. 1.5 s by default.
+   */
+  readonly followUpGraceMs?: number;
+}
+
+/** The env variable that sets the permission wait of a project request's turn, in seconds. */
+export const PERMISSION_WAIT_ENV = "KERYX_ASSISTANT_PERMISSION_WAIT_SEC";
+export const DEFAULT_PERMISSION_WAIT_MS = 5 * 60_000;
+export const DEFAULT_FOLLOW_UP_GRACE_MS = 1_500;
+
+/** The permission wait of a project request's turn: the option, else the env variable (whole seconds > 0), else 5 min. */
+export function permissionWaitMsOf(options: AcpAssistantOptions = {}): number {
+  if (options.permissionWaitMs !== undefined) return options.permissionWaitMs;
+  const raw = (options.env ?? process.env)[PERMISSION_WAIT_ENV]?.trim();
+  const seconds = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : DEFAULT_PERMISSION_WAIT_MS;
 }
 
 /** The seam options the server uses for a connection of `profile`: the assistant profile is the relay, `shell` is the desktop app. */
@@ -207,33 +226,6 @@ function clip(text: string, max: number): string {
 function desktopRelayOn(dir: string | undefined): boolean {
   const loaded = loadAssistantConfig(dir);
   return loaded.ok && loaded.config.relayDesktopSessions;
-}
-
-/**
- * A desktop app session was opened on `project`: ask the assistant process for the project's topic. Temporary
- * folders are left out, and nothing is written when the session would relay nothing.
- */
-export function announceProjectOpened(options: AcpAssistantOptions, project: string): void {
-  const env = options.env ?? process.env;
-  if (project === "" || assistantOptedOut(env) || isTemporary(project)) return;
-  try {
-    const available = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
-    if (desktopRelayOn(options.dir) && available()) queueProjectOpened(options.dir, project);
-  } catch {
-    // Opening a session never depends on the assistant.
-  }
-}
-
-function isTemporary(project: string): boolean {
-  const resolved = (folder: string): string => {
-    try {
-      return realpathSync(folder);
-    } catch {
-      return path.resolve(folder);
-    }
-  };
-  const target = resolved(project);
-  return [tmpdir(), "/tmp"].some((root) => target.startsWith(resolved(root) + path.sep));
 }
 
 /**

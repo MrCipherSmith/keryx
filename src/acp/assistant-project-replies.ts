@@ -40,12 +40,13 @@ export interface ProjectReply {
   readonly reason?: string;
 }
 
-/** A send keryx waits on: which assistant session asked, for which project, from which Telegram topic. */
+/**
+ * A send keryx waits on: which assistant session asked, for which project. The follow-up's Telegram mirror goes to
+ * the machine topic and to the project session's own topic (session-topics.ts), named by the reply or the request.
+ */
 export interface ProjectReplyWait {
   readonly sessionId: string;
   readonly project: string;
-  /** The project topic of the Telegram message that started the asking turn; absent: the assistant's own topic. */
-  readonly topic?: string;
 }
 
 /**

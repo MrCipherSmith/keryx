@@ -30,7 +30,9 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
-import { flushAccepted, flushMirror, flushProjectsOpened, flushVoice } from "./chat-mailbox";
+import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
+import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
 import type { VoiceDeps } from "./voice";
 import { escalatePending, type EscalationReport } from "./escalation";
@@ -205,6 +207,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
   let ticks = 0;
+  /** When topics of gone projects were last looked for (closeGoneTopics). */
+  let lastGoneCheck = 0;
   let telegram: TelegramRuntime | undefined;
   let telegramBase: TelegramTick = { state: "not-configured" };
   let reportedState: TelegramTick["state"] | undefined;
@@ -292,6 +296,18 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       if (telegram !== undefined && tick.error === undefined) {
         try {
           const current = liveTelegram();
+          // The topics of newly driven sessions first, so a card of such a session already finds its topic.
+          if (current !== undefined) {
+            await ensureWriteHerePinned(telegram.bot, options.dir, current).catch((error: unknown) => {
+              options.onTelegramEvent?.("pin-failed", error instanceof Error ? error.message : String(error));
+            });
+            await flushDrivenSessions({
+              bot: telegram.bot,
+              telegram: current,
+              ...(options.dir === undefined ? {} : { dir: options.dir }),
+              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+            });
+          }
           const escalation =
             current === undefined
               ? undefined
@@ -306,12 +322,6 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
           if (current !== undefined) {
-            await flushProjectsOpened({
-              bot: telegram.bot,
-              telegram: current,
-              ...(options.dir === undefined ? {} : { dir: options.dir }),
-              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
-            });
             const topicDeps = {
               bot: telegram.bot,
               telegram: current,
@@ -328,6 +338,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.
+            // Topics whose project folder is gone: renamed "(gone)" and closed, at most every few minutes.
+            if (Date.now() - lastGoneCheck >= GONE_CHECK_MS) {
+              lastGoneCheck = Date.now();
+              await closeGoneTopics(topicDeps);
+            }
             void flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) }).catch((error: unknown) => {
               options.onTelegramEvent?.("voice-flush-failed", error instanceof Error ? error.message : String(error));
             });
