@@ -65,6 +65,12 @@ class FakeAssistant {
   turnRunning = false;
   /** Prompts wait for `finishTurn` instead of answering at once. */
   holdPrompts = false;
+  /** The next this many prompts are refused as busy, as keryx does while a turn it started itself runs. */
+  refusePrompts = 0;
+  /** Prompts refused as busy. */
+  refused = 0;
+  /** `_keryx/assistant/incoming_undelivered` notifications. */
+  undelivered: Json[] = [];
   /** Every prompt text keryx received, in order. */
   prompts: string[] = [];
   cancels = 0;
@@ -269,6 +275,11 @@ class FakeAssistant {
         return;
       }
       case "session/prompt": {
+        if (this.refusePrompts > 0) {
+          this.refusePrompts -= 1;
+          this.refused += 1;
+          return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "Invalid request", data: { condition: "session-busy" } } });
+        }
         const sessionId = String(p.sessionId);
         const prompt = p.prompt as Array<{ text?: string }>;
         const text = prompt.map((b) => b.text ?? "").join("");
@@ -295,6 +306,9 @@ class FakeAssistant {
       case "_keryx/assistant/desktop_projects":
         this.desktopProjects.push(p);
         return;
+      case "_keryx/assistant/incoming_undelivered":
+        this.undelivered.push(p);
+        return;
       default:
         return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
     }
@@ -320,7 +334,7 @@ async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Pr
   const load = opts.load ?? (async () => STATUS);
   const render = async (visible = true) => {
     await React.act(async () => {
-      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5 }} load={load} pollMs={3_600_000} visible={visible} />);
+      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5, sendRetryMs: [5, 5] }} load={load} pollMs={3_600_000} visible={visible} />);
     });
   };
   const m: Mounted = {
@@ -970,6 +984,34 @@ test("a message from the Telegram topic is sent like a typed one and shows in th
   await waitFor(() => fake.answers.length > 0);
   expect(text(view.el)).toContain("list my projects");
   expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
+});
+
+test("a send refused as busy (keryx's own turn took the chat first) goes again and runs", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  fake.refusePrompts = 2;
+  await type(view.el, "still there?");
+  await waitFor(() => text(view.el).includes("You said: still there?"));
+  expect(fake.refused).toBe(2);
+  expect(fake.prompts).toEqual(["still there?"]);
+  expect(text(view.el)).not.toContain("was not sent");
+});
+
+test("a Telegram message keryx keeps refusing as busy fails once the tries run out, and its topic is told", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  fake.refusePrompts = 3;
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-7", text: "Ты тут?", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.undelivered.length > 0);
+  expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
+  expect(fake.undelivered).toEqual([{ id: "tg-7" }]);
+  expect(fake.refused).toBe(3);
+  expect(fake.prompts).toEqual([]);
+  await waitFor(() => text(view.el).includes("The assistant stayed busy and the message was not sent. Send it again."));
 });
 
 test("the chat has the same voice buttons as a project session, and none where voice is not available", async () => {
