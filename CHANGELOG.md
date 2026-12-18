@@ -7,8 +7,8 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
-- The assistant chat now handles the requests of the project sessions it gives tasks to. While it waits for a session's reply, a permission request or question from that session comes to the chat as a turn of its own, and the assistant answers it with the new `project_request_answer` tool. It may not answer a request that deletes files, publishes, forces anything, reaches outside the project or is unknown to keryx: those stay yours. You can answer first in Desktop or Telegram; the first answer wins.
-- Keryx Desktop: the Assistant view's Status panel lists pending requests as live cards with Allow, Deny or the question's options, and a dialog with the full request. `keryx assistant answer <request-id> allow|deny|answer` answers a pending request from a terminal; the Telegram card then closes as answered by you in Keryx Desktop.
+- The assistant chat now handles the requests of the project sessions it gives tasks to. While it waits for a session's reply, a permission request or question from that session comes to the chat as a turn of its own, and the assistant answers it with the new `project_request_answer` tool. It may allow only ordinary project work (`keryx update`, tests, installs, everyday git), by a fail-closed rule: anything that deletes or overwrites files, pushes, rewrites history, forces, runs inline code, reaches outside the project or cannot be read plainly stays yours, and a request cut before the assistant saw it whole may only be denied. You can answer first in Desktop or Telegram; the first answer wins.
+- Keryx Desktop: the Assistant view's Status panel lists pending requests as live cards with Allow, Deny or the question's options, and a dialog with the full request. `keryx assistant answer <request-id> allow|deny|answer` answers a pending request from a terminal (only at a terminal or from Desktop; an agent's `shell_exec` of it asks in every mode); the Telegram card then closes as answered by you in Keryx Desktop.
 
 ### Changed
 
