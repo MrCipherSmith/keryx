@@ -176,7 +176,8 @@ export const KERYX_ACP_EXTENSION_METHODS = {
   /**
    * Agent → client request, assistant profile only (flow 541, R21), sent only to a client that declared
    * `initialize.clientCapabilities._meta.keryx.assistantSendToProject: true` (`assistant-tools.ts`):
-   * `{ sessionId, project, text, newSession }`, `project` being a project registry path. Sent by the
+   * `{ sessionId, project, text, newSession, mode?, model? }`, `project` being a path `projects_list` gave (a registry
+   * entry's or a Keryx Desktop project's); `mode` and `model` are the asking chat's, for a new session to start in. Sent by the
    * `project_session_send` tool only after its approval was allowed. The client (Keryx Desktop) opens or
    * focuses that project's window, opening it when closed, submits `text` to its session (a new one with
    * `newSession: true`) and answers `{ opened: true, sessionId? }`, or `{ opened: false, reason }` having sent
@@ -193,6 +194,13 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * is free. An id keryx is not waiting on is ignored.
    */
   assistantProjectReply: "_keryx/assistant/project_reply",
+  /**
+   * Client → agent notification, assistant profile (`assistant-projects.ts`):
+   * `{ projects: [{ path, name? }] }`, Keryx Desktop's local projects (its recent and saved ones), sent after
+   * `initialize` and again whenever the list changes. Each statement replaces the last. The assistant tools offer these
+   * projects beside the project registry's; an entry that is not an absolute path is dropped.
+   */
+  assistantDesktopProjects: "_keryx/assistant/desktop_projects",
   /**
    * Agent → client request, assistant profile, only when the client advertised `_meta.keryx.assistantIncoming`:
    * `{ id, text, at }`, a message an allowed user wrote in the assistant's Telegram topic. The client sends it into
@@ -224,6 +232,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.assistantSendToProject,
         KERYX_ACP_EXTENSION_METHODS.assistantIncoming,
         KERYX_ACP_EXTENSION_METHODS.assistantProjectReply,
+        KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects,
       ]
     : shellProfileExtensions(profile);
 }

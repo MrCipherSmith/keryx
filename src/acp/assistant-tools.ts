@@ -1,21 +1,22 @@
 // The operator assistant's own tools (flow 541, R21; requirements specification §6.2). Offered only to a
 // session of `keryx acp --profile assistant`, beside the shell roster (`shell-roster.ts`):
 //
-//   projects_list         the project registry (`lib/project-registry.ts`), each entry's state refreshed
+//   projects_list         the projects the registry (`lib/project-registry.ts`) and Keryx Desktop know, each folder
+//                         checked; a project whose folder is gone is left out (`assistant-project-refresh.ts`)
 //   sessions_list         the machine's live sessions (`assistant/session-feed.ts`) with the sources it covers
 //   project_session_send  asks the client (Keryx Desktop) to submit text to a project's session, through the
 //                         agent → client request `_keryx/assistant/send_to_project`; a new session starts in this
-//                         chat's permission mode
+//                         chat's permission mode and on its model (or the one the call names)
 //   project_request_answer answers a permission request or question a project session raised while working on what
 //                         this chat sent it (`assistant-project-requests.ts`); dangerous ones stay the operator's
 //
 // `project_session_send` is `write`-risk, so the session's permission mode gates it exactly as it gates every
 // other mutating tool: `ask` asks; `trust` and `auto` let it run unless the turn holds untrusted content. What it
-// can refuse from its input alone (no client capability, a bad input, a project the registry does not hold) it
+// can refuse from its input alone (no client capability, a bad input, a project nobody knows) it
 // refuses before anyone is asked (`refuseBeforeApproval`). The request itself is sent only from `invoke`, which
 // the agent loop reaches only once the call was allowed.
 //
-// `projects_list` rows are the operator's own data (the projects they registered), so its result is not marked
+// `projects_list` rows are the operator's own data (the projects they registered or opened), so its result is not marked
 // untrusted. `sessions_list` rows carry names other processes and models wrote (bus presence, the remote registry, a
 // title taken from a prompt), so its result is marked untrusted (owner decision 2026-12-16, review r1 F-082): a
 // tool call that is not a read later in that turn asks the operator, even in `trust` and `auto` (the mark holds for the
@@ -26,8 +27,8 @@ import path from "node:path";
 import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { projectIdentity, sanitizeForDisplay, type ProjectEntry } from "../lib/project-registry";
-import type { AssistantProjectRow } from "./assistant-project-refresh";
+import { projectIdentity, sanitizeForDisplay } from "../lib/project-registry";
+import type { AssistantProject } from "./assistant-project-refresh";
 import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -78,7 +79,7 @@ export function sendToProjectWaitMs(capabilities: AcpClientCapabilities | undefi
 
 /** What `_keryx/assistant/send_to_project` carries besides the asking session's id. */
 export interface SendToProjectRequest {
-  /** The project's registry path. */
+  /** The project's folder, as `projects_list` gives it. */
   readonly project: string;
   readonly text: string;
   readonly newSession: boolean;
@@ -87,6 +88,11 @@ export interface SendToProjectRequest {
    * 2026-12-18). A session that already runs keeps the mode it has.
    */
   readonly mode?: string;
+  /**
+   * The model a NEW session runs on, as a `<provider>/<model>` choice value: the one the call named, else the asking
+   * chat's own (the server adds it). Keryx Desktop sets it on the new session and says whether the project could run it.
+   */
+  readonly model?: string;
 }
 
 /** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
@@ -95,16 +101,16 @@ export type SendToProjectFn = (request: SendToProjectRequest, signal: AbortSigna
 /** The roster seam (`AcpShellRosterInput.assistant`): present only in an assistant-profile session. */
 export interface AcpAssistantToolsInput {
   /**
-   * The registry's entries as last recorded, read synchronously and without touching any project path: the
-   * pre-approval refusal needs a synchronous answer and a path that does not answer must not stall it.
-   * `onWarn` receives a degraded read.
+   * The projects as last recorded (the registry's entries and Desktop's list), read synchronously and without touching
+   * any project path: the pre-approval refusal needs a synchronous answer and a path that does not answer must not
+   * stall it. `onWarn` receives a degraded read.
    */
-  readonly listProjects: (onWarn: (message: string) => void) => readonly ProjectEntry[];
+  readonly listProjects: (onWarn: (message: string) => void) => readonly AssistantProject[];
   /**
-   * The same rows with each state checked against the filesystem under a deadline; a row whose path did not
-   * answer is `stale` and keeps its last recorded state (review r1 F-027). `listProjects` when absent.
+   * The same rows with each folder checked under a deadline: `gone` when it no longer exists, `stale` when it did not
+   * answer (review r1 F-027). `listProjects` when absent.
    */
-  readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProjectRow[]>;
+  readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProject[]>;
   readonly listSessions: () => Promise<SessionFeed>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
@@ -146,10 +152,14 @@ interface SendInput {
   readonly project: string;
   readonly text: string;
   readonly newSession: boolean;
+  /** The model the call named for the new session; absent: the chat's own. */
+  readonly model?: string;
 }
 
+const MODEL_MAX = 200;
+
 function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
-  const { project, text, newSession } = input;
+  const { project, text, newSession, model } = input;
   if (typeof project !== "string" || project.trim().length === 0) {
     return { ok: false, error: "project_session_send refused: `project` is empty; name a project from projects_list" };
   }
@@ -159,44 +169,56 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
   if (newSession !== undefined && typeof newSession !== "boolean") {
     return { ok: false, error: "project_session_send refused: `newSession` must be true or false" };
   }
-  return { ok: true, value: { project: project.trim(), text, newSession: newSession === true } };
+  if (model !== undefined) {
+    if (typeof model !== "string" || model.trim().length === 0 || model.length > MODEL_MAX || sanitizeForDisplay(model) !== model) {
+      return { ok: false, error: "project_session_send refused: `model` must be a model value such as provider/model" };
+    }
+    if (newSession !== true) {
+      return { ok: false, error: "project_session_send refused: `model` applies only to a new session; pass newSession: true, or leave model out" };
+    }
+  }
+  const named = typeof model === "string" ? { model: model.trim() } : {};
+  return { ok: true, value: { project: project.trim(), text, newSession: newSession === true, ...named } };
 }
 
 /**
- * The one registry entry `requested` names: its path, its projectId, or (when unique) its display name. A path or a
- * name matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model
- * copies what it was shown.
+ * The one project `requested` names: its path, its projectId, or (when unique) its display name. A path or a name
+ * matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model copies
+ * what it was shown. A project whose folder is gone is refused.
  */
-function resolveProject(projects: readonly ProjectEntry[], requested: string): Parsed<ProjectEntry> {
+function resolveProject(projects: readonly AssistantProject[], requested: string): Parsed<AssistantProject> {
   const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
   // The stored path, its identity and the projectId are exact addresses. A path shown with its control characters
   // stripped is only a candidate: it counts when nothing matched exactly, and two such candidates are ambiguous.
-  const exact = projects.filter((entry) => entry.path === requested || entry.path === identity || entry.projectId === requested);
+  const resolved = path.isAbsolute(requested) ? path.resolve(requested) : undefined;
+  const exact = projects.filter(
+    (entry) => entry.path === requested || entry.path === identity || entry.projectId === requested || (resolved !== undefined && path.resolve(entry.path) === resolved),
+  );
   const byAddress = exact.length > 0 ? exact : projects.filter((entry) => sanitizeForDisplay(entry.path) === requested);
   const wanted = requested.toLowerCase();
-  const named = (entry: ProjectEntry): boolean =>
+  const named = (entry: AssistantProject): boolean =>
     entry.displayName.toLowerCase() === wanted || sanitizeForDisplay(entry.displayName).toLowerCase() === wanted;
   const matches = byAddress.length > 0 ? byAddress : projects.filter(named);
   const quoted = `"${display(requested)}"`;
   const [only] = matches;
   if (only === undefined) {
-    return { ok: false, error: `project_session_send refused: ${quoted} is not in the project registry; projects_list shows the registered projects` };
+    return { ok: false, error: `project_session_send refused: ${quoted} is not a project keryx or Keryx Desktop knows; projects_list shows them` };
   }
   if (matches.length > 1) {
-    const paths = matches.map((entry) => `${display(entry.path)} [projectId ${entry.projectId}]`).join(", ");
-    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} registered projects (${paths}); pass the project's path or projectId` };
+    const paths = matches.map((entry) => (entry.projectId !== undefined ? `${display(entry.path)} [projectId ${entry.projectId}]` : display(entry.path))).join(", ");
+    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} projects (${paths}); pass the project's path or projectId` };
   }
-  if (only.state === "missing") {
-    return { ok: false, error: `project_session_send refused: ${display(only.path)} is registered but missing (no keryx project there any more)` };
+  if (only.gone === true) {
+    return { ok: false, error: `project_session_send refused: the folder ${display(only.path)} no longer exists; nothing was sent` };
   }
   return { ok: true, value: only };
 }
 
 /** The input checks and the registry lookup, shared by the pre-approval refusal and `invoke`. */
 function prepareSend(
-  projects: readonly ProjectEntry[],
+  projects: readonly AssistantProject[],
   input: Record<string, unknown>,
-): Parsed<{ entry: ProjectEntry; send: SendInput }> {
+): Parsed<{ entry: AssistantProject; send: SendInput }> {
   const parsed = parseSendInput(input);
   if (!parsed.ok) return parsed;
   // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
@@ -210,7 +232,7 @@ function prepareSend(
  */
 function sendResult(
   outcome: AcpClientRequestOutcome,
-  entry: ProjectEntry,
+  entry: AssistantProject,
   newSession: boolean,
   timedOut: boolean,
   waitMs: number,
@@ -239,7 +261,7 @@ function sendResult(
     return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
   }
   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
-  const sessionPart = sessionId !== undefined ? { sessionId } : {};
+  const sessionPart = { ...(sessionId !== undefined ? { sessionId } : {}), ...modelPart(answer["model"]) };
   // A text the project session queued is not sent yet (review r1 F-004): it waits until the session is free (a turn,
   // a command such as /compact, or a load holds it), and is lost if the view or session closes first. A PAUSED queue
   // is not drained when the session is free: the text waits until the operator resumes that queue (review r2 F-028).
@@ -262,6 +284,23 @@ function sendResult(
     };
   }
   return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false };
+}
+
+/**
+ * What the client says of the new session's model: `model` when it runs the one asked for; otherwise `model: "default"`
+ * and `modelNote` saying which one the project could not run and why, so the model tells the operator. Nothing when the
+ * client said nothing (a send to a running session, or a Desktop older than the model hand-off).
+ */
+function modelPart(reported: unknown): { model?: string; modelNote?: string } {
+  if (typeof reported !== "object" || reported === null) return {};
+  const { value, applied, reason } = reported as Record<string, unknown>;
+  if (typeof value !== "string" || typeof applied !== "boolean") return {};
+  if (applied) return { model: display(value) };
+  const why = typeof reason === "string" && reason.length > 0 ? `: ${display(reason)}` : "";
+  return {
+    model: "default",
+    modelNote: `the project could not run ${display(value)}${why}; the new session runs on that project's default model instead`,
+  };
 }
 
 /**
@@ -298,30 +337,36 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
     definition: {
       name: "projects_list",
       description:
-        "List the keryx projects registered on this machine (the project registry). For each: name, path, projectId, " +
-        "state (active, or missing when its path no longer holds a keryx project), registeredAt and lastSeenAt. " +
-        "A project whose path did not answer in time carries `stale: true`: its state is the last one recorded, not checked now. " +
-        "`warnings` says when the registry could not be read whole. Name a project by its path in project_session_send.",
+        "List the projects on this machine you can send to: those in the keryx project registry and those Keryx Desktop " +
+        "shows (its recent and saved local projects). For each: name, path, `registered` (in the registry, with its projectId, " +
+        "registeredAt and lastSeenAt), `desktop` (in Desktop's list) and `initialized` (the folder holds a .metaproject; a " +
+        "project need not be initialized to take a send). A project whose folder did not answer in time carries `stale: true`. " +
+        "Registered projects whose folders no longer exist are not listed; `missingFolders` counts them. " +
+        "`warnings` says when a source could not be read whole. Name a project by its path in project_session_send.",
       inputSchema: { type: "object", properties: {}, additionalProperties: false },
       risk: "read",
     },
     invoke: async () => {
       const warnings: string[] = [];
-      const rows: readonly AssistantProjectRow[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
+      const rows: readonly AssistantProject[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
         warnings.push(message),
       );
-      const projects = [...rows]
+      const missingFolders = rows.filter((entry) => entry.gone === true).length;
+      const projects = rows
+        .filter((entry) => entry.gone !== true)
         .sort((a, b) => a.path.localeCompare(b.path))
         .map((entry) => ({
           name: sanitizeForDisplay(entry.displayName),
           path: sanitizeForDisplay(entry.path),
-          projectId: entry.projectId,
-          state: entry.state,
-          registeredAt: entry.registeredAt,
+          ...(entry.projectId !== undefined ? { projectId: entry.projectId } : {}),
+          registered: entry.registered,
+          desktop: entry.desktop,
+          ...(entry.initialized !== undefined ? { initialized: entry.initialized } : {}),
+          ...(entry.registeredAt !== undefined ? { registeredAt: entry.registeredAt } : {}),
           ...(entry.lastSeenAt !== undefined ? { lastSeenAt: entry.lastSeenAt } : {}),
           ...(entry.stale === true ? { stale: true } : {}),
         }));
-      return { output: JSON.stringify({ projects, warnings }), isError: false };
+      return { output: JSON.stringify({ projects, ...(missingFolders > 0 ? { missingFolders } : {}), warnings }), isError: false };
     },
   };
 }
@@ -354,9 +399,11 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
     definition: {
       name: "project_session_send",
       description:
-        "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession? }. `project` is a path, " +
+        "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession?, model? }. `project` is a path, " +
         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
-        "submits the text to its session, or to a new session with newSession: true (a new session runs in this chat's permission mode). " +
+        "submits the text to its session, or to a new session with newSession: true. A new session runs in this chat's permission " +
+        "mode and on this chat's model, or on `model` (a provider/model value) when you pass one; when the project cannot run that " +
+        "model the session runs on the project's default and the result says so in `modelNote`: tell the operator. " +
         "While that session works on the text, its permission requests and questions come to you as [project request] turns: " +
         "answer them with project_request_answer. The result says `sent: true` when the " +
         "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
@@ -364,7 +411,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
         "When the result carries `reply`, the session's answer is not in it: it comes back to you by itself as a later turn of " +
         "this chat once that session's turn ends, so tell the operator you sent it and will report back. " +
-        "The operator approves the send under this session's permission mode. A project not in the registry is refused; so is every send from a client other " +
+        "The operator approves the send under this session's permission mode. A project projects_list does not show is refused; so is every send from a client other " +
         "than Keryx Desktop.",
       inputSchema: {
         type: "object",
@@ -372,6 +419,10 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
           project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
           text: { type: "string", description: "The message the project's session receives as a prompt." },
           newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
+          model: {
+            type: "string",
+            description: "Only with newSession: true. The provider/model value the new session runs on; leave it out to use this chat's model.",
+          },
         },
         required: ["project", "text"],
         additionalProperties: false,
@@ -393,7 +444,8 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       const { entry, send: request } = prepared.value;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession }, signal);
+      const named = request.model !== undefined ? { model: request.model } : {};
+      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named }, signal);
       return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true);
     },
   };

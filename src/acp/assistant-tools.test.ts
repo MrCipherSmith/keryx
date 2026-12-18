@@ -1,6 +1,6 @@
 // Flow 541 T7: the assistant session's own tools (R21; specification §6.2).
 //
-// AC2  an assistant session's roster has `projects_list` (the project registry) and `sessions_list` (the live
+// AC2  an assistant session's roster has `projects_list` (the registry and Desktop's projects) and `sessions_list` (the live
 //      session feed with the sources it covers); a `shell` session has neither
 // AC3  `project_session_send` asks under the session's permission mode and sends `_keryx/assistant/send_to_project`
 //      only after an allow; a denied approval sends nothing
@@ -17,7 +17,7 @@ import path from "node:path";
 import { listMirror } from "../assistant/chat-mailbox";
 import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
-import { registerProject, type ProjectEntry } from "../lib/project-registry";
+import { registerProject } from "../lib/project-registry";
 import {
   ASSISTANT_SEND_TO_PROJECT_ANSWER_MS,
   ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
@@ -31,7 +31,9 @@ import {
   type AcpAssistantToolsInput,
   type SendToProjectRequest,
 } from "./assistant-tools";
-import { listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { MAX_DESKTOP_PROJECTS, parseDesktopProjects } from "./assistant-projects";
+import { mergeAssistantProjects } from "./assistant-project-refresh";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
@@ -153,6 +155,19 @@ function resultOf(h: ShellHarness, name: string): { status: string | undefined; 
 
 const sendParams = (frame: Frame | undefined): Record<string, unknown> => (frame?.params ?? {}) as Record<string, unknown>;
 
+/** The model a session runs on, from its `session/new` answer's model option. */
+function currentModel(result: Record<string, unknown>): string {
+  const options = (result["configOptions"] ?? []) as { id?: string; currentValue?: unknown }[];
+  const value = options.find((option) => option.id === "model")?.currentValue;
+  if (typeof value !== "string") throw new Error("the session reported no model");
+  return value;
+}
+
+/** A registry row as the tools see it. */
+function registered(name: string, projectPath: string, projectId = `id-${name}-${projectPath.length}`): AssistantProject {
+  return { projectId, path: projectPath, displayName: name, registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" };
+}
+
 const NEVER_ASKED = (): string => {
   throw new Error("no approval was expected");
 };
@@ -201,9 +216,9 @@ describe("AC2 — the assistant roster lists projects and live sessions; the she
 
       const projects = resultOf(h, "projects_list");
       expect(projects.status).toBe("completed");
-      const listed = JSON.parse(projects.output) as { projects: { name: string; path: string; state: string; projectId: string }[] };
+      const listed = JSON.parse(projects.output) as { projects: { name: string; path: string; projectId: string }[] };
       expect(listed.projects).toHaveLength(1);
-      expect(listed.projects[0]).toMatchObject({ name: "alpha", path: alpha, state: "active" });
+      expect(listed.projects[0]).toMatchObject({ name: "alpha", path: alpha, registered: true, desktop: false, initialized: true });
       expect(listed.projects[0]?.projectId.length).toBeGreaterThan(0);
 
       const sessions = resultOf(h, "sessions_list");
@@ -278,12 +293,13 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
     });
     try {
       await h.initialize();
-      const { sessionId } = await h.newSession();
+      const { sessionId, result } = await h.newSession();
       const setMode = h.request("session/set_mode", { sessionId, modeId: "trust" });
       await h.waitFor((f) => f.id === setMode);
       const { asks, sends } = await drive(h, sessionId, "ask alpha", NEVER_ASKED, () => ({ result: { opened: true } }));
       expect(asks).toEqual([]);
-      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust" });
+      // A new session also takes the chat's own model, so it does not start on the project's default.
+      expect(sendParams(sends[0])).toEqual({ sessionId, project: alpha, text: "status?", newSession: true, mode: "trust", model: currentModel(result) });
       expect(resultOf(h, "project_session_send").status).toBe("completed");
       const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
       expect(notice).toBeDefined();
@@ -345,7 +361,7 @@ describe("AC4 — no capability, or a project the client cannot open: a tool err
     }
   }, TIMEOUT_MS);
 
-  test("a project the registry does not hold is refused before any approval", async () => {
+  test("a project neither the registry nor Desktop holds is refused before any approval", async () => {
     const { configDir } = machine();
     const h = assistantHarness({
       configDir,
@@ -359,7 +375,7 @@ describe("AC4 — no capability, or a project the client cannot open: a tool err
       expect(sends).toEqual([]);
       const result = resultOf(h, "project_session_send");
       expect(result.status).toBe("failed");
-      expect(result.output).toContain('"gamma" is not in the project registry');
+      expect(result.output).toContain('"gamma" is not a project keryx or Keryx Desktop knows');
     } finally {
       await h.end();
     }
@@ -371,15 +387,9 @@ describe("AC4 — no capability, or a project the client cannot open: a tool err
 // ---------------------------------------------------------------------------
 
 describe("the assistant tools over injected seams", () => {
-  const entry = (name: string, projectPath: string, state: ProjectEntry["state"] = "active"): ProjectEntry => ({
-    projectId: `id-${name}-${projectPath.length}`,
-    path: projectPath,
-    displayName: name,
-    state,
-    registeredAt: "2026-12-15T00:00:00.000Z",
-  });
+  const entry = (name: string, projectPath: string, gone = false): AssistantProject => ({ ...registered(name, projectPath), ...(gone ? { gone: true as const } : {}) });
 
-  function tools(input: Partial<AcpAssistantToolsInput> & { projects?: ProjectEntry[] }): Record<string, InteractiveTool> {
+  function tools(input: Partial<AcpAssistantToolsInput> & { projects?: AssistantProject[] }): Record<string, InteractiveTool> {
     const projects = input.projects ?? [entry("alpha", "/work/alpha")];
     const built = assistantTools({
       listProjects: input.listProjects ?? (() => projects),
@@ -410,11 +420,11 @@ describe("the assistant tools over injected seams", () => {
     const byName = tools({
       listProjects: (onWarn) => {
         onWarn("project registry: the file could not be read; treating it as empty");
-        return [entry("al\u001b[31mpha", "/work/alpha", "missing")];
+        return [entry("al\u001b[31mpha", "/work/alpha")];
       },
     });
-    const listed = JSON.parse((await byName["projects_list"]!.invoke({})).output) as { projects: { name: string; state: string }[]; warnings: string[] };
-    expect(listed.projects).toEqual([expect.objectContaining({ name: "al[31mpha", state: "missing" })]);
+    const listed = JSON.parse((await byName["projects_list"]!.invoke({})).output) as { projects: { name: string }[]; warnings: string[] };
+    expect(listed.projects).toEqual([expect.objectContaining({ name: "al[31mpha", registered: true })]);
     expect(listed.warnings).toEqual(["project registry: the file could not be read; treating it as empty"]);
   });
 
@@ -467,13 +477,13 @@ describe("the assistant tools over injected seams", () => {
     const send = answering({ kind: "result", result: { opened: true } });
     const byName = tools({
       sendToProject: send,
-      projects: [entry("alpha", "/work/alpha"), entry("twin", "/work/twin-a"), entry("twin", "/work/twin-b"), entry("gone", "/work/gone", "missing")],
+      projects: [entry("alpha", "/work/alpha"), entry("twin", "/work/twin-a"), entry("twin", "/work/twin-b"), entry("gone", "/work/gone", true)],
     });
     const refuse = (input: Record<string, unknown>): string | undefined => byName["project_session_send"]!.refuseBeforeApproval?.(input)?.output;
     expect(refuse({ project: "alpha", text: "  " })).toContain("`text` is empty");
-    expect(refuse({ project: "nowhere", text: "hi" })).toContain('"nowhere" is not in the project registry');
-    expect(refuse({ project: "twin", text: "hi" })).toContain("names 2 registered projects");
-    expect(refuse({ project: "gone", text: "hi" })).toContain("missing");
+    expect(refuse({ project: "nowhere", text: "hi" })).toContain('"nowhere" is not a project keryx or Keryx Desktop knows');
+    expect(refuse({ project: "twin", text: "hi" })).toContain("names 2 projects");
+    expect(refuse({ project: "gone", text: "hi" })).toContain("no longer exists");
     expect(refuse({ project: "alpha", text: "hi", newSession: "yes" })).toContain("`newSession`");
     // A registered project by name, path or id goes on to its approval.
     expect(refuse({ project: "alpha", text: "hi" })).toBeUndefined();
@@ -494,7 +504,7 @@ describe("the assistant tools over injected seams", () => {
     // Only the stripped form is asked for, and two paths read that way: ambiguous, each named by its projectId.
     const twins = tools({ sendToProject: answering({ kind: "result", result: { opened: true } }), projects: [entry("a", "/work/al\u0007pha"), entry("b", "/work/alp\u0007ha")] });
     const refused = twins["project_session_send"]!.refuseBeforeApproval?.({ project: "/work/alpha", text: "hi" })?.output;
-    expect(refused).toContain("names 2 registered projects");
+    expect(refused).toContain("names 2 projects");
     expect(refused).toContain("projectId");
   });
 
@@ -563,7 +573,7 @@ describe("F-004 — a text the project session queued is reported as queued, nev
   // Review r2 F-028 (the keryx half of the T19/T20 contract): Desktop answers `paused: true` beside `queued: true`
   // when the project's queue is paused; such a text is sent only when the operator resumes that queue.
   test("a text queued in a paused queue says it waits for the operator's resume, never that it is sent when the turn ends", async () => {
-    const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
+    const entry = registered("alpha", "/work/alpha", "id-a");
     const [, , send] = assistantTools({
       listProjects: () => [entry],
       listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
@@ -587,7 +597,7 @@ describe("F-004 — a text the project session queued is reported as queued, nev
   });
 
   test("a text the session took now stays sent: true with no queued flag", async () => {
-    const entry: ProjectEntry = { projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" };
+    const entry = registered("alpha", "/work/alpha", "id-a");
     const [, , send] = assistantTools({
       listProjects: () => [entry],
       listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
@@ -599,10 +609,11 @@ describe("F-004 — a text the project session queued is reported as queued, nev
   });
 });
 
-describe("F-027 — the assistant's registry reads are bounded; a path that does not answer is marked stale", () => {
+describe("F-027 — the assistant's project reads are bounded; a path that does not answer is marked stale", () => {
   const hang = (): Promise<boolean> => new Promise<boolean>(() => {});
+  const listProjectsBounded = (dir: string, onWarn: (message: string) => void, seams: ProjectRefreshSeams) => listAssistantProjects(dir, undefined, onWarn, seams);
 
-  test("listProjectsBounded gives a hanging path its last recorded state, marked stale, within the deadline", async () => {
+  test("listAssistantProjects keeps a hanging path, marked stale, within the deadline", async () => {
     const { configDir, alpha, beta } = machine(true);
     const started = Date.now();
     const warnings: string[] = [];
@@ -611,7 +622,8 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
       initialized: (projectPath) => (projectPath === alpha ? hang() : Promise.resolve(true)),
     });
     expect(Date.now() - started).toBeLessThan(2_000);
-    expect(rows.find((row) => row.path === alpha)).toMatchObject({ stale: true, state: "active" });
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ stale: true, registered: true });
+    expect(rows.find((row) => row.path === alpha)?.initialized).toBeUndefined();
     expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
     expect(warnings.join(" ")).toContain("did not answer");
   });
@@ -658,16 +670,21 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
     const second = listProjectsBounded(configDir, () => undefined, { timeoutMs: 2_000, initialized });
     answer?.(false);
     const rows = await second;
-    expect(rows.find((row) => row.path === alpha)).toMatchObject({ state: "missing" });
+    // Not initialized, but the folder is there: still offered.
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ initialized: false });
+    expect(rows.find((row) => row.path === alpha)?.gone).toBeUndefined();
     expect(rows.find((row) => row.path === alpha)?.stale).toBeUndefined();
     expect(calls).toBe(1);
   });
 
-  test("a path that answers 'not a project' is missing, not stale", async () => {
-    const { configDir, alpha } = machine();
-    const rows = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 50, initialized: async () => false });
-    expect(rows.find((row) => row.path === alpha)).toMatchObject({ state: "missing" });
+  test("a folder that is not initialized is offered as such; a folder that is gone is marked gone; neither is stale", async () => {
+    const { configDir, alpha, beta } = machine(true);
+    rmSync(beta, { recursive: true, force: true });
+    const rows = await listProjectsBounded(configDir, () => undefined, { timeoutMs: 500, initialized: async () => false });
+    expect(rows.find((row) => row.path === alpha)).toMatchObject({ initialized: false });
     expect(rows.find((row) => row.path === alpha)?.stale).toBeUndefined();
+    expect(rows.find((row) => row.path === beta)).toMatchObject({ gone: true });
+    expect(rows.find((row) => row.path === beta)?.stale).toBeUndefined();
   });
 
   test("wire: projects_list answers with the hanging project stale; project_session_send still reaches its approval", async () => {
@@ -685,8 +702,8 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
       await h.initialize();
       const { sessionId } = await h.newSession();
       const { asks, sends } = await drive(h, sessionId, "go", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true } }));
-      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: { path: string; state: string; stale?: boolean }[]; warnings: string[] };
-      expect(listed.projects).toEqual([expect.objectContaining({ path: alpha, state: "active", stale: true })]);
+      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: { path: string; stale?: boolean }[]; warnings: string[] };
+      expect(listed.projects).toEqual([expect.objectContaining({ path: alpha, registered: true, stale: true })]);
       expect(listed.warnings.join(" ")).toContain("did not answer");
       expect(asks).toHaveLength(1);
       expect(sends).toHaveLength(1);
@@ -701,11 +718,12 @@ describe("F-027 — the assistant's registry reads are bounded; a path that does
 // ---------------------------------------------------------------------------
 
 describe("flow 542 T10 — the assistant tools over injected seams", () => {
-  const entry = (name: string, projectPath: string, state: ProjectEntry["state"] = "active"): ProjectEntry => ({
+  const entry = (name: string, projectPath: string): AssistantProject => ({
     projectId: `id-${projectPath}`,
     path: projectPath,
     displayName: name,
-    state,
+    registered: true,
+    desktop: false,
     registeredAt: "2026-12-15T00:00:00.000Z",
   });
   const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
@@ -742,7 +760,7 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
       listSessions: noSessions,
       sendToProject: async () => ({ kind: "result", result: { opened: true } }),
     });
-    expect(tools["project_session_send"]!.refuseBeforeApproval?.({ project: "twin", text: "hi" })?.output).toContain("names 2 registered projects");
+    expect(tools["project_session_send"]!.refuseBeforeApproval?.({ project: "twin", text: "hi" })?.output).toContain("names 2 projects");
   });
 
   // r1 F-082 (owner decision 2026-12-16): sessions_list rows carry names other processes and models wrote.
@@ -801,9 +819,9 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
     expect(result.output).not.toContain("no answer from the client within");
   });
 
-  // r1 F-087: the registry is looked up again once the operator allowed the send.
-  test("F-087: a project removed from the registry while the operator decided is refused at invoke, and nothing is sent", async () => {
-    let projects: ProjectEntry[] = [entry("alpha", "/work/alpha")];
+  // r1 F-087: the projects are looked up again once the operator allowed the send.
+  test("F-087: a project removed from the registry, or whose folder went, while the operator decided is refused at invoke, and nothing is sent", async () => {
+    let projects: AssistantProject[] = [entry("alpha", "/work/alpha")];
     let sends = 0;
     const tools = byName({
       listProjects: () => projects,
@@ -818,11 +836,11 @@ describe("flow 542 T10 — the assistant tools over injected seams", () => {
     projects = [];
     const gone = await send.invoke({ project: "alpha", text: "hi" });
     expect(gone.isError).toBe(true);
-    expect(gone.output).toContain('"alpha" is not in the project registry');
-    projects = [entry("alpha", "/work/alpha", "missing")];
+    expect(gone.output).toContain('"alpha" is not a project keryx or Keryx Desktop knows');
+    projects = [{ ...entry("alpha", "/work/alpha"), gone: true }];
     const missing = await send.invoke({ project: "alpha", text: "hi" });
     expect(missing.isError).toBe(true);
-    expect(missing.output).toContain("registered but missing");
+    expect(missing.output).toContain("no longer exists");
     expect(sends).toBe(0);
   });
 });
@@ -1052,6 +1070,177 @@ describe("the assistant chat mirrored to Telegram", () => {
       expect(listMirror(dir).map((entry) => `${entry.kind}: ${entry.text}`)).toEqual(
         profile === "assistant" ? ["you: run the tests", "assistant: All green."] : [],
       );
+    }
+  }, TIMEOUT_MS);
+});
+
+// ---------------------------------------------------------------------------
+// Desktop's projects and the new session's model (live test 2026-12-18)
+// ---------------------------------------------------------------------------
+
+describe("the assistant offers the projects Keryx Desktop knows, and never a registered folder that is gone", () => {
+  const DESKTOP_PROJECTS = KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects;
+
+  test("Desktop's list is parsed to absolute local paths, deduplicated and bounded", () => {
+    expect(parseDesktopProjects(null)).toEqual({ invalid: "the params are not an object" });
+    expect(parseDesktopProjects({ projects: "x" })).toEqual({ invalid: "`projects` is not an array" });
+    const parsed = parseDesktopProjects({
+      projects: [
+        { path: "/work/goodea", name: "Goodea" },
+        { path: "/work/goodea/" },
+        { path: "relative/path" },
+        { path: "/work/esc\u001bape" },
+        { path: "/work/roomyx", name: "bad\u0007name" },
+        "not an object",
+      ],
+    });
+    expect(parsed).toEqual({ projects: [{ path: "/work/goodea", name: "Goodea" }, { path: "/work/roomyx" }], dropped: 3 });
+    const many = parseDesktopProjects({ projects: Array.from({ length: MAX_DESKTOP_PROJECTS + 3 }, (_, n) => ({ path: `/p/${n}` })) });
+    expect("projects" in many && many.projects.length).toBe(MAX_DESKTOP_PROJECTS);
+  });
+
+  test("the registry and Desktop's list merge by path; a project in both is one row", () => {
+    const rows = mergeAssistantProjects(
+      [{ projectId: "id-k", path: "/work/keryx", displayName: "keryx", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" }],
+      [{ path: "/work/keryx/" }, { path: "/work/goodea", name: "Goodea" }, { path: "/work/roomyx" }],
+    );
+    expect(rows).toEqual([
+      { projectId: "id-k", path: "/work/keryx", displayName: "keryx", registered: true, desktop: true, registeredAt: "2026-12-15T00:00:00.000Z" },
+      { path: "/work/goodea", displayName: "Goodea", registered: false, desktop: true },
+      { path: "/work/roomyx", displayName: "roomyx", registered: false, desktop: true },
+    ]);
+  });
+
+  test("projects_list leaves out folders that are gone and counts them; a Desktop-only project is sent to by name", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const projects: AssistantProject[] = [
+      registered("keryx", "/work/keryx"),
+      { ...registered("tmp-1", "/tmp/keryx-test-1"), gone: true },
+      { ...registered("tmp-2", "/tmp/keryx-test-2"), gone: true },
+      { path: "/work/goodea", displayName: "goodea", registered: false, desktop: true, initialized: false },
+    ];
+    const tools = Object.fromEntries(
+      assistantTools({
+        listProjects: () => projects.map(({ gone: _gone, ...row }) => row),
+        refreshProjects: async () => projects,
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        sendToProject: async (request) => {
+          sent.push(request);
+          return { kind: "result", result: { opened: true, sessionId: "g-1" } };
+        },
+      }).map((tool) => [tool.definition.name, tool]),
+    );
+    const listed = JSON.parse((await tools["projects_list"]!.invoke({})).output) as { projects: Record<string, unknown>[]; missingFolders?: number };
+    expect(listed.projects.map((row) => row["path"])).toEqual(["/work/goodea", "/work/keryx"]);
+    expect(listed.projects[0]).toEqual({ name: "goodea", path: "/work/goodea", registered: false, desktop: true, initialized: false });
+    expect(listed.missingFolders).toBe(2);
+
+    const send = tools["project_session_send"]!;
+    expect(send.refuseBeforeApproval?.({ project: "goodea", text: "hi" })).toBeUndefined();
+    const result = await send.invoke({ project: "goodea", text: "hi" });
+    expect(result.isError).toBe(false);
+    expect(sent).toEqual([{ project: "/work/goodea", text: "hi", newSession: false }]);
+    // A registered folder that is gone is refused once the folders are checked, and nothing is sent.
+    const gone = await send.invoke({ project: "tmp-1", text: "hi" });
+    expect(gone.isError).toBe(true);
+    expect(gone.output).toContain("no longer exists");
+    expect(sent).toHaveLength(1);
+  });
+
+  test("wire: the folders Desktop states are listed beside the registry's, initialized or not; a dead registry entry is not", async () => {
+    const { configDir, alpha, beta } = machine(true);
+    rmSync(beta, { recursive: true, force: true });
+    const goodea = path.join(tempDir("keryx-desktop-project-"), "goodea");
+    mkdirSync(goodea);
+    const h = assistantHarness({
+      configDir,
+      rounds: [
+        toolRound("c1", "projects_list", {}),
+        toolRound("c2", "project_session_send", { project: "goodea", text: "run the tests" }),
+        textRound("done"),
+      ],
+    });
+    try {
+      await h.initialize();
+      h.notify(DESKTOP_PROJECTS, { projects: [{ path: goodea }, { path: alpha }] });
+      const { sessionId } = await h.newSession();
+      const { sends } = await drive(h, sessionId, "tell goodea", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true, sessionId: "g-1" } }));
+      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: Record<string, unknown>[]; missingFolders?: number };
+      const byPath = Object.fromEntries(listed.projects.map((row) => [String(row["path"]), row]));
+      expect(Object.keys(byPath).sort()).toEqual([alpha, goodea].sort());
+      expect(byPath[alpha]).toMatchObject({ registered: true, desktop: true, initialized: true });
+      expect(byPath[goodea]).toEqual({ name: "goodea", path: goodea, registered: false, desktop: true, initialized: false });
+      expect(listed.missingFolders).toBe(1);
+      expect(sendParams(sends[0])).toMatchObject({ project: goodea, text: "run the tests", newSession: false });
+      expect(resultOf(h, "project_session_send").status).toBe("completed");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the assistant profile advertises the notification", () => {
+    expect(keryxAcpProfileMeta("assistant").extensions).toContain(DESKTOP_PROJECTS);
+    expect(keryxAcpProfileMeta("shell").extensions).not.toContain(DESKTOP_PROJECTS);
+  });
+});
+
+describe("a new session the assistant opens runs on the chat's model, or on the one the call names", () => {
+  const tools = (answer: Record<string, unknown>, sent: SendToProjectRequest[]) =>
+    Object.fromEntries(
+      assistantTools({
+        listProjects: () => [registered("alpha", "/work/alpha")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        sendToProject: async (request) => {
+          sent.push(request);
+          return { kind: "result", result: answer };
+        },
+      }).map((tool) => [tool.definition.name, tool]),
+    );
+
+  test("a named model goes with a new session; a model without newSession, or not a model value, is refused before approval", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const send = tools({ opened: true, sessionId: "s-1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } }, sent)["project_session_send"]!;
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", model: "openai-codex/gpt-6.1-terra" })?.output).toContain("applies only to a new session");
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "" })?.output).toContain("`model` must be");
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "a\u001bb" })?.output).toContain("`model` must be");
+    const result = await send.invoke({ project: "alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" });
+    expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
+    expect(JSON.parse(result.output)).toEqual({ sent: true, project: "/work/alpha", newSession: true, sessionId: "s-1", model: "openai-codex/gpt-6.1-terra" });
+  });
+
+  test("a model the project cannot run: the session runs on its default and the result says so", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const send = tools(
+      { opened: true, sessionId: "s-2", model: { value: "openai-codex/gpt-6.1-terra", applied: false, reason: "openai-codex is not connected in this project" } },
+      sent,
+    )["project_session_send"]!;
+    const body = JSON.parse((await send.invoke({ project: "alpha", text: "hi", newSession: true })).output) as Record<string, unknown>;
+    expect(body["sent"]).toBe(true);
+    expect(body["model"]).toBe("default");
+    expect(String(body["modelNote"])).toBe(
+      "the project could not run openai-codex/gpt-6.1-terra: openai-codex is not connected in this project; the new session runs on that project's default model instead",
+    );
+  });
+
+  test("wire: the chat's own model travels with a new session only; a model the call names replaces it", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "one", newSession: true }),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "two" }),
+        toolRound("c3", "project_session_send", { project: "alpha", text: "three", newSession: true, model: "other/model-b" }),
+        textRound("done"),
+      ],
+    });
+    try {
+      await h.initialize();
+      const { sessionId, result } = await h.newSession();
+      const { sends } = await drive(h, sessionId, "go", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => ({ result: { opened: true, sessionId: "p-1" } }));
+      expect(sends.map((frame) => sendParams(frame)["model"])).toEqual([currentModel(result), undefined, "other/model-b"]);
+      expect(sendParams(sends[1])).not.toHaveProperty("model");
+    } finally {
+      await h.end();
     }
   }, TIMEOUT_MS);
 });

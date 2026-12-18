@@ -186,7 +186,7 @@ describe("the reply, its waits and its prompt", () => {
 describe("project_session_send's result says the reply follows", () => {
   const tool = (repliesFollow: boolean) =>
     assistantTools({
-      listProjects: () => [{ projectId: "id-a", path: "/work/alpha", displayName: "alpha", state: "active", registeredAt: "2026-12-15T00:00:00.000Z" }],
+      listProjects: () => [{ projectId: "id-a", path: "/work/alpha", displayName: "alpha", registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" }],
       listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
       sendToProject: async () => ({ kind: "result", result: { opened: true, sessionId: "alpha-1" } }),
       repliesFollow,

@@ -196,7 +196,8 @@ import {
   type ProjectFollowUp,
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
-import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { lastKnownAssistantProjects, listAssistantProjects, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
@@ -1235,7 +1236,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
     // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
-    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request, mode: modeOf(sessionId) }, (id) => {
+    // So does a model for a new session: the one the call named, else the chat's own, so the project session does not
+    // start on whatever that project's default is.
+    const model = request.newSession ? { model: request.model ?? chatModelValue(sessionId) } : {};
+    const params = { sessionId, ...request, mode: modeOf(sessionId), ...model };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
       if (repliesFollow) projectReplies.expect(id, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
@@ -1252,10 +1257,30 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
   };
 
+  /**
+   * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):
+   * the assistant tools offer them beside the registry's. Undefined until a client states them. One list per connection:
+   * the views that drive the chat in turn share the app's one process and send the same list.
+   */
+  let desktopProjects: readonly DesktopProject[] | undefined;
+
+  /** `_keryx/assistant/desktop_projects` (assistant profile): the client's list replaces the last one. */
+  function handleDesktopProjects(params: unknown): void {
+    const parsed = parseDesktopProjects(params);
+    if ("invalid" in parsed) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects} ignored: ${parsed.invalid}`);
+      return;
+    }
+    if (parsed.dropped > 0) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects}: ${parsed.dropped} entries were not absolute local paths or over the limit, and were dropped`);
+    }
+    desktopProjects = parsed.projects;
+  }
+
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
-    listProjects: (onWarn) => lastKnownProjects(options.shellConfigDir, onWarn),
-    refreshProjects: (onWarn) => listProjectsBounded(options.shellConfigDir, onWarn, options.assistantProjectRefresh),
+    listProjects: (onWarn) => lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn),
+    refreshProjects: (onWarn) => listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh),
     listSessions: () =>
       listLiveSessions({
         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
@@ -1988,6 +2013,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return sessionModels.get(sessionId) ?? launchModel(method);
   }
 
+  /** The `<provider>/<model>` value session `sessionId` runs on, read without building a provider. */
+  function chatModelValue(sessionId: string): string {
+    return sessionModels.get(sessionId)?.choice.value ?? launchChoice.value;
+  }
+
   /**
    * Every model a session can switch to (flow 288, AC5; bounded in T14).
    *
@@ -2164,7 +2194,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * Switch `sessionId` to the model `requested` names, from its next turn on.
    * Refused — with the reason, and the session left on its current model —
    * when `requested` is not a choice or its provider cannot be built. An
-   * explicit switch is also handed to `options.rememberModel` (the saved default for new sessions).
+   * explicit switch is also handed to `options.rememberModel` (the saved default for new sessions), unless `remember`
+   * is false: a session Keryx Desktop opened for the assistant chat takes the chat's model without making it the
+   * default of the operator's own new sessions.
    * `"cancelled"` when `signal` (a `/model` command's turn slot) was aborted
    * while the provider was being built: nothing is applied.
    */
@@ -2174,6 +2206,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     method: string,
     allowBareModelId: boolean,
     signal?: AbortSignal,
+    remember = true,
   ): Promise<SessionModel | "cancelled"> {
     const choices = await modelChoices(sessionId, method);
     const choice = findAcpModelChoice(choices, requested, allowBareModelId);
@@ -2206,6 +2239,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId, condition: "session-released" },
       });
     }
+    if (!remember) return sessionModels.get(sessionId) ?? next;
     rememberedValue = choice.value;
     try {
       options.rememberModel?.(choice);
@@ -4399,6 +4433,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * `session/set_config_option` (flow 288, AC6). keryx has one option, the
    * model. Answered with the COMPLETE option list, as the spec requires. Not
    * refused while a turn runs: that turn keeps the model it started with.
+   * `_meta.keryx.rememberModel: false` switches the session only: the choice is
+   * not saved as the default for new sessions (a session opened for the
+   * assistant chat runs on the chat's model).
    */
   async function handleSetConfigOption(params: unknown): Promise<AcpSetSessionConfigOptionResponse> {
     const method = ACP_AGENT_METHODS.sessionSetConfigOption;
@@ -4428,8 +4465,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     touch(sessionId);
     // Counted as work on the session, so the idle cap does not release it while its provider is built.
+    const meta = typeof obj["_meta"] === "object" && obj["_meta"] !== null ? (obj["_meta"] as Record<string, unknown>)["keryx"] : undefined;
+    const remember = !(typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)["rememberModel"] === false);
     return withSessionWork(sessionId, async () => {
-      await switchSessionModel(sessionId, value, method, false);
+      await switchSessionModel(sessionId, value, method, false, undefined, remember);
       return { configOptions: await configOptionsFor(sessionId, method) };
     });
   }
@@ -4544,7 +4583,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.sessionShown]: (params: unknown) => handleSessionShown(params),
               [KERYX_ACP_EXTENSION_METHODS.delegateExited]: (params: unknown) => handleDelegateExited(params),
               [ACP_CANCEL_REQUEST_METHOD]: (params: unknown) => handleCancelRequest(params),
-              ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params) } : {}),
+              ...(profile === "assistant"
+                ? {
+                    [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params),
+                    [KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects]: (params: unknown) => handleDesktopProjects(params),
+                  }
+                : {}),
             }
           : {}),
       },
