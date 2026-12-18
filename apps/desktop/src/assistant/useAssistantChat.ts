@@ -239,10 +239,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
    * could not be read, or a send that failed (another view took the chat), is not retried: the next change or the next
    * connect sends it again.
    */
+  const projectsRead = useRef(0);
   const tellProjects = useCallback(async (client: AcpClient) => {
     const source = host.projects;
     if (!source) return;
+    // Reads may resolve out of order: only the latest one is sent, so an older list never lands last.
+    const read = ++projectsRead.current;
     const projects = await source.read().catch(() => null);
+    if (read !== projectsRead.current) return;
     const l = live.current;
     // A view that is not the chat's owner any more has its write refused by the host; the owner tells keryx itself.
     if (projects !== null && l.client === client && l.initialized) client.notify(DESKTOP_PROJECTS_METHOD, { projects });

@@ -1023,3 +1023,29 @@ test("a project list that cannot be read is not sent, and the chat still opens",
   await waitFor(ready(a));
   expect(fake.desktopProjects).toEqual([]);
 });
+
+test("project lists read out of order: only the latest read is sent", async () => {
+  const fake = new FakeAssistant();
+  const reads: Array<(list: Array<{ path: string }>) => void> = [];
+  let changed: (() => void) | null = null;
+  fake.projectsSource = {
+    read: () => new Promise((resolve) => reads.push(resolve)),
+    watch: (update) => {
+      changed = update;
+      return () => { changed = null; };
+    },
+  };
+  const a = await mount(fake, "project-1");
+  await waitFor(() => reads.length === 1);
+  reads[0]!([{ path: "/work/first" }]);
+  await waitFor(ready(a));
+  await React.act(async () => changed?.());
+  await React.act(async () => changed?.());
+  await waitFor(() => reads.length === 3);
+  // The newer read answers first, the older one after it.
+  await React.act(async () => reads[2]!([{ path: "/work/newest" }]));
+  await React.act(async () => reads[1]!([{ path: "/work/older" }]));
+  await waitFor(() => fake.desktopProjects.length === 2);
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(fake.desktopProjects).toEqual([{ projects: [{ path: "/work/first" }] }, { projects: [{ path: "/work/newest" }] }]);
+});
