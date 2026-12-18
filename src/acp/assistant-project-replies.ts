@@ -187,9 +187,21 @@ function outcomeWords(status: ProjectReplyStatus): string {
 
 /** The line the chat shows for the follow-up turn, in place of the operator's message. Never the reply's own text. */
 export function projectFollowUpHeadline(followUp: ProjectFollowUp): string {
-  const { reply, wait } = followUp;
-  const name = projectName(wait.project);
-  return reply.status === "answered" ? `Reply from ${name}` : `${name}: the session ${outcomeWords(reply.status)}`;
+  return headline(projectName(followUp.wait.project), followUp.reply.status);
+}
+
+function headline(name: string, status: ProjectReplyStatus): string {
+  return status === "answered" ? `Reply from ${name}` : `${name}: the session ${outcomeWords(status)}`;
+}
+
+/**
+ * The same line for a follow-up turn read back from the saved history, which keeps only the prompt the model got: the
+ * project and the outcome come from keryx's own framing line (see `projectFollowUpPrompt`), never from the reply.
+ */
+export function projectFollowUpReplayHeadline(content: string): string {
+  const framing = /\[project reply\] The project session in (.+?) \(.*?project_session_send (.+?)\. /s.exec(content);
+  const status = STATUSES.find((candidate) => outcomeWords(candidate) === framing?.[2]);
+  return framing?.[1] && status ? headline(framing[1], status) : "Reply from a project session";
 }
 
 /**

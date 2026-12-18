@@ -1010,7 +1010,7 @@ export interface RunAgentTurnOptions {
   /** Identity supplied by the host, independent of hooks and Slate. */
   reviewSessionId?: string;
   /** Provenance label stored with the operator's transcript entry (`NormalizedMessage.source`). */
-  source?: "telegram" | "assistant";
+  source?: "telegram" | "assistant" | "project";
   /** Interactive hosts only. Absent for print, unattended and child runs. */
   recovery?: InteractiveRecovery;
   /** Abort signal for a running turn (UI hard-stop support). */

@@ -187,6 +187,7 @@ import {
   clientReturnsProjectReplies,
   parseProjectReply,
   projectFollowUpHeadline,
+  projectFollowUpReplayHeadline,
   projectFollowUpPrompt,
   ProjectReplyWaits,
   type ProjectFollowUp,
@@ -3708,6 +3709,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
         ...(fromAssistant ? { source: "assistant" as const } : {}),
+        ...(projectReply !== undefined ? { source: "project" as const } : {}),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
         // The shell profile's plan tools write `plan.json` into the session dir on every turn, slate or not: the turn
         // reads it from there too, so the model sees the plan and the stale-plan note. The editor profile offers no
@@ -4142,7 +4144,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
           continue;
         }
-          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(message.content),
+        // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
+        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : message.content;
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(shown),
             _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
         continue;
       }

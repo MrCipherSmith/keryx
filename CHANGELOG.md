@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Keryx Desktop: a project session's reply in the assistant chat, read back after the chat reloads, shows as "Reply from <project>" again, not as keryx's prompt with a "Cannot resend" note under it.
+
 ## [0.6.3] - 2026-12-17
 
 **Keryx Desktop 0.4.3** bundles Keryx CLI 0.6.3. The headline is the assistant chat's follow-ups: replies from project sessions come back to the assistant, Telegram replies are threaded, a live status message follows each turn, and the Desktop chat trusts by default. Guide: `docs/docs/guides/assistant-chat.md`.
