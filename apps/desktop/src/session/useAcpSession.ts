@@ -1314,6 +1314,37 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [dispatch],
   );
 
+  /**
+   * Switch a held session to model `value` for that session only, for a session Desktop just opened for the assistant
+   * chat (it runs on the chat's model). `_meta.keryx.rememberModel: false` keeps the project's saved default as it was,
+   * so the operator's own next session does not start on the assistant's model. Resolves true, or why it could not be
+   * set; the session then stays on its default model and a notice says so.
+   */
+  const setSessionModel = useCallback(
+    async (sessionId: string, value: string): Promise<true | string> => {
+      const l = live.current;
+      const client = l.client;
+      if (!client || !l.reg.held.has(sessionId)) return "the project's session is not open in this window";
+      try {
+        const r = await client.request<{ configOptions?: ConfigOption[] }>("session/set_config_option", {
+          sessionId,
+          configId: "model",
+          value,
+          _meta: { keryx: { rememberModel: false } },
+        });
+        if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
+        return true;
+      } catch (e) {
+        const reason = errMessage(e) || "keryx refused the model";
+        if (l.client === client) {
+          dispatch({ t: "notice", sessionId, level: "warn", text: `The assistant asked for model ${value}, which this project could not run (${reason}); the session runs on its default model.` });
+        }
+        return reason;
+      }
+    },
+    [dispatch],
+  );
+
   const setModel = useCallback(
     async (configId: string, value: string) => {
       const l = live.current;
@@ -1775,6 +1806,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     setMode,
     raiseMode,
     setSessionMode,
+    setSessionModel,
     setModel,
     restart,
     continueAnyway,

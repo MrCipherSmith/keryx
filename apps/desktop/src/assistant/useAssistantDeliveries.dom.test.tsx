@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import type { AssistantDelivery, AssistantDeliveryReport } from "../platform/assistant";
+import { newConv, type ConvState } from "../session/reducer";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { DeliveryChannel, DeliveryHost, DeliveryOptions } from "./useAssistantDeliveries";
 
@@ -12,6 +13,10 @@ const fixture = fileURLToPath(new URL("../test/terminal-run-delivery.fixture.tsx
 
 test("F-021: a text the assistant sends while /compact holds the session's turn slot is queued (and said to be), never sent into keryx's busy refusal, and goes once the command ends", () => {
   expect(typeof execFileSync(process.execPath, [fixture, "assistant-delivery"], { timeout: 15000, stdio: "pipe" }).toString()).toBe("string");
+});
+
+test("a new-session text takes the view's empty start session on the chat's model (set for that session only), then opens its own", () => {
+  expect(typeof execFileSync(process.execPath, [fixture, "assistant-new-session"], { timeout: 15000, stdio: "pipe" }).toString()).toBe("string");
 });
 
 // ---- the hook over an injected channel (no IPC mocks: nothing to leak) ----
@@ -305,4 +310,40 @@ test("r1 F-071: while the shown session is leased elsewhere, a new-session text 
     { id: 2, report: { error: "not-ready: the project's session is open in another window or Keryx process; nothing was sent" } },
   ]);
   expect(sent).toEqual([["fresh", "s-2"]]);
+});
+
+// Live test 2026-12-18: a send that opened a project left two "New session" entries, the one the view opened on start
+// and the one the send opened. And the new session ran on the project's default model, not the chat's.
+test("a new-session text takes the untouched session the view opened, on the chat's model, and opens no other", async () => {
+  const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
+  const calls: string[] = [];
+  const empty: ConvState = { ...newConv("s-1", { replaying: false }), held: true };
+  const host: DeliveryHost = {
+    ...readyHost,
+    convs: { "s-1": empty },
+    newSession: async () => {
+      calls.push("newSession");
+      return "s-2";
+    },
+    setSessionModel: async (sessionId, value) => {
+      calls.push(`model ${sessionId} ${value}`);
+      return true;
+    },
+    sendPrompt: (text, target) => {
+      calls.push(`send ${target} ${text}`);
+      return true;
+    },
+  };
+  await mount({ channel, mount: "page-1" }, host);
+  await waitFor(() => reports.length === 1);
+  expect(calls).toEqual(["model s-1 openai-codex/gpt-6.1-terra", "send s-1 go"]);
+  expect(reports[0]!.report).toEqual({ sessionId: "s-1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+});
+
+test("a new-session text opens a new session when the shown one was used", async () => {
+  const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true }]);
+  const used: ConvState = { ...newConv("s-1", { replaying: false }), held: true, items: [{ kind: "user", id: 1, text: "hi" }] as ConvState["items"] };
+  await mount({ channel, mount: "page-1" }, { ...readyHost, convs: { "s-1": used } });
+  await waitFor(() => reports.length === 1);
+  expect(reports[0]!.report).toEqual({ sessionId: "s-2" });
 });

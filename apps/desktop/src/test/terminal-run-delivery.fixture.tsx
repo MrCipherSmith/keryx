@@ -22,6 +22,9 @@
 //   assistant-delivery a text the assistant chat sends (useAssistantDeliveries' surface) while /compact holds the
 //                   session's turn slot: queued and said so, no session/prompt during the command, sent once after it;
 //                   queued or sent at once, it is marked as from the assistant (flow 542, review r1 F-024).
+//   assistant-new-session a text the assistant sends to a new session: the empty session the view opened on start
+//                   takes it (no second "New session"), on the chat's model, switched with rememberModel: false; once
+//                   that session is used the next one opens fresh, and a model the project cannot run is reported.
 // Nothing waits on the wall clock: `settle` yields to the event loop with no delay and every wait is for a
 // state; the store's busy retry runs on the test's own clock (`useTestClock`).
 import assert from "node:assert/strict";
@@ -35,7 +38,7 @@ const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 
 type Json = Record<string, unknown>;
-const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery"] as const;
+const SCENARIOS = ["delivery", "no-results", "refusals", "load-order", "review-hold", "lost-connection", "ssh-review-resume", "local-review-resume", "assistant-delivery", "assistant-new-session"] as const;
 type Scenario = (typeof SCENARIOS)[number];
 // No argument is `delivery`; a name this fixture does not know fails instead of running `delivery` in its place.
 const requested = process.argv[2];
@@ -52,6 +55,8 @@ let loadAnswer: Json = {};
 /** `session/set_mode` requests; answered `{}` at once, or by the script while `holdModes` is set. */
 const modeSets: Array<{ id: number; params: Json }> = [];
 let holdModes = false;
+/** `session/set_config_option` requests; a model value starting `unrunnable/` is refused as keryx refuses one. */
+const configSets: Array<{ id: number; params: Json }> = [];
 const opened: Array<{ id: number; cwd: unknown; command: unknown; title: unknown }> = [];
 const tails = new Map<number, string>();
 let nextTab = 1;
@@ -121,6 +126,13 @@ mockIPC(
       loads.push({ id, params });
       if (!holdLoads) await reply(id, loadAnswer);
       return null;
+    }
+    if (method === "session/set_config_option") {
+      configSets.push({ id, params });
+      if (String(params.value).startsWith("unrunnable/")) {
+        await refuse(id, { code: -32602, message: "provider unrunnable is not connected" });
+        return null;
+      }
     }
     if (method === "session/set_mode") {
       modeSets.push({ id, params });
@@ -938,6 +950,43 @@ async function assistantDelivery(): Promise<void> {
   none();
 }
 
+async function assistantNewSession(): Promise<void> {
+  const { deliverToSession } = await import("../assistant/sendToProject");
+  const { deliverySurface } = await import("../assistant/useAssistantDeliveries");
+  const { assistantDeliveryHost } = await import("../session/useAcpSession");
+  const host = () => assistantDeliveryHost(session);
+  const opened = nextSession;
+  let report: unknown = null;
+  await React.act(async () => {
+    report = await deliverToSession({ id: 1, text: "run the tests", newSession: true, model: "openai-codex/gpt-6.1-terra" }, deliverySurface(host));
+  });
+  assert.deepEqual(report, { sessionId: "s1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+  assert.equal(nextSession, opened, "the empty session the view opened takes the text: no second session");
+  assert.deepEqual(configSets[0]?.params, {
+    sessionId: "s1",
+    configId: "model",
+    value: "openai-codex/gpt-6.1-terra",
+    _meta: { keryx: { rememberModel: false } },
+  }, "the model is set for this session only");
+  const first = await next("the delivered text in the reused session");
+  assert.equal(first.params.sessionId, "s1");
+  await reply(first.id, { stopReason: "end_turn" });
+  await idle("idle after the delivered turn");
+
+  // s1 is in use now: the next new-session text opens a session of its own; a model it cannot run leaves it on its
+  // default and the report says why.
+  await React.act(async () => {
+    report = await deliverToSession({ id: 2, text: "and again", newSession: true, model: "unrunnable/x" }, deliverySurface(host));
+  });
+  assert.equal(nextSession, opened + 1, "a used session is not taken: a new one opened");
+  assert.deepEqual(report, { sessionId: "s2", model: { value: "unrunnable/x", applied: false, reason: "provider unrunnable is not connected" } });
+  const second = await next("the delivered text in the new session");
+  assert.equal(second.params.sessionId, "s2");
+  await reply(second.id, { stopReason: "end_turn" });
+  await settle();
+  none();
+}
+
 try {
   await React.act(async () => root.render(<Workspace />));
   await waitFor(() => session.state.phase === "ready" && session.state.sessionId === "s1", "s1");
@@ -952,6 +1001,7 @@ try {
   else if (scenario === "review-hold") await reviewHold();
   else if (scenario === "ssh-review-resume" || scenario === "local-review-resume") await reviewResume(scenario === "ssh-review-resume");
   else if (scenario === "assistant-delivery") await assistantDelivery();
+  else if (scenario === "assistant-new-session") await assistantNewSession();
   else await lostConnection();
 } finally {
   offRuns();

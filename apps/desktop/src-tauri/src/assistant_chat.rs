@@ -255,7 +255,8 @@ impl PendingRequests {
 pub(crate) enum DeliveryReport {
     /// `queued`: the session was running a turn; the text waits in its queue. `paused`: that queue is paused, so the
     /// text waits until the operator resumes it.
-    Delivered { session_id: String, queued: bool, paused: bool },
+    /// `model`: the model a new session was asked to run on, and whether it does.
+    Delivered { session_id: String, queued: bool, paused: bool, model: Option<ModelOutcome> },
     /// Nothing was sent.
     Failed { reason: String },
     /// The view took the text and nobody can say whether it went out.
@@ -273,6 +274,49 @@ pub struct DeliveryRequest {
     /// session's own default. Only a mode named in [`SESSION_MODES`] is ever set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
+    /// The model a new session runs on (`provider/model`): the assistant chat's, or one the assistant named. Absent: the
+    /// project's default. Only a value [`delivery_model`] admits is ever passed on.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+}
+
+/// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
+/// `reason` when the project could not run it, and the session stays on the project's default model.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelOutcome {
+    pub value: String,
+    pub applied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// The most characters a model value, or a reason it was not applied, may have.
+const MODEL_VALUE_MAX: usize = 200;
+const MODEL_REASON_MAX: usize = 500;
+
+fn plain(text: &str, max: usize) -> bool {
+    !text.is_empty() && text.chars().count() <= max && !text.chars().any(char::is_control)
+}
+
+/// `model` for a new session when it is a short plain value, else None: a model is never passed on for a send to the
+/// shown session, and a malformed one leaves the session on its default, it never fails the send.
+pub(crate) fn delivery_model(model: Option<String>, new_session: bool) -> Option<String> {
+    let model = model?.trim().to_string();
+    (new_session && plain(&model, MODEL_VALUE_MAX)).then_some(model)
+}
+
+/// A view's model report as keryx is told it: a value outside the bounds is dropped, an over-long reason cut short.
+pub(crate) fn model_outcome(model: Option<ModelOutcome>) -> Option<ModelOutcome> {
+    let model = model?;
+    if !plain(&model.value, MODEL_VALUE_MAX) {
+        return None;
+    }
+    let reason = model
+        .reason
+        .map(|reason| reason.chars().filter(|c| !c.is_control()).take(MODEL_REASON_MAX).collect::<String>())
+        .filter(|reason| !reason.is_empty());
+    Some(ModelOutcome { value: model.value, applied: model.applied, reason: if model.applied { None } else { reason } })
 }
 
 /// The session modes a delivery may carry: keryx's `session/set_mode` ids.
@@ -309,17 +353,27 @@ pub struct SendOutcome {
     /// Only `Some(true)`, beside `queued`: that queue is paused; the text waits until the operator resumes it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
+    /// The model a new session was asked to run on, and whether it does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model: Option<ModelOutcome>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
 impl SendOutcome {
-    fn opened(session_id: String, queued: bool, paused: bool) -> Self {
-        Self { opened: true, session_id: Some(session_id), queued: queued.then_some(true), paused: (queued && paused).then_some(true), reason: None }
+    fn opened(session_id: String, queued: bool, paused: bool, model: Option<ModelOutcome>) -> Self {
+        Self {
+            opened: true,
+            session_id: Some(session_id),
+            queued: queued.then_some(true),
+            paused: (queued && paused).then_some(true),
+            model,
+            reason: None,
+        }
     }
 
     pub(crate) fn refused(reason: impl Into<String>) -> Self {
-        Self { opened: false, session_id: None, queued: None, paused: None, reason: Some(reason.into()) }
+        Self { opened: false, session_id: None, queued: None, paused: None, model: None, reason: Some(reason.into()) }
     }
 }
 
@@ -347,7 +401,7 @@ impl SendAnswer {
 /// view never took (a taken one is waited for further, see [`await_report`]).
 pub(crate) fn outcome_of(waited: Result<DeliveryReport, RecvTimeoutError>, timeout: Duration) -> SendAnswer {
     SendAnswer::Outcome(match waited {
-        Ok(DeliveryReport::Delivered { session_id, queued, paused }) => SendOutcome::opened(session_id, queued, paused),
+        Ok(DeliveryReport::Delivered { session_id, queued, paused, model }) => SendOutcome::opened(session_id, queued, paused, model),
         Ok(DeliveryReport::Failed { reason }) => SendOutcome::refused(reason),
         Ok(DeliveryReport::Unknown { reason }) => return SendAnswer::Unknown(reason),
         Err(RecvTimeoutError::Timeout) => SendOutcome::refused(format!(
@@ -651,15 +705,17 @@ impl ChatInner {
         self.next_delivery += 1;
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session, mode: None }, reply, taken_by: None });
+        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session, mode: None, model: None }, reply, taken_by: None });
         Ok((id, waiter))
     }
 
-    /// The mode a new session opened for delivery `id` to `target` starts in. A delivery already taken keeps what it had.
-    fn set_delivery_mode(&mut self, target: &str, id: u64, mode: Option<String>) {
+    /// The mode a new session opened for delivery `id` to `target` starts in, and the model it runs on. A delivery
+    /// already taken keeps what it had.
+    fn set_delivery_mode(&mut self, target: &str, id: u64, mode: Option<String>, model: Option<String>) {
         let Some(waiting) = self.deliveries.get_mut(target) else { return };
         if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
             delivery.request.mode = session_mode(mode);
+            delivery.request.model = delivery_model(model, delivery.request.new_session);
         }
     }
 
@@ -1154,6 +1210,7 @@ pub fn assistant_attention(chat: State<'_, AssistantChat>) -> Attention {
 /// forward the project, waits for its session to take the text, and answers keryx itself. True when this call
 /// ran the send; false when the request is answered elsewhere (a replay of it): the caller answers nothing.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn assistant_send_to_project(
     app: AppHandle,
     webview: Webview,
@@ -1161,6 +1218,7 @@ pub async fn assistant_send_to_project(
     text: String,
     new_session: Option<bool>,
     mode: Option<String>,
+    model: Option<String>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1173,7 +1231,7 @@ pub async fn assistant_send_to_project(
         inner.claim_send(&key, request_id)
     };
     let Some(generation) = claimed else { return Ok(false) };
-    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode).await;
+    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model).await;
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
 }
@@ -1209,6 +1267,7 @@ async fn open_project(app: &AppHandle, webview: Webview, project: &str) -> Resul
         .unwrap_or_else(|error| Err(SendOutcome::refused(format!("open-failed: the wait for the project ended: {error}"))))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn send_claimed(
     app: &AppHandle,
     webview: Webview,
@@ -1217,6 +1276,7 @@ async fn send_claimed(
     text: String,
     new_session: bool,
     mode: Option<String>,
+    model: Option<String>,
 ) -> SendAnswer {
     if let Err(refused) = check_send(&project, &text) {
         return SendAnswer::Outcome(refused);
@@ -1230,7 +1290,7 @@ async fn send_claimed(
         let mut inner = chat.inner.lock().unwrap();
         let queued = inner.queue_send(key, &target, text, new_session);
         if let Ok((id, _)) = &queued {
-            inner.set_delivery_mode(&target, *id, mode);
+            inner.set_delivery_mode(&target, *id, mode, model);
         }
         queued
     };
@@ -1297,8 +1357,10 @@ pub fn assistant_delivery_wanted(webview: Webview, chat: State<'_, AssistantChat
 }
 
 /// The calling project view's result for delivery `id`: the session that took the text (`queued`: into its queue,
-/// behind the running turn; `paused`: that queue is paused), or why it could not.
+/// behind the running turn; `paused`: that queue is paused; `model`: the model a new session runs on), or why it could
+/// not.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn assistant_delivery_result(
     webview: Webview,
     chat: State<'_, AssistantChat>,
@@ -1306,12 +1368,16 @@ pub fn assistant_delivery_result(
     session_id: Option<String>,
     queued: Option<bool>,
     paused: Option<bool>,
+    model: Option<ModelOutcome>,
     error: Option<String>,
 ) -> bool {
     let report = match (session_id, error) {
-        (Some(session_id), None) if !session_id.is_empty() => {
-            DeliveryReport::Delivered { session_id, queued: queued.unwrap_or(false), paused: paused.unwrap_or(false) }
-        }
+        (Some(session_id), None) if !session_id.is_empty() => DeliveryReport::Delivered {
+            session_id,
+            queued: queued.unwrap_or(false),
+            paused: paused.unwrap_or(false),
+            model: model_outcome(model),
+        },
         (_, Some(reason)) if !reason.is_empty() => DeliveryReport::Failed { reason },
         _ => DeliveryReport::Failed { reason: "not-ready: the project's session gave no answer; nothing was sent".into() },
     };
@@ -1435,15 +1501,47 @@ mod tests {
     fn assistant_delivery_carries_the_chats_mode_and_only_a_known_one() {
         let mut inner = ChatInner::default();
         let (id, _waiter) = inner.queue_delivery("project-3", "update keryx".into(), true).unwrap();
-        inner.set_delivery_mode("project-3", id, Some("trust".into()));
+        inner.set_delivery_mode("project-3", id, Some("trust".into()), None);
         let taken = inner.take_delivery("project-3", PAGE).unwrap();
         assert_eq!(taken.mode.as_deref(), Some("trust"));
         assert_eq!(serde_json::to_value(&taken).unwrap()["mode"], "trust");
         let (other, _w) = inner.queue_delivery("project-5", "x".into(), true).unwrap();
-        inner.set_delivery_mode("project-5", other, Some("root".into()));
+        inner.set_delivery_mode("project-5", other, Some("root".into()), None);
         let unknown = inner.take_delivery("project-5", PAGE).unwrap();
         assert_eq!(unknown.mode, None, "an unknown mode is dropped, never passed on");
         assert!(serde_json::to_value(&unknown).unwrap().get("mode").is_none(), "an absent mode is left out of the JSON");
+    }
+
+    #[test]
+    fn assistant_delivery_carries_the_chats_model_for_a_new_session_only_and_reports_how_it_went() {
+        let mut inner = ChatInner::default();
+        let (id, waiter) = inner.queue_delivery("project-3", "update keryx".into(), true).unwrap();
+        inner.set_delivery_mode("project-3", id, None, Some(" openai-codex/gpt-6.1-terra ".into()));
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert_eq!(taken.model.as_deref(), Some("openai-codex/gpt-6.1-terra"));
+        assert_eq!(serde_json::to_value(&taken).unwrap()["model"], "openai-codex/gpt-6.1-terra");
+        let refused = ModelOutcome { value: "openai-codex/gpt-6.1-terra".into(), applied: false, reason: Some("not connected\u{1b}[31m".into()) };
+        let report = DeliveryReport::Delivered { session_id: "s-1".into(), queued: false, paused: false, model: model_outcome(Some(refused)) };
+        assert!(inner.finish_delivery("project-3", id, report));
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            json!({ "opened": true, "sessionId": "s-1", "model": { "value": "openai-codex/gpt-6.1-terra", "applied": false, "reason": "not connected[31m" } })
+        );
+
+        let (shown, _w) = inner.queue_delivery("project-5", "x".into(), false).unwrap();
+        inner.set_delivery_mode("project-5", shown, None, Some("a/b".into()));
+        assert_eq!(inner.take_delivery("project-5", PAGE).unwrap().model, None, "the shown session keeps its own model");
+        let (bad, _w2) = inner.queue_delivery("project-6", "x".into(), true).unwrap();
+        inner.set_delivery_mode("project-6", bad, None, Some("a\nb".into()));
+        let untaken = inner.take_delivery("project-6", PAGE).unwrap();
+        assert_eq!(untaken.model, None, "a malformed model is dropped, never passed on");
+        assert!(serde_json::to_value(&untaken).unwrap().get("model").is_none());
+        assert_eq!(model_outcome(Some(ModelOutcome { value: "x".repeat(201), applied: true, reason: None })), None);
+        assert_eq!(
+            model_outcome(Some(ModelOutcome { value: "a/b".into(), applied: true, reason: Some("ignored".into()) })),
+            Some(ModelOutcome { value: "a/b".into(), applied: true, reason: None })
+        );
     }
 
     #[test]
@@ -1451,13 +1549,13 @@ mod tests {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "run the tests".into(), true).unwrap();
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
-        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None }));
-        let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false };
+        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None }));
+        let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false, model: None };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));
         assert!(!inner.finish_delivery("project-3", id, sent()), "answered once");
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
-        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, reason: None });
+        assert_eq!(outcome, SendOutcome { opened: true, session_id: Some("s-9".into()), queued: None, paused: None, model: None, reason: None });
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-9" }));
     }
 
@@ -1465,7 +1563,7 @@ mod tests {
     fn assistant_text_queued_behind_a_running_turn_is_answered_at_once_and_only_once() {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
-        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: false }));
+        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: false, model: None }));
         let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&outcome).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
         // The text now waits in the view's own queue: closing the view drops it and says nothing more.
@@ -1481,7 +1579,7 @@ mod tests {
         let (second, second_waiter) = inner.queue_delivery("project-3", "b".into(), false).unwrap();
         assert_eq!(inner.take_delivery("project-3", PAGE).map(|d| d.id), Some(first));
         assert!(!inner.finish_delivery("project-3", second, DeliveryReport::Failed { reason: "x".into() }), "only the oldest is answered");
-        assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false, paused: false }));
+        assert!(inner.finish_delivery("project-3", first, DeliveryReport::Delivered { session_id: "s".into(), queued: false, paused: false, model: None }));
         assert!(first_waiter.try_recv().is_ok());
         // A timed-out text the view never took leaves the line; the view never takes it.
         assert!(!inner.expire_delivery("project-3", second));
@@ -1570,7 +1668,7 @@ mod tests {
 
         // The project's session takes it; the host answers keryx with the request's own id.
         let taken = inner.take_delivery("project-3", PAGE).unwrap();
-        assert!(inner.finish_delivery("project-3", taken.id, DeliveryReport::Delivered { session_id: "p-9".into(), queued: false, paused: false }));
+        assert!(inner.finish_delivery("project-3", taken.id, DeliveryReport::Delivered { session_id: "p-9".into(), queued: false, paused: false, model: None }));
         let answer = outcome_of(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         let id = inner.finish_send(&key, generation).expect("the process it came from still runs");
         let line: Value = serde_json::from_str(&answer.line(&id)).unwrap();
@@ -1607,10 +1705,10 @@ mod tests {
         let waiting = Arc::clone(&chat);
         // The first wait runs out at once (the view's session/new of a new session takes longer than it).
         let sender = std::thread::spawn(move || await_report(&waiting, "project-3", id, waiter, Duration::ZERO, Duration::from_secs(5)));
-        assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false, paused: false }),
+        assert!(chat.lock().unwrap().finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-2".into(), queued: false, paused: false, model: None }),
             "the late report is accepted");
         let answer = outcome_of(sender.join().unwrap(), DELIVERY_TIMEOUT);
-        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, reason: None }));
+        assert_eq!(answer, SendAnswer::Outcome(SendOutcome { opened: true, session_id: Some("s-2".into()), queued: None, paused: None, model: None, reason: None }));
     }
 
     /// F-018: a taken text whose report never comes, or whose view closes, is answered as unknown: a JSON-RPC error
@@ -1676,7 +1774,7 @@ mod tests {
         let (id, waiter) = inner.queue_send(&key, "project-4", "on its way".into(), false).unwrap();
         inner.take_delivery("project-4", PAGE).unwrap();
         inner.note_agent_line(&cancel("3"));
-        assert!(inner.finish_delivery("project-4", id, DeliveryReport::Delivered { session_id: "s-4".into(), queued: false, paused: false }));
+        assert!(inner.finish_delivery("project-4", id, DeliveryReport::Delivered { session_id: "s-4".into(), queued: false, paused: false, model: None }));
         assert!(outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
 
         // A withdrawn request never runs from a replay.
@@ -1754,11 +1852,11 @@ mod tests {
     fn assistant_text_queued_into_a_paused_queue_is_answered_paused() {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "after resume".into(), false).unwrap();
-        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: true }));
+        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: true, model: None }));
         let paused = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&paused).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true, "paused": true }));
         let (id, waiter) = inner.queue_delivery("project-3", "after the turn".into(), false).unwrap();
-        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: false }));
+        assert!(inner.finish_delivery("project-3", id, DeliveryReport::Delivered { session_id: "s-1".into(), queued: true, paused: false, model: None }));
         let queued = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
         assert_eq!(serde_json::to_value(&queued).unwrap(), json!({ "opened": true, "sessionId": "s-1", "queued": true }));
     }
@@ -1909,7 +2007,7 @@ mod tests {
         assert!(!RELOADED_TAKEN.contains("nothing was sent"));
         assert!(!inner.delivery_wanted("project-3", first));
         assert!(!inner.finish_delivery("project-3", first, DeliveryReport::Failed { reason: "late".into() }), "the lost page's late report is refused");
-        assert!(inner.finish_delivery("project-3", second, DeliveryReport::Delivered { session_id: "s-1".into(), queued: false, paused: false }));
+        assert!(inner.finish_delivery("project-3", second, DeliveryReport::Delivered { session_id: "s-1".into(), queued: false, paused: false, model: None }));
         assert!(outcome(second_waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT).opened);
         // A page with nothing taken before it changes nothing for a text no page took.
         let (third, _third_waiter) = inner.queue_delivery("project-3", "c".into(), false).unwrap();
@@ -1986,7 +2084,7 @@ mod tests {
         inner.claim_send(key, id).unwrap();
         let (delivery, _waiter) = inner.queue_send(key, label, "how is it?".into(), false).unwrap();
         inner.take_delivery(label, PAGE).unwrap();
-        assert!(inner.finish_delivery(label, delivery, DeliveryReport::Delivered { session_id: "s-1".into(), queued, paused: false }));
+        assert!(inner.finish_delivery(label, delivery, DeliveryReport::Delivered { session_id: "s-1".into(), queued, paused: false, model: None }));
         delivery
     }
 

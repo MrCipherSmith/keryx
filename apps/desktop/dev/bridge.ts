@@ -10,7 +10,7 @@
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
 //   assistant_status / assistant_pending / assistant_history / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
-//   assistant_send_to_project(project, text, newSession, requestId, mode?) / assistant_take_delivery / assistant_delivery_wanted(id)
+//   assistant_send_to_project(project, text, newSession, requestId, mode?, model?) / assistant_take_delivery / assistant_delivery_wanted(id)
 //   assistant_delivery_result(id, ...) / assistant_project_reply(id, sessionId, status, text?, reason?)
 //   assistant_attention
 //
@@ -783,7 +783,7 @@ const TAKEN_REPORT_TIMEOUT_MS = 120_000;
 const MAX_DELIVERIES_PER_VIEW = 16;
 let nextDelivery = 0;
 /** `taken`: the connection took it, so it is never dropped as "nothing was sent". `unknown` answers keryx with an error. */
-type Delivery = { id: number; text: string; newSession: boolean; mode?: string; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
+type Delivery = { id: number; text: string; newSession: boolean; mode?: string; model?: string; taken: boolean; finish: (answer: Json, unknown?: boolean) => void };
 
 /** The session modes a delivery may carry, as the host (`assistant_chat.rs` `SESSION_MODES`) keeps them: any other is dropped. */
 const DELIVERY_MODES = new Set(["ask", "trust", "auto"]);
@@ -853,6 +853,7 @@ async function sendClaimed(flight: InFlight, args: Json): Promise<SendAnswer> {
     const delivery: Delivery = {
       id, text, newSession: args.newSession === true, taken: false,
       ...(typeof args.mode === "string" && DELIVERY_MODES.has(args.mode) ? { mode: args.mode } : {}),
+      ...(args.newSession === true && deliveryModel(args.model) ? { model: deliveryModel(args.model) } : {}),
       finish: (result, unknown) => {
         clearTimeout(timer);
         leaveLine(target, id);
@@ -896,6 +897,22 @@ function assistantProjectReply(ws: ServerWebSocket<Conn>, args: Json): boolean {
   return true;
 }
 
+/** A model a new session may be asked to run on, as the host (`assistant_chat.rs` `delivery_model`) keeps it. */
+function deliveryModel(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  // eslint-disable-next-line no-control-regex
+  return trimmed && trimmed.length <= 200 && !/[\u0000-\u001f\u007f-\u009f]/.test(trimmed) ? trimmed : undefined;
+}
+
+/** The model outcome a delivery reports, as the host passes it on: `{ value, applied, reason? }`, else nothing. */
+function modelOutcome(value: unknown): Json | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { value: model, applied, reason } = value as Json;
+  if (typeof model !== "string" || typeof applied !== "boolean") return undefined;
+  return { value: model, applied, ...(typeof reason === "string" && reason ? { reason } : {}) };
+}
+
 function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean {
   const delivery = deliveries.get(ws)?.[0];
   if (!delivery || delivery.id !== args.id) return false;
@@ -911,7 +928,8 @@ function assistantDeliveryResult(ws: ServerWebSocket<Conn>, args: Json): boolean
   // `queued`: the session was running a turn and the text waits in its queue (`paused`: until the operator resumes it).
   // The answer is final.
   const queued = args.queued === true;
-  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(queued ? { queued: true } : {}), ...(queued && args.paused === true ? { paused: true } : {}) }
+  const model = modelOutcome(args.model);
+  delivery.finish(sessionId && !error ? { opened: true, sessionId, ...(queued ? { queued: true } : {}), ...(queued && args.paused === true ? { paused: true } : {}), ...(model ? { model } : {}) }
     : { opened: false, reason: error ?? "not-ready: the project's session gave no answer; nothing was sent" });
   return true;
 }
@@ -1111,7 +1129,7 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
       const delivery = deliveries.get(ws)?.[0];
       if (!delivery || delivery.taken) return null;
       delivery.taken = true;
-      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession, ...(delivery.mode ? { mode: delivery.mode } : {}) };
+      return { id: delivery.id, text: delivery.text, newSession: delivery.newSession, ...(delivery.mode ? { mode: delivery.mode } : {}), ...(delivery.model ? { model: delivery.model } : {}) };
     }
     case "assistant_delivery_wanted":
       // A text this connection took is wanted while it waits for its report; gone once the chat that sent it ended.

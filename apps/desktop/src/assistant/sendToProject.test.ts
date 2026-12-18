@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { Fatal } from "../session/useAcpSession";
 import { NO_REPLY } from "../acp/client";
 import { readFileSync } from "node:fs";
-import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
+import { initialState, newConv, pendingQueueSend, reducer, type Action, type ConvState, type WindowState } from "../session/reducer";
 import { assistantInitializeParams } from "./assistantChatModel";
 import {
   answerSendToProject,
   assistantClientMeta,
   deliverToSession,
   deliveryReadiness,
+  isUntouched,
   parseSendToProject,
   ASSISTANT_CLIENT_META,
   SEND_TO_PROJECT_ANSWER_MS_META,
@@ -78,6 +79,26 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     await answerSendToProject({ project: "/work/app", text: "again", newSession: true, mode: "root" }, 6, forward);
     expect(calls).toEqual([["/work/app", "update keryx", true, 5, "trust"], ["/work/app", "again", true, 6]]);
     expect(parseSendToProject({ project: "/p", text: "t", mode: "ask" })).toMatchObject({ mode: "ask" });
+  });
+
+  test("the model a new session runs on goes to the host; one for the shown session, or a malformed one, is dropped", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "openai-codex/gpt-6.1-terra" }, 1, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, mode: "trust", model: "a/b" }, 2, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: false, model: "a/b" }, 3, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "a\u001bb" }, 4, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "x".repeat(201) }, 5, forward);
+    expect(calls).toEqual([
+      ["/work/app", "go", true, 1, undefined, "openai-codex/gpt-6.1-terra"],
+      ["/work/app", "go", true, 2, "trust", "a/b"],
+      ["/work/app", "go", false, 3],
+      ["/work/app", "go", true, 4],
+      ["/work/app", "go", true, 5],
+    ]);
   });
 });
 
@@ -172,6 +193,62 @@ describe("deliverToSession", () => {
     expect(await deliverToSession({ id: 10, text: "update keryx", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
     expect(await deliverToSession({ id: 11, text: "status?", newSession: false, mode: "trust" }, s)).toEqual({ sessionId: "shown" });
     expect(order).toEqual(["mode fresh trust", "send fresh update keryx", "send shown status?"]);
+  });
+
+  test("a new session runs on the chat's model, set after its mode and before the text; the report says it does", async () => {
+    const order: string[] = [];
+    const s = surface({
+      setSessionMode: async (sessionId, modeId) => {
+        order.push(`mode ${sessionId} ${modeId}`);
+        return true;
+      },
+      setSessionModel: async (sessionId, value) => {
+        order.push(`model ${sessionId} ${value}`);
+        return true;
+      },
+      sendPrompt: (text, sessionId) => {
+        order.push(`send ${sessionId} ${text}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 13, text: "go", newSession: true, mode: "trust", model: "a/b" }, s)).toEqual({
+      sessionId: "fresh",
+      model: { value: "a/b", applied: true },
+    });
+    expect(order).toEqual(["mode fresh trust", "model fresh a/b", "send fresh go"]);
+  });
+
+  test("a model the project cannot run still sends the text, and the report says why the session is on its default", async () => {
+    const refusing = surface({ setSessionModel: async () => "openai-codex is not connected" });
+    expect(await deliverToSession({ id: 14, text: "go", newSession: true, model: "openai-codex/x" }, refusing)).toEqual({
+      sessionId: "fresh",
+      model: { value: "openai-codex/x", applied: false, reason: "openai-codex is not connected" },
+    });
+    expect(refusing.sent).toEqual([["go", "fresh"]]);
+    const throwing = surface({ setSessionModel: async () => { throw new Error("keryx is not running"); } });
+    expect(await deliverToSession({ id: 15, text: "go", newSession: true, model: "a/b" }, throwing)).toMatchObject({
+      model: { value: "a/b", applied: false, reason: "keryx is not running" },
+    });
+    const old = surface();
+    expect(await deliverToSession({ id: 16, text: "go", newSession: true, model: "a/b" }, old)).toMatchObject({ model: { applied: false } });
+  });
+
+  // Live test 2026-12-18: one send to a project that was not open left two "New session" entries. Opening the project
+  // started an empty session; the send then opened another one beside it.
+  test("a new session takes the untouched session the view just opened instead of opening a second one", async () => {
+    let opened = 0;
+    const s = surface({
+      untouchedSessionId: () => "empty-on-start",
+      newSession: async () => {
+        opened += 1;
+        return "fresh";
+      },
+    });
+    expect(await deliverToSession({ id: 17, text: "go", newSession: true }, s)).toEqual({ sessionId: "empty-on-start" });
+    expect(opened).toBe(0);
+    expect(s.sent).toEqual([["go", "empty-on-start"]]);
+    const used = surface({ untouchedSessionId: () => null });
+    expect(await deliverToSession({ id: 18, text: "go", newSession: true }, used)).toEqual({ sessionId: "fresh" });
   });
 
   test("a mode that could not be set still sends the text: the session asks as its default mode does", async () => {
@@ -402,5 +479,23 @@ describe("the host's send bound, stated to keryx", () => {
   test("the chat's client passes the start answer's bound to initialize", () => {
     const chat = readFileSync(new URL("./useAssistantChat.ts", import.meta.url), "utf8");
     expect(chat).toContain("assistantInitializeParams(start.sendToProjectAnswerMs)");
+  });
+});
+
+describe("isUntouched: the session the view opened empty counts as new", () => {
+  const conv = (over: Partial<ConvState> = {}): ConvState => ({ ...newConv("s", { replaying: false }), held: true, ...over });
+
+  test("an empty held session is untouched; a notice does not change that", () => {
+    expect(isUntouched(conv())).toBe(true);
+    expect(isUntouched(conv({ items: [{ kind: "notice", id: 1, level: "info", text: "Opened." }] as ConvState["items"] }))).toBe(true);
+  });
+
+  test("anything said, running, queued or not held makes it a session in use", () => {
+    expect(isUntouched(conv({ held: false }))).toBe(false);
+    expect(isUntouched(conv({ busy: true }))).toBe(false);
+    expect(isUntouched(conv({ replaying: true }))).toBe(false);
+    expect(isUntouched(conv({ queue: [{ text: "x" }] as ConvState["queue"] }))).toBe(false);
+    expect(isUntouched(conv({ items: [{ kind: "user", id: 1, text: "hi" }] as ConvState["items"] }))).toBe(false);
+    expect(isUntouched(conv({ items: [{ kind: "agent", id: 1, text: "hello" }] as ConvState["items"] }))).toBe(false);
   });
 });

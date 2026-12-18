@@ -12,6 +12,7 @@ import type { ConvState } from "../session/reducer";
 import {
   deliverToSession,
   deliveryReadiness,
+  isUntouched,
   refusalFor,
   watchedTurnOutcome,
   type DeliveryState,
@@ -27,6 +28,8 @@ export interface DeliveryHost {
   newSession(): Promise<string | null>;
   /** Sets a held session's mode exactly (useAcpSession's `setSessionMode`). */
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
+  /** Switches a held session's model for that session only (useAcpSession's `setSessionModel`): true, or why not. */
+  setSessionModel?(sessionId: string, value: string): Promise<true | string>;
   canStartTurn(sessionId: string): boolean;
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
@@ -48,7 +51,14 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
   return {
     shownSessionId: () => host().state.sessionId,
     newSession: () => host().newSession(),
+    untouchedSessionId: () => {
+      const { state, convs } = host();
+      const conv = state.sessionId && state.held ? convs?.[state.sessionId] : undefined;
+      return conv && isUntouched(conv) ? conv.sessionId : null;
+    },
     setSessionMode: async (sessionId, modeId) => (await host().setSessionMode?.(sessionId, modeId)) ?? false,
+    setSessionModel: async (sessionId, value) =>
+      (await host().setSessionModel?.(sessionId, value)) ?? "this project view cannot switch a session's model",
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
     sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
     queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
