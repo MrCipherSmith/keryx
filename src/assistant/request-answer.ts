@@ -20,11 +20,17 @@
 //     root, a shell command run elsewhere, a tool it cannot place). A question classed `unknown` only for its shape
 //     (free-form, or an option count outside 2..6) may be answered, unless it was raised after the session read
 //     untrusted content;
-//   - never a class the operator's rights file marks `never`; a rights file that cannot be read refuses all.
+//   - never a class the operator's rights file marks `never`; a rights file that cannot be read refuses all;
+//   - a shell command only when `shellAnswerable` (shell-answerable.ts) reads it as ordinary project work: fail-closed,
+//     anything it cannot read plainly, anything deleting, forcing, publishing, redirecting or reaching outside the
+//     project goes to the operator;
+//   - a read only of paths inside the project;
+//   - a request cut before it reached the assistant (its arguments, or the view the model is shown) may only be denied.
 // Allow is never given to a request holding hidden or direction-changing characters.
 //
 // The first answer wins, as everywhere: the resolution file is created once (broker.ts). Each answer is journaled.
 
+import path from "node:path";
 import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
 import { askArgsOf, fullRequestText, isAskRow, markHidden, matchAskText, requestHasHiddenChars, requestSummary } from "./escalation";
@@ -32,12 +38,14 @@ import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
 import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
+import { shellAnswerable } from "./shell-answerable";
 import { processIsAlive } from "./telegram-runtime";
 import { redactSensitiveText } from "../security/service";
 import {
   ANSWERED_BY_ASSISTANT_REASON,
   ANSWERED_IN_DESKTOP_REASON,
   isAssistantChatRequest,
+  REQUEST_ARGS_MAX,
   type AssistantAnswer,
   type AssistantRequest,
   type RequestClass,
@@ -51,29 +59,6 @@ export const ASSISTANT_NEVER_ANSWERS: readonly RequestClass[] = [
   "escalated-by-permission-layer",
   "self-request",
 ];
-
-/** Command words that delete files or throw work away: the operator answers these, whatever keryx's classifier says. */
-const DELETING_WORDS: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink", "shred", "trash", "srm"]);
-
-/**
- * Whether a shell command deletes files, discards work or forces something: `rm` and its kin, `find -delete`,
- * `git clean`, `git reset --hard`, `git checkout -- …`/`git restore`, `git branch -D`, any `--force`/`-f` to git, or a
- * pipe into `xargs rm`. Lexical and deliberately broad: a false positive only means the operator answers it.
- */
-export function deletesOrForces(command: string): boolean {
-  const words = command.split(/[\s;&|()`]+/).filter((word) => word.length > 0).map((word) => word.replace(/^.*\//, ""));
-  if (words.some((word) => DELETING_WORDS.has(word) || word === "-delete")) return true;
-  for (let index = 0; index < words.length; index += 1) {
-    if (words[index] !== "git") continue;
-    const rest = words.slice(index + 1, index + 8);
-    if (rest.includes("clean") || rest.includes("restore")) return true;
-    if (rest.includes("reset") && rest.includes("--hard")) return true;
-    if (rest.includes("checkout") && rest.includes("--")) return true;
-    if (rest.includes("branch") && (rest.includes("-D") || rest.includes("--delete"))) return true;
-    if (rest.some((word) => word === "--force" || word.startsWith("--force-") || word === "-f")) return true;
-  }
-  return false;
-}
 
 /** The shell command of a request, when it is one. */
 function commandOfRequest(request: AssistantRequest): string | undefined {
@@ -93,7 +78,53 @@ function commandOfRequest(request: AssistantRequest): string | undefined {
   return typeof args === "object" && args !== null && typeof (args as Record<string, unknown>)["command"] === "string" ? (args as Record<string, string>)["command"] : undefined;
 }
 
-export type MayAnswer = { ok: true } | { ok: false; reason: string };
+/**
+ * Whether the assistant may answer, and why not. `denyOnly`: it may only deny, never allow or answer, and why (the
+ * request was cut before the assistant saw all of it).
+ */
+export type MayAnswer = { ok: true; denyOnly?: string } | { ok: false; reason: string };
+
+/** Argument names that hold a path a read or search reaches. */
+const PATH_KEYS = ["path", "file_path", "filePath", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
+
+/** The paths a read or search request names, as far as its arguments show them; undefined when they cannot be read. */
+function readPaths(request: AssistantRequest): string[] | undefined {
+  let args: unknown = request.args;
+  if (typeof args === "string") {
+    const text = args.trim();
+    if (!text.startsWith("{")) return text.length === 0 ? [] : [text];
+    try {
+      args = JSON.parse(text);
+    } catch {
+      return undefined;
+    }
+  }
+  if (typeof args !== "object" || args === null || Array.isArray(args)) return [];
+  const record = args as Record<string, unknown>;
+  const found: string[] = [];
+  for (const key of PATH_KEYS) {
+    const value = record[key];
+    if (typeof value === "string") found.push(value);
+    else if (Array.isArray(value)) for (const entry of value) if (typeof entry === "string") found.push(entry);
+  }
+  return found;
+}
+
+/** `candidate` (relative to the project, or absolute) stays inside `project`. */
+function insideProject(project: string, candidate: string): boolean {
+  if (candidate.startsWith("~")) return false;
+  const resolved = path.resolve(project, candidate);
+  const relative = path.relative(path.resolve(project), resolved);
+  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
+}
+
+/** Why `request` reached the assistant cut, or undefined when it is whole. */
+export function requestCut(request: AssistantRequest): string | undefined {
+  if (typeof request.args === "string" && request.args.length >= REQUEST_ARGS_MAX) return "its arguments were cut before they reached the assistant";
+  if (askArgsOf(request)?.truncated === true) return "the question was cut before it reached the assistant";
+  if (markHidden(redactSensitiveText(fullRequestText(request))).length > DETAIL_VIEW_MAX) return "it is longer than the assistant is shown";
+  return undefined;
+}
 
 /** The ask row's own `untrustedContent` flag (assistant-leg.ts writes it). */
 function askedAfterUntrusted(request: AssistantRequest): boolean {
@@ -108,9 +139,17 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   if (ASSISTANT_NEVER_ANSWERS.includes(cls)) {
     return { ok: false, reason: `it is a ${cls} request; dangerous requests are answered by the operator only` };
   }
-  const command = commandOfRequest(request);
-  if (command !== undefined && deletesOrForces(command)) {
-    return { ok: false, reason: "the command deletes files, discards work or forces something; the operator answers it" };
+  if (request.tool === "shell_exec" || cls === "project-shell") {
+    const command = commandOfRequest(request);
+    if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
+    const verdict = shellAnswerable(command);
+    if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
+  }
+  if (cls === "read-only-tool") {
+    const paths = readPaths(request);
+    if (paths === undefined) return { ok: false, reason: "keryx cannot read what this call reaches; the operator answers it" };
+    const outside = paths.find((candidate) => !insideProject(request.project, candidate));
+    if (outside !== undefined) return { ok: false, reason: "it reads outside the project; the operator answers it" };
   }
   if (cls === "unknown") {
     if (!isAskRow(request)) return { ok: false, reason: "keryx cannot show this call stays inside the project; the operator answers it" };
@@ -121,7 +160,15 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   if (effectiveRight(loaded.rights, cls, request.project) === "never") {
     return { ok: false, reason: `the rights file says the assistant never answers ${cls} requests` };
   }
-  return { ok: true };
+  const cut = requestCut(request);
+  return cut === undefined ? { ok: true } : { ok: true, denyOnly: cut };
+}
+
+/** Whether the assistant's `answer` fits what `may` lets it do: a deny always does; anything else only on a whole request. */
+export function assistantAnswerFits(may: MayAnswer, answer: AssistantAnswer): MayAnswer {
+  if (!may.ok) return may;
+  if (may.denyOnly !== undefined && answer.decision !== "deny") return { ok: false, reason: `${may.denyOnly}, so the assistant may only deny it` };
+  return may;
 }
 
 /** What an answering surface sends: allow or deny a permission, or answer (an option id or own text) / dismiss a question. */
@@ -206,12 +253,14 @@ export function checkAnswer(
     return { ok: false, reason: "no longer waiting: the session's deadline passed" };
   }
   if (isOrphaned(request, deps.isAlive ?? processIsAlive)) return { ok: false, reason: "no longer waiting: the session that asked is gone" };
-  if (by === "assistant") {
-    const may = assistantMayAnswer(request, (deps.rights ?? (() => loadRights(deps.dir)))(), deps.dir);
-    if (!may.ok) return may;
-  }
+  const may = by === "assistant" ? assistantMayAnswer(request, (deps.rights ?? (() => loadRights(deps.dir)))(), deps.dir) : undefined;
+  if (may !== undefined && !may.ok) return may;
   const answered = answerOf(request, input);
   if (!answered.ok) return answered;
+  if (may !== undefined) {
+    const fits = assistantAnswerFits(may, answered.answer);
+    if (!fits.ok) return fits;
+  }
   return { ok: true, request, answer: answered.answer };
 }
 

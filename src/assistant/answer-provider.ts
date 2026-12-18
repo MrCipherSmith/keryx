@@ -30,7 +30,7 @@ import { buildProposalPrompt } from "./input-minimisation";
 import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
 import { loadRights, type LoadRightsResult } from "./rights";
-import { assistantMayAnswer } from "./request-answer";
+import { assistantAnswerFits, assistantMayAnswer } from "./request-answer";
 import { dropIfStale } from "./stale";
 import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
@@ -200,6 +200,9 @@ export type AskViaAssistantResult =
 
 export const DEFAULT_POLL_MS = 500;
 
+/** The fall-back reason when the assistant answered a request this session does not let it answer. */
+export const ASSISTANT_MAY_NOT_ANSWER = "assistant-may-not-answer";
+
 /**
  * A request the inbox refused never reaches the operator, so it leaves a journal line saying why. The line
  * carries the reason and the request's identity, never its arguments; the project path is redacted.
@@ -254,7 +257,10 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
     // project session it drove (request-answer.ts) settles it only when this session, judging the request it raised
     // itself, agrees the assistant may answer it: a dangerous request falls back to the human legs whatever was written.
     if (resolution.decidedBy === "assistant") {
-      if (!assistantMayAnswer(request, undefined, deps.dir).ok) return { kind: "fall-back-to-human", reason: "assistant-may-not-answer" };
+      // A request cut before the assistant saw it whole may only be denied (`denyOnly`).
+      if (!assistantAnswerFits(assistantMayAnswer(request, undefined, deps.dir), resolution.answer).ok) {
+        return { kind: "fall-back-to-human", reason: ASSISTANT_MAY_NOT_ANSWER };
+      }
       return { kind: "answered", answer: resolution.answer, decidedBy: "assistant" };
     }
     if (resolution.decidedBy !== "operator") return { kind: "fall-back-to-human", reason: "unattributed-answer" };

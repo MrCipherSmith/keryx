@@ -74,6 +74,8 @@ export const SETTLED_BY_SESSION_REASON = "settled-by-session";
  */
 export const ANSWERED_IN_DESKTOP_REASON = "desktop";
 export const ANSWERED_BY_ASSISTANT_REASON = "assistant-chat";
+/** The most of a permission request's arguments a row carries; a row at this length was cut (src/acp/assistant-leg.ts). */
+export const REQUEST_ARGS_MAX = 16_000;
 
 /** The state of one request row. `pending` is derived (no resolution file), the rest are stored. */
 export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;

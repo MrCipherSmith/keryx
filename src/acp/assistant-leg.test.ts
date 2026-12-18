@@ -163,9 +163,22 @@ describe("the permission leg", () => {
     // keryx's classifier keeps `rm -rf build` routine; the assistant's own rule keeps every deletion for the operator.
     expect(row.class).toBe("project-shell");
     resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
-    await Bun.sleep(50);
+    // The refused answer closed that row, so the session raises the request again: the operator's buttons come back.
+    const again = await waitFor(() => listPending(dir).find((pending) => pending.id !== row.id));
+    expect(again).toMatchObject({ sessionId: row.sessionId, tool: "shell_exec", args: "rm -rf build", class: "project-shell" });
     desktop.resolve({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  });
+
+  test("the operator answers the request raised again after the session refused the assistant's answer", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "git push origin main", reason: "publish" });
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
+    const again = await waitFor(() => listPending(dir).find((pending) => pending.id !== row.id));
+    resolveRequest(again.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
+    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+    expect(desktop.cancelled()).toBe(1);
   });
 
   test("an edit names its paths, so an edit inside the project is project-write and one outside stays unknown", async () => {
