@@ -3474,7 +3474,9 @@ Settings → Assistant, or with `KERYX_ASSISTANT=0` in the app's environment.
 keryx assistant start
 keryx assistant stop
 keryx assistant status [--json]
-keryx assistant pending [--json]
+keryx assistant pending [--session <session-id>] [--json]
+keryx assistant answer <request-id> allow|deny|answer [--json]
+keryx assistant answer <request-id> option <id|label|number> [--json]
 keryx assistant history [--json]
 keryx assistant revoke <request-id> --reason "<why>"
 keryx assistant telegram set-token
@@ -3493,7 +3495,9 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 | `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
 | `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
 | `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
-| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
+| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. `--session <session-id>` keeps the rows of one session. |
+| `answer <request-id> allow\|deny\|answer` | Answer a pending request as you: `allow` or `deny` a permission, `deny` (cancel) a question, or `answer` with the text on standard input (an option's id or label, or own words when the question takes them). It runs only at a terminal or from Keryx Desktop's Status panel; an agent's `shell_exec` of it asks in every mode. The first answer wins; a refusal exits 1 with its reason and writes nothing. `--json` prints `{ ok: true }` (with `option` when one was chosen) or `{ ok: false, reason }`. |
+| `answer <request-id> option <id\|label\|number>` | Answer a question with one of its options, named strictly: its id, its exact label, or its 1-based number. Anything else is refused with the list of options. Gated as `answer`; `--json` prints `{ ok: true, option: { id, label } }`. |
 | `history` | The last requests the assistant relayed, newest first (at most 40): time, project, session title, the command or question (redacted), the outcome (`waiting`, `allowed`, `denied`, `dismissed`, `answered`, `settled`, `expired`, `undelivered`, `closed`) and where it was answered (`Telegram`, `assistant chat` or `session`). `--json` prints `{ entries: [...] }`, the shape Desktop reads. Built from the decision journal. |
 | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
 | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |
