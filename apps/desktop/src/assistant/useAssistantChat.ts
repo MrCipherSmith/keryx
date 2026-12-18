@@ -49,7 +49,19 @@ import {
   type ChatStatus,
 } from "./assistantChatModel";
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
+import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
+
+/** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
+export interface DesktopProjectSource {
+  /** The list now; null when it could not be read (keryx keeps the last one it was told). */
+  read(): Promise<readonly DesktopProjectEntry[] | null>;
+  /** Calls `update` on each change of the list; returns the stop. */
+  watch(update: () => void): () => void;
+}
+
+/** `_keryx/assistant/desktop_projects`: tells keryx the projects Desktop knows; each statement replaces the last. */
+export const DESKTOP_PROJECTS_METHOD = "_keryx/assistant/desktop_projects";
 
 /** What the chat needs from the host; the platform by default, a fake in tests. */
 export interface AssistantChatHost {
@@ -59,6 +71,8 @@ export interface AssistantChatHost {
   listen(listeners: AssistantChatListeners): Promise<Unlisten>;
   sendToProject: Forward;
   sessions: ChatSessionStore;
+  /** Absent: keryx is told no projects of Desktop's, and the assistant offers its registry's only. */
+  projects?: DesktopProjectSource;
 }
 
 export const platformChatHost: AssistantChatHost = {
@@ -68,6 +82,7 @@ export const platformChatHost: AssistantChatHost = {
   listen: listenAssistantChat,
   sendToProject: assistantSendToProject,
   sessions: localChatSessionStore,
+  projects: { read: readDesktopProjects, watch: watchDesktopProjects },
 };
 
 export interface AssistantChatOptions {
@@ -219,6 +234,29 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   }, [busyRetryMs, loadSession]);
 
   /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
+  /**
+   * Tells the chat's keryx the projects Desktop knows, on `client` while it is the live, initialized one. A list that
+   * could not be read, or a send that failed (another view took the chat), is not retried: the next change or the next
+   * connect sends it again.
+   */
+  const tellProjects = useCallback(async (client: AcpClient) => {
+    const source = host.projects;
+    if (!source) return;
+    const projects = await source.read().catch(() => null);
+    const l = live.current;
+    // A view that is not the chat's owner any more has its write refused by the host; the owner tells keryx itself.
+    if (projects !== null && l.client === client && l.initialized) client.notify(DESKTOP_PROJECTS_METHOD, { projects });
+  }, [host]);
+
+  useEffect(() => {
+    const source = host.projects;
+    if (!source) return;
+    return source.watch(() => {
+      const client = live.current.client;
+      if (client && live.current.initialized) void tellProjects(client);
+    });
+  }, [host, tellProjects]);
+
   const connect = useCallback(async (banner?: string) => {
     const l = live.current;
     const gen = ++l.gen;
@@ -334,6 +372,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
       initialized = true;
       l.initialized = true;
+      // Before the chat's session opens, so the first turn's projects_list already sees Desktop's projects.
+      await tellProjects(client);
+      if (!current()) return;
 
       let sessionId: string | null = null;
       // The reducer's load keeps the queue of the session it reloads; any other way in starts with an empty one.
@@ -379,7 +420,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       drop(client);
       setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
     }
-  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload]);
+  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects]);
   connectRef.current = connect;
 
   useEffect(() => {

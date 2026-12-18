@@ -3,7 +3,7 @@ import { basename } from "../lib/format";
 import { isTauri, listen } from "../platform/backend";
 import { settingsGet, settingsRestoreProject, type Settings } from "../platform/commands";
 import { removeRegisteredProject } from "../platform/projects";
-import { absolutePath, type ProjectConfig } from "./projectConfig";
+import { absolutePath, projectConfigs, watchProjectConfigs, type ProjectConfig } from "./projectConfig";
 
 const REMOVED = "keryx.desktop.devRemovedProjects";
 const INTENT_PREFIX = "keryx.desktop.projectSettings:";
@@ -36,6 +36,55 @@ export function desktopProjectsOf(catalog: ProjectCatalog, configs: readonly Pro
   const removed = new Set(catalog.removed);
   return [...catalog.recent, ...configs.filter(project => project.host === undefined).map(project => project.path)]
     .filter(path => absolutePath(path) && !removed.has(path));
+}
+
+/** One local project Desktop knows, as the assistant chat is told (`_keryx/assistant/desktop_projects`). */
+export interface DesktopProjectEntry {
+  path: string;
+  /** The name of its saved configuration, when it has one. */
+  name?: string;
+}
+
+/** `desktopProjectsOf` once each, with the name a saved configuration gives it. Empty while the catalog is not read. */
+export function desktopProjectEntries(catalog: ProjectCatalog, configs: readonly ProjectConfig[]): DesktopProjectEntry[] {
+  const paths = desktopProjectsOf(catalog, configs);
+  if (typeof paths === "string") return [];
+  const names = new Map(configs.filter(project => project.host === undefined).map(project => [project.path, project.name.trim()]));
+  return [...new Set(paths)].map(path => {
+    const name = names.get(path);
+    return name ? { path, name } : { path };
+  });
+}
+
+/** The local projects Desktop knows now, read afresh; null when its settings could not be read. */
+export async function readDesktopProjects(): Promise<DesktopProjectEntry[] | null> {
+  try {
+    const settings: Settings = await settingsGet();
+    const removed = isTauri() ? settings.removedProjects ?? [] : devRemoved();
+    return desktopProjectEntries({ recent: settings.recentProjects, removed, ready: true, failed: false }, projectConfigs());
+  } catch {
+    return null;
+  }
+}
+
+/** Calls `update` on each change of the projects Desktop knows (opened, saved, removed, restored); returns the stop. */
+export function watchDesktopProjects(update: () => void): () => void {
+  let alive = true;
+  let stopCatalog: (() => void) | undefined;
+  if (isTauri()) {
+    void listen("projects://catalog", update, "app").then(
+      off => { if (alive) stopCatalog = off; else off(); },
+      () => undefined,
+    );
+  }
+  const stopConfigs = watchProjectConfigs(update);
+  window.addEventListener(REMOVED, update);
+  return () => {
+    alive = false;
+    stopCatalog?.();
+    stopConfigs();
+    window.removeEventListener(REMOVED, update);
+  };
 }
 
 export function useProjectCatalog(): ProjectCatalog {

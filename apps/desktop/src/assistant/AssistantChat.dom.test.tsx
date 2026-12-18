@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
-import type { AssistantChatHost } from "./useAssistantChat";
+import type { AssistantChatHost, DesktopProjectSource } from "./useAssistantChat";
 
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -97,6 +97,9 @@ class FakeAssistant {
   loadOutcomes: Array<{ label: string; sessionId: string; ok: boolean }> = [];
   /** A count of everything the fake did, so a test can tell when nothing more is going to happen. */
   activity = 0;
+  /** Desktop's project list, when the test gives the host one; every statement of it keryx received, in order. */
+  projectsSource: DesktopProjectSource | undefined;
+  desktopProjects: Json[] = [];
   private held: Array<(stopReason: string) => void> = [];
   private nextRequest = 100;
 
@@ -137,6 +140,7 @@ class FakeAssistant {
         return true;
       },
       sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
+      ...(this.projectsSource ? { projects: this.projectsSource } : {}),
     };
   }
 
@@ -288,6 +292,9 @@ class FakeAssistant {
       case "session/cancel":
         this.cancels += 1;
         return this.finishTurn("cancelled");
+      case "_keryx/assistant/desktop_projects":
+        this.desktopProjects.push(p);
+        return;
       default:
         return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
     }
@@ -982,4 +989,37 @@ test("the chat has the same voice buttons as a project session, and none where v
   } finally {
     fakeVoice = null;
   }
+});
+
+// Live test 2026-12-18: the assistant listed only keryx's project registry, never the projects open in Desktop.
+test("the chat tells keryx the projects Desktop knows before its session opens, and again on each change", async () => {
+  const fake = new FakeAssistant();
+  let list = [{ path: "/work/keryx", name: "Keryx" }, { path: "/work/goodea" }];
+  let changed: (() => void) | null = null;
+  fake.projectsSource = {
+    read: async () => list,
+    watch: (update) => {
+      changed = update;
+      return () => { changed = null; };
+    },
+  };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.desktopProjects).toEqual([{ projects: list }]);
+  const methods = fake.attempts.map((attempt) => attempt.method);
+  const told = methods.indexOf("_keryx/assistant/desktop_projects");
+  expect(told > methods.indexOf("initialize") && told < methods.indexOf("session/new")).toBe(true);
+
+  list = [...list, { path: "/work/roomyx" }];
+  await React.act(async () => changed?.());
+  await waitFor(() => fake.desktopProjects.length === 2);
+  expect(fake.desktopProjects[1]).toEqual({ projects: list });
+});
+
+test("a project list that cannot be read is not sent, and the chat still opens", async () => {
+  const fake = new FakeAssistant();
+  fake.projectsSource = { read: async () => null, watch: () => () => {} };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.desktopProjects).toEqual([]);
 });

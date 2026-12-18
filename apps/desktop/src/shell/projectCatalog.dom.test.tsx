@@ -12,6 +12,8 @@ let React: typeof import("react");
 let real: typeof import("../platform/commands");
 let useProjectCatalog: typeof import("./projectCatalog").useProjectCatalog;
 let desktopProjectsOf: typeof import("./projectCatalog").desktopProjectsOf;
+let desktopProjectEntries: typeof import("./projectCatalog").desktopProjectEntries;
+let readDesktopProjects: typeof import("./projectCatalog").readDesktopProjects;
 let AssistantSettings: typeof import("../assistant/settings/AssistantSettings").AssistantSettings;
 
 /** What the mocked `settingsGet` does next, and how often it was called. */
@@ -29,7 +31,7 @@ beforeAll(async () => {
     },
   }));
   React = await import("react");
-  ({ useProjectCatalog, desktopProjectsOf } = await import("./projectCatalog"));
+  ({ useProjectCatalog, desktopProjectsOf, desktopProjectEntries, readDesktopProjects } = await import("./projectCatalog"));
   AssistantSettings = (await import("../assistant/settings/AssistantSettings")).AssistantSettings;
   host = document.createElement("div");
   document.body.append(host);
@@ -59,6 +61,30 @@ test("a catalog that was read lists the absolute, not removed projects, and a fa
   expect(desktopProjectsOf({ recent: [], removed: [], ready: false, failed: false }, [])).toBe("loading");
   // Ready and failed: the empty lists are not a list that was read, so no project may be called unknown.
   expect(desktopProjectsOf({ recent: [], removed: [], ready: true, failed: true }, [{ path: "/work/b", name: "b", references: [] }])).toBe("failed");
+});
+
+// What the assistant chat tells keryx (`_keryx/assistant/desktop_projects`): local projects once each, named by their
+// saved configuration; a remote one is left out (its keryx runs on the remote host).
+test("Desktop's projects for the assistant: local ones once each, with a saved configuration's name", () => {
+  const configs = [
+    { path: "/work/b", name: " Bee ", references: [] },
+    { path: "/work/a", name: "Alpha", references: [] },
+    { path: "/srv/remote", name: "Remote", references: [], host: "box" },
+  ];
+  expect(desktopProjectEntries(ready, configs)).toEqual([{ path: "/work/a", name: "Alpha" }, { path: "/work/b", name: "Bee" }]);
+  expect(desktopProjectEntries({ ...ready, ready: false }, configs)).toEqual([]);
+  expect(desktopProjectEntries({ ...ready, failed: true }, configs)).toEqual([]);
+});
+
+test("Desktop's projects are read afresh; a settings read that fails gives no list rather than an empty one", async () => {
+  localStorage.setItem("keryx.desktop.projectConfigs", JSON.stringify([{ path: "/work/c", name: "Cee", references: [] }]));
+  try {
+    expect(await readDesktopProjects()).toEqual([{ path: "/work/a" }, { path: "/work/c", name: "Cee" }]);
+    catalogRead.fail = true;
+    expect(await readDesktopProjects()).toBeNull();
+  } finally {
+    localStorage.removeItem("keryx.desktop.projectConfigs");
+  }
 });
 
 test("the catalog hook marks a failed read as failed, and a later read that works clears it", async () => {
