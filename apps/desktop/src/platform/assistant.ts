@@ -146,7 +146,15 @@ export type RequestId = string | number;
  * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
  * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
  */
-export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: string, model?: string) =>
+export const assistantSendToProject = (
+  project: string,
+  text: string,
+  newSession: boolean,
+  requestId: RequestId,
+  mode?: string,
+  model?: string,
+  switchModel?: ModelSwitch,
+) =>
   invoke<boolean>("assistant_send_to_project", {
     project,
     text,
@@ -154,7 +162,13 @@ export const assistantSendToProject = (project: string, text: string, newSession
     requestId,
     ...(mode !== undefined ? { mode } : {}),
     ...(model !== undefined ? { model } : {}),
+    ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
   });
+
+/** A send that carries no text: it switches held project session `projectSessionId` to the send's model (`project_session_set_model`). */
+export interface ModelSwitch {
+  projectSessionId: string;
+}
 
 /** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
 export interface AssistantAttention {
@@ -178,6 +192,12 @@ export interface AssistantDelivery {
   mode?: string;
   /** The model a new session runs on: the assistant chat's, or one the assistant named. Absent: the session's default. */
   model?: string;
+  /**
+   * No text: switch session `targetSession` to `model`, between turns and for that session only
+   * (`project_session_set_model`). Its report names the session and the model outcome; no reply is watched.
+   */
+  setModel?: true;
+  targetSession?: string;
 }
 
 /**

@@ -292,6 +292,40 @@ test("a text the session refused is not watched: no reply goes back for it (the 
   expect(replies).toEqual([]);
 });
 
+test("a model switch sends no prompt, is refused while the session waits on a card or has a queued prompt, and is not watched for a reply", async () => {
+  const { reducer, initialState } = await import("../session/reducer");
+  const created = reducer(initialState, { t: "created", sessionId: "s-1", show: true });
+  const switchTo = (id: number): AssistantDelivery => ({ id, text: "", newSession: false, model: "a/b", setModel: true, targetSession: "s-1" });
+  const fake = fakeChannel([switchTo(1), switchTo(2), switchTo(3)]);
+  const replies: unknown[] = [];
+  fake.channel.reply = async (id, report) => (replies.push({ id, report }), true);
+  const calls: string[] = [];
+  // The first switch finds a card open, the second a queued prompt, the third the session between turns.
+  const withQueue = reducer(created, { t: "queueAdd", sessionId: "s-1", text: "later" }).convs;
+  const host: DeliveryHost = {
+    ...readyHost,
+    get convs() {
+      return fake.reports.length === 1 ? withQueue : created.convs;
+    },
+    get marks() {
+      return { "s-1": { waiting: fake.reports.length === 0 } };
+    },
+    sendPrompt: (text, target) => (calls.push(`send ${target} ${text}`), true),
+    setSessionModel: async (sessionId, value, switched) => (calls.push(`model ${sessionId} ${value} ${switched}`), true),
+  };
+  await mount({ channel: fake.channel, mount: "page-1" }, host);
+  await waitFor(() => fake.reports.length === 3);
+  expect(fake.reports.slice(0, 2).map((r) => r.report)).toEqual([
+    { sessionId: "s-1", model: { value: "a/b", applied: false, reason: "the session waits on a permission or question card; a model is changed only between turns" } },
+    { sessionId: "s-1", model: { value: "a/b", applied: false, reason: "the session has a queued prompt; a model is changed only between turns" } },
+  ]);
+  expect(fake.reports[2]!.report).toEqual({ sessionId: "s-1", model: { value: "a/b", applied: true } });
+  expect(calls).toEqual(["model s-1 a/b Model set to a/b by the assistant."]);
+  await mount({ channel: fake.channel, mount: "page-1" }, { ...readyHost, convs: reducer(created, { t: "notice", sessionId: "s-1", level: "info", text: "x" }).convs });
+  await pause(20);
+  expect(replies).toEqual([]);
+});
+
 test("r1 F-071: while the shown session is leased elsewhere, a new-session text opens one, and a text for the shown session is refused for that reason", async () => {
   const sent: Array<[string, string | undefined]> = [];
   const leased: DeliveryHost = {

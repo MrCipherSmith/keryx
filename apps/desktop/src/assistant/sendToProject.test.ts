@@ -525,6 +525,59 @@ describe("a text whose assistant chat ended after the view took it", () => {
 });
 
 // Review r1 F-051: Desktop spells keryx's method and capability flag by hand; nothing else says when they drift apart.
+describe("a model switch (project_session_set_model)", () => {
+  test("the chat side forwards it with no text, its model and its session; one without either is refused", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "", setModel: true, projectSessionId: "s-7", model: "a/b" }, 1, forward);
+    expect(calls).toEqual([["/work/app", "", false, 1, undefined, "a/b", { projectSessionId: "s-7" }]]);
+    expect(own(await answerSendToProject({ project: "/work/app", setModel: true, projectSessionId: "s-7" }, 2, forward))).toEqual({ opened: false, reason: "invalid: `model` is not a model value" });
+    expect(own(await answerSendToProject({ project: "/work/app", setModel: true, model: "a/b" }, 3, forward))).toEqual({ opened: false, reason: "invalid: `projectSessionId` is missing" });
+    expect(calls).toHaveLength(1);
+  });
+
+  const delivery = { id: 9, text: "", newSession: false, model: "openai-codex/gpt-6.1-terra", setModel: true as const, targetSession: "s-7" };
+
+  test("between turns: the session is switched with a notice, no prompt is sent, and the report names the model", async () => {
+    const switched: unknown[][] = [];
+    const s = surface({
+      setSessionModel: async (...args) => {
+        switched.push(args);
+        return true;
+      },
+      waitingOnOperator: () => false,
+      queuedPrompts: () => 0,
+    });
+    expect(await deliverToSession(delivery, s)).toEqual({ sessionId: "s-7", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+    expect(switched).toEqual([["s-7", "openai-codex/gpt-6.1-terra", "Model set to openai-codex/gpt-6.1-terra by the assistant."]]);
+    expect(s.sent).toEqual([]);
+  });
+
+  test("a running turn, a queued prompt or an open card keeps the model, and the report says why", async () => {
+    const never = async (): Promise<true> => {
+      throw new Error("not switched while busy");
+    };
+    const kept = async (overrides: Partial<DeliverySurface>): Promise<string> => {
+      const report = await deliverToSession(delivery, surface({ setSessionModel: never, ...overrides }));
+      if (!("sessionId" in report) || report.sessionId !== "s-7" || report.model?.applied !== false) throw new Error(`expected a kept model, got ${JSON.stringify(report)}`);
+      return report.model.reason ?? "";
+    };
+    expect(await kept({ canStartTurn: () => false })).toContain("running a turn");
+    expect(await kept({ queuedPrompts: () => 1 })).toContain("queued prompt");
+    expect(await kept({ waitingOnOperator: () => true })).toContain("card");
+  });
+
+  test("a model the project cannot run is reported as not applied; a chat that ended changes nothing", async () => {
+    const refused = await deliverToSession(delivery, surface({ setSessionModel: async () => "openai-codex is not connected" }));
+    expect(refused).toEqual({ sessionId: "s-7", model: { value: "openai-codex/gpt-6.1-terra", applied: false, reason: "openai-codex is not connected" } });
+    const ended = await deliverToSession(delivery, surface({ stillWanted: async () => false }));
+    expect("error" in ended && ended.error.startsWith("cancelled:")).toBe(true);
+  });
+});
+
 describe("the names Desktop copies from keryx for send_to_project", () => {
   const keryx = (file: string) => readFileSync(new URL(`../../../../src/acp/${file}`, import.meta.url), "utf8");
 

@@ -28,7 +28,9 @@ export interface DeliveryHost {
   /** Sets a held session's mode exactly (useAcpSession's `setSessionMode`). */
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   /** Switches a held session's model for that session only (useAcpSession's `setSessionModel`): true, or why not. */
-  setSessionModel?(sessionId: string, value: string): Promise<true | string>;
+  setSessionModel?(sessionId: string, value: string, switched?: string): Promise<true | string>;
+  /** Busy and waiting marks of every session the window has (useAcpSession's `marks`): `waiting` is an open card. */
+  marks?: Readonly<Record<string, { waiting: boolean }>>;
   /** Holds an untouched shown session for one delivery (useAcpSession's `reserveForAssistant`). */
   reserveForAssistant?(sessionId: string): AssistantReservation | null;
   /** The operator typed or attached something for `sessionId` in the composer (App's composer handle). */
@@ -68,8 +70,11 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
       };
     },
     setSessionMode: async (sessionId, modeId) => (await host().setSessionMode?.(sessionId, modeId)) ?? false,
-    setSessionModel: async (sessionId, value) =>
-      (await host().setSessionModel?.(sessionId, value)) ?? "this project view cannot switch a session's model",
+    setSessionModel: async (sessionId, value, switched) =>
+      (await (switched === undefined ? host().setSessionModel?.(sessionId, value) : host().setSessionModel?.(sessionId, value, switched))) ??
+      "this project view cannot switch a session's model",
+    waitingOnOperator: (sessionId) => host().marks?.[sessionId]?.waiting === true,
+    queuedPrompts: (sessionId) => host().convs?.[sessionId]?.queue.length ?? 0,
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
     sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
     queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),
@@ -206,7 +211,8 @@ export function useAssistantDeliveries(host: DeliveryHost, options: DeliveryOpti
         const afterId = delivery.newSession || !shown ? 0 : (latest.current.convs?.[shown]?.nextId ?? 0);
         const report = refusal !== null ? { error: refusal } : await deliverToSession(delivery, deliverySurface(() => latest.current, channel.wanted));
         await reportUntilReached(channel, delivery.id, report, retryDelaysMs);
-        if (watching && "sessionId" in report) {
+        // A model switch starts no turn: there is no reply to return.
+        if (watching && "sessionId" in report && !delivery.setModel) {
           watches.current = [...watches.current, { id: delivery.id, sessionId: report.sessionId, text: delivery.text, afterId }];
           setWatchAdded((n) => n + 1);
         }

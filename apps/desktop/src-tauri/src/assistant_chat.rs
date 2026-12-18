@@ -278,6 +278,12 @@ pub struct DeliveryRequest {
     /// project's default. Only a value [`delivery_model`] admits is ever passed on.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// A model switch, not a text (`project_session_set_model`): `target_session` goes onto `model`, between turns and
+    /// for that session only. The view sends no prompt and watches no reply.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub set_model: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_session: Option<String>,
 }
 
 /// The model a new session the assistant opened was asked to run on, and whether it does: `applied: false` with
@@ -304,6 +310,24 @@ fn plain(text: &str, max: usize) -> bool {
 pub(crate) fn delivery_model(model: Option<String>, new_session: bool) -> Option<String> {
     let model = model?.trim().to_string();
     (new_session && plain(&model, MODEL_VALUE_MAX)).then_some(model)
+}
+
+/// The most characters a project session id a model switch names may have.
+const SESSION_ID_MAX: usize = 200;
+
+/// A model switch's target session and model, or why it is refused (nothing is queued then): both must be short plain values.
+pub(crate) fn check_switch(project: &str, target_session: Option<&str>, model: Option<&str>) -> Result<(String, String), SendOutcome> {
+    if project.trim().is_empty() || !Path::new(project).is_absolute() {
+        return Err(SendOutcome::refused("invalid: the project must be an absolute path"));
+    }
+    let session = target_session.map(str::trim).filter(|s| plain(s, SESSION_ID_MAX));
+    let Some(session) = session else { return Err(SendOutcome::refused("invalid: a model switch needs the project session's id; nothing was changed")) };
+    let model = model.map(str::trim).filter(|m| plain(m, MODEL_VALUE_MAX));
+    let Some(model) = model else { return Err(SendOutcome::refused("invalid: a model switch needs a model value; nothing was changed")) };
+    if !Path::new(project).is_dir() {
+        return Err(SendOutcome::refused(format!("path-missing: {project} is not a folder on this machine")));
+    }
+    Ok((session.to_string(), model.to_string()))
 }
 
 /// A view's model report as keryx is told it: a value outside the bounds is dropped, an over-long reason cut short.
@@ -705,7 +729,11 @@ impl ChatInner {
         self.next_delivery += 1;
         let id = self.next_delivery;
         let (reply, waiter) = mpsc::sync_channel(1);
-        waiting.push_back(Delivery { request: DeliveryRequest { id, text, new_session, mode: None, model: None }, reply, taken_by: None });
+        waiting.push_back(Delivery {
+            request: DeliveryRequest { id, text, new_session, mode: None, model: None, set_model: false, target_session: None },
+            reply,
+            taken_by: None,
+        });
         Ok((id, waiter))
     }
 
@@ -716,6 +744,16 @@ impl ChatInner {
         if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
             delivery.request.mode = session_mode(mode);
             delivery.request.model = delivery_model(model, delivery.request.new_session);
+        }
+    }
+
+    /// Delivery `id` to `target` is a model switch of `session` onto `model` (`project_session_set_model`), not a text.
+    fn set_delivery_switch(&mut self, target: &str, id: u64, session: String, model: String) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.set_model = true;
+            delivery.request.target_session = Some(session);
+            delivery.request.model = Some(model);
         }
     }
 
@@ -1219,6 +1257,8 @@ pub async fn assistant_send_to_project(
     new_session: Option<bool>,
     mode: Option<String>,
     model: Option<String>,
+    set_model: Option<bool>,
+    target_session: Option<String>,
     request_id: Value,
 ) -> Result<bool, String> {
     let key = request_id.to_string();
@@ -1231,7 +1271,8 @@ pub async fn assistant_send_to_project(
         inner.claim_send(&key, request_id)
     };
     let Some(generation) = claimed else { return Ok(false) };
-    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model).await;
+    let switch = set_model.unwrap_or(false).then_some(target_session);
+    let answer = send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch).await;
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
 }
@@ -1277,10 +1318,21 @@ async fn send_claimed(
     new_session: bool,
     mode: Option<String>,
     model: Option<String>,
+    switch: Option<Option<String>>,
 ) -> SendAnswer {
-    if let Err(refused) = check_send(&project, &text) {
-        return SendAnswer::Outcome(refused);
-    }
+    // A model switch carries no text: its session and model are checked instead.
+    let switching = match &switch {
+        Some(session) => match check_switch(&project, session.as_deref(), model.as_deref()) {
+            Ok(checked) => Some(checked),
+            Err(refused) => return SendAnswer::Outcome(refused),
+        },
+        None => {
+            if let Err(refused) = check_send(&project, &text) {
+                return SendAnswer::Outcome(refused);
+            }
+            None
+        }
+    };
     let target = match open_project(app, webview, &project).await {
         Ok(label) => label,
         Err(refused) => return SendAnswer::Outcome(refused),
@@ -1288,9 +1340,12 @@ async fn send_claimed(
     let queued = {
         let chat = app.state::<AssistantChat>();
         let mut inner = chat.inner.lock().unwrap();
-        let queued = inner.queue_send(key, &target, text, new_session);
+        let queued = inner.queue_send(key, &target, text, new_session && switching.is_none());
         if let Ok((id, _)) = &queued {
-            inner.set_delivery_mode(&target, *id, mode, model);
+            match switching {
+                Some((session, model)) => inner.set_delivery_switch(&target, *id, session, model),
+                None => inner.set_delivery_mode(&target, *id, mode, model),
+            }
         }
         queued
     };
@@ -1513,6 +1568,45 @@ mod tests {
     }
 
     #[test]
+    fn a_model_switch_is_a_delivery_with_no_text_that_names_its_session_and_model() {
+        let mut inner = ChatInner::default();
+        let (id, waiter) = inner.queue_delivery("project-3", String::new(), false).unwrap();
+        inner.set_delivery_switch("project-3", id, "s-7".into(), "openai-codex/gpt-6.1-terra".into());
+        let taken = inner.take_delivery("project-3", PAGE).unwrap();
+        assert_eq!(
+            serde_json::to_value(&taken).unwrap(),
+            json!({ "id": id, "text": "", "newSession": false, "model": "openai-codex/gpt-6.1-terra", "setModel": true, "targetSession": "s-7" })
+        );
+        let kept = ModelOutcome { value: "openai-codex/gpt-6.1-terra".into(), applied: false, reason: Some("the session is running a turn".into()) };
+        let report = DeliveryReport::Delivered { session_id: "s-7".into(), queued: false, paused: false, model: model_outcome(Some(kept)) };
+        assert!(inner.finish_delivery("project-3", id, report));
+        let outcome = outcome(waiter.recv_timeout(Duration::from_secs(1)), DELIVERY_TIMEOUT);
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            json!({ "opened": true, "sessionId": "s-7", "model": { "value": "openai-codex/gpt-6.1-terra", "applied": false, "reason": "the session is running a turn" } })
+        );
+        // A plain send leaves both fields out of the JSON.
+        let (plain_id, _w) = inner.queue_delivery("project-4", "hi".into(), false).unwrap();
+        let plain = serde_json::to_value(inner.take_delivery("project-4", PAGE).unwrap()).unwrap();
+        assert_eq!(plain["id"], plain_id);
+        assert!(plain.get("setModel").is_none() && plain.get("targetSession").is_none());
+    }
+
+    #[test]
+    fn a_model_switch_needs_an_absolute_folder_a_plain_session_id_and_a_plain_model() {
+        let dir = std::env::temp_dir();
+        let folder = dir.to_str().unwrap();
+        assert_eq!(check_switch(folder, Some(" s-1 "), Some("a/b")), Ok(("s-1".to_string(), "a/b".to_string())));
+        assert!(check_switch("relative/path", Some("s-1"), Some("a/b")).is_err());
+        assert!(check_switch(folder, None, Some("a/b")).is_err());
+        assert!(check_switch(folder, Some("s\n1"), Some("a/b")).is_err());
+        assert!(check_switch(folder, Some("s-1"), None).is_err());
+        assert!(check_switch(folder, Some("s-1"), Some(&"m".repeat(201))).is_err());
+        let missing = dir.join("keryx-no-such-folder-for-a-switch");
+        assert!(check_switch(missing.to_str().unwrap(), Some("s-1"), Some("a/b")).is_err());
+    }
+
+    #[test]
     fn assistant_delivery_carries_the_chats_model_for_a_new_session_only_and_reports_how_it_went() {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "update keryx".into(), true).unwrap();
@@ -1549,7 +1643,10 @@ mod tests {
         let mut inner = ChatInner::default();
         let (id, waiter) = inner.queue_delivery("project-3", "run the tests".into(), true).unwrap();
         assert_eq!(inner.take_delivery("project-4", PAGE), None, "another view gets nothing");
-        assert_eq!(inner.take_delivery("project-3", PAGE), Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None }));
+        assert_eq!(
+            inner.take_delivery("project-3", PAGE),
+            Some(DeliveryRequest { id, text: "run the tests".into(), new_session: true, mode: None, model: None, set_model: false, target_session: None })
+        );
         let sent = || DeliveryReport::Delivered { session_id: "s-9".into(), queued: false, paused: false, model: None };
         assert!(!inner.finish_delivery("project-3", id + 1, sent()));
         assert!(inner.finish_delivery("project-3", id, sent()));

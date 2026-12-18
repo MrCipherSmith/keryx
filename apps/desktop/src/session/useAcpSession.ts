@@ -1322,7 +1322,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * saves the switch as its default; Desktop runs the keryx it bundles, which knows the flag, so no capability is asked.
    */
   const setSessionModel = useCallback(
-    async (sessionId: string, value: string): Promise<true | string> => {
+    /** `switched`: the session already ran on another model (`project_session_set_model`); its notice on success. */
+    async (sessionId: string, value: string, switched?: string): Promise<true | string> => {
       const l = live.current;
       const client = l.client;
       if (!client || !l.reg.held.has(sessionId)) return "the project's session is not open in this window";
@@ -1334,11 +1335,13 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
           _meta: { keryx: { rememberModel: false } },
         });
         if (r?.configOptions && l.client === client) dispatch({ t: "config", sessionId, configOptions: r.configOptions });
+        if (switched !== undefined && l.client === client) dispatch({ t: "notice", sessionId, level: "info", text: switched });
         return true;
       } catch (e) {
         const reason = errMessage(e) || "keryx refused the model";
         if (l.client === client) {
-          dispatch({ t: "notice", sessionId, level: "warn", text: `The assistant asked for model ${value}, which this project could not run (${reason}); the session runs on its default model.` });
+          const stays = switched !== undefined ? "the session keeps its model" : "the session runs on its default model";
+          dispatch({ t: "notice", sessionId, level: "warn", text: `The assistant asked for model ${value}, which this project could not run (${reason}); ${stays}.` });
         }
         return reason;
       }
