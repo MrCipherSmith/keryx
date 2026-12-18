@@ -7,6 +7,8 @@
 //   project_session_send  asks the client (Keryx Desktop) to submit text to a project's session, through the
 //                         agent → client request `_keryx/assistant/send_to_project`; a new session starts in this
 //                         chat's permission mode and on its model (or the one the call names)
+//   project_session_set_model switches an open project session this chat sent work to onto another model, between
+//                         turns and for that session only, through Keryx Desktop
 //   project_requests_list the pending requests of the project sessions this chat sent to, and whether it may answer each
 //   project_request_answer answers a permission request or question of such a session (`assistant-project-requests.ts`):
 //                         itself when its own turn raised it and it is not dangerous; otherwise only an answer the
@@ -157,6 +159,10 @@ export interface AcpAssistantToolsInput {
    * says so, and the model tells the operator it will report back instead of saying no result came.
    */
   readonly repliesFollow?: boolean;
+  /** Present only when the client sends to projects; absent → `project_session_set_model` refuses. */
+  readonly setSessionModel?: SetSessionModelFn;
+  /** The project sessions of the project at folder `project` this chat sent work to, by id. */
+  readonly drivenSessionsOf?: (project: string) => readonly string[];
 }
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
@@ -739,9 +745,177 @@ function projectRequestsListTool(deps: AcpAssistantToolsInput): InteractiveTool 
   };
 }
 
+// ---- project_session_set_model ------------------------------------------------------------------------------------
+
+/** What `project_session_set_model` asks the client to do: switch one held project session's model, between turns. */
+export interface SetSessionModelRequest {
+  /** The project's folder, as `projects_list` gives it. */
+  readonly project: string;
+  /** The project session to switch: one this chat sent work to. */
+  readonly projectSessionId: string;
+  /** The `<provider>/<model>` choice value ({@link modelValueProblem} holds none). */
+  readonly model: string;
+}
+
+/** Sends the switch to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
+export type SetSessionModelFn = (request: SetSessionModelRequest, signal: AbortSignal) => Promise<AcpClientRequestOutcome>;
+
+const SET_MODEL_NO_CAPABILITY =
+  "project_session_set_model refused: this client cannot switch a project session's model. Keryx Desktop does it, and only a " +
+  `client that declares initialize _meta.keryx.${ASSISTANT_SEND_TO_PROJECT_CAPABILITY} does; nothing was changed`;
+
+interface SetModelInput {
+  readonly project: string;
+  readonly session?: string;
+  readonly model: string;
+}
+
+function parseSetModelInput(input: Record<string, unknown>): Parsed<SetModelInput> {
+  const { project, session, model } = input;
+  if (typeof project !== "string" || project.trim().length === 0) {
+    return { ok: false, error: "project_session_set_model refused: `project` is empty; name a project from projects_list" };
+  }
+  if (session !== undefined && (typeof session !== "string" || session.trim().length === 0)) {
+    return { ok: false, error: "project_session_set_model refused: `session` must be a session id from project_session_send's result or project_requests_list" };
+  }
+  if (typeof model !== "string" || modelValueProblem(model) !== undefined) {
+    return { ok: false, error: "project_session_set_model refused: `model` must be a model value such as provider/model" };
+  }
+  return { ok: true, value: { project: project.trim(), model: model.trim(), ...(typeof session === "string" ? { session: session.trim() } : {}) } };
+}
+
+/** A switch keryx will not ask for: the result says why, and that nothing changed. */
+function notApplied(model: string, reason: string, sessionId?: string): InteractiveToolResult {
+  return {
+    output: JSON.stringify({ applied: false, model: display(model), ...(sessionId !== undefined ? { sessionId: display(sessionId) } : {}), reason: display(reason) }),
+    isError: false,
+  };
+}
+
+type SetModelPlan = { readonly entry: AssistantProject; readonly sessionId: string; readonly model: string };
+
+/**
+ * The checks shared by the pre-approval refusal and `invoke`: the input, the project, the session (one this chat sent
+ * work to: named, or the only one), and no question or permission card it waits on. `refused` is a tool result.
+ */
+function planSetModel(deps: AcpAssistantToolsInput, projects: readonly AssistantProject[], input: Record<string, unknown>): { ok: true; plan: SetModelPlan } | { ok: false; refused: InteractiveToolResult } {
+  if (deps.setSessionModel === undefined) return { ok: false, refused: failure(SET_MODEL_NO_CAPABILITY) };
+  const parsed = parseSetModelInput(input);
+  if (!parsed.ok) return { ok: false, refused: failure(parsed.error) };
+  const resolved = resolveProject(projects, parsed.value.project);
+  if (!resolved.ok) return { ok: false, refused: failure(resolved.error.replace("project_session_send refused", "project_session_set_model refused").replace("nothing was sent", "nothing was changed")) };
+  const entry = resolved.value;
+  const { model, session } = parsed.value;
+  const driven = deps.drivenSessionsOf?.(entry.path) ?? [];
+  if (session !== undefined && !driven.includes(session)) {
+    return { ok: false, refused: failure(`project_session_set_model refused: ${display(session)} is not a session of ${display(entry.path)} this chat sent work to; nothing was changed`) };
+  }
+  if (session === undefined && driven.length !== 1) {
+    return {
+      ok: false,
+      refused: failure(
+        driven.length === 0
+          ? `project_session_set_model refused: this chat sent no work to a session of ${display(entry.path)}; it changes only such a session's model; nothing was changed`
+          : `project_session_set_model refused: this chat sent work to ${driven.length} sessions of ${display(entry.path)} (${driven.map(display).join(", ")}); pass \`session\`; nothing was changed`,
+      ),
+    };
+  }
+  const sessionId = session ?? (driven[0] as string);
+  const waiting = (deps.projectRequests?.pendingForProject?.(entry.path) ?? []).filter((row) => row.sessionId === sessionId);
+  if (waiting.length > 0) {
+    const kind = waiting.some((row) => row.kind === "question") ? "question" : "permission";
+    return { ok: false, refused: notApplied(model, `the session waits on a ${kind} card (${waiting.map((row) => row.requestId).join(", ")}); a model is changed only between turns: answer the card first`, sessionId) };
+  }
+  return { ok: true, plan: { entry, sessionId, model } };
+}
+
+/** The tool result for the client's answer to a switch. */
+function setModelResult(outcome: AcpClientRequestOutcome, plan: SetModelPlan, timedOut: boolean, waitMs: number): InteractiveToolResult {
+  const where = display(plan.entry.path);
+  if (outcome.kind === "error") {
+    return failure(`project_session_set_model failed: the client refused the request for ${where} (${outcome.error.code}: ${display(outcome.error.message)})`);
+  }
+  if (outcome.kind === "closed") {
+    return failure(
+      timedOut
+        ? `project_session_set_model failed: no answer from the client within ${Math.round(waitMs / 1000)} s for ${where}; whether the model changed is unknown; check before asking again`
+        : `project_session_set_model failed: the request for ${where} ended without an answer (${display(outcome.reason)}); whether the model changed is unknown`,
+    );
+  }
+  const answer = typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
+  if (answer["opened"] === false) {
+    const reason = typeof answer["reason"] === "string" && answer["reason"].length > 0 ? answer["reason"] : "no reason given";
+    return notApplied(plan.model, reason, plan.sessionId);
+  }
+  const reported = typeof answer["model"] === "object" && answer["model"] !== null ? (answer["model"] as Record<string, unknown>) : {};
+  if (answer["opened"] !== true || typeof reported["applied"] !== "boolean") {
+    return failure(`project_session_set_model failed: the client's answer for ${where} was not understood (a Keryx Desktop older than this tool?); whether the model changed is unknown`);
+  }
+  if (reported["applied"] !== true) {
+    const reason = typeof reported["reason"] === "string" && reported["reason"].length > 0 ? reported["reason"] : "the project could not run it";
+    return notApplied(plan.model, reason, plan.sessionId);
+  }
+  return { output: JSON.stringify({ applied: true, model: display(plan.model), sessionId: display(plan.sessionId), project: plan.entry.path }), isError: false };
+}
+
+function projectSessionSetModelTool(deps: AcpAssistantToolsInput): InteractiveTool {
+  const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
+  return {
+    definition: {
+      name: "project_session_set_model",
+      description:
+        "Switch the provider and model of an open project session this chat sent work to, through Keryx Desktop: { project, " +
+        "session?, model }. `model` is a provider/model value. `session` is the project session's id (from project_session_send's " +
+        "result or project_requests_list); leave it out when you sent work to one session of that project only. Only between " +
+        "turns: it is refused while the session runs a turn, has a queued prompt, or waits on a question or permission card. " +
+        "The switch is for that session only: the saved default model does not change. The result is { applied, model, " +
+        "sessionId, reason? }: `applied: false` with `reason` when the project cannot run that model or the session is busy; " +
+        "tell the operator. The operator approves it under this chat's permission mode.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
+          session: { type: "string", description: "The project session's id; optional when this chat sent work to one session of that project." },
+          model: { type: "string", description: "The provider/model value the session runs on from its next turn." },
+        },
+        required: ["project", "model"],
+        additionalProperties: false,
+      },
+      risk: "write",
+    },
+    refuseBeforeApproval: (input) => {
+      const planned = planSetModel(deps, deps.listProjects(() => undefined), input);
+      return planned.ok ? undefined : planned.refused;
+    },
+    approvalSummary: (input) => {
+      const parsed = parseSetModelInput(input);
+      return parsed.ok ? `Switch the model of ${display(parsed.value.project)}'s session to ${display(parsed.value.model)}` : undefined;
+    },
+    invoke: async (input, ctx) => {
+      // Checked again: the session may have started a turn or raised a card while the operator was deciding.
+      const projects = deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined);
+      const planned = planSetModel(deps, projects, input);
+      if (!planned.ok) return planned.refused;
+      const { plan } = planned;
+      const setModel = deps.setSessionModel as SetSessionModelFn;
+      const timeout = AbortSignal.timeout(waitMs);
+      const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
+      const outcome = await setModel({ project: plan.entry.path, projectSessionId: plan.sessionId, model: plan.model }, signal);
+      return setModelResult(outcome, plan, timeout.aborted, waitMs);
+    },
+  };
+}
+
 /** The assistant's tools, in roster order. */
 export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] {
-  return [projectsListTool(deps), sessionsListTool(deps), projectSessionSendTool(deps), projectRequestsListTool(deps), projectRequestAnswerTool(deps)];
+  return [
+    projectsListTool(deps),
+    sessionsListTool(deps),
+    projectSessionSendTool(deps),
+    projectSessionSetModelTool(deps),
+    projectRequestsListTool(deps),
+    projectRequestAnswerTool(deps),
+  ];
 }
 
 /** The agent → client request `project_session_send` sends (documented with the other extension methods). */

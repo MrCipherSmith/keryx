@@ -1430,3 +1430,70 @@ describe("the request tools: project_requests_list and project_request_answer ov
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "x", force: "yes" })?.output).toContain("`force` must be true or false");
   });
 });
+
+describe("project_session_set_model over injected seams", () => {
+  const entry: AssistantProject = { projectId: "id-alpha", path: "/work/alpha", displayName: "alpha", registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" };
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  type Switch = Parameters<NonNullable<AcpAssistantToolsInput["setSessionModel"]>>[0];
+  function tool(over: Partial<AcpAssistantToolsInput> = {}, answer: AcpClientRequestOutcome = { kind: "result", result: { opened: true, sessionId: "alpha-s1", model: { value: "a/b", applied: true } } }) {
+    const asked: Switch[] = [];
+    const deps: AcpAssistantToolsInput = {
+      listProjects: () => [entry],
+      listSessions: noSessions,
+      setSessionModel: async (request) => {
+        asked.push(request);
+        return answer;
+      },
+      drivenSessionsOf: () => ["alpha-s1"],
+      ...over,
+    };
+    const found = assistantTools(deps).find((candidate) => candidate.definition.name === "project_session_set_model");
+    if (found === undefined) throw new Error("expected the tool");
+    return { tool: found, asked };
+  }
+
+  test("switches the one session this chat sent work to; the result names the model and the session", async () => {
+    const { tool: setModel, asked } = tool();
+    expect(setModel.definition.risk).toBe("write");
+    expect(setModel.refuseBeforeApproval?.({ project: "alpha", model: "a/b" })).toBeUndefined();
+    expect(setModel.approvalSummary?.({ project: "alpha", model: "a/b" })).toBe("Switch the model of alpha's session to a/b");
+    const result = await setModel.invoke({ project: "alpha", model: " a/b " });
+    expect(JSON.parse(result.output)).toEqual({ applied: true, model: "a/b", sessionId: "alpha-s1", project: "/work/alpha" });
+    expect(asked).toEqual([{ project: "/work/alpha", projectSessionId: "alpha-s1", model: "a/b" }]);
+  });
+
+  test("only a session this chat sent work to; with several, `session` is required", () => {
+    const refuse = (over: Partial<AcpAssistantToolsInput>, input: Record<string, unknown>) => tool(over).tool.refuseBeforeApproval?.(input)?.output ?? "";
+    expect(refuse({ drivenSessionsOf: () => [] }, { project: "alpha", model: "a/b" })).toContain("sent no work to a session of /work/alpha");
+    expect(refuse({ drivenSessionsOf: () => ["s1", "s2"] }, { project: "alpha", model: "a/b" })).toContain("pass `session`");
+    expect(refuse({ drivenSessionsOf: () => ["s1", "s2"] }, { project: "alpha", session: "s3", model: "a/b" })).toContain("not a session of /work/alpha this chat sent work to");
+    expect(refuse({ drivenSessionsOf: () => ["s1", "s2"] }, { project: "alpha", session: "s2", model: "a/b" })).toBe("");
+    expect(refuse({}, { project: "alpha", model: "a\u001bb" })).toContain("`model` must be a model value");
+    expect(refuse({}, { project: "nowhere", model: "a/b" })).toContain("project_session_set_model refused");
+    const incapable = assistantTools({ listProjects: () => [entry], listSessions: noSessions }).find((candidate) => candidate.definition.name === "project_session_set_model");
+    expect(incapable?.refuseBeforeApproval?.({ project: "alpha", model: "a/b" })?.output).toContain("cannot switch a project session's model");
+  });
+
+  test("a session waiting on a card is refused before anyone is asked; nothing is sent", async () => {
+    const waiting: ProjectRequestsPort = {
+      route: () => ({ ok: false, reason: "x" }),
+      answer: () => ({ ok: false, reason: "x" }),
+      pendingForProject: () => [{ requestId: "q1", sessionId: "alpha-s1", kind: "question", summary: "alpha's question" }],
+    };
+    const { tool: setModel, asked } = tool({ projectRequests: waiting });
+    const refused = setModel.refuseBeforeApproval?.({ project: "alpha", model: "a/b" });
+    expect(refused?.isError).toBe(false);
+    expect(JSON.parse(refused?.output ?? "{}")).toMatchObject({ applied: false, model: "a/b", sessionId: "alpha-s1", reason: expect.stringContaining("only between turns") });
+    expect(JSON.parse((await setModel.invoke({ project: "alpha", model: "a/b" })).output)).toMatchObject({ applied: false });
+    expect(asked).toEqual([]);
+  });
+
+  test("Desktop's refusal (a running turn, a model the project cannot run) is applied: false with its reason; an old Desktop is not understood", async () => {
+    const kept = tool({}, { kind: "result", result: { opened: true, sessionId: "alpha-s1", model: { value: "a/b", applied: false, reason: "the session is running a turn or a command" } } });
+    expect(JSON.parse((await kept.tool.invoke({ project: "alpha", model: "a/b" })).output)).toEqual({ applied: false, model: "a/b", sessionId: "alpha-s1", reason: "the session is running a turn or a command" });
+    const refused = tool({}, { kind: "result", result: { opened: false, reason: "invalid: `text` is missing" } });
+    expect(JSON.parse((await refused.tool.invoke({ project: "alpha", model: "a/b" })).output)).toMatchObject({ applied: false, reason: "invalid: `text` is missing" });
+    const old = tool({}, { kind: "result", result: { opened: true, sessionId: "alpha-s1" } });
+    expect((await old.tool.invoke({ project: "alpha", model: "a/b" })).output).toContain("not understood");
+  });
+});

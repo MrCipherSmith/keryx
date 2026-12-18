@@ -179,6 +179,13 @@ export class DrivenSessions {
     return "operator";
   }
 
+  /** The project sessions of the project at folder `project` that `assistantSessionId` sent to, oldest send first. */
+  sessionsSentTo(assistantSessionId: string, project: string): string[] {
+    this.expire();
+    const wanted = path.resolve(project);
+    return [...this.sent].filter(([, entry]) => entry.assistantSessionId === assistantSessionId && path.resolve(entry.project) === wanted).map(([id]) => id);
+  }
+
   /** The pending rows of sessions `assistantSessionId` sent to, with whose turn raised each. */
   rowsOf(rows: readonly AssistantRequest[], assistantSessionId: string): { request: AssistantRequest; owner: RequestOwner }[] {
     const found: { request: AssistantRequest; owner: RequestOwner }[] = [];

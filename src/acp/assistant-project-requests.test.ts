@@ -142,6 +142,18 @@ describe("whose turn raised a row of a session the chat sent to", () => {
     expect(driven.collect(rows)).toEqual([]);
   });
 
+  test("sessionsSentTo: the sessions of one project this chat sent to, never another chat's", () => {
+    const driven = new DrivenSessions(() => 10_000);
+    driven.remember("alpha-s1", wait, "a");
+    driven.drive("alpha-s2", "5", wait, "b");
+    driven.remember("beta-s1", { sessionId: "chat1", project: "/work/beta" }, "c");
+    driven.remember("alpha-s9", { sessionId: "chat2", project: "/work/alpha" }, "d");
+    expect(driven.sessionsSentTo("chat1", "/work/alpha")).toEqual(["alpha-s1", "alpha-s2"]);
+    expect(driven.sessionsSentTo("chat2", "/work/alpha")).toEqual(["alpha-s9"]);
+    driven.dropAssistantSession("chat1");
+    expect(driven.sessionsSentTo("chat1", "/work/alpha")).toEqual([]);
+  });
+
   test("a watched send hands over an older row of its own task, never one of the operator's turn", () => {
     const now = 10_000;
     const driven = new DrivenSessions(() => now);
@@ -400,6 +412,34 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       expect(outputs).toContain('"requestId":"blocking1"');
       expect(outputs).toContain("answer the card with project_request_answer");
       expect(outputs).toContain('"queued":true');
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("project_session_set_model switches the session the chat sent work to, through the send method marked setModel", async () => {
+    const { h, alpha } = harnessFor([
+      toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx update" }),
+      textRound("Sent."),
+      toolRound("c2", "project_session_set_model", { project: "alpha", model: "openai-codex/gpt-6.1-terra" }),
+      textRound("Switched."),
+    ]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const first = h.prompt(sessionId, "update keryx in alpha");
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1", queued: true } });
+      await h.waitFor((f) => f.id === first);
+      const second = h.prompt(sessionId, "put alpha on gpt-6.1-terra");
+      const switched = await h.waitFor((f) => f.method === SEND && f.id !== send.id);
+      expect(switched.params).toMatchObject({ sessionId, project: alpha, text: "", newSession: false, setModel: true, projectSessionId: "alpha-s1", model: "openai-codex/gpt-6.1-terra" });
+      h.respond(switched.id, { result: { opened: true, sessionId: "alpha-s1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } } });
+      await h.waitFor((f) => f.id === second);
+      const output = callsOf(h.frames, "project_session_set_model").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
+      expect(output).toContain('"applied":true');
+      expect(output).toContain('"sessionId":"alpha-s1"');
     } finally {
       await h.end();
     }

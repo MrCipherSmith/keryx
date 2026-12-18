@@ -15,7 +15,7 @@ import { callerSessionEnv } from "../lib/caller-session";
 // launches of the CLI) never see each other's state.
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { resolve as resolvePath } from "node:path";
+import { basename, resolve as resolvePath } from "node:path";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
@@ -188,6 +188,7 @@ import {
   type ProjectRequestRoute,
   type ProjectRequestsPort,
   type SendToProjectFn,
+  type SetSessionModelFn,
 } from "./assistant-tools";
 import { loadShellConfig } from "../lib/shell-config";
 import {
@@ -1272,6 +1273,44 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   };
 
   /**
+   * `project_session_set_model` for one assistant session: the same agent → client request as a send
+   * (`_keryx/assistant/send_to_project`), marked `setModel`, with no text. Keryx Desktop switches the held project session
+   * `projectSessionId` to `model` for that session only (`rememberModel: false`), and only between turns. Nothing is
+   * watched and no reply follows. An aborted `signal` withdraws it; a late answer is logged and noted in the chat.
+   */
+  const setSessionModelFor = (sessionId: string): SetSessionModelFn => async (request, signal) => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const reportLate: LateAnswerListener = (late) => {
+      const answer = late.kind === "result" && typeof late.result === "object" && late.result !== null ? (late.result as Record<string, unknown>) : {};
+      const model = typeof answer["model"] === "object" && answer["model"] !== null ? (answer["model"] as Record<string, unknown>) : {};
+      const name = basename(request.project) || request.project;
+      const note =
+        model["applied"] === true
+          ? `The model switch for ${name} was applied after all: the session runs on ${request.model}.`
+          : `[warning] The model switch for ${name} got a late answer; the session may still run on its earlier model.`;
+      options.logError(`acp: session ${sessionId}: ${note}`);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+    };
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, "the model switch was withdrawn", reportLate);
+    };
+    const params = { sessionId, project: request.project, text: "", newSession: false, setModel: true, projectSessionId: request.projectSessionId, model: request.model };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    try {
+      return await pending;
+    } finally {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    }
+  };
+
+  /**
    * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):
    * the assistant tools offer them beside the registry's. Undefined until a client states them. One list per connection:
    * the views that drive the chat in turn share the app's one process and send the same list.
@@ -1308,6 +1347,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           projectRequests: projectRequestsFor(sessionId),
+          setSessionModel: setSessionModelFor(sessionId),
+          drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
           ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
