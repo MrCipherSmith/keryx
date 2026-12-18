@@ -642,6 +642,10 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   }
   if (ask) {
     if (optionIds.length > 0) {
+      // A floor-class question answered by a button whose text was shortened: say so right above the buttons.
+      if ((askBody?.questionCut === true || cutBySession) && isFloorClass(effectiveClass(request))) {
+        lines.push(`<b>Question shortened</b>: ${escapeHtml("open in Keryx for the full text.")}`);
+      }
       lines.push(`<b>Answer</b>: ${escapeHtml("press an option (★ is the recommended one).")} <b>Cancel question</b>: ${escapeHtml("dismisses it.")}`);
     } else {
       const withheld = optionButtonsWithheld(request);
@@ -663,6 +667,7 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   });
   const optionRows = (askArgs?.options ?? [])
     .filter((_, index) => index < optionIds.length)
+    // `oneLine` redacts (redactSensitiveText) and marks hidden characters: a label is the session's text.
     .map((option, index) => [{ text: `${option.recommended ? "★ " : ""}${oneLine(option.label, OPTION_BUTTON_LABEL_MAX)}`, callback_data: callbackData("opt", request.id, index) }]);
   const plain = verbs.filter((verb): verb is Exclude<CallbackVerb, "opt"> => verb !== "opt");
   const firstRow = plain.filter((verb) => verb !== "other").map(button);

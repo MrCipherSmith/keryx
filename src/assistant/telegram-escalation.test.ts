@@ -282,6 +282,25 @@ describe("a question offers one button per option (owner decision 2026-12-18)", 
     ]);
   });
 
+  test("a floor-class question whose body was shortened says so above its option buttons; a whole one does not", () => {
+    const options = [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B", recommended: false }];
+    const long = renderEscalation(askRow(options, { class: "destructive" }, { question: "Q".repeat(5_000) }), { reason: "floor-class" });
+    expect(long.text).toContain("<b>Question shortened</b>: open in Keryx for the full text.");
+    expect(long.text.indexOf("Question shortened")).toBeLessThan(long.text.indexOf("<b>Answer</b>"));
+    expect(long.verbs).toEqual(["deny", "opt"]);
+    const whole = renderEscalation(askRow(options, { class: "destructive" }), { reason: "floor-class" });
+    expect(whole.text).not.toContain("Question shortened");
+    const routine = renderEscalation(askRow(options, {}, { question: "Q".repeat(5_000) }), { reason: "suggest-only" });
+    expect(routine.text).not.toContain("Question shortened");
+  });
+
+  test("an option button's label is redacted like the message", () => {
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+    const rendered = renderEscalation(askRow([{ id: "a", label: `use ${secret}`, recommended: false }]), { reason: "suggest-only" });
+    const [first] = rendered.inlineKeyboard.flat();
+    expect(first?.text ?? "").not.toContain("abcdefghijklmnopqrstuvwxyz");
+  });
+
   test("a long label is clipped on its button but listed whole in the message", () => {
     const label = `${"long label words ".repeat(5)}end`;
     const rendered = renderEscalation(askRow([{ id: "a", label, recommended: false }]), { reason: "suggest-only" });
