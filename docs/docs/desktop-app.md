@@ -597,6 +597,14 @@ comes back to the assistant and is passed on to you. In Telegram the replies
 are threaded under your message, and a live status message (time, tokens, phase
 and the last steps) is pinned while a turn runs.
 
+Since Desktop 0.4.7 the chat also reads a project's keryx state (flows, review
+status, the code graph, wiki and memory search, related tests) through an
+allowlist of read-only commands, answers a project session's question with one
+of its options after you confirm a card, and can start a flow, block one or
+rebuild the code graph in a project after you confirm a card naming the exact
+command. Each project session it drives gets a topic of its own in Telegram,
+and a question card there has one button per option.
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves
