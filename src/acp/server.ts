@@ -184,8 +184,10 @@ import {
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
+  type NewSessionModel,
   type SendToProjectFn,
 } from "./assistant-tools";
+import { loadShellConfig } from "../lib/shell-config";
 import {
   clientReturnsProjectReplies,
   parseProjectReply,
@@ -364,6 +366,13 @@ export interface AcpServerOptions {
   readonly assistantSessionFeed?: SessionFeedDeps;
   /** Assistant profile test seam: how and how long `projects_list` / `project_session_send` check the registered paths. */
   readonly assistantProjectRefresh?: ProjectRefreshSeams;
+  /**
+   * Assistant profile: the `<provider>/<model>` a project session starts on by default (keryx shell's saved selection,
+   * the one a project session's model pick saves), read for each send that opens a new session; undefined when none is
+   * saved. A new session the call names no model for runs on it, so a project kept on a model on purpose stays on it;
+   * the chat's model only when there is none. `loadShellConfig(shellConfigDir)`'s provider/model otherwise. Test seam.
+   */
+  readonly projectDefaultModel?: () => string | undefined;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -1236,10 +1245,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
     // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
-    // So does a model for a new session: the one the call named, else the chat's own, so the project session does not
-    // start on whatever that project's default is.
-    const model = request.newSession ? { model: request.model ?? chatModelValue(sessionId) } : {};
-    const params = { sessionId, ...request, mode: modeOf(sessionId), ...model };
+    // The new session's model is already in the request (`newSessionModelFor`).
+    const params = { sessionId, ...request, mode: modeOf(sessionId) };
     const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
@@ -1291,11 +1298,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
           sendToProject: sendToProjectFor(sessionId),
+          newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true, projectRequests: projectRequestsFor(sessionId) } : {}),
         }
       : {}),
   });
+
+  /**
+   * The model a new project session the call names none for starts on (owner decision 2026-12-18): the project's saved
+   * default when there is one (`projectDefaultModel`, read now, so a default saved after a project's keryx started
+   * still counts), else this chat's own. The tool checks the value; a reader that throws is reported, never guessed past.
+   */
+  const newSessionModelFor = (sessionId: string): NewSessionModel => {
+    let saved: string | undefined;
+    try {
+      saved = options.projectDefaultModel !== undefined ? options.projectDefaultModel() : savedShellModel(options.shellConfigDir);
+    } catch (error) {
+      return { dropped: `the project's saved default model could not be read (${error instanceof Error ? error.message : String(error)})` };
+    }
+    return saved !== undefined ? { value: saved, source: "project-default" } : { value: chatModelValue(sessionId), source: "chat" };
+  };
 
   /** `project_request_answer` for one assistant session: only a request handed to this session is answered. */
   const projectRequestsFor = (sessionId: string): NonNullable<AcpAssistantToolsInput["projectRequests"]> => {
@@ -4783,4 +4806,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...[...keryxMcpRuntimes.values()].map((runtime) => runtime?.close()),
     ]);
   }
+}
+
+/**
+ * keryx shell's saved provider/model (`auth.json`, what `rememberAcpModel` writes): the model every project session
+ * starts on unless it is switched. There is no per-project model setting; this one is the user's, shared by all projects.
+ */
+function savedShellModel(configDir: string | undefined): string | undefined {
+  const { provider, model } = loadShellConfig(configDir);
+  return typeof provider === "string" && provider.length > 0 && typeof model === "string" && model.length > 0 ? acpModelValue(provider, model) : undefined;
 }

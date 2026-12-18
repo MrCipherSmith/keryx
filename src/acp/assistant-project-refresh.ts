@@ -19,8 +19,14 @@
 // answers. So a check still in flight is remembered per path (review r2 F-021, F-035): a later call races that same
 // check against its own deadline instead of starting another, and the entry is dropped once the check settles.
 // However many calls arrive, a path that does not answer holds at most one worker per check.
+//
+// One folder can be named two ways: `/tmp/x` and `/private/tmp/x`, a symlink, or another case on a case-insensitive
+// disk. The registry records a project by its real path (`projectIdentity`); Desktop states the path it opened. So the
+// check also reads each folder's real path, and rows that name the same folder are one row, named as the registry
+// names it. The real paths learned are remembered, so the synchronous read (`lastKnownAssistantProjects`) merges them
+// the same way without touching the file system.
 
-import { stat } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { isInitializedProjectAsync, loadProjectRegistry, type ProjectEntry } from "../lib/project-registry";
 import type { DesktopProject } from "./assistant-projects";
@@ -54,35 +60,54 @@ export interface ProjectRefreshSeams {
   readonly initialized?: (projectPath: string) => Promise<boolean>;
   /** True when `projectPath` is a directory. A `stat` otherwise. */
   readonly exists?: (projectPath: string) => Promise<boolean>;
+  /** The folder's real path (symlinks and case resolved); undefined when it cannot be read. A `realpath` otherwise. */
+  readonly identity?: (projectPath: string) => Promise<string | undefined>;
   /** `PROJECT_REFRESH_TIMEOUT_MS` otherwise. */
   readonly timeoutMs?: number;
 }
 
-type PathCheck = (projectPath: string) => Promise<boolean>;
+type PathCheck<T> = (projectPath: string) => Promise<T>;
 
 /** Checks still in flight, per checker and path. A checker's map lives as long as the checker does. */
-const checksInFlight = new WeakMap<PathCheck, Map<string, Promise<boolean>>>();
+const checksInFlight = new WeakMap<PathCheck<unknown>, Map<string, Promise<unknown>>>();
 
 /**
  * The check of `projectPath`: the one still in flight for it, or a new one that is remembered until it settles. A
- * check that throws is a path that is not there, the same as the shared helper.
+ * check that throws answers `failed` (for a boolean check: a path that is not there, the same as the shared helper).
  */
-function checkOnce(check: PathCheck, projectPath: string): Promise<boolean> {
-  let inFlight = checksInFlight.get(check);
+function checkOnce<T>(check: PathCheck<T>, projectPath: string, failed: T): Promise<T> {
+  let inFlight = checksInFlight.get(check as PathCheck<unknown>);
   if (inFlight === undefined) {
     inFlight = new Map();
-    checksInFlight.set(check, inFlight);
+    checksInFlight.set(check as PathCheck<unknown>, inFlight);
   }
   const running = inFlight.get(projectPath);
-  if (running !== undefined) return running;
+  if (running !== undefined) return running as Promise<T>;
   const pending = inFlight;
-  const started = check(projectPath)
-    .catch(() => false)
+  const started: Promise<T> = check(projectPath)
+    .catch(() => failed)
     .finally(() => {
       if (pending.get(projectPath) === started) pending.delete(projectPath);
     });
   pending.set(projectPath, started);
   return started;
+}
+
+async function realPathOf(projectPath: string): Promise<string | undefined> {
+  try {
+    return await realpath(projectPath);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The real paths the checks learned, by resolved path; bounded, so a long session does not collect one per path forever. */
+const knownIdentities = new Map<string, string>();
+const KNOWN_IDENTITIES_MAX = 2_000;
+
+function learnIdentity(projectPath: string, identity: string): void {
+  if (knownIdentities.size >= KNOWN_IDENTITIES_MAX) knownIdentities.clear();
+  knownIdentities.set(path.resolve(projectPath), identity);
 }
 
 async function isFolder(projectPath: string): Promise<boolean> {
@@ -93,9 +118,32 @@ async function isFolder(projectPath: string): Promise<boolean> {
   }
 }
 
-/** A path as compared across the two sources: resolved, without a trailing separator. */
+/** A path as compared across the two sources: its real path when a check learned it, else resolved. */
 function samePathKey(projectPath: string): string {
-  return path.resolve(projectPath);
+  const resolved = path.resolve(projectPath);
+  return knownIdentities.get(resolved) ?? resolved;
+}
+
+/**
+ * Rows that name one folder (`keyOf`) as one row: the registered row stays, named and addressed as the registry has it,
+ * and takes `desktop` from the others. Two registered rows are never merged (each keeps its projectId).
+ */
+function collapse(rows: readonly AssistantProject[], keyOf: (row: AssistantProject) => string): AssistantProject[] {
+  const out: AssistantProject[] = [];
+  const byKey = new Map<string, number>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const at = byKey.get(key);
+    const kept = at === undefined ? undefined : out[at];
+    if (at === undefined || kept === undefined || (kept.registered && row.registered)) {
+      if (at === undefined) byKey.set(key, out.length);
+      out.push(row);
+      continue;
+    }
+    const base = row.registered ? row : kept;
+    out[at] = { ...base, registered: kept.registered || row.registered, desktop: kept.desktop || row.desktop };
+  }
+  return out;
 }
 
 function fromRegistry(entry: ProjectEntry): AssistantProject {
@@ -115,19 +163,14 @@ function fromRegistry(entry: ProjectEntry): AssistantProject {
  * the registry names it. Desktop's projects that are not registered follow, in Desktop's order.
  */
 export function mergeAssistantProjects(registry: readonly ProjectEntry[], desktop: readonly DesktopProject[] | undefined): AssistantProject[] {
-  const rows = registry.map(fromRegistry);
-  const byPath = new Map(rows.map((row, index) => [samePathKey(row.path), index]));
-  for (const project of desktop ?? []) {
-    const key = samePathKey(project.path);
-    const at = byPath.get(key);
-    if (at !== undefined) {
-      rows[at] = { ...rows[at]!, desktop: true };
-      continue;
-    }
-    byPath.set(key, rows.length);
-    rows.push({ path: project.path, displayName: project.name ?? (path.basename(key) || key), registered: false, desktop: true });
-  }
-  return rows;
+  const rows: AssistantProject[] = [
+    ...registry.map(fromRegistry),
+    ...(desktop ?? []).map((project): AssistantProject => {
+      const resolved = path.resolve(project.path);
+      return { path: project.path, displayName: project.name ?? (path.basename(resolved) || resolved), registered: false, desktop: true };
+    }),
+  ];
+  return collapse(rows, (row) => samePathKey(row.path));
 }
 
 /** The projects exactly as recorded: one small file read, no check of any project path. */
@@ -149,25 +192,38 @@ export async function listAssistantProjects(
   const rows = lastKnownAssistantProjects(dir, desktop, onWarn);
   const initialized = seams.initialized ?? isInitializedProjectAsync;
   const exists = seams.exists ?? isFolder;
+  const identity = seams.identity ?? realPathOf;
   const waitMs = seams.timeoutMs ?? PROJECT_REFRESH_TIMEOUT_MS;
   const TIMED_OUT = Symbol("timed-out");
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<typeof TIMED_OUT>((resolve) => {
     timer = setTimeout(() => resolve(TIMED_OUT), waitMs);
   });
-  const probe = async (projectPath: string): Promise<"initialized" | "folder" | "gone"> => {
-    if (await checkOnce(initialized, projectPath)) return "initialized";
-    return (await checkOnce(exists, projectPath)) ? "folder" : "gone";
+  const probe = async (projectPath: string): Promise<{ state: "initialized" | "folder" | "gone"; real?: string }> => {
+    // The real path is read beside the folder checks, not before them: it adds no wait of its own.
+    const [real, state] = await Promise.all([
+      checkOnce(identity, projectPath, undefined),
+      (async (): Promise<"initialized" | "folder" | "gone"> => {
+        if (await checkOnce(initialized, projectPath, false)) return "initialized";
+        return (await checkOnce(exists, projectPath, false)) ? "folder" : "gone";
+      })(),
+    ]);
+    if (real === undefined) return { state };
+    learnIdentity(projectPath, real);
+    return { state, real };
   };
   try {
-    const checked = await Promise.all(
+    const keys = new Map<AssistantProject, string>();
+    const probed = await Promise.all(
       rows.map(async (row): Promise<AssistantProject> => {
         const answer = await Promise.race([probe(row.path), deadline]);
         if (answer === TIMED_OUT) return { ...row, stale: true };
-        if (answer === "gone") return { ...row, gone: true };
-        return { ...row, initialized: answer === "initialized" };
+        const checkedRow: AssistantProject = answer.state === "gone" ? { ...row, gone: true } : { ...row, initialized: answer.state === "initialized" };
+        if (answer.real !== undefined) keys.set(checkedRow, answer.real);
+        return checkedRow;
       }),
     );
+    const checked = collapse(probed, (row) => keys.get(row) ?? samePathKey(row.path));
     const stale = checked.filter((row) => row.stale === true).length;
     if (stale > 0) {
       onWarn(

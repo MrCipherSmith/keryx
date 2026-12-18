@@ -11,29 +11,31 @@
 // unit tests call the tools directly with injected registry, feed and client seams.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { listMirror } from "../assistant/chat-mailbox";
 import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { registerProject } from "../lib/project-registry";
+import { saveShellConfig } from "../lib/shell-config";
 import {
   ASSISTANT_SEND_TO_PROJECT_ANSWER_MS,
   ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
   SEND_TO_PROJECT_ANSWER_GRACE_MS,
   SEND_TO_PROJECT_DEFAULT_WAIT_MS,
   SEND_TO_PROJECT_MAX_ANSWER_MS,
+  MODEL_VALUE_MAX,
   assistantTools,
   clientSendsToProject,
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
+  type NewSessionModel,
   type SendToProjectRequest,
 } from "./assistant-tools";
-import { listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { MAX_DESKTOP_PROJECTS, parseDesktopProjects } from "./assistant-projects";
-import { mergeAssistantProjects } from "./assistant-project-refresh";
+import { lastKnownAssistantProjects, listAssistantProjects, mergeAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS, keryxAcpProfileMeta } from "./profile";
@@ -1111,6 +1113,30 @@ describe("the assistant offers the projects Keryx Desktop knows, and never a reg
     ]);
   });
 
+  // Review of PR #1636: the registry records a project by its real path, Desktop by the path it opened. A folder named
+  // two ways (a symlink, /tmp and /private/tmp, another case on APFS) was listed twice, and a send by name was ambiguous.
+  test("the checked list merges the two sources by real path: a folder named two ways is one row", async () => {
+    const { configDir, alpha } = machine();
+    const link = path.join(path.dirname(configDir), "alpha-link");
+    symlinkSync(alpha, link);
+    const warnings: string[] = [];
+    const rows = await listAssistantProjects(configDir, [{ path: link, name: "Alpha" }, { path: alpha }], (message) => warnings.push(message));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ path: alpha, displayName: "alpha", registered: true, desktop: true, initialized: true });
+    expect(warnings).toEqual([]);
+    // The synchronous read merges by the real paths the check learned, without touching the disk.
+    expect(lastKnownAssistantProjects(configDir, [{ path: link }], () => {})).toHaveLength(1);
+    // Two Desktop-only names of one unregistered folder are one row too, named as Desktop first named it.
+    const other = tempDir("keryx-assistant-unregistered-");
+    const otherLink = `${other}-link`;
+    symlinkSync(other, otherLink);
+    cleanup.push(otherLink);
+    const unregistered = await listAssistantProjects(configDir, [{ path: otherLink, name: "Other" }, { path: other }], () => {});
+    expect(unregistered.filter((row) => !row.registered)).toEqual([
+      { path: otherLink, displayName: "Other", registered: false, desktop: true, initialized: false },
+    ]);
+  });
+
   test("projects_list leaves out folders that are gone and counts them; a Desktop-only project is sent to by name", async () => {
     const sent: SendToProjectRequest[] = [];
     const projects: AssistantProject[] = [
@@ -1184,8 +1210,10 @@ describe("the assistant offers the projects Keryx Desktop knows, and never a reg
   });
 });
 
-describe("a new session the assistant opens runs on the chat's model, or on the one the call names", () => {
-  const tools = (answer: Record<string, unknown>, sent: SendToProjectRequest[]) =>
+// Owner decision 2026-12-18: a new session the call names no model for keeps the project's saved default (a project
+// kept on a local model on purpose stays on it); the chat's model is used only when there is none. A named model wins.
+describe("a new session's model: the one the call names, else the project's saved default, else the chat's", () => {
+  const tools = (answer: Record<string, unknown>, sent: SendToProjectRequest[], newSessionModel?: () => NewSessionModel) =>
     Object.fromEntries(
       assistantTools({
         listProjects: () => [registered("alpha", "/work/alpha")],
@@ -1194,18 +1222,35 @@ describe("a new session the assistant opens runs on the chat's model, or on the 
           sent.push(request);
           return { kind: "result", result: answer };
         },
+        ...(newSessionModel !== undefined ? { newSessionModel } : {}),
       }).map((tool) => [tool.definition.name, tool]),
     );
+  const applied = (value: string) => ({ opened: true, sessionId: "s-1", model: { value, applied: true } });
+  const bodyOf = (result: { output: string }) => JSON.parse(result.output) as Record<string, unknown>;
 
   test("a named model goes with a new session; a model without newSession, or not a model value, is refused before approval", async () => {
     const sent: SendToProjectRequest[] = [];
-    const send = tools({ opened: true, sessionId: "s-1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } }, sent)["project_session_send"]!;
+    const send = tools(applied("openai-codex/gpt-6.1-terra"), sent, () => ({ value: "ollama/qwen-local", source: "project-default" }))["project_session_send"]!;
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", model: "openai-codex/gpt-6.1-terra" })?.output).toContain("applies only to a new session");
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "" })?.output).toContain("`model` must be");
     expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: "a\u001bb" })?.output).toContain("`model` must be");
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "hi", newSession: true, model: `p/${"m".repeat(MODEL_VALUE_MAX)}` })?.output).toContain("`model` must be");
     const result = await send.invoke({ project: "alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" });
     expect(sent).toEqual([{ project: "/work/alpha", text: "hi", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
-    expect(JSON.parse(result.output)).toEqual({ sent: true, project: "/work/alpha", newSession: true, sessionId: "s-1", model: "openai-codex/gpt-6.1-terra" });
+    expect(bodyOf(result)).toEqual({ sent: true, project: "/work/alpha", newSession: true, sessionId: "s-1", model: "openai-codex/gpt-6.1-terra", modelSource: "requested" });
+  });
+
+  test("no model named: the project's saved default when it has one, else the chat's; the result says which and why", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const local = tools(applied("ollama/qwen-local"), sent, () => ({ value: "ollama/qwen-local", source: "project-default" }))["project_session_send"]!;
+    expect(bodyOf(await local.invoke({ project: "alpha", text: "hi", newSession: true }))).toMatchObject({ model: "ollama/qwen-local", modelSource: "project-default" });
+    const chat = tools(applied("openai-codex/gpt-6.1-terra"), sent, () => ({ value: "openai-codex/gpt-6.1-terra", source: "chat" }))["project_session_send"]!;
+    expect(bodyOf(await chat.invoke({ project: "alpha", text: "hi", newSession: true }))).toMatchObject({ model: "openai-codex/gpt-6.1-terra", modelSource: "chat" });
+    expect(sent.map((request) => request.model)).toEqual(["ollama/qwen-local", "openai-codex/gpt-6.1-terra"]);
+    // A send to the running session carries no model and says nothing of one.
+    const running = bodyOf(await local.invoke({ project: "alpha", text: "hi" }));
+    expect(running).not.toHaveProperty("model");
+    expect(sent[2]).not.toHaveProperty("model");
   });
 
   test("a model the project cannot run: the session runs on its default and the result says so", async () => {
@@ -1213,16 +1258,60 @@ describe("a new session the assistant opens runs on the chat's model, or on the 
     const send = tools(
       { opened: true, sessionId: "s-2", model: { value: "openai-codex/gpt-6.1-terra", applied: false, reason: "openai-codex is not connected in this project" } },
       sent,
+      () => ({ value: "openai-codex/gpt-6.1-terra", source: "chat" }),
     )["project_session_send"]!;
-    const body = JSON.parse((await send.invoke({ project: "alpha", text: "hi", newSession: true })).output) as Record<string, unknown>;
+    const body = bodyOf(await send.invoke({ project: "alpha", text: "hi", newSession: true }));
     expect(body["sent"]).toBe(true);
     expect(body["model"]).toBe("default");
+    expect(body).not.toHaveProperty("modelSource");
     expect(String(body["modelNote"])).toBe(
-      "the project could not run openai-codex/gpt-6.1-terra: openai-codex is not connected in this project; the new session runs on that project's default model instead",
+      "the project could not run openai-codex/gpt-6.1-terra (chat): openai-codex is not connected in this project; the new session runs on that project's default model instead",
     );
   });
 
-  test("wire: the chat's own model travels with a new session only; a model the call names replaces it", async () => {
+  // Review of PR #1636 (MINOR 4): a chat model that is not a sendable value was dropped by Desktop without a word.
+  test("a model that cannot be sent is not sent: the result says default and why", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const long = tools({ opened: true, sessionId: "s-3" }, sent, () => ({ value: `p/${"m".repeat(MODEL_VALUE_MAX)}`, source: "chat" }))["project_session_send"]!;
+    const body = bodyOf(await long.invoke({ project: "alpha", text: "hi", newSession: true }));
+    expect(sent[0]).not.toHaveProperty("model");
+    expect(body["model"]).toBe("default");
+    expect(String(body["modelNote"])).toBe(
+      `no model was sent: the chat's model is not a model value Keryx Desktop accepts (it is longer than ${MODEL_VALUE_MAX} characters); the new session runs on that project's default model`,
+    );
+    const unreadable = tools({ opened: true, sessionId: "s-4" }, sent, () => ({ dropped: "the project's saved default model could not be read (EACCES)" }))["project_session_send"]!;
+    expect(String(bodyOf(await unreadable.invoke({ project: "alpha", text: "hi", newSession: true }))["modelNote"])).toContain("could not be read (EACCES)");
+  });
+
+  test("wire: the saved default wins over the chat's model, read at each send; the chat's only without one", async () => {
+    const { configDir } = machine();
+    const h = assistantHarness({
+      configDir,
+      rounds: [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "one", newSession: true }),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "two", newSession: true }),
+        textRound("done"),
+      ],
+    });
+    try {
+      await h.initialize();
+      const { sessionId, result } = await h.newSession();
+      let saved = false;
+      const { sends } = await drive(h, sessionId, "go", () => ACP_PERMISSION_OPTION_IDS.allowOnce, () => {
+        // The default is saved after the chat started and after the first send: the second send reads it.
+        if (!saved) {
+          saved = true;
+          saveShellConfig({ provider: "ollama", model: "qwen-local" }, configDir);
+        }
+        return { result: { opened: true, sessionId: "p-1" } };
+      });
+      expect(sends.map((frame) => sendParams(frame)["model"])).toEqual([currentModel(result), "ollama/qwen-local"]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("wire: with no saved default the chat's own model travels with a new session only; a model the call names replaces it", async () => {
     const { configDir } = machine();
     const h = assistantHarness({
       configDir,

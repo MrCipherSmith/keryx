@@ -89,10 +89,32 @@ export interface SendToProjectRequest {
    */
   readonly mode?: string;
   /**
-   * The model a NEW session runs on, as a `<provider>/<model>` choice value: the one the call named, else the asking
-   * chat's own (the server adds it). Keryx Desktop sets it on the new session and says whether the project could run it.
+   * The model a NEW session runs on, as a `<provider>/<model>` choice value ({@link NewSessionModel}): the one the call
+   * named, else the project's saved default, else the asking chat's own. Keryx Desktop sets it on the new session for
+   * that session only and says whether the project could run it.
    */
   readonly model?: string;
+}
+
+/** Where a new session's model came from: the call, the project's saved default, or the asking chat. */
+export type ModelSource = "requested" | "project-default" | "chat";
+
+/**
+ * The model a new session the call names none for starts on: the project's saved default when it has one, else the
+ * chat's own (owner decision 2026-12-18: a project kept on a model on purpose stays on it). `dropped`: neither can be
+ * sent (unreadable or not a model value), so none is, and the session starts on whatever its keryx starts on.
+ */
+export type NewSessionModel = { readonly value: string; readonly source: Exclude<ModelSource, "requested"> } | { readonly dropped: string };
+
+/** The longest model value a send carries; Keryx Desktop refuses a longer one. */
+export const MODEL_VALUE_MAX = 200;
+
+/** Why `value` cannot be sent as a model value (empty, over {@link MODEL_VALUE_MAX}, control characters); undefined when it can. */
+export function modelValueProblem(value: string): string | undefined {
+  if (value.trim().length === 0) return "it is empty";
+  if (value.length > MODEL_VALUE_MAX) return `it is longer than ${MODEL_VALUE_MAX} characters`;
+  if (sanitizeForDisplay(value) !== value) return "it holds control characters";
+  return undefined;
 }
 
 /** Sends the request to the client; `signal` withdraws it (the turn was cancelled, or the wait ran out). */
@@ -114,6 +136,11 @@ export interface AcpAssistantToolsInput {
   readonly listSessions: () => Promise<SessionFeed>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
+  /**
+   * The model a new session starts on when the call names none ({@link NewSessionModel}), read for each send. Absent:
+   * none is sent, and the session starts on whatever its project's keryx starts on.
+   */
+  readonly newSessionModel?: () => NewSessionModel;
   /** The wait for the client's answer ({@link sendToProjectWaitMs}); `SEND_TO_PROJECT_DEFAULT_WAIT_MS` otherwise. */
   readonly sendTimeoutMs?: number;
   /**
@@ -152,11 +179,9 @@ interface SendInput {
   readonly project: string;
   readonly text: string;
   readonly newSession: boolean;
-  /** The model the call named for the new session; absent: the chat's own. */
+  /** The model the call named for the new session; absent: the project's saved default, else the chat's own. */
   readonly model?: string;
 }
-
-const MODEL_MAX = 200;
 
 function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
   const { project, text, newSession, model } = input;
@@ -170,7 +195,7 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
     return { ok: false, error: "project_session_send refused: `newSession` must be true or false" };
   }
   if (model !== undefined) {
-    if (typeof model !== "string" || model.trim().length === 0 || model.length > MODEL_MAX || sanitizeForDisplay(model) !== model) {
+    if (typeof model !== "string" || modelValueProblem(model) !== undefined) {
       return { ok: false, error: "project_session_send refused: `model` must be a model value such as provider/model" };
     }
     if (newSession !== true) {
@@ -237,6 +262,7 @@ function sendResult(
   timedOut: boolean,
   waitMs: number,
   repliesFollow: boolean,
+  model?: ModelPick,
 ): InteractiveToolResult {
   const followUp = repliesFollow ? { reply: PROJECT_REPLY_FOLLOWS } : {};
   const where = display(entry.path);
@@ -261,7 +287,7 @@ function sendResult(
     return failure(`project_session_send failed: the client's answer for ${where} was not understood; whether the text reached a session is unknown`);
   }
   const sessionId = typeof answer["sessionId"] === "string" ? display(answer["sessionId"]) : undefined;
-  const sessionPart = { ...(sessionId !== undefined ? { sessionId } : {}), ...modelPart(answer["model"]) };
+  const sessionPart = { ...(sessionId !== undefined ? { sessionId } : {}), ...(newSession && model !== undefined ? modelPart(model, answer["model"]) : {}) };
   // A text the project session queued is not sent yet (review r1 F-004): it waits until the session is free (a turn,
   // a command such as /compact, or a load holds it), and is lost if the view or session closes first. A PAUSED queue
   // is not drained when the session is free: the text waits until the operator resumes that queue (review r2 F-028).
@@ -286,20 +312,29 @@ function sendResult(
   return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false };
 }
 
+/** The model a send asked a new session to run on, or why it asked for none. */
+type ModelPick = { readonly value: string; readonly source: ModelSource } | { readonly dropped: string };
+
 /**
- * What the client says of the new session's model: `model` when it runs the one asked for; otherwise `model: "default"`
- * and `modelNote` saying which one the project could not run and why, so the model tells the operator. Nothing when the
- * client said nothing (a send to a running session, or a Desktop older than the model hand-off).
+ * Which model the new session runs on, and why: `model` with `modelSource` (`requested`, `project-default` or `chat`)
+ * when it runs the one that was sent; otherwise `model: "default"` and `modelNote` saying which one was not used and
+ * why, so the model tells the operator. A sent model the client said nothing of (a Keryx Desktop older than the model
+ * hand-off) is named with `modelNote` saying it was not confirmed.
  */
-function modelPart(reported: unknown): { model?: string; modelNote?: string } {
-  if (typeof reported !== "object" || reported === null) return {};
-  const { value, applied, reason } = reported as Record<string, unknown>;
-  if (typeof value !== "string" || typeof applied !== "boolean") return {};
-  if (applied) return { model: display(value) };
+function modelPart(pick: ModelPick, reported: unknown): { model: string; modelSource?: ModelSource; modelNote?: string } {
+  if ("dropped" in pick) {
+    return { model: "default", modelNote: `no model was sent: ${display(pick.dropped)}; the new session runs on that project's default model` };
+  }
+  const answer = typeof reported === "object" && reported !== null ? (reported as Record<string, unknown>) : {};
+  const { applied, reason } = answer;
+  if (typeof applied !== "boolean") {
+    return { model: display(pick.value), modelSource: pick.source, modelNote: "Keryx Desktop did not confirm the model; the session may run on that project's default" };
+  }
+  if (applied) return { model: display(pick.value), modelSource: pick.source };
   const why = typeof reason === "string" && reason.length > 0 ? `: ${display(reason)}` : "";
   return {
     model: "default",
-    modelNote: `the project could not run ${display(value)}${why}; the new session runs on that project's default model instead`,
+    modelNote: `the project could not run ${display(pick.value)} (${pick.source})${why}; the new session runs on that project's default model instead`,
   };
 }
 
@@ -402,8 +437,9 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "Send text to a project's keryx session through Keryx Desktop: { project, text, newSession?, model? }. `project` is a path, " +
         "name or projectId from projects_list. Desktop opens or focuses that project's window (opening it when closed) and " +
         "submits the text to its session, or to a new session with newSession: true. A new session runs in this chat's permission " +
-        "mode and on this chat's model, or on `model` (a provider/model value) when you pass one; when the project cannot run that " +
-        "model the session runs on the project's default and the result says so in `modelNote`: tell the operator. " +
+        "mode. It runs on `model` (a provider/model value) when you pass one; otherwise on the project's saved default model when " +
+        "it has one, else on this chat's model. The result names it in `model` and why in `modelSource` (requested, project-default " +
+        "or chat); `model: \"default\"` with `modelNote` means that model was not used: tell the operator why. " +
         "While that session works on the text, its permission requests and questions come to you as [project request] turns: " +
         "answer them with project_request_answer. The result says `sent: true` when the " +
         "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
@@ -421,7 +457,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
           newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
           model: {
             type: "string",
-            description: "Only with newSession: true. The provider/model value the new session runs on; leave it out to use this chat's model.",
+            description: "Only with newSession: true. The provider/model value the new session runs on; leave it out to use the project's saved default (else this chat's model).",
           },
         },
         required: ["project", "text"],
@@ -444,11 +480,30 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       const { entry, send: request } = prepared.value;
       const timeout = AbortSignal.timeout(waitMs);
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
-      const named = request.model !== undefined ? { model: request.model } : {};
+      const pick = request.newSession ? pickModel(request.model, deps.newSessionModel) : undefined;
+      const named = pick !== undefined && "value" in pick ? { model: pick.value } : {};
       const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named }, signal);
-      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true);
+      return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true, pick);
     },
   };
+}
+
+/**
+ * A new session's model: the one the call named wins (the client checks the project can run it); else the project's
+ * saved default, else the chat's own ({@link NewSessionModel}). A reader that throws drops the model with its reason.
+ */
+function pickModel(requested: string | undefined, saved: (() => NewSessionModel) | undefined): ModelPick | undefined {
+  if (requested !== undefined) return { value: requested, source: "requested" };
+  if (saved === undefined) return undefined;
+  let picked: NewSessionModel;
+  try {
+    picked = saved();
+  } catch (error) {
+    return { dropped: `the model to use could not be read (${error instanceof Error ? error.message : String(error)})` };
+  }
+  if ("dropped" in picked) return picked;
+  const problem = modelValueProblem(picked.value);
+  return problem === undefined ? picked : { dropped: `the ${picked.source === "chat" ? "chat's" : "project's saved"} model is not a model value Keryx Desktop accepts (${problem})` };
 }
 
 function parseAnswerInput(input: Record<string, unknown>): Parsed<{ requestId: string; answer: AnswerInput }> {
