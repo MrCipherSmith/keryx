@@ -1371,12 +1371,26 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       return conv !== undefined && isUntouched(conv) && !operatorConfigured.current.has(sessionId) && turnSlotFree(l.reg, sessionId);
     };
     if (reservedRef.current !== null || l.reg.shown !== sessionId || !stillUntouched()) return null;
+    return takeReservation(sessionId, stillUntouched);
+  }, []);
+  /**
+   * Hold held session `sessionId` for one assistant action that checks and then acts on it (a model switch,
+   * `project_session_set_model`): the operator's composer, sends, queue and mode/model switches wait as for
+   * `reserveForAssistant`, so nothing the operator starts lands between the check and the act. Null when the window
+   * does not hold it or another delivery holds a session. `untouched()` is true until `release()`.
+   */
+  const holdForAssistant = useCallback((sessionId: string): AssistantReservation | null => {
+    if (reservedRef.current !== null || !live.current.reg.held.has(sessionId)) return null;
+    return takeReservation(sessionId, () => true);
+  }, []);
+  /** Marks `sessionId` as the assistant's until `release()` (idempotent). The caller checked no one holds it. */
+  function takeReservation(sessionId: string, still: () => boolean): AssistantReservation {
     reservedRef.current = sessionId;
     setAssistantReserved(sessionId);
     let released = false;
     return {
       sessionId,
-      untouched: () => !released && stillUntouched(),
+      untouched: () => !released && still(),
       release: () => {
         if (released) return;
         released = true;
@@ -1386,7 +1400,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         }
       },
     };
-  }, []);
+  }
   /** The operator's own action on `sessionId` (the shown one when absent) waits while the assistant holds it. */
   const reservedFor = (sessionId: string | null | undefined): boolean => sessionId != null && reservedRef.current === sessionId;
 
@@ -1737,6 +1751,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     /** The session an assistant delivery holds now (`reserveForAssistant`), or null. */
     assistantReserved,
     reserveForAssistant,
+    holdForAssistant,
     /**
      * `sessionId`'s turn slot is free ({@link turnSlotFree}). `sendPrompt` checks only that the session is held with no
      * turn: the operator's own send during a command meets keryx's busy refusal and its retry notice, and a load's

@@ -570,6 +570,39 @@ describe("a model switch (project_session_set_model)", () => {
     expect(await kept({ waitingOnOperator: () => true })).toContain("card");
   });
 
+  test("the session is held from the checks until the switch returns, and released after it, whatever the outcome", async () => {
+    const events: string[] = [];
+    const hold = (sessionId: string) => {
+      events.push(`hold ${sessionId}`);
+      return { sessionId, untouched: () => true, release: () => events.push("release") };
+    };
+    const s = surface({
+      holdSession: hold,
+      canStartTurn: () => {
+        events.push("check");
+        return true;
+      },
+      setSessionModel: async () => {
+        events.push("switch");
+        return true;
+      },
+    });
+    expect(await deliverToSession(delivery, s)).toMatchObject({ model: { applied: true } });
+    expect(events).toEqual(["hold s-7", "check", "switch", "release"]);
+    events.length = 0;
+    await deliverToSession(delivery, surface({ holdSession: hold, waitingOnOperator: () => true }));
+    expect(events).toEqual(["hold s-7", "release"]);
+    events.length = 0;
+    await deliverToSession(delivery, surface({ holdSession: hold, setSessionModel: async () => { throw new Error("boom"); } }));
+    expect(events).toEqual(["hold s-7", "release"]);
+  });
+
+  test("a session that cannot be held (another delivery holds one) keeps its model", async () => {
+    const report = await deliverToSession(delivery, surface({ holdSession: () => null, setSessionModel: async () => { throw new Error("not switched"); } }));
+    if (!("sessionId" in report) || report.model?.applied !== false) throw new Error(`expected a kept model, got ${JSON.stringify(report)}`);
+    expect(report.model.reason).toContain("another assistant delivery");
+  });
+
   test("a model the project cannot run is reported as not applied; a chat that ended changes nothing", async () => {
     const refused = await deliverToSession(delivery, surface({ setSessionModel: async () => "openai-codex is not connected" }));
     expect(refused).toEqual({ sessionId: "s-7", model: { value: "openai-codex/gpt-6.1-terra", applied: false, reason: "openai-codex is not connected" } });

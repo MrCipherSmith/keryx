@@ -169,6 +169,13 @@ export interface DeliverySurface {
    * composer and sends wait. Null otherwise; absent: a new session is always opened.
    */
   reserveUntouched?(): AssistantReservation | null;
+  /**
+   * Holds held session `sessionId` for the assistant from a check until the act it checked for is done (a model switch):
+   * the operator's sends, queue and mode/model switches wait meanwhile. Null when it cannot be held now (another
+   * delivery holds a session, or the window does not hold it). Absent, or undefined: this host cannot hold a session,
+   * and the switch goes ahead on its checks alone.
+   */
+  holdSession?(sessionId: string): AssistantReservation | null | undefined;
   /** Sets a held session's mode exactly; false when it could not. Absent: a delivery's mode is not applied. */
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   /**
@@ -344,10 +351,17 @@ async function switchSessionModel(delivery: AssistantDelivery, surface: Delivery
   if (!(await surface.stillWanted(delivery.id))) return { error: "cancelled: the assistant chat that asked for the switch ended; nothing was changed" };
   const kept = (reason: string): AssistantDeliveryReport => ({ sessionId, model: { value, applied: false, reason } });
   const between = "a model is changed only between turns";
-  if (surface.waitingOnOperator?.(sessionId)) return kept(`the session waits on a permission or question card; ${between}`);
-  if (!surface.canStartTurn(sessionId)) return kept(`the session is running a turn or a command, or is not open in this window; ${between}`);
-  if ((surface.queuedPrompts?.(sessionId) ?? 0) > 0) return kept(`the session has a queued prompt; ${between}`);
-  return { sessionId, model: await applyModel(surface, sessionId, value, `Model set to ${value} by the assistant.`) };
+  // Held from the checks until the switch returns: an operator send or queued prompt cannot slip in between.
+  const hold = surface.holdSession ? surface.holdSession(sessionId) : undefined;
+  if (hold === null) return kept(`the session is busy with another assistant delivery or is not open in this window; ${between}`);
+  try {
+    if (surface.waitingOnOperator?.(sessionId)) return kept(`the session waits on a permission or question card; ${between}`);
+    if (!surface.canStartTurn(sessionId)) return kept(`the session is running a turn or a command, or is not open in this window; ${between}`);
+    if ((surface.queuedPrompts?.(sessionId) ?? 0) > 0) return kept(`the session has a queued prompt; ${between}`);
+    return { sessionId, model: await applyModel(surface, sessionId, value, `Model set to ${value} by the assistant.`) };
+  } finally {
+    hold?.release();
+  }
 }
 
 /** Switches `sessionId` to `value` and says whether it runs on it now. */

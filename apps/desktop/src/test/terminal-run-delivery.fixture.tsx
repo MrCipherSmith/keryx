@@ -1020,6 +1020,26 @@ async function assistantNewSession(): Promise<void> {
   await reply(third.id, { stopReason: "end_turn" });
   await settle();
   none();
+
+  // Review of PR #1637: project_session_set_model holds the session from its checks until set_config_option returns,
+  // so the operator's send cannot start a turn between the check and the switch; the hold ends with the switch.
+  const setsBefore = configSets.length;
+  holdConfig = true;
+  await React.act(async () => {
+    delivering = deliverToSession({ id: 4, text: "", newSession: false, setModel: true, targetSession: "s4", model: "openai-codex/gpt-6.1-terra" }, deliverySurface(host));
+  });
+  await waitFor(() => configSets.length === setsBefore + 1, "the model switch of s4");
+  assert.equal(session.assistantReserved, "s4", "s4 is held for the switch");
+  await React.act(async () => { operatorSent = session.sendPrompt("typed by the operator during the switch"); });
+  assert.equal(operatorSent, false, "the operator's send waits while the switch runs");
+  holdConfig = false;
+  await React.act(async () => {
+    await reply(configSets[setsBefore]!.id, {});
+    report = await delivering;
+  });
+  assert.deepEqual(report, { sessionId: "s4", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+  assert.equal(session.assistantReserved, null, "the hold ended with the switch");
+  none();
 }
 
 try {

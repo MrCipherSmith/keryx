@@ -33,6 +33,8 @@ export interface DeliveryHost {
   marks?: Readonly<Record<string, { waiting: boolean }>>;
   /** Holds an untouched shown session for one delivery (useAcpSession's `reserveForAssistant`). */
   reserveForAssistant?(sessionId: string): AssistantReservation | null;
+  /** Holds a held session for one assistant check-then-act (useAcpSession's `holdForAssistant`). */
+  holdForAssistant?(sessionId: string): AssistantReservation | null;
   /** The operator typed or attached something for `sessionId` in the composer (App's composer handle). */
   hasComposerDraft?(sessionId: string): boolean;
   canStartTurn(sessionId: string): boolean;
@@ -69,6 +71,8 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
         release: () => reserved.release(),
       };
     },
+    // undefined: this host cannot hold a session (not refused for it); null: it could not hold it now.
+    holdSession: (sessionId) => host().holdForAssistant?.(sessionId),
     setSessionMode: async (sessionId, modeId) => (await host().setSessionMode?.(sessionId, modeId)) ?? false,
     setSessionModel: async (sessionId, value, switched) =>
       (await (switched === undefined ? host().setSessionModel?.(sessionId, value) : host().setSessionModel?.(sessionId, value, switched))) ??
