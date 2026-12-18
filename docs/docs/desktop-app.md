@@ -485,6 +485,11 @@ they do in `keryx shell`.
 - The answer streams in. Reasoning is folded; tool calls show as compact rows
   you can expand for arguments and output.
 - The toolbar above the composer switches the model and the permission mode.
+  The model menu has a search box (every word you type must match) and a
+  **Free only** checkbox; free models carry a `free` hint. The list stays
+  narrowed to the selected provider. A bare `/model` opens this menu, and
+  `/model <name>` switches directly. A model counts as free when the provider's
+  model list prices input and output at zero, or its id ends in `:free`.
 - The plan the agent keeps and the session's token usage are shown alongside
   the conversation.
 - A finished turn has a row under it. **Copy reply** copies the turn's closing
