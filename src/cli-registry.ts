@@ -448,9 +448,11 @@ export const USAGE_BODY = `Usage:
                                                Spend, confirmations, signatures and gate outcomes,
                                                unified across flows; writes latest.md/latest.json
   keryx governance show [--json]                Reprint the most recently written governance report
-  keryx assistant start|stop|status [--json]|pending [--json]
+  keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]
                                                The operator assistant: a per-machine background process that
                                                hands the requests of opted-in sessions to you in its own Telegram topic
+  keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]
+                                               Answer a pending request as you (a terminal or Keryx Desktop only)
   keryx assistant revoke <request-id> --reason "<why>"
                                                Mark a recorded operator answer as revoked in the assistant's journal
   keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>

@@ -3,8 +3,9 @@
 // The assistant is one background process per machine (src/assistant/process.ts). This file is only
 // the thin verb layer over it:
 //
-//   start | stop | status [--json] | pending [--json] | history [--json] | revoke <id> --reason <why>
+//   start | stop | status [--json] | pending [--session <id>] [--json] | history [--json] | revoke <id> --reason <why>
 //   answer <id> allow|deny|answer [--json] (the answer text on stdin; Keryx Desktop's Status panel runs it)
+//   answer <id> option <id|label|number> [--json] (a question's option, named strictly)
 //   telegram set-token | telegram set-chat <chatId> <userId,...> [--expected-chat <id> --expected-users <list>]
 //   telegram set-users <userId,...> [--expected-users <list>] | telegram set-topic <name> [--expected-topic <name>]
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
@@ -30,7 +31,7 @@ import { buildPendingView, buildStatusView, renderPendingText, renderStatusText 
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { revokeDecision } from "../assistant/journal";
-import { answerRequest, ANSWER_VERBS, type AnswerVerb } from "../assistant/request-answer";
+import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
@@ -144,8 +145,15 @@ async function runStatus(args: string[]): Promise<void> {
 }
 
 function runPending(args: string[]): void {
-  rejectUnknownFlags(args, JSON_FLAGS, "assistant pending", { valueFlags: [HIDDEN_DIR_FLAG] });
-  const rows = buildPendingView(dirOf(args));
+  rejectUnknownFlags(args, [...JSON_FLAGS, "--session"], "assistant pending", { valueFlags: [HIDDEN_DIR_FLAG, "--session"] });
+  const session = optionValue(args, "--session");
+  if (args.includes("--session") && (session === undefined || session.trim().length === 0 || session.startsWith("--"))) {
+    fail("Usage: keryx assistant pending [--session <session-id>] [--json]");
+    return;
+  }
+  const all = buildPendingView(dirOf(args));
+  // Matched against the row's own session id (the view's copy is redacted and clipped, so compare both).
+  const rows = session === undefined ? all : all.filter((row) => row.sessionId === session.trim());
   console.log(args.includes("--json") ? JSON.stringify(rows, null, 2) : renderPendingText(rows).trimEnd());
 }
 
@@ -184,7 +192,8 @@ function runRevoke(args: string[]): void {
   fail(REVOKE_REFUSALS[result.reason] ?? "The answer could not be revoked.");
 }
 
-const ANSWER_USAGE = "Usage: keryx assistant answer <request-id> allow|deny|answer [--json] (the answer text on stdin)";
+const ANSWER_USAGE =
+  "Usage: keryx assistant answer <request-id> allow|deny|answer [--json] (the answer text on stdin), or keryx assistant answer <request-id> option <id|label|number> [--json]";
 const ANSWER_TEXT_MAX = 4_000;
 
 /**
@@ -194,13 +203,16 @@ const ANSWER_TEXT_MAX = 4_000;
  */
 async function runAnswer(args: string[], deps: AssistantCommandDeps): Promise<void> {
   rejectUnknownFlags(args, JSON_FLAGS, "assistant answer", { valueFlags: [HIDDEN_DIR_FLAG] });
-  const [id, verb, extra] = positionals(args, [HIDDEN_DIR_FLAG]);
+  const [id, verb, chosen, extra] = positionals(args, [HIDDEN_DIR_FLAG]);
   const json = args.includes("--json");
   const refuse = (reason: string): void => {
     if (json) console.log(JSON.stringify({ ok: false, reason }));
     fail(`The answer was not recorded: ${reason}.`);
   };
-  if (id === undefined || verb === undefined || extra !== undefined || !(ANSWER_VERBS as readonly string[]).includes(verb)) {
+  // `option <id|label|n>` names a question's option strictly (request-answer.ts `resolveOption`); the rest take no word.
+  const isOption = verb === "option";
+  const wellFormed = isOption ? chosen !== undefined && extra === undefined : chosen === undefined && verb !== undefined && (ANSWER_VERBS as readonly string[]).includes(verb);
+  if (id === undefined || verb === undefined || !wellFormed) {
     fail(ANSWER_USAGE);
     return;
   }
@@ -214,11 +226,13 @@ async function runAnswer(args: string[], deps: AssistantCommandDeps): Promise<vo
     if (text.length === 0) return refuse("the answer text is empty (pipe it on stdin)");
     if (text.length > ANSWER_TEXT_MAX) return refuse(`the answer text is longer than ${ANSWER_TEXT_MAX} characters`);
   }
+  const input: AnswerInput = isOption ? { verb: "answer", option: chosen as string } : { verb: verb as AnswerVerb, ...(text === undefined ? {} : { text }) };
   const dir = dirOf(args);
-  const result = answerRequest(id, { verb: verb as AnswerVerb, ...(text === undefined ? {} : { text }) }, "operator", dir === undefined ? {} : { dir });
+  const result = answerRequest(id, input, "operator", dir === undefined ? {} : { dir });
   if (!result.ok) return refuse(result.reason);
-  if (json) console.log(JSON.stringify({ ok: true }));
-  else console.log(`Answered ${id}.`);
+  const option = result.option === undefined ? {} : { option: result.option };
+  if (json) console.log(JSON.stringify({ ok: true, ...option }));
+  else console.log(`Answered ${id}${result.option === undefined ? "" : ` with ${result.option.id} (${result.option.label})`}.`);
 }
 
 /** Read a whole piped stdin, or prompt on a terminal without echoing what is typed. */

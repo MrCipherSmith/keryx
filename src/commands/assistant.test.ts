@@ -213,6 +213,17 @@ describe("pending", () => {
     expect(rows).toEqual(JSON.parse(JSON.stringify(buildPendingView(dir))) as PendingView[]);
   });
 
+  test("--session keeps the rows of one session; a missing value is a usage error", async () => {
+    submitRequest(request("r1", { sessionId: "s1" }), dir);
+    submitRequest(request("r2", { sessionId: "s2", raisedAt: "2026-12-14T10:05:00.000Z" }), dir);
+    await assistantCommand(["pending", "--session", "s2", "--json", "--dir", dir]);
+    expect((JSON.parse(printed()) as PendingView[]).map((row) => row.id)).toEqual(["r2"]);
+    out.length = 0;
+    await assistantCommand(["pending", "--session", "--json", "--dir", dir]);
+    expect(err.join("\n")).toContain("Usage: keryx assistant pending");
+    expect(process.exitCode).toBe(1);
+  });
+
   test("an empty list says so, and --json prints an empty array", async () => {
     await assistantCommand(["pending", "--dir", dir]);
     expect(printed()).toBe("No pending requests.");
@@ -317,6 +328,26 @@ describe("answer", () => {
     await assistantCommand(["answer", "q1", "answer", "--dir", dir], { ...FROM_DESKTOP, readInput: async () => "A\n" });
     expect(printed()).toContain("Answered q1");
     expect(listDecisions(dir)).toMatchObject([{ requestId: "q1", answer: { decision: "other", text: "a" } }]);
+  });
+
+  test("option names a question's option by id, label or number, and says which it chose", async () => {
+    submitRequest(ask("q1"), dir);
+    await assistantCommand(["answer", "q1", "option", "2", "--json", "--dir", dir], FROM_DESKTOP);
+    expect(JSON.parse(printed())).toEqual({ ok: true, option: { id: "b", label: "B" } });
+    expect(listDecisions(dir)).toMatchObject([{ requestId: "q1", decidedBy: "operator", via: "desktop", answer: { decision: "other", text: "b" } }]);
+  });
+
+  test("option is strict, gated like every answer, and needs exactly one word", async () => {
+    submitRequest(ask("q1"), dir);
+    await assistantCommand(["answer", "q1", "option", "c", "--dir", dir], FROM_DESKTOP);
+    expect(err.join("\n")).toContain("The answer was not recorded");
+    err.length = 0;
+    await assistantCommand(["answer", "q1", "option", "--dir", dir], FROM_DESKTOP);
+    expect(err.join("\n")).toContain("Usage: keryx assistant answer");
+    err.length = 0;
+    await assistantCommand(["answer", "q1", "option", "a", "--json", "--dir", dir], { isTerminal: false, env: {} });
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: expect.stringContaining("only at a terminal or from Keryx Desktop") });
+    expect(listDecisions(dir)).toEqual([]);
   });
 
   test("a refusal exits 1 with its reason and writes nothing", async () => {

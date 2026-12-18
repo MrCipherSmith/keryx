@@ -285,9 +285,11 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     "  keryx ref [list | add <folder> [--name <n>] [--note <text>] | remove <name|folder>] [--json]\n",
     "                                               Linked projects: other folders this project organises\n",
     // Operator assistant (flow 540): `keryx assistant`, a brand-new verb, so USAGE_BODY blocks and a Commands: summary row.
-    "  keryx assistant start|stop|status [--json]|pending [--json]\n",
+    "  keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]\n",
     "                                               The operator assistant: a per-machine background process that\n",
     "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
+    "  keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]\n",
+    "                                               Answer a pending request as you (a terminal or Keryx Desktop only)\n",
     '  keryx assistant revoke <request-id> --reason "<why>"\n',
     "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
     // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
