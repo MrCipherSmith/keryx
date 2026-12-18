@@ -47,7 +47,7 @@ import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
-import { extractPatchText, parsePatchTargets } from "../lib/patch-risk";
+import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
@@ -178,17 +178,7 @@ export function sessionTaskField(task: string | undefined): { sessionTask?: stri
  * input names none gives none.
  */
 export function editPathsField(input: string): { paths?: string[] } {
-  const paths = parsePatchTargets(extractPatchText(input)).map((target) => target.path).filter((target) => target !== "/dev/null");
-  try {
-    const value: unknown = JSON.parse(input);
-    if (typeof value === "object" && value !== null && !Array.isArray(value)) {
-      const record = value as Record<string, unknown>;
-      for (const key of ["path", "file_path"]) if (typeof record[key] === "string") paths.push(record[key] as string);
-      if (Array.isArray(record["paths"])) for (const entry of record["paths"]) if (typeof entry === "string") paths.push(entry);
-    }
-  } catch {
-    // Not JSON: only the diff targets, if any.
-  }
+  const paths = editTargets(input);
   return paths.length > 0 ? { paths } : {};
 }
 
@@ -287,7 +277,9 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
   /**
    * Relay `request` and wait for its answer. An answer the assistant chat gave that this session refuses
    * (`assistant-may-not-answer`) closed the row, so the request is raised again under a new id: the operator's card and
-   * Telegram buttons come back live instead of the row staying shown as answered (review m1). At most twice.
+   * Telegram buttons come back live instead of the row staying shown as answered (review m1). The new row is
+   * `operatorOnly`, so the assistant cannot answer it again and it stays the operator's until they do. A refused
+   * answer on an `operatorOnly` row can only be a hand-written resolution file; that is raised again at most twice.
    */
   const relay = async (request: AssistantRequest, signal: AbortSignal): Promise<AskViaAssistantResult> => {
     let row = request;
@@ -296,7 +288,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
       closeWhenSettledElsewhere(row, signal);
       const result = await pending;
       if (result.kind !== "fall-back-to-human" || result.reason !== ASSISTANT_MAY_NOT_ANSWER || signal.aborted || raised >= 2) return result;
-      row = { ...request, id: newRequestId(), raisedAt: new Date().toISOString() };
+      row = { ...request, id: newRequestId(), raisedAt: new Date().toISOString(), operatorOnly: true };
     }
   };
 

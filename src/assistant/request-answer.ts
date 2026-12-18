@@ -12,7 +12,8 @@
 //
 // The rule for the assistant (`assistantMayAnswer`), written down once and read by both sides (this writer and
 // the session leg that receives the answer, answer-provider.ts `askViaAssistant`):
-//   - never a row of the assistant's own chat (`self-request`);
+//   - never a row of the assistant's own chat (`self-request`), nor one raised again after the session refused the
+//     assistant's answer (`operatorOnly`);
 //   - never a dangerous class: an unbounded agent launch, a publish (git push and the like), a destructive command
 //     (rm, force operations, the permission layer's per-command `destructive`), and anything else the permission
 //     layer escalated (credentials, a hook's ask, a foreign root, untrusted content, `alwaysAsk`);
@@ -25,11 +26,16 @@
 //     anything it cannot read plainly, anything deleting, forcing, publishing, redirecting or reaching outside the
 //     project goes to the operator;
 //   - a read only of paths inside the project;
+//   - an edit only of ordinary project files: never one of the files that decide what the next allowed command runs
+//     (`.git/`, hook folders, package.json, build.rs, `.cargo/config*`, `.npmrc`, `bunfig.toml` and the like;
+//     edit-paths.ts), since the assistant may also allow that session's tests and builds;
 //   - a request cut before it reached the assistant (its arguments, or the view the model is shown) may only be denied.
 // Allow is never given to a request holding hidden or direction-changing characters.
 //
 // The first answer wins, as everywhere: the resolution file is created once (broker.ts). Each answer is journaled.
 
+import { spawnSync } from "node:child_process";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
@@ -38,7 +44,8 @@ import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
 import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
-import { shellAnswerable } from "./shell-answerable";
+import { editTargets, sensitiveEditPath } from "./edit-paths";
+import { shellAnswerable, type ShellContext } from "./shell-answerable";
 import { processIsAlive } from "./telegram-runtime";
 import { redactSensitiveText } from "../security/service";
 import {
@@ -85,7 +92,7 @@ function commandOfRequest(request: AssistantRequest): string | undefined {
 export type MayAnswer = { ok: true; denyOnly?: string } | { ok: false; reason: string };
 
 /** Argument names that hold a path a read or search reaches. */
-const PATH_KEYS = ["path", "file_path", "filePath", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
+const PATH_KEYS = ["path", "file_path", "filePath", "file", "files", "paths", "dir", "directory", "cwd", "root", "glob", "pattern_path"];
 
 /** The paths a read or search request names, as far as its arguments show them; undefined when they cannot be read. */
 function readPaths(request: AssistantRequest): string[] | undefined {
@@ -118,6 +125,45 @@ function insideProject(project: string, candidate: string): boolean {
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
 }
 
+/** The package scripts of `project`'s package.json; none when it cannot be read. */
+function packageScripts(project: string): Record<string, string> {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(path.join(project, "package.json"), "utf8"));
+    const scripts = typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>)["scripts"] : undefined;
+    if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts)) return {};
+    const found: Record<string, string> = {};
+    for (const [name, body] of Object.entries(scripts as Record<string, unknown>)) if (typeof body === "string") found[name] = body;
+    return found;
+  } catch {
+    return {};
+  }
+}
+
+/** The remotes `git remote` lists in `project`; none when git cannot say. */
+function gitRemotes(project: string): string[] {
+  const result = spawnSync("git", ["remote"], { cwd: project, encoding: "utf8", timeout: 5_000 });
+  if (result.status !== 0 || typeof result.stdout !== "string") return [];
+  return result.stdout.split("\n").map((line) => line.trim()).filter((line) => line.length > 0);
+}
+
+/** What the shell rule reads of `project` (shell-answerable.ts `ShellContext`), read from disk. */
+export function projectShellContext(project: string): ShellContext {
+  return {
+    scripts: packageScripts(project),
+    remotes: gitRemotes(project),
+    folderInside: (relative) => {
+      try {
+        const root = realpathSync(project);
+        const target = realpathSync(path.resolve(root, relative));
+        const rel = path.relative(root, target);
+        return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
+      } catch {
+        return false;
+      }
+    },
+  };
+}
+
 /** Why `request` reached the assistant cut, or undefined when it is whole. */
 export function requestCut(request: AssistantRequest): string | undefined {
   if (typeof request.args === "string" && request.args.length >= REQUEST_ARGS_MAX) return "its arguments were cut before they reached the assistant";
@@ -133,8 +179,9 @@ function askedAfterUntrusted(request: AssistantRequest): boolean {
 }
 
 /** Whether the assistant may answer `request` itself (see the file header); `rights` is read when absent. */
-export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRightsResult, dir?: string): MayAnswer {
+export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRightsResult, dir?: string, shell?: ShellContext): MayAnswer {
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
+  if (request.operatorOnly === true) return { ok: false, reason: "the session refused the assistant's answer to it once; only the operator answers it now" };
   const cls = effectiveClass(request);
   if (ASSISTANT_NEVER_ANSWERS.includes(cls)) {
     return { ok: false, reason: `it is a ${cls} request; dangerous requests are answered by the operator only` };
@@ -142,7 +189,7 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   if (request.tool === "shell_exec" || cls === "project-shell") {
     const command = commandOfRequest(request);
     if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
-    const verdict = shellAnswerable(command);
+    const verdict = shellAnswerable(command, shell ?? projectShellContext(request.project));
     if (!verdict.ok) return { ok: false, reason: `${verdict.reason}; the operator answers it` };
   }
   if (cls === "read-only-tool") {
@@ -150,6 +197,14 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
     if (paths === undefined) return { ok: false, reason: "keryx cannot read what this call reaches; the operator answers it" };
     const outside = paths.find((candidate) => !insideProject(request.project, candidate));
     if (outside !== undefined) return { ok: false, reason: "it reads outside the project; the operator answers it" };
+  }
+  if (cls === "project-write") {
+    const targets = typeof request.args === "string" ? editTargets(request.args) : [];
+    if (targets.length === 0) return { ok: false, reason: "keryx cannot read which files this edit touches; the operator answers it" };
+    for (const target of targets) {
+      const why = sensitiveEditPath(request.project, target);
+      if (why !== undefined) return { ok: false, reason: `${why}; the operator answers it` };
+    }
   }
   if (cls === "unknown") {
     if (!isAskRow(request)) return { ok: false, reason: "keryx cannot show this call stays inside the project; the operator answers it" };

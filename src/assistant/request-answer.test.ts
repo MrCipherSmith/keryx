@@ -1,13 +1,14 @@
 // Answers given outside Telegram: Keryx Desktop's Status panel and the assistant chat (owner decisions 2026-12-18).
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant } from "./answer-provider";
 import { listPending, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { listDecisions } from "./journal";
-import { answerRequest, assistantMayAnswer, checkAnswer, requestDetailView } from "./request-answer";
+import { answerRequest, assistantMayAnswer, checkAnswer, projectShellContext, requestDetailView } from "./request-answer";
 import { shellAnswerable } from "./shell-answerable";
 import { REQUEST_ARGS_MAX } from "./types";
 import type { AssistantRequest } from "./types";
@@ -108,7 +109,7 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
   test("ordinary project work stays answerable: keryx update among it", () => {
     for (const command of [
       "keryx update", "keryx status", "keryx gdgraph build", "keryx ctx rg foo src", "bun test", "bun test src/a.test.ts", "bun install",
-      "bun run typecheck", "npm test", "npm ci", "git status", "git diff", "git log --oneline -5", "git add src/a.ts",
+      "npm ci", "git status", "git diff", "git log --oneline -5", "git add src/a.ts",
       "git commit -m 'fix: rm stale notes; push later'", "git fetch", "git pull", "git branch", "ls -la src", "cat package.json",
       "mkdir -p tmp/out", "cargo test", "tsc --noEmit", "git status && bun test", "git log | head -5",
     ]) {
@@ -119,10 +120,53 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
   });
 
   test("a read outside the project is the operator's", () => {
-    for (const args of ["/etc/passwd", "../other/secret", "~/.ssh/id_rsa", JSON.stringify({ path: "/Users/x/.aws/credentials" }), JSON.stringify({ paths: ["src/a.ts", "../../b"] })]) {
+    for (const args of [
+      "/etc/passwd", "../other/secret", "~/.ssh/id_rsa", JSON.stringify({ path: "/Users/x/.aws/credentials" }), JSON.stringify({ paths: ["src/a.ts", "../../b"] }),
+      JSON.stringify({ file: "/etc/passwd" }), JSON.stringify({ files: ["src/a.ts", "~/.npmrc"] }),
+    ]) {
       expect({ args, may: assistantMayAnswer(row({ class: "read-only-tool", kind: "read", tool: "read_file", args }), undefined, dir).ok }).toEqual({ args, may: false });
     }
     expect(assistantMayAnswer(row({ class: "read-only-tool", kind: "read", tool: "read_file", args: JSON.stringify({ path: "src/a.ts" }) }), undefined, dir)).toEqual({ ok: true });
+  });
+
+  test("N5: an edit of a file that decides what the next command runs is the operator's; ordinary edits are not", () => {
+    const edit = (args: string): AssistantRequest => row({ class: "project-write", kind: "edit", tool: "apply_patch", args });
+    const patch = (file: string): string => JSON.stringify({ patch: `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-a\n+b\n` });
+    for (const file of [
+      ".git/hooks/pre-commit", ".git/config", ".git/info/attributes", ".GIT/hooks/pre-push", "package.json", "packages/app/package.json",
+      "build.rs", "crates/x/build.rs", ".cargo/config.toml", ".cargo/config", ".npmrc", "bunfig.toml", ".husky/pre-commit", ".gitattributes",
+    ]) {
+      expect({ file, may: assistantMayAnswer(edit(JSON.stringify({ path: file })), undefined, dir).ok }).toEqual({ file, may: false });
+      expect({ file, may: assistantMayAnswer(edit(patch(file)), undefined, dir).ok }).toEqual({ file, may: false });
+    }
+    expect(assistantMayAnswer(edit(JSON.stringify({ paths: ["src/a.ts", ".git/hooks/post-checkout"] })), undefined, dir).ok).toBe(false);
+    // An edit whose files keryx cannot read is the operator's too.
+    expect(assistantMayAnswer(edit("{}"), undefined, dir).ok).toBe(false);
+    for (const file of ["src/a.ts", "src/a.test.ts", "docs/guide.md", "src/git/hooks.ts", "package-lock-notes.md"]) {
+      expect({ file, may: assistantMayAnswer(edit(JSON.stringify({ file_path: file })), undefined, dir) }).toEqual({ file, may: { ok: true } });
+      expect({ file, may: assistantMayAnswer(edit(patch(file)), undefined, dir) }).toEqual({ file, may: { ok: true } });
+    }
+  });
+
+  test("the shell rule reads the project's package.json scripts, git remotes and folders from disk", () => {
+    const project = mkdtempSync(path.join(tmpdir(), "keryx-shell-project-"));
+    try {
+      writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { test: "bun test", typecheck: "tsc --noEmit", clean: "rm -rf dist" } }));
+      mkdirSync(path.join(project, "sub"));
+      expect(spawnSync("git", ["init", "-q"], { cwd: project }).status).toBe(0);
+      expect(spawnSync("git", ["remote", "add", "origin", "https://example.invalid/x.git"], { cwd: project }).status).toBe(0);
+      const context = projectShellContext(project);
+      expect(context.remotes).toEqual(["origin"]);
+      const may = (command: string): boolean => assistantMayAnswer(row({ project, args: command }), undefined, dir).ok;
+      for (const command of ["bun run test", "npm test", "bun run typecheck", "git pull origin main", "cd sub && bun test"]) {
+        expect({ command, may: may(command) }).toEqual({ command, may: true });
+      }
+      for (const command of ["bun run clean", "bun run missing", "git fetch upstream", "cd missing && ls"]) {
+        expect({ command, may: may(command) }).toEqual({ command, may: false });
+      }
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
   });
 
   test("a request cut before the assistant saw all of it may only be denied", () => {
