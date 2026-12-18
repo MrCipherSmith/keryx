@@ -633,6 +633,16 @@ differences:
   changes that session's model without saving it as the default for new
   sessions. The
   request is listed in `_meta.keryx.extensions` of this profile only.
+  `project_session_set_model {project, session?, model}` switches an open
+  project session the chat sent work to (queued sends included) onto another
+  provider/model, for that session only: the same request goes out marked
+  `{setModel: true, projectSessionId, model, text: ""}`, and the client
+  answers `{opened: true, sessionId, model: {value, applied, reason?}}`. It
+  is refused, with nothing sent, when the session waits on a question or
+  permission card keryx knows of; the client refuses it (`applied: false`)
+  while the session runs a turn or a command or has a queued prompt. The tool
+  result is `{applied, model, sessionId, reason?}`. It is `write`-risk like
+  the send, with an ACP kind of `other`; the saved default model never changes.
 
   Desktop answers once per request: `{opened: true, sessionId, queued?: true,
   paused?: true}` or `{opened: false, reason}`. When the project's session is
