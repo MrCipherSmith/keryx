@@ -69,7 +69,7 @@ import { SessionView } from "./session/SessionView";
 import { assistantDeliveryHost, modelOption, reviewSessionMode, useAcpSession } from "./session/useAcpSession";
 import { DesktopImagePreviews } from "./components/Markdown";
 import { ProjectLocationProvider } from "./project/ProjectLocation";
-import { showTerminalTab } from "./panels/panelBus";
+import { onRunRequested, showTerminalTab } from "./panels/panelBus";
 import { openSideGroup } from "./panels/sideGroups";
 import { ptyOpenRun } from "./platform/panels";
 import { ProjectMenu } from "./project/ProjectMenu";
@@ -302,6 +302,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const settingsReturn = useRef<Exclude<View, "settings">>("session");
   // A project switch to this window shows its sessions, never an Assistant view left selected from before.
   useEffect(() => watchNativeShowSessions(() => {
+    if (settingsReturn.current === "assistant") settingsReturn.current = "session";
+    setView(current => leaveAssistant(current));
+  }), []);
+  // The Assistant screen has no side panel: a Run click in its chat leaves it for the session view, where the terminal
+  // tab the run opened is shown (the run itself is not tracked back to the assistant chat).
+  useEffect(() => onRunRequested(() => {
     if (settingsReturn.current === "assistant") settingsReturn.current = "session";
     setView(current => leaveAssistant(current));
   }), []);
