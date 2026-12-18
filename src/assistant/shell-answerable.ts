@@ -374,20 +374,21 @@ const KERYX_OPTIONS: OptionSpec = {
 
 /**
  * keryx subcommands the assistant may allow, and for some only these verbs (`null`: any verb). Everything else (its
- * own controls, `ctx run`, `harness exec`, agents, the hub, triggers, review runs, worktrees) goes to the operator.
+ * own controls, `update`, `ctx run`, `harness exec`, agents, the hub, triggers, review runs, worktrees) goes to the
+ * operator. Only verbs keryx dispatches are listed (owner decision 2026-12-18): `keryx update` rewrites the project's
+ * Keryx files, so it always asks the operator.
  */
 const KERYX_ANSWERABLE: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
-  ["update", null],
   ["status", null],
   ["doctor", null],
   ["version", null],
   ["help", null],
   ["orient", null],
-  ["gdgraph", new Set(["build", "context", "query", "status", "affected", "impact"])],
-  ["wiki", new Set(["status", "show", "search", "list", "index", "check"])],
-  ["health", new Set(["run", "status", "show", "report"])],
+  ["gdgraph", new Set(["build", "context", "query", "affected"])],
+  ["wiki", new Set(["status", "index"])],
+  ["health", new Set(["run", "status"])],
   ["ctx", new Set(["rg", "read", "diff"])],
-  ["flow", new Set(["status", "show", "list"])],
+  ["flow", new Set(["status", "list"])],
   ["test", new Set(["analyze", "context"])],
 ]);
 
