@@ -14,7 +14,9 @@
 import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
 import { stopReasonNotice } from "../session/clientRules";
-import { lostText, type ConvState, type Item } from "../session/reducer";
+import { isUntouched, lostText, type AssistantReservation, type ConvState, type Item } from "../session/reducer";
+
+export { isUntouched };
 import type { Fatal } from "../session/useAcpSession";
 import {
   assistantSendToProject,
@@ -129,11 +131,12 @@ export interface DeliverySurface {
   /** A new session, shown when it opens; null when it could not start. */
   newSession(): Promise<string | null>;
   /**
-   * The shown session when it is still untouched (held here, nothing said in it, no turn running, nothing queued): the
-   * view opened it empty on start, and a delivery that asks for a new session takes it instead of opening a second
-   * empty one beside it. Null otherwise; absent: a new session is always opened.
+   * The shown session, reserved for this delivery, when it is still untouched (held here, nothing said, typed or queued
+   * in it, no turn running, no mode or model the operator set): the view opened it empty on start, and a delivery that
+   * asks for a new session takes it instead of opening a second empty one beside it. While reserved, the operator's
+   * composer and sends wait. Null otherwise; absent: a new session is always opened.
    */
-  untouchedSessionId?(): string | null;
+  reserveUntouched?(): AssistantReservation | null;
   /** Sets a held session's mode exactly; false when it could not. Absent: a delivery's mode is not applied. */
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   /**
@@ -215,60 +218,79 @@ export function refusalFor(readiness: DeliveryReadiness, delivery: AssistantDeli
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
   const ended = { error: "cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent" };
-  let sessionId: string | null;
-  let model: ModelOutcome | undefined;
-  if (delivery.newSession) {
-    // Asked before a session is opened for it too, so a chat that already ended leaves no empty session behind.
-    if (!(await surface.stillWanted(delivery.id))) return ended;
-    // A view that just opened its project shows an empty session it started itself; that one is the new session, so
-    // one send leaves one session behind, not an empty one beside the one that took the text.
-    sessionId = surface.untouchedSessionId?.() ?? null;
-    if (!sessionId) {
-      try {
-        sessionId = await surface.newSession();
-      } catch (error) {
-        return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
-      }
-    }
-    if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
-    // The new session starts in the assistant chat's mode, so a Trust chat's task does not stop on every tool call. A
-    // mode that could not be set leaves the session in its default (it then asks), and the text still goes.
-    if (delivery.mode !== undefined && surface.setSessionMode) await surface.setSessionMode(sessionId, delivery.mode);
-    // And on the chat's model. One the project cannot run leaves the session on its default; the text still goes, and
-    // the answer says which model it runs on.
-    if (delivery.model !== undefined) model = await applyModel(surface, sessionId, delivery.model);
-  } else {
-    sessionId = surface.shownSessionId();
-    if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
-  }
+  if (delivery.newSession) return deliverToNewSession(delivery, surface, ended);
+  const sessionId = surface.shownSessionId();
+  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
   if (!(await surface.stillWanted(delivery.id))) return ended;
-  const withModel = model ? { model } : {};
-  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId, ...withModel };
-  // A new session that refused the prompt with its slot free will not take it later either.
-  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) {
-    return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, ...withModel } : { sessionId, queued: true, ...withModel };
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
+  if (surface.queuePrompt(delivery.text, sessionId)) {
+    return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true } : { sessionId, queued: true };
   }
-  return { error: delivery.newSession
-    ? "not-ready: the new session did not take the text; nothing was sent"
-    : "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+  return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
 }
 
 /**
- * A session nothing happened in yet: held, no turn running or waiting, nothing queued, no child or task, and nothing in
- * its transcript but notices. It counts as new, as an empty session does when the view picks one to open on start.
+ * A delivery that asks for a new session. A view that just opened its project shows an empty session it started itself;
+ * that one is the new session, so one send leaves one session behind, not an empty one beside the one that took the
+ * text. It is reserved first (the operator's composer and sends wait), and checked again after every wait: one that is
+ * no longer untouched is given up, and a session of its own is opened, so the text never lands in the operator's
+ * conversation and the answer never names a session the operator was using. The reused session is only ever sent to,
+ * never queued into.
  */
-export function isUntouched(conv: ConvState): boolean {
-  return (
-    conv.held &&
-    !conv.busy &&
-    !conv.replaying &&
-    !conv.remoteTurn &&
-    !conv.childWake &&
-    conv.queue.length === 0 &&
-    conv.subagents.length === 0 &&
-    conv.tasks.length === 0 &&
-    conv.items.every((item) => item.kind === "notice")
-  );
+async function deliverToNewSession(delivery: AssistantDelivery, surface: DeliverySurface, ended: AssistantDeliveryReport): Promise<AssistantDeliveryReport> {
+  // Asked before a session is opened for it too, so a chat that already ended leaves no empty session behind.
+  if (!(await surface.stillWanted(delivery.id))) return ended;
+  const reservation = surface.reserveUntouched?.() ?? null;
+  if (reservation) {
+    try {
+      const { sessionId } = reservation;
+      const model = await startIn(surface, sessionId, delivery, () => reservation.untouched());
+      if (model !== "touched") {
+        if (!(await surface.stillWanted(delivery.id))) return ended;
+        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) {
+          return { sessionId, ...(model ? { model } : {}) };
+        }
+      }
+    } finally {
+      reservation.release();
+    }
+  }
+  let sessionId: string | null;
+  try {
+    sessionId = await surface.newSession();
+  } catch (error) {
+    return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
+  }
+  if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
+  const model = await startIn(surface, sessionId, delivery);
+  if (!(await surface.stillWanted(delivery.id))) return ended;
+  const withModel = model && model !== "touched" ? { model } : {};
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId, ...withModel };
+  // A new session that refused the prompt with its slot free will not take it later either.
+  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId)) {
+    return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, ...withModel } : { sessionId, queued: true, ...withModel };
+  }
+  return { error: "not-ready: the new session did not take the text; nothing was sent" };
+}
+
+/**
+ * A new session takes the assistant chat's mode, so a Trust chat's task does not stop on every tool call, and the model
+ * the delivery names. A mode or model that could not be set leaves the session on its default, and the text still goes;
+ * the outcome says which model it runs on. `"touched"`: `untouched` went false before or between the two (a reused
+ * session the operator or keryx started using), and nothing more was set in it.
+ */
+async function startIn(
+  surface: DeliverySurface,
+  sessionId: string,
+  delivery: AssistantDelivery,
+  untouched: () => boolean = () => true,
+): Promise<ModelOutcome | undefined | "touched"> {
+  if (!untouched()) return "touched";
+  if (delivery.mode !== undefined && surface.setSessionMode) await surface.setSessionMode(sessionId, delivery.mode);
+  if (delivery.model === undefined) return untouched() ? undefined : "touched";
+  if (!untouched()) return "touched";
+  const model = await applyModel(surface, sessionId, delivery.model);
+  return untouched() ? model : "touched";
 }
 
 /** Switches `sessionId` to `value` and says whether it runs on it now. */

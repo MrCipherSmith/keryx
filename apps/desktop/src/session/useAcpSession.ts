@@ -59,7 +59,7 @@ import {
   type SessionSubject,
   type SessionUpdate,
 } from "../acp/types";
-import { initialState, pendingQueueSend, reducer, sessionMarks, shownView, type Action, type QueueEdit, type RoutedUpdate, type WindowState } from "./reducer";
+import { initialState, isUntouched, pendingQueueSend, reducer, type AssistantReservation, sessionMarks, shownView, type Action, type QueueEdit, type RoutedUpdate, type WindowState } from "./reducer";
 import { finishPendingTurn, hasPendingTurn, rememberPendingTurn } from "./pendingTurn";
 import { desktopReviewCommands, runCommandLine, type RunOptions, type UiActions } from "./commandRunner";
 import { DialogQueue, type PendingAsk, type PendingPermission } from "./dialogQueue";
@@ -1318,7 +1318,8 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * Switch a held session to model `value` for that session only, for a session Desktop just opened for the assistant
    * chat (it runs on the chat's model). `_meta.keryx.rememberModel: false` keeps the project's saved default as it was,
    * so the operator's own next session does not start on the assistant's model. Resolves true, or why it could not be
-   * set; the session then stays on its default model and a notice says so.
+   * set; the session then stays on its default model and a notice says so. A keryx older than this flag ignores it and
+   * saves the switch as its default; Desktop runs the keryx it bundles, which knows the flag, so no capability is asked.
    */
   const setSessionModel = useCallback(
     async (sessionId: string, value: string): Promise<true | string> => {
@@ -1344,6 +1345,47 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     },
     [dispatch],
   );
+
+  /**
+   * The session the assistant chat's delivery reserved (`reserveForAssistant`), or null: its composer and the operator's
+   * sends, queue, commands and mode/model switches wait until the delivery sent its text or gave the session up.
+   */
+  const [assistantReserved, setAssistantReserved] = useState<string | null>(null);
+  const reservedRef = useRef<string | null>(null);
+  /** Sessions whose mode or model the operator set in this window: never taken by the assistant as untouched. */
+  const operatorConfigured = useRef(new Set<string>());
+
+  /**
+   * Reserve the shown session for an assistant delivery that asks for a new session, when it is still untouched
+   * (`isUntouched`, and no mode or model the operator set): the view opened it empty on start, so it is the new session.
+   * Null when it is not, or another delivery holds it. `untouched()` says, after each wait, whether it still is;
+   * `release()` ends the reservation (idempotent).
+   */
+  const reserveForAssistant = useCallback((sessionId: string): AssistantReservation | null => {
+    const l = live.current;
+    const stillUntouched = (): boolean => {
+      const conv = winRef.current.convs[sessionId];
+      return conv !== undefined && isUntouched(conv) && !operatorConfigured.current.has(sessionId) && turnSlotFree(l.reg, sessionId);
+    };
+    if (reservedRef.current !== null || l.reg.shown !== sessionId || !stillUntouched()) return null;
+    reservedRef.current = sessionId;
+    setAssistantReserved(sessionId);
+    let released = false;
+    return {
+      sessionId,
+      untouched: () => !released && stillUntouched(),
+      release: () => {
+        if (released) return;
+        released = true;
+        if (reservedRef.current === sessionId) {
+          reservedRef.current = null;
+          setAssistantReserved(null);
+        }
+      },
+    };
+  }, []);
+  /** The operator's own action on `sessionId` (the shown one when absent) waits while the assistant holds it. */
+  const reservedFor = (sessionId: string | null | undefined): boolean => sessionId != null && reservedRef.current === sessionId;
 
   const setModel = useCallback(
     async (configId: string, value: string) => {
@@ -1687,7 +1729,11 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     fatal,
     fatalHidden,
     hideFatal: () => setFatalHidden(true),
-    sendPrompt,
+    /** The operator's send; refused while the assistant holds the session (`reserveForAssistant`). */
+    sendPrompt: (...args: Parameters<typeof sendPrompt>): boolean => !reservedFor(args[1] ?? live.current.reg.shown) && sendPrompt(...args),
+    /** The session an assistant delivery holds now (`reserveForAssistant`), or null. */
+    assistantReserved,
+    reserveForAssistant,
     /**
      * `sessionId`'s turn slot is free ({@link turnSlotFree}). `sendPrompt` checks only that the session is held with no
      * turn: the operator's own send during a command meets keryx's busy refusal and its retry notice, and a load's
@@ -1699,7 +1745,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
      * turn slot is free again, once, and shows in the queue where it can be edited or removed. False when the window
      * does not hold the session.
      */
-    queuePrompt: (text: string, sessionId: string): boolean => queueText(text, sessionId),
+    queuePrompt: (text: string, sessionId: string): boolean => !reservedFor(sessionId) && queueText(text, sessionId),
     /**
      * `sendPrompt` of a text the assistant chat sent: marked as the assistant's (flow 542, review r1 F-024), and sent
      * only when the turn slot is free (review r2 F-002), so keryx never refuses it after this said it was sent.
@@ -1745,7 +1791,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       }
       void refreshSessions();
     },
-    runCommand,
+    runCommand: (...args: Parameters<typeof runCommand>) => (reservedFor(live.current.reg.shown) ? Promise.resolve(false) : runCommand(...args)),
     continueChildInTerminal,
     /** Whether "Continue in terminal" can open a tab here. */
     canOpenChildTerminal: !remote && isTauri(),
@@ -1803,11 +1849,21 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     isShown: (sessionId: string) => live.current.reg.shown === sessionId,
     /** Bindings keryx has not stored yet, by session id. */
     pendingSubjects,
-    setMode,
+    setMode: (modeId: string) => {
+      const sessionId = live.current.reg.shown;
+      if (reservedFor(sessionId)) return Promise.resolve();
+      if (sessionId) operatorConfigured.current.add(sessionId);
+      return setMode(modeId);
+    },
     raiseMode,
     setSessionMode,
     setSessionModel,
-    setModel,
+    setModel: (configId: string, value: string) => {
+      const sessionId = live.current.reg.shown;
+      if (reservedFor(sessionId)) return Promise.resolve();
+      if (sessionId) operatorConfigured.current.add(sessionId);
+      return setModel(configId, value);
+    },
     restart,
     continueAnyway,
     answerPermission,

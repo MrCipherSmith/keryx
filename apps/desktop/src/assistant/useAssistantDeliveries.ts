@@ -8,11 +8,10 @@ import {
   type AssistantDelivery,
   type AssistantDeliveryReport,
 } from "../platform/assistant";
-import type { ConvState } from "../session/reducer";
+import type { AssistantReservation, ConvState } from "../session/reducer";
 import {
   deliverToSession,
   deliveryReadiness,
-  isUntouched,
   refusalFor,
   watchedTurnOutcome,
   type DeliveryState,
@@ -30,6 +29,10 @@ export interface DeliveryHost {
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   /** Switches a held session's model for that session only (useAcpSession's `setSessionModel`): true, or why not. */
   setSessionModel?(sessionId: string, value: string): Promise<true | string>;
+  /** Holds an untouched shown session for one delivery (useAcpSession's `reserveForAssistant`). */
+  reserveForAssistant?(sessionId: string): AssistantReservation | null;
+  /** The operator typed or attached something for `sessionId` in the composer (App's composer handle). */
+  hasComposerDraft?(sessionId: string): boolean;
   canStartTurn(sessionId: string): boolean;
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
@@ -51,10 +54,18 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
   return {
     shownSessionId: () => host().state.sessionId,
     newSession: () => host().newSession(),
-    untouchedSessionId: () => {
-      const { state, convs } = host();
-      const conv = state.sessionId && state.held ? convs?.[state.sessionId] : undefined;
-      return conv && isUntouched(conv) ? conv.sessionId : null;
+    reserveUntouched: () => {
+      const h = host();
+      const sessionId = h.state.sessionId;
+      // A draft is the operator's start of a conversation: that session is not empty, whatever its transcript says.
+      if (!sessionId || !h.state.held || h.hasComposerDraft?.(sessionId)) return null;
+      const reserved = h.reserveForAssistant?.(sessionId) ?? null;
+      if (!reserved) return null;
+      return {
+        sessionId,
+        untouched: () => reserved.untouched() && !host().hasComposerDraft?.(sessionId),
+        release: () => reserved.release(),
+      };
     },
     setSessionMode: async (sessionId, modeId) => (await host().setSessionMode?.(sessionId, modeId)) ?? false,
     setSessionModel: async (sessionId, value) =>

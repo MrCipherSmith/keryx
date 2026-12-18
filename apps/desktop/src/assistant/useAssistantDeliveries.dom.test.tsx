@@ -3,7 +3,6 @@ import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import type { Root } from "react-dom/client";
 import type { AssistantDelivery, AssistantDeliveryReport } from "../platform/assistant";
-import { newConv, type ConvState } from "../session/reducer";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { DeliveryChannel, DeliveryHost, DeliveryOptions } from "./useAssistantDeliveries";
 
@@ -314,16 +313,16 @@ test("r1 F-071: while the shown session is leased elsewhere, a new-session text 
 
 // Live test 2026-12-18: a send that opened a project left two "New session" entries, the one the view opened on start
 // and the one the send opened. And the new session ran on the project's default model, not the chat's.
-test("a new-session text takes the untouched session the view opened, on the chat's model, and opens no other", async () => {
-  const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
-  const calls: string[] = [];
-  const empty: ConvState = { ...newConv("s-1", { replaying: false }), held: true };
-  const host: DeliveryHost = {
+function reservingHost(calls: string[], over: Partial<DeliveryHost> = {}): DeliveryHost {
+  return {
     ...readyHost,
-    convs: { "s-1": empty },
     newSession: async () => {
       calls.push("newSession");
       return "s-2";
+    },
+    reserveForAssistant: (sessionId) => {
+      calls.push(`reserve ${sessionId}`);
+      return { sessionId, untouched: () => true, release: () => calls.push(`release ${sessionId}`) };
     },
     setSessionModel: async (sessionId, value) => {
       calls.push(`model ${sessionId} ${value}`);
@@ -333,17 +332,41 @@ test("a new-session text takes the untouched session the view opened, on the cha
       calls.push(`send ${target} ${text}`);
       return true;
     },
+    ...over,
   };
-  await mount({ channel, mount: "page-1" }, host);
+}
+
+test("a new-session text takes the untouched session the view opened, reserved, on the chat's model, and opens no other", async () => {
+  const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true, model: "openai-codex/gpt-6.1-terra" }]);
+  const calls: string[] = [];
+  await mount({ channel, mount: "page-1" }, reservingHost(calls));
   await waitFor(() => reports.length === 1);
-  expect(calls).toEqual(["model s-1 openai-codex/gpt-6.1-terra", "send s-1 go"]);
+  expect(calls).toEqual(["reserve s-1", "model s-1 openai-codex/gpt-6.1-terra", "send s-1 go", "release s-1"]);
   expect(reports[0]!.report).toEqual({ sessionId: "s-1", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
 });
 
-test("a new-session text opens a new session when the shown one was used", async () => {
+test("a draft in the composer for the empty session keeps it the operator's: a new session opens", async () => {
   const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true }]);
-  const used: ConvState = { ...newConv("s-1", { replaying: false }), held: true, items: [{ kind: "user", id: 1, text: "hi" }] as ConvState["items"] };
-  await mount({ channel, mount: "page-1" }, { ...readyHost, convs: { "s-1": used } });
+  const calls: string[] = [];
+  await mount({ channel, mount: "page-1" }, reservingHost(calls, { hasComposerDraft: (sessionId) => sessionId === "s-1" }));
   await waitFor(() => reports.length === 1);
+  expect(calls).toEqual(["newSession", "send s-2 go"]);
   expect(reports[0]!.report).toEqual({ sessionId: "s-2" });
+});
+
+test("a draft typed while the model switches gives the reused session up", async () => {
+  const { channel, reports } = fakeChannel([{ id: 1, text: "go", newSession: true, model: "a/b" }]);
+  const calls: string[] = [];
+  let typed = false;
+  await mount({ channel, mount: "page-1" }, reservingHost(calls, {
+    hasComposerDraft: () => typed,
+    setSessionModel: async (sessionId, value) => {
+      calls.push(`model ${sessionId} ${value}`);
+      typed = true;
+      return true;
+    },
+  }));
+  await waitFor(() => reports.length === 1);
+  expect(calls).toEqual(["reserve s-1", "model s-1 a/b", "release s-1", "newSession", "model s-2 a/b", "send s-2 go"]);
+  expect(reports[0]!.report).toEqual({ sessionId: "s-2", model: { value: "a/b", applied: true } });
 });

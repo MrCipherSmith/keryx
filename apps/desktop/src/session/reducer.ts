@@ -288,6 +288,36 @@ export interface ConvState {
   tasks: readonly TaskInfo[];
 }
 
+/**
+ * A session nothing happened in yet: held, no turn running or waiting, nothing queued, no child or task, and nothing in
+ * its transcript but notices. It counts as new, as an empty session does when the view picks one to open on start.
+ */
+export function isUntouched(conv: ConvState): boolean {
+  return (
+    conv.held &&
+    !conv.busy &&
+    !conv.replaying &&
+    !conv.remoteTurn &&
+    !conv.childWake &&
+    conv.queue.length === 0 &&
+    conv.subagents.length === 0 &&
+    conv.tasks.length === 0 &&
+    conv.items.every((item) => item.kind === "notice")
+  );
+}
+
+/**
+ * An untouched session held for one assistant delivery (useAcpSession's `reserveForAssistant`): while it lasts, the
+ * operator's composer, sends and mode/model switches wait, so the text and the operator's own turn never share it.
+ */
+export interface AssistantReservation {
+  readonly sessionId: string;
+  /** The session is still untouched (re-read after each wait): it may take the text as a new session. */
+  untouched(): boolean;
+  /** Ends the reservation; a second call does nothing. */
+  release(): void;
+}
+
 export type LostReason = "idle-cap" | "connection";
 
 /** What the window says about a session it no longer holds. */

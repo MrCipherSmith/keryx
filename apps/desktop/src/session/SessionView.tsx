@@ -259,7 +259,9 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
                 : "No session. Start a new one to continue."
               : !state.held
                 ? `${lostText(state.lostReason)}. Reopen it to continue.`
-                : null;
+                : s.assistantReserved === state.sessionId
+                  ? "The assistant is starting a task in this session…"
+                  : null;
 
   const fill = (text: string) => {
     const handle = composerRef && typeof composerRef !== "function" ? composerRef.current : null;

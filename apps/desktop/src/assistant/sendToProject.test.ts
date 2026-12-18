@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Fatal } from "../session/useAcpSession";
 import { NO_REPLY } from "../acp/client";
 import { readFileSync } from "node:fs";
-import { initialState, newConv, pendingQueueSend, reducer, type Action, type ConvState, type WindowState } from "../session/reducer";
+import { initialState, newConv, pendingQueueSend, reducer, type Action, type AssistantReservation, type ConvState, type WindowState } from "../session/reducer";
 import { assistantInitializeParams } from "./assistantChatModel";
 import {
   answerSendToProject,
@@ -165,6 +165,20 @@ function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { 
   };
 }
 
+/** A reservation of `sessionId`; set `touched` to make it no longer untouched. */
+function reserved(sessionId: string): AssistantReservation & { touched: boolean; released: boolean } {
+  const r = {
+    sessionId,
+    touched: false,
+    released: false,
+    untouched: () => !r.touched && !r.released,
+    release: () => {
+      r.released = true;
+    },
+  };
+  return r;
+}
+
 describe("deliverToSession", () => {
   test("submits the text to the shown session", async () => {
     const s = surface();
@@ -237,8 +251,9 @@ describe("deliverToSession", () => {
   // started an empty session; the send then opened another one beside it.
   test("a new session takes the untouched session the view just opened instead of opening a second one", async () => {
     let opened = 0;
+    const reservation = reserved("empty-on-start");
     const s = surface({
-      untouchedSessionId: () => "empty-on-start",
+      reserveUntouched: () => reservation,
       newSession: async () => {
         opened += 1;
         return "fresh";
@@ -247,8 +262,82 @@ describe("deliverToSession", () => {
     expect(await deliverToSession({ id: 17, text: "go", newSession: true }, s)).toEqual({ sessionId: "empty-on-start" });
     expect(opened).toBe(0);
     expect(s.sent).toEqual([["go", "empty-on-start"]]);
-    const used = surface({ untouchedSessionId: () => null });
+    expect(reservation.released).toBe(true);
+    const used = surface({ reserveUntouched: () => null });
     expect(await deliverToSession({ id: 18, text: "go", newSession: true }, used)).toEqual({ sessionId: "fresh" });
+  });
+
+  // Review of PR #1636: the operator may start using the empty session while the delivery sets its mode or model. Then
+  // the text goes to a session of its own: never into the operator's conversation, never queued there.
+  test("a reused session the operator starts using during the model switch is given up for a new one", async () => {
+    const reservation = reserved("empty-on-start");
+    const calls: string[] = [];
+    const s = surface({
+      reserveUntouched: () => reservation,
+      setSessionMode: async (sessionId, modeId) => {
+        calls.push(`mode ${sessionId} ${modeId}`);
+        return true;
+      },
+      setSessionModel: async (sessionId, value) => {
+        calls.push(`model ${sessionId} ${value}`);
+        // The operator's message lands while keryx switches the model.
+        if (sessionId === "empty-on-start") reservation.touched = true;
+        return true;
+      },
+      sendPrompt: (text, sessionId) => {
+        calls.push(`send ${sessionId} ${text}`);
+        return true;
+      },
+      queuePrompt: (_text, sessionId) => {
+        calls.push(`queue ${sessionId}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 19, text: "go", newSession: true, mode: "trust", model: "a/b" }, s)).toEqual({
+      sessionId: "fresh",
+      model: { value: "a/b", applied: true },
+    });
+    expect(calls).toEqual(["mode empty-on-start trust", "model empty-on-start a/b", "mode fresh trust", "model fresh a/b", "send fresh go"]);
+    expect(reservation.released).toBe(true);
+  });
+
+  test("a reused session touched before anything was set gets nothing; one whose slot is taken is not queued into", async () => {
+    const early = reserved("empty-on-start");
+    early.touched = true;
+    const calls: string[] = [];
+    const s = surface({
+      reserveUntouched: () => early,
+      setSessionMode: async (sessionId) => {
+        calls.push(`mode ${sessionId}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 20, text: "go", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
+    expect(calls).toEqual(["mode fresh"]);
+
+    const busy = reserved("empty-on-start");
+    const queued: string[] = [];
+    const t = surface({
+      reserveUntouched: () => busy,
+      canStartTurn: (sessionId) => sessionId !== "empty-on-start",
+      queuePrompt: (_text, sessionId) => {
+        queued.push(sessionId);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 21, text: "go", newSession: true }, t)).toEqual({ sessionId: "fresh" });
+    expect(queued).toEqual([]);
+    expect(busy.released).toBe(true);
+  });
+
+  test("the reservation ends when the chat that sent the text ended meanwhile, and nothing is sent", async () => {
+    const reservation = reserved("empty-on-start");
+    let asks = 0;
+    const s = surface({ reserveUntouched: () => reservation, stillWanted: async () => ++asks === 1 });
+    const report = await deliverToSession({ id: 22, text: "go", newSession: true }, s);
+    expect("error" in report && report.error.startsWith("cancelled:")).toBe(true);
+    expect(s.sent).toEqual([]);
+    expect(reservation.released).toBe(true);
   });
 
   test("a mode that could not be set still sends the text: the session asks as its default mode does", async () => {

@@ -57,6 +57,8 @@ const modeSets: Array<{ id: number; params: Json }> = [];
 let holdModes = false;
 /** `session/set_config_option` requests; a model value starting `unrunnable/` is refused as keryx refuses one. */
 const configSets: Array<{ id: number; params: Json }> = [];
+/** While set, `session/set_config_option` waits for the script's answer (a model switch that takes a while). */
+let holdConfig = false;
 const opened: Array<{ id: number; cwd: unknown; command: unknown; title: unknown }> = [];
 const tails = new Map<number, string>();
 let nextTab = 1;
@@ -133,6 +135,7 @@ mockIPC(
         await refuse(id, { code: -32602, message: "provider unrunnable is not connected" });
         return null;
       }
+      if (holdConfig) return null;
     }
     if (method === "session/set_mode") {
       modeSets.push({ id, params });
@@ -983,6 +986,38 @@ async function assistantNewSession(): Promise<void> {
   const second = await next("the delivered text in the new session");
   assert.equal(second.params.sessionId, "s2");
   await reply(second.id, { stopReason: "end_turn" });
+  await idle("idle after the second delivered turn");
+  await settle();
+  none();
+
+  // Review of PR #1636: the empty session is reserved while its model switches. The operator's send waits, and when
+  // keryx writes into it meanwhile (as it does for a Telegram message) the text goes to a session of its
+  // own, never into that conversation.
+  await React.act(async () => { session.newSession(); });
+  await waitFor(() => session.state.sessionId === "s3" && session.state.held, "the empty s3");
+  holdConfig = true;
+  let delivering: Promise<unknown> = Promise.resolve(null);
+  await React.act(async () => {
+    delivering = deliverToSession({ id: 3, text: "third", newSession: true, model: "openai-codex/gpt-6.1-terra" }, deliverySurface(host));
+  });
+  await waitFor(() => configSets.length === 3, "the model switch of the reserved s3");
+  assert.equal(session.assistantReserved, "s3", "s3 is held for the delivery");
+  let operatorSent = true;
+  await React.act(async () => { operatorSent = session.sendPrompt("typed by the operator meanwhile"); });
+  assert.equal(operatorSent, false, "the operator's send waits while the assistant holds the session");
+  await inbound({ method: "session/update", params: { sessionId: "s3", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Answering a Telegram message." } } } });
+  await waitFor(() => session.state.items.some((item) => item.kind === "agent"), "s3 in use");
+  holdConfig = false;
+  await React.act(async () => {
+    await reply(configSets[2]!.id, {});
+    report = await delivering;
+  });
+  assert.deepEqual(report, { sessionId: "s4", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+  assert.equal(session.assistantReserved, null, "the reservation ended");
+  const third = await next("the delivered text in a session of its own");
+  assert.equal(third.params.sessionId, "s4");
+  assert.equal(session.state.queue.length, 0, "nothing was queued anywhere");
+  await reply(third.id, { stopReason: "end_turn" });
   await settle();
   none();
 }
