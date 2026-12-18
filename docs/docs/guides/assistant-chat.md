@@ -25,7 +25,7 @@ The chat can see your projects and your live sessions, and it can send text to a
 
 | Tool | What it does | Asks you first |
 | --- | --- | --- |
-| `projects_list` | Lists the projects Keryx knows. | No |
+| `projects_list` | Lists the projects keryx and Keryx Desktop know (see [Which projects it sees](#which-projects-it-sees)). | No |
 | `sessions_list` | Lists live sessions, with the sources it covers. | No |
 | `project_session_send` | Sends text to a session of one project. | Yes, under the session's permission mode |
 
@@ -41,6 +41,17 @@ The chat can act outside its workspace, so choose the mode with that in mind. Se
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
 
+### Which projects it sees
+
+`projects_list` and `project_session_send` work on two lists, merged by folder:
+
+- the projects keryx registered on this machine (`keryx projects`);
+- the local projects Keryx Desktop knows: the ones you opened lately and the ones saved with a configuration, minus those you removed. Desktop tells the chat this list when the chat starts and again each time it changes. A project does not need to be set up with keryx to be listed or sent to.
+
+Each project in the list says where it comes from (`registered`, `desktop`) and whether its folder is set up with keryx (`initialized`). A project whose folder no longer exists is left out, and the list says how many were left out (`missingFolders`). The registry file is not changed: `keryx projects` still shows those entries.
+
+Projects Desktop opens over SSH are not listed. Their keryx runs on the remote host, which a send from the chat cannot reach.
+
 ### Replies from project sessions
 
 When the chat sends text to a project session with `project_session_send`, Desktop follows the turn that text starts. At its end, the session's final reply comes back to the assistant as a follow-up turn, and the assistant passes it on to you in the chat (and in Telegram, when it is mirrored there). A turn that failed, was stopped or was closed comes back as a short note instead of silence. The reply is handled as untrusted data, so the follow-up turn is subject to the rule above. This needs Keryx Desktop to be running.
@@ -48,6 +59,8 @@ When the chat sends text to a project session with `project_session_send`, Deskt
 ### Sessions the assistant drives
 
 - **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. A session that is already open keeps its own mode; the chat never changes it.
+- **Model.** A new session runs on the chat's own provider and model, or on a model the chat names in the call (`model`, for example `openai-codex/gpt-6.1-terra`). This switch is for that session only: the project's default model for the sessions you open yourself does not change. If the project cannot run that model (its provider is not connected there, for example), the session runs on the project's default model, the text is still sent, and the chat is told which model the session runs on and why. A session that is already open keeps its own model.
+- **One new session.** When Desktop opens a project for a send that asks for a new session, the empty session the project window opened on start is the one that takes the text. A send leaves one new session, not an empty one beside it.
 - **Their requests come to the assistant.** While the chat waits for the reply of a task it sent, a permission request or question that session raises comes to the chat as a turn of its own, marked "<project> asks for permission" or "<project> asks a question". The request text is untrusted data.
 - **The assistant answers what it may.** It answers with `project_request_answer` (allow, deny, or an answer to a question). Only this tool stays usable in such a turn without asking you again, and in **ask** mode it asks you first. It asks you as well once the same turn read other untrusted content (for example `sessions_list`), and its approval card names the request it answers. The first answer wins: you can answer the same request earlier in Desktop's Status panel or in Telegram.
 - **What stays yours.** The assistant may allow a shell command only when keryx reads it as ordinary project work: `keryx update` and other everyday `keryx` commands, `bun test`, `bun install`/`npm ci` without package names, `git status`, `diff`, `log`, `add`, `commit`, `fetch`, `pull`, and read-only file tools. The rule is fail-closed, and it checks options as well as commands: each allowed program has a short list of options, and any other option makes the command yours (for example `rg --pre`, `git fetch --upload-pack`, `git log --output`, `sort -o`, `tsc --outFile`).

@@ -5,6 +5,12 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The assistant chat now sees the projects Keryx Desktop knows. `projects_list` and `project_session_send` read Desktop's local projects (recent and saved ones, which Desktop sends with the new `_keryx/assistant/desktop_projects` notification) beside keryx's project registry; a project need not be set up with keryx to be listed or sent to. Registry entries whose folder is gone are no longer offered (the list counts them as `missingFolders`; the registry file is left as it is). Projects Desktop opens over SSH are not listed: their keryx runs on the remote host.
+- A new project session the assistant chat opens now runs on the chat's own provider and model (or a `model` the assistant names), not on the project's default, which could be a provider the operator never meant to pay for. The switch is for that session only (`session/set_config_option` with `_meta.keryx.rememberModel: false`); when the project cannot run that model, the session stays on its default and the tool result says so in `modelNote`.
+- One send to a project the assistant opened left two "New session" entries: the empty session the project window opened on start, and the one the send opened beside it. The send now takes that untouched session.
+
 ## [0.6.6] - 2026-12-18
 
 **Keryx Desktop 0.4.6** bundles Keryx CLI 0.6.6. The composer's model menu gets a search box and a "Free only" filter, and `/model` opens it.

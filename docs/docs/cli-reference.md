@@ -600,10 +600,14 @@ differences:
   loading, `_keryx/hub_sessions`, `_keryx/hub_session_pull` and
   `_keryx/routing/get|set` use the workspace too and ignore the `cwd` the client
   sends; in the `shell` profile they keep reading the client's project.
-- **Tools:** the `shell` roster plus `projects_list` (the project registry:
-  name, path, projectId, state), `sessions_list` (the machine's live sessions
-  with the sources that saw them, and which sources answered) and
-  `project_session_send {project, text, newSession?}`. The `sessions_list`
+- **Tools:** the `shell` roster plus `projects_list` (the project registry
+  merged by path with the local projects Keryx Desktop states in the client →
+  agent notification `_keryx/assistant/desktop_projects {projects: [{path,
+  name?}]}`, each statement replacing the last: name, path, projectId when
+  registered, `registered`, `desktop`, `initialized`; a project whose folder
+  is gone is left out and counted in `missingFolders`), `sessions_list` (the
+  machine's live sessions with the sources that saw them, and which sources
+  answered) and `project_session_send {project, text, newSession?, model?}`. The `sessions_list`
   result is untrusted: session names are other processes' text, so a
   `project_session_send` later in the same turn asks the operator in every
   permission mode (`trust` and `auto` included). `project` may also be given
@@ -611,12 +615,18 @@ differences:
   approval is a tool call of ACP kind `other`. The send is gated by
   the session's permission mode like any other mutating tool; only after it
   is allowed does keryx send the agent → client request
-  `_keryx/assistant/send_to_project {sessionId, project, text, newSession}`
-  (`project` is the registry path), which the client answers `{opened: true,
-  sessionId?}` or `{opened: false, reason}`. keryx sends it only to a client
-  that set `clientCapabilities._meta.keryx.assistantSendToProject: true` at
-  `initialize`; for any other client, and for a project the registry does
-  not hold, the tool returns an error and nothing is asked or sent. The
+  `_keryx/assistant/send_to_project {sessionId, project, text, newSession,
+  mode?, model?}` (`project` is the project's path; `model`, for a new
+  session only, is the one the call names or else the chat session's own),
+  which the client answers `{opened: true, sessionId?, model?: {value,
+  applied, reason?}}` or `{opened: false, reason}`. keryx sends it only to a
+  client that set `clientCapabilities._meta.keryx.assistantSendToProject: true`
+  at `initialize`; for any other client, and for a project neither list
+  holds or whose folder is gone, the tool returns an error and nothing is
+  asked or sent. A client switches the new session with
+  `session/set_config_option` and `_meta.keryx.rememberModel: false`, which
+  changes that session's model without saving it as the default for new
+  sessions. The
   request is listed in `_meta.keryx.extensions` of this profile only.
 
   Desktop answers once per request: `{opened: true, sessionId, queued?: true,
