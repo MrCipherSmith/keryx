@@ -116,6 +116,7 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
   projects_list: "read",
   sessions_list: "read",
+  project_requests_list: "read",
   // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
   project_session_send: "other",
   // Answers a request of a project session the assistant drives: no ACP kind says that either.

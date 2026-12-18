@@ -17,7 +17,11 @@ import { registerProject } from "../lib/project-registry";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replies";
 import {
   DrivenSessions,
+  OPERATOR_TURN_REASON,
+  pendingRequestsOfProject,
   projectRequestHeadline,
+  projectRequestRow,
+  taskMatches,
   projectRequestNotice,
   projectRequestPrompt,
   projectRequestReplayHeadline,
@@ -108,6 +112,74 @@ describe("DrivenSessions", () => {
   });
 });
 
+describe("whose turn raised a row of a session the chat sent to", () => {
+  const wait = { sessionId: "chat1", project: "/work/alpha" };
+
+  test("taskMatches: equal, one clipped form of the other, or the sent text inside a framed task; short prefixes name nothing", () => {
+    expect(taskMatches("run keryx update", "run keryx update")).toBe(true);
+    expect(taskMatches("close flow 541 with repair…", "close flow 541 with repair and push")).toBe(true);
+    expect(taskMatches("[assistant] close flow 541 with repair", "close flow 541 with repair")).toBe(true);
+    expect(taskMatches("fix the build", "fix")).toBe(false);
+    expect(taskMatches("delete the build folder", "run keryx update")).toBe(false);
+  });
+
+  test("a queued send is remembered: its session's rows are listed, its own turn's as the chat's, the operator's turn's as the operator's", () => {
+    const driven = new DrivenSessions(() => 10_000);
+    driven.remember("alpha-s1", wait, "close the flow with repair");
+    const rows = [
+      row({ id: "mine", sessionTask: "close the flow with repair" }),
+      row({ id: "typed", sessionTask: "refactor the parser" }),
+      row({ id: "other", sessionId: "beta-s1", sessionTask: "close the flow with repair" }),
+      row({ id: "own", asker: "assistant-chat" }),
+    ];
+    expect(driven.rowsOf(rows, "chat1").map(({ request, owner }) => [request.id, owner])).toEqual([
+      ["mine", "chat"],
+      ["typed", "operator"],
+    ]);
+    expect(driven.rowsOf(rows, "chat2")).toEqual([]);
+    // Remembered, not watched: nothing is pushed as a request turn.
+    expect(driven.watching()).toBe(false);
+    expect(driven.collect(rows)).toEqual([]);
+  });
+
+  test("a watched send hands over an older row of its own task, never one of the operator's turn", () => {
+    const now = 10_000;
+    const driven = new DrivenSessions(() => now);
+    driven.drive("alpha-s1", "9", wait, "close the flow with repair");
+    const old = new Date(now - 60_000).toISOString();
+    const rows = [row({ id: "queued-mine", raisedAt: old, sessionTask: "close the flow with repair" }), row({ id: "queued-typed", raisedAt: old, sessionTask: "refactor the parser" })];
+    expect(driven.collect(rows).map((found) => found.request.id)).toEqual(["queued-mine"]);
+    driven.release("9");
+    expect(driven.watching()).toBe(false);
+    // Released, the session is still one the chat sent to.
+    expect(driven.ownerOf(rows[1] as AssistantRequest, "chat1")).toBe("operator");
+  });
+
+  test("a listed row: numbered options, allowFreeform, and mayAnswer with its reason", () => {
+    const dir = tempDir("keryx-req-row-");
+    const ask = row({
+      id: "q1",
+      kind: "ask",
+      tool: "_keryx/ask_user",
+      class: "question-clarify",
+      args: { question: "Close how?", options: [{ id: "repair-close", label: "Repair and close", description: "fix then close", recommended: true }, { id: "no-force", label: "Do not force", description: "", recommended: false }], allowFreeform: false },
+    });
+    const mine = projectRequestRow(ask, "chat", dir);
+    expect(mine).toMatchObject({ requestId: "q1", kind: "question", allowFreeform: false, mayAnswer: true });
+    expect(mine.options).toEqual([
+      { number: 1, id: "repair-close", label: "Repair and close", recommended: true, description: "fix then close" },
+      { number: 2, id: "no-force", label: "Do not force", recommended: false },
+    ]);
+    expect(projectRequestRow(ask, "operator", dir)).toMatchObject({ mayAnswer: false, reason: OPERATOR_TURN_REASON });
+    expect(projectRequestRow(row({ args: "git push --force" }), "chat", dir)).toMatchObject({ kind: "permission", mayAnswer: false, reason: expect.stringContaining("publish") });
+  });
+
+  test("a project's pending rows, for a send that would wait behind them; the assistant chat's own are left out", () => {
+    const rows = [row({ id: "a" }), row({ id: "b", project: "/work/beta" }), row({ id: "c", asker: "assistant-chat" })];
+    expect(pendingRequestsOfProject(rows, "/work/alpha").map((found) => [found.requestId, found.kind])).toEqual([["a", "permission"]]);
+  });
+});
+
 describe("the request turn's prompt", () => {
   const wait = { sessionId: "chat1", project: "/work/alpha" };
 
@@ -130,8 +202,9 @@ describe("the request turn's prompt", () => {
     const notice = projectRequestNotice(row({ args: "git push --force" }), tempDir("keryx-req-rights-"));
     expect(notice.mayAnswer.ok).toBe(false);
     const text = (projectRequestPrompt(wait, notice)[0] as { text: string }).text;
-    expect(text).toContain("You may not answer it");
-    expect(text).toContain("Do not call project_request_answer");
+    expect(text).toContain("You may not answer it yourself");
+    expect(text).toContain("Do not answer it on your own judgement");
+    expect(text).toContain("confirm it on an approval card");
   });
 });
 
@@ -200,12 +273,18 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       expect(prompt).toContain("[project request]");
       expect(updates(h.frames, "user_message_chunk").map((u) => u.content?.text)).toContain("alpha asks for permission");
 
-      // A deletion stays the operator's: the tool refuses it, nothing is written.
+      // A deletion stays the operator's: even in trust the answer only goes through the operator's card; declined, nothing is written.
       expect(submitRequest(row({ id: "req2", args: "rm -rf node_modules" }), brokerDir)).toEqual({ ok: true });
+      const card = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      const shown = JSON.stringify(card.params);
+      expect(shown).toContain("alwaysAsk");
+      expect(shown).toContain("Allow alpha's request: rm -rf node_modules?");
+      expect(shown).not.toContain("allow_always");
+      h.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
       await h.waitFor(() => finishedProjectTurns(h) >= 2);
       expect(requestStatus("req2", brokerDir)).toMatchObject({ status: "pending" });
       const refused = callsOf(h.frames, "project_request_answer").updates.filter((u) => u.status === "failed").map((u) => String(u.rawOutput));
-      expect(refused.join("\n")).toContain("the operator answers it");
+      expect(refused.join("\n")).toContain("not confirmed by the operator");
     } finally {
       await h.end();
     }
@@ -250,6 +329,82 @@ describe("wire: a driven session's request comes to the chat, which answers it",
     }
   }, TIMEOUT_MS);
 
+  test("the operator's own answer to a request of their own turn is relayed only through the confirmation card, and written as theirs", async () => {
+    const { h, brokerDir } = harnessFor([
+      toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx update", newSession: true }),
+      textRound("Sent."),
+      toolRound("c2", "project_requests_list", {}),
+      toolRound("c3", "project_request_answer", { requestId: "typed1", option: "2" }),
+      textRound("Relayed your answer."),
+    ]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "auto");
+      const first = h.prompt(sessionId, "update keryx in alpha");
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      // A question of a turn the operator typed in that session: listed, never handed over, never the chat's to answer.
+      const question = row({
+        id: "typed1",
+        kind: "ask",
+        tool: "_keryx/ask_user",
+        class: "question-clarify",
+        sessionTask: "close the flow",
+        args: { question: "Close how?", options: [{ id: "repair-close", label: "Repair and close", description: "", recommended: true }, { id: "no-force", label: "Do not force", description: "", recommended: false }], allowFreeform: false },
+      });
+      expect(submitRequest(question, brokerDir)).toEqual({ ok: true });
+      const turn = h.prompt(sessionId, "the operator says: do not force");
+      const card = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      const shown = JSON.stringify(card.params);
+      expect(shown).toContain('Answer option \\"2\\" to alpha\'s question: Close how?');
+      expect(shown).toContain("the operator typed the turn that raised it");
+      h.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+      await h.waitFor((f) => f.id === turn);
+      expect(finishedProjectTurns(h)).toBe(0);
+      expect(requestStatus("typed1", brokerDir)).toMatchObject({
+        status: "answered",
+        resolution: { decidedBy: "operator", reason: "assistant-chat-confirmed", answer: { decision: "other", text: "no-force" } },
+      });
+      const listed = callsOf(h.frames, "project_requests_list").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
+      expect(listed).toContain('"requestId":"typed1"');
+      expect(listed).toContain('"mayAnswer":false');
+      const answered = callsOf(h.frames, "project_request_answer").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
+      expect(answered).toContain('"decidedBy":"operator"');
+      expect(answered).toContain('"label":"Do not force"');
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a send to a project whose session waits on a card is not queued unless forced", async () => {
+    const { h, brokerDir, alpha } = harnessFor([
+      toolRound("c1", "project_session_send", { project: "alpha", text: "and then push" }),
+      toolRound("c2", "project_session_send", { project: "alpha", text: "and then push", force: true }),
+      textRound("Queued after the card."),
+    ]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      // `row()`'s project is /work/alpha; the harness's alpha lives elsewhere, so the pending row is written for it.
+      expect(submitRequest(row({ id: "blocking1", project: alpha }), brokerDir)).toEqual({ ok: true });
+      const turn = h.prompt(sessionId, "tell alpha to push");
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1", queued: true } });
+      await h.waitFor((f) => f.id === turn);
+      expect(h.frames.filter((f) => f.method === SEND)).toHaveLength(1);
+      const outputs = callsOf(h.frames, "project_session_send").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
+      expect(outputs).toContain('"sent":false,"queued":false');
+      expect(outputs).toContain('"requestId":"blocking1"');
+      expect(outputs).toContain("answer the card with project_request_answer");
+      expect(outputs).toContain('"queued":true');
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
   test("a request of a session the chat did not drive is never handed over, and the tool refuses its id", async () => {
     const { h, brokerDir } = harnessFor([
       toolRound("c1", "project_request_answer", { requestId: "other1", verb: "allow" }),
@@ -264,7 +419,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.waitFor((f) => f.id === turn);
       expect(requestStatus("other1", brokerDir)).toMatchObject({ status: "pending" });
       const output = callsOf(h.frames, "project_request_answer").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
-      expect(output).toContain("not a request of a project session this chat drives");
+      expect(output).toContain("not a request of a project session this chat sent work to");
       expect(finishedProjectTurns(h)).toBe(0);
     } finally {
       await h.end();

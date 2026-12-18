@@ -20,9 +20,9 @@ import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
-import { answerRequest, checkAnswer } from "../assistant/request-answer";
+import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
-import { DRIVEN_POLL_MS, DrivenSessions, projectRequestNotice, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
 import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
@@ -185,6 +185,8 @@ import {
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
   type NewSessionModel,
+  type ProjectRequestRoute,
+  type ProjectRequestsPort,
   type SendToProjectFn,
 } from "./assistant-tools";
 import { loadShellConfig } from "../lib/shell-config";
@@ -1221,18 +1223,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
     const topic = turn?.assistantTopic;
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
-      if (requestId === undefined || !repliesFollow) return;
+      if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
       if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) {
-        projectReplies.forget(requestId);
+        if (repliesFollow) projectReplies.forget(requestId);
         return;
       }
-      // The session took the text now: its requests until the reply come to this chat (`assistant-project-requests.ts`).
-      // A queued text is not watched: what the session raises before it is sent belongs to the turn it waits behind.
+      // The session took the text, now or into its queue: its pending requests are this chat's to list, and those of the
+      // turns this chat's texts start are its to answer (`assistant-project-requests.ts`). A row the session raises before
+      // a queued text is sent belongs to the turn it waits behind: its task tells them apart (`DrivenSessions.ownerOf`).
       const projectSessionId = answer?.["sessionId"];
-      if (outcome.kind === "result" && typeof projectSessionId === "string" && answer?.["queued"] !== true && projectReplies.awaits(requestId)) {
-        drivenSessions.drive(projectSessionId, requestId, { sessionId, project, ...(topic !== undefined ? { topic } : {}) }, sentTask);
+      if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
+      const wait = { sessionId, project, ...(topic !== undefined ? { topic } : {}) };
+      if (repliesFollow && projectReplies.awaits(requestId)) {
+        drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
+      } else {
+        drivenSessions.remember(projectSessionId, wait, sentTask);
       }
     };
     const reportLate: LateAnswerListener = (late) => {
@@ -1300,7 +1307,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           sendToProject: sendToProjectFor(sessionId),
           newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
-          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true, projectRequests: projectRequestsFor(sessionId) } : {}),
+          projectRequests: projectRequestsFor(sessionId),
+          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
   });
@@ -1320,24 +1328,43 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return saved !== undefined ? { value: saved, source: "project-default" } : { value: chatModelValue(sessionId), source: "chat" };
   };
 
-  /** `project_request_answer` for one assistant session: only a request handed to this session is answered. */
-  const projectRequestsFor = (sessionId: string): NonNullable<AcpAssistantToolsInput["projectRequests"]> => {
-    const mine = (requestId: string): { ok: false; reason: string } | undefined =>
-      drivenSessions.handedTo(requestId, sessionId) ? undefined : { ok: false, reason: `${requestId} is not a request of a project session this chat drives` };
+  /**
+   * `project_requests_list` and `project_request_answer` for one assistant session: only requests of project sessions this
+   * chat sent to. A request of a turn this chat started, which `assistantMayAnswer` lets it answer, it answers itself; any
+   * other is answered only as the operator, after they confirmed the chat's approval card (owner decision 2026-12-18).
+   */
+  const projectRequestsFor = (sessionId: string): ProjectRequestsPort => {
     const deps = brokerDir === undefined ? {} : { dir: brokerDir };
+    const route = (requestId: string, input: AnswerInput): ProjectRequestRoute => {
+      const read = readRequest(requestId, brokerDir);
+      if (!read.ok) return { ok: false, reason: read.reason === "malformed" ? "the request cannot be read" : `${requestId} is not a pending request` };
+      const owner = drivenSessions.ownerOf(read.request, sessionId);
+      if (owner === undefined) return { ok: false, reason: `${requestId} is not a request of a project session this chat sent work to` };
+      // Every check of the answer itself (pending, still waited for, the verb and option fit) comes first.
+      const asOperator = checkAnswer(requestId, input, "operator-via-chat", deps);
+      if (!asOperator.ok) return asOperator;
+      if (owner === "chat") {
+        const asAssistant = checkAnswer(requestId, input, "assistant", deps);
+        if (asAssistant.ok) return { ok: true, by: "assistant" };
+        return { ok: true, by: "operator-via-chat", why: asAssistant.reason };
+      }
+      return { ok: true, by: "operator-via-chat", why: OPERATOR_TURN_REASON };
+    };
     return {
-      check: (requestId, input) => {
-        const refused = mine(requestId);
-        if (refused !== undefined) return refused;
-        const checked = checkAnswer(requestId, input, "assistant", deps);
-        return checked.ok ? { ok: true } : checked;
+      route,
+      answer: (requestId, input, by) => {
+        const now = route(requestId, input);
+        if (!now.ok) return now;
+        if (now.by !== by) return { ok: false, reason: "who may answer this request changed since it was approved; call project_request_answer again" };
+        return answerRequest(requestId, input, by, deps);
       },
-      answer: (requestId, input) => mine(requestId) ?? answerRequest(requestId, input, "assistant", deps),
       summary: (requestId) => {
-        if (mine(requestId) !== undefined) return undefined;
         const read = readRequest(requestId, brokerDir);
-        return read.ok ? projectRequestSummary(read.request) : undefined;
+        if (!read.ok || drivenSessions.ownerOf(read.request, sessionId) === undefined) return undefined;
+        return projectRequestSummary(read.request);
       },
+      list: () => drivenSessions.rowsOf(readPendingRows(brokerDir), sessionId).map(({ request, owner }) => projectRequestRow(request, owner, brokerDir)),
+      pendingForProject: (project) => pendingRequestsOfProject(readPendingRows(brokerDir), project),
     };
   };
 

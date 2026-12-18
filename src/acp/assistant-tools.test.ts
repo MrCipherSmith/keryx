@@ -32,6 +32,7 @@ import {
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
   type NewSessionModel,
+  type ProjectRequestsPort,
   type SendToProjectRequest,
 } from "./assistant-tools";
 import { MAX_DESKTOP_PROJECTS, parseDesktopProjects } from "./assistant-projects";
@@ -1332,4 +1333,100 @@ describe("a new session's model: the one the call names, else the project's save
       await h.end();
     }
   }, TIMEOUT_MS);
+});
+
+describe("the request tools: project_requests_list and project_request_answer over an injected port", () => {
+  const entry: AssistantProject = { projectId: "id-alpha", path: "/work/alpha", displayName: "alpha", registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" };
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  type Written = { requestId: string; by: string; option?: string; text?: string; verb: string };
+  function port(by: "assistant" | "operator-via-chat", written: Written[]): ProjectRequestsPort {
+    return {
+      route: () => (by === "assistant" ? { ok: true, by } : { ok: true, by, why: "it is a publish request" }),
+      answer: (requestId, input, chosen) => {
+        written.push({ requestId, by: chosen, verb: input.verb, ...(input.option === undefined ? {} : { option: input.option }), ...(input.text === undefined ? {} : { text: input.text }) });
+        return input.option === undefined
+          ? { ok: true, answer: input.verb === "deny" ? { decision: "deny" } : { decision: "allow" } }
+          : { ok: true, answer: { decision: "other", text: "no-force" }, option: { id: "no-force", label: "Do not force" } };
+      },
+      summary: () => "alpha's question: Close how?",
+      list: () => [],
+    };
+  }
+  const tools = (projectRequests?: ProjectRequestsPort, sendToProject?: AcpAssistantToolsInput["sendToProject"]): Record<string, InteractiveTool> =>
+    Object.fromEntries(
+      assistantTools({ listProjects: () => [entry], listSessions: noSessions, ...(projectRequests === undefined ? {} : { projectRequests }), ...(sendToProject === undefined ? {} : { sendToProject }) }).map((tool) => [tool.definition.name, tool]),
+    );
+
+  test("project_requests_list is a read tool whose rows are untrusted; with no port it lists nothing", async () => {
+    const listed = tools(port("assistant", []))["project_requests_list"]!;
+    expect(listed.definition.risk).toBe("read");
+    const result = await listed.invoke({});
+    expect(result).toMatchObject({ isError: false, untrusted: true });
+    expect(JSON.parse(result.output)).toEqual({ requests: [] });
+    expect(JSON.parse((await tools()["project_requests_list"]!.invoke({})).output)).toMatchObject({ requests: [] });
+  });
+
+  test("an option alone is an answer; option and text together, an option with deny, or neither are refused before approval", () => {
+    const answer = tools(port("assistant", []))["project_request_answer"]!;
+    expect(answer.refuseBeforeApproval?.({ requestId: "q1", option: "2" })).toBeUndefined();
+    expect(answer.refuseBeforeApproval?.({ requestId: "q1", option: "2", text: "x" })?.output).toContain("not both");
+    expect(answer.refuseBeforeApproval?.({ requestId: "q1", verb: "deny", option: "2" })?.output).toContain("go with verb answer");
+    expect(answer.refuseBeforeApproval?.({ requestId: "q1", verb: "answer" })?.output).toContain("needs `option`");
+  });
+
+  test("the chat's own request: no confirmation card, written as the assistant, the result names the option", async () => {
+    const written: Written[] = [];
+    const answer = tools(port("assistant", written))["project_request_answer"]!;
+    expect(answer.confirmationApplies?.({ requestId: "q1", option: "2" })).toBe(false);
+    const result = await answer.invoke({ requestId: "q1", option: "2" });
+    expect(JSON.parse(result.output)).toEqual({ ok: true, requestId: "q1", answered: "option", option: { id: "no-force", label: "Do not force" }, decidedBy: "assistant" });
+    expect(written).toEqual([{ requestId: "q1", by: "assistant", verb: "answer", option: "2" }]);
+  });
+
+  test("a request the chat may not answer: written as the operator only with the token of a card they confirmed for exactly that answer", async () => {
+    const written: Written[] = [];
+    const answer = tools(port("operator-via-chat", written))["project_request_answer"]!;
+    const input = { requestId: "q1", option: "2" };
+    expect(answer.confirmationApplies?.(input)).toBe(true);
+    // No card, a forged token, an auto grant or a card for another answer: nothing is written.
+    expect((await answer.invoke(input)).isError).toBe(true);
+    expect((await answer.invoke(input, { confirmationToken: "forged" })).isError).toBe(true);
+    const card = await answer.confirmation!(input);
+    if (!("token" in card)) throw new Error("expected a card");
+    expect(card.title).toBe('Answer option "2" to alpha\'s question: Close how??');
+    expect(card.card.join("\n")).toContain("recorded as your answer");
+    expect((await answer.invoke(input, { confirmationToken: card.token, confirmationVia: "auto" })).isError).toBe(true);
+    const other = await answer.confirmation!({ requestId: "q1", option: "1" });
+    if (!("token" in other)) throw new Error("expected a card");
+    expect((await answer.invoke(input, { confirmationToken: other.token })).isError).toBe(true);
+    expect(written).toEqual([]);
+
+    const confirmed = await answer.confirmation!(input);
+    if (!("token" in confirmed)) throw new Error("expected a card");
+    const result = await answer.invoke(input, { confirmationToken: confirmed.token, confirmationVia: "local" });
+    expect(JSON.parse(result.output)).toMatchObject({ ok: true, answered: "option", decidedBy: "operator" });
+    expect(written).toEqual([{ requestId: "q1", by: "operator-via-chat", verb: "answer", option: "2" }]);
+    // A token is used once.
+    expect((await answer.invoke(input, { confirmationToken: confirmed.token, confirmationVia: "local" })).isError).toBe(true);
+  });
+
+  test("project_session_send to a session waiting on a card sends nothing unless forced", async () => {
+    const sent: SendToProjectRequest[] = [];
+    const blocked: ProjectRequestsPort = { ...port("assistant", []), pendingForProject: () => [{ requestId: "q1", sessionId: "alpha-s1", kind: "question", summary: "alpha's question: Close how?" }] };
+    const send = tools(blocked, async (request) => {
+      sent.push(request);
+      return { kind: "result", result: { opened: true, sessionId: "alpha-s1", queued: true } };
+    })["project_session_send"]!;
+    const held = JSON.parse((await send.invoke({ project: "alpha", text: "push it" })).output) as Record<string, unknown>;
+    expect(held).toMatchObject({ sent: false, queued: false, pendingRequests: [{ requestId: "q1", kind: "question" }] });
+    expect(String(held["note"])).toContain("answer the card with project_request_answer");
+    expect(sent).toEqual([]);
+    const forced = JSON.parse((await send.invoke({ project: "alpha", text: "push it", force: true })).output) as Record<string, unknown>;
+    expect(forced).toMatchObject({ queued: true });
+    expect(sent).toEqual([{ project: "/work/alpha", text: "push it", newSession: false }]);
+    // A new session waits behind nothing.
+    await send.invoke({ project: "alpha", text: "start fresh", newSession: true });
+    expect(sent).toHaveLength(2);
+    expect(send.refuseBeforeApproval?.({ project: "alpha", text: "x", force: "yes" })?.output).toContain("`force` must be true or false");
+  });
 });
