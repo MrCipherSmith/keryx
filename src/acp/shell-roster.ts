@@ -32,7 +32,9 @@
 //                           (TM-04 §6c)
 //   bus, reviewAgents       M2: omitted, so the factory never builds them
 //   assistant               `--profile assistant` only (flow 541): the registry, the live-session feed and the
-//                           client's `_keryx/assistant/send_to_project`, behind the assistant's three tools
+//                           client's `_keryx/assistant/send_to_project`, behind the assistant's three tools; the
+//                           workspace-bound project tools rebound to a named project, `keryx_query` and the keryx
+//                           card tools (`assistant-project-scope.ts`)
 //
 // `read_file` keeps the client-`fs` routing the editor profile has
 // (`acpAwareReadFileTool`).
@@ -53,6 +55,7 @@ import type { ScheduleToolBinding } from "../commands/schedule-tools";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
+import { scopeAssistantTools } from "./assistant-project-scope";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
@@ -158,7 +161,12 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   if (input.requestReviewDraft) tools.push(prepareReviewTool(input.requestReviewDraft));
   if (input.sessionReviews) tools.push(input.sessionReviews);
   if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant));
-  return tools.map((tool) => {
+  // The assistant chat runs in its own workspace: its project tools take a `project` instead (`assistant-project-scope.ts`).
+  const roster =
+    input.assistant === undefined
+      ? tools
+      : scopeAssistantTools(tools, { ...input.assistant, ...(input.scheduleDefaults !== undefined ? { scheduleDefaults: input.scheduleDefaults } : {}) }, input.operatorCards === true);
+  return roster.map((tool) => {
     if (tool.definition.name === "read_file") {
       return acpAwareReadFileTool(tool, root, input.clientCapabilities, input.readViaClient);
     }

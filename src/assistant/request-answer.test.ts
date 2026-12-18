@@ -106,17 +106,18 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
     }
   });
 
-  test("ordinary project work stays answerable: keryx update among it", () => {
+  test("ordinary project work stays answerable; keryx update is the operator's", () => {
     for (const command of [
-      "keryx update", "keryx status", "keryx gdgraph build", "keryx ctx rg foo src", "bun test", "bun test src/a.test.ts", "bun install",
+      "keryx status", "keryx gdgraph build", "keryx ctx rg foo src", "bun test", "bun test src/a.test.ts", "bun install",
       "npm ci", "git status", "git diff", "git log --oneline -5", "git add src/a.ts",
       "git commit -m 'fix: rm stale notes; push later'", "git fetch", "git pull", "git branch", "ls -la src", "cat package.json",
       "mkdir -p tmp/out", "cargo test", "tsc --noEmit", "git status && bun test", "git log | head -5",
     ]) {
       expect({ command, verdict: shellAnswerable(command) }).toEqual({ command, verdict: { ok: true } });
     }
-    expect(assistantMayAnswer(row({ args: "keryx update" }), undefined, dir)).toEqual({ ok: true });
-    expect(assistantMayAnswer(row({ args: JSON.stringify({ command: "keryx update" }) }), undefined, dir)).toEqual({ ok: true });
+    expect(assistantMayAnswer(row({ args: "keryx status" }), undefined, dir)).toEqual({ ok: true });
+    expect(assistantMayAnswer(row({ args: "keryx update" }), undefined, dir).ok).toBe(false);
+    expect(assistantMayAnswer(row({ args: JSON.stringify({ command: "keryx update" }) }), undefined, dir).ok).toBe(false);
   });
 
   test("a read outside the project is the operator's", () => {

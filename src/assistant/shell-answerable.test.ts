@@ -117,12 +117,19 @@ describe("shellAnswerable: git remotes", () => {
 describe("shellAnswerable: ordinary project work stays answerable", () => {
   test("the owner's list", () => {
     expectAll([
-      "keryx update", "bun test", "bun install", "npm ci", "bun run test", "git status", "git log --oneline -5", "git diff --stat",
+      "keryx status", "bun test", "bun install", "npm ci", "bun run test", "git status", "git log --oneline -5", "git diff --stat",
       "git add src/a.ts src/b.ts", "git add .", "git commit -m \"x\"", "git pull", "rg -n foo src", "cd sub && bun test",
       "keryx ctx rg -n foo src", "git log | head -5", "ls -la src", "cat package.json", "mkdir -p tmp/out", "cargo test", "git branch",
       "rg -C3 -i --glob '*.ts' foo src", "git log -n5 --format=%H", "head -20 README.md",
     ], true);
     expectAll(["git add -A", "git add -A && git commit -m x"], false);
+  });
+
+  test("keryx update and verbs keryx does not dispatch always go to the operator", () => {
+    expectAll([
+      "keryx update", "keryx update --dry-run", "keryx gdgraph status", "keryx gdgraph impact x", "keryx wiki show x", "keryx wiki search x",
+      "keryx wiki list", "keryx health show", "keryx health report", "keryx flow show 1",
+    ], false);
   });
 });
 

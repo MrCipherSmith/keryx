@@ -117,6 +117,8 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   projects_list: "read",
   sessions_list: "read",
   project_requests_list: "read",
+  // Runs one allowlisted read-only keryx command in a project's root (`assistant-keryx.ts`).
+  keryx_query: "execute",
   // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
   project_session_send: "other",
   // Answers a request of a project session the assistant drives: no ACP kind says that either.
