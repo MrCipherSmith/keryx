@@ -46,6 +46,7 @@
 // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
 // delivery gives us. It is not a cryptographic proof that a person pressed it.
 
+import path from "node:path";
 import { escapeHtml, isNotModified } from "../remote/format-html";
 import { isBotApiError, TELEGRAM_MAX_DOWNLOAD_BYTES, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
@@ -56,6 +57,7 @@ import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
   askArgsOf,
+  editCardMessages,
   finalText,
   isAskRow,
   listEscalatedIds,
@@ -76,7 +78,9 @@ import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./jour
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
-import { projectOfThread, topicProject } from "./project-topics";
+import { projectOfThread } from "./project-topics";
+import { sessionOfThread } from "./session-topics";
+import { ServiceTopics } from "../remote/service-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
@@ -141,6 +145,10 @@ export interface CallbackHandler {
 }
 
 const OTHER_PROMPT = "Reply here with your answer to:";
+/** What an allowed user writing where the assistant does not read is told; the machine topic's name follows. */
+export const WRONG_PLACE_HINT = "The assistant does not read this topic. Write to it in";
+/** The hint is given at most once per thread in this time. */
+const HINT_EVERY_MS = 10 * 60_000;
 const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request in words.";
 const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
 /** The echoed transcript has to fit a message with its icon. */
@@ -223,12 +231,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    */
   const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<"edited" | "unchanged" | "refused" | "failed"> => {
     try {
-      await deps.bot.editMessageText({
-        chatId: record.chatId,
-        messageId: record.messageId,
-        text: finalText(record, label, closing),
-        parseMode: "HTML",
-      });
+      // The card in the machine topic and its copy in the session's topic end the same way.
+      await editCardMessages(deps.bot, record, { text: finalText(record, label, closing), parseMode: "HTML" }, () => event("copy-edit-failed", record.requestId));
       return "edited";
     } catch (error) {
       if (isNotModified(error)) return "unchanged";
@@ -463,6 +467,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
 
     if (parsed.verb === "other") {
+      const pressedIn = query.message?.message_thread_id;
       let promptThreadId: number;
       try {
         const prompt = await sendToAssistantTopic(
@@ -471,7 +476,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
             text: `${OTHER_PROMPT} ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
           },
-          topicProject(read.request),
+          // The prompt goes where the button was pressed: the machine topic or the session's topic.
+          pressedIn === undefined ? undefined : { threadId: pressedIn },
         );
         promptThreadId = prompt.threadId;
       } catch {
@@ -498,35 +504,81 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
   };
 
+  /** When a thread (`""`: General) was last given the "write in the assistant's topic" hint. In memory only. */
+  const hinted = new Map<string, number>();
+
   /**
-   * A message an allowed user wrote in the machine topic or in a project topic, with no "Other answer" waiting for
-   * it, goes to the app's assistant chat (chat-mailbox.ts). A project topic's message carries its project, so the
-   * agent sends the work there. Messages anywhere else (General included) are not read.
+   * An allowed user wrote somewhere the assistant does not read (General, a topic it does not know, a closed one):
+   * a short hint says where to write, at most once per thread every `HINT_EVERY_MS`. Topics of the serve-side hub
+   * (`service-topics.json`) are that hub's, and are left alone.
+   */
+  const hintWhereToWrite = async (message: BotMessage, telegram: AssistantTelegramConfig, threadId: number | undefined): Promise<void> => {
+    if (threadId !== undefined) {
+      try {
+        const hub = new ServiceTopics(deps.dir === undefined ? {} : { dir: deps.dir });
+        hub.load();
+        if (hub.owns(telegram.chatId, threadId)) return;
+      } catch {
+        // Unreadable: no hub topic is known.
+      }
+    }
+    const key = String(threadId ?? "");
+    const last = hinted.get(key);
+    if (last !== undefined && now() - last < HINT_EVERY_MS) return;
+    hinted.set(key, now());
+    try {
+      await deps.bot.sendMessage({
+        chatId: message.chat.id,
+        text: `${WRONG_PLACE_HINT} “${telegram.topicName}”.`,
+        replyToMessageId: message.message_id,
+        ...(threadId === undefined ? {} : { messageThreadId: threadId }),
+      });
+    } catch {
+      event("hint-failed", String(message.message_id));
+    }
+  };
+
+  /**
+   * A message an allowed user wrote in the machine topic, in the topic of a driven session, or in a project topic of
+   * the earlier design, with no "Other answer" waiting for it, goes to the app's assistant chat (chat-mailbox.ts). A
+   * session topic's message carries its project and session, so the assistant knows which one is meant; it is never
+   * handed to the session itself. Anywhere else (General included) the writer is told where to write.
    */
   const handleChatMessage = async (message: BotMessage, fromId: number, text: string | undefined): Promise<void> => {
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     const threadId = message.message_thread_id;
-    if (threadId === undefined) return;
     let project: { root: string; name: string } | undefined;
-    if (threadId !== readAssistantTopicId(deps.dir, telegram)) {
-      const record = projectOfThread(deps.dir, telegram.chatId, threadId);
-      if (record === undefined) return;
-      project = { root: record.project, name: record.name };
+    let session: { id: string; root: string; name: string } | undefined;
+    if (threadId === undefined || threadId !== readAssistantTopicId(deps.dir, telegram)) {
+      const driven = threadId === undefined ? undefined : sessionOfThread(deps.dir, telegram.chatId, threadId);
+      const legacy = threadId === undefined || driven !== undefined ? undefined : projectOfThread(deps.dir, telegram.chatId, threadId);
+      if (driven !== undefined && driven.closed !== true) session = { id: driven.sessionId, root: driven.project, name: driven.name };
+      else if (legacy !== undefined && legacy.closed !== true) project = { root: legacy.project, name: legacy.name };
+      else {
+        await hintWhereToWrite(message, telegram, threadId);
+        return;
+      }
     }
     // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
     if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
     const topic = { bot: deps.bot, ...dirOption, telegram };
     const say = async (note: string, replyToMessageId?: number): Promise<void> => {
-      await sendToAssistantTopic(topic, { text: note, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) }, project?.root);
+      // Said in the topic the message was written in.
+      await sendToAssistantTopic(
+        topic,
+        { text: note, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) },
+        session === undefined && project === undefined ? undefined : { threadId: threadId as number },
+      );
     };
     const voice = text === undefined ? (message.voice ?? message.audio) : undefined;
     const metaOf = (): IncomingMeta => ({
       chatId: message.chat.id,
       messageId: message.message_id,
-      threadId,
+      ...(threadId === undefined ? {} : { threadId }),
       ...(voice === undefined ? {} : { voice: true }),
       ...(project === undefined ? {} : { project: project.root }),
+      ...(session === undefined ? {} : { session: session.id }),
     });
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
@@ -535,7 +587,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         await say(escapeHtml(refusal));
         return;
       }
-      const projectTag = project === undefined ? "" : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] `;
+      const quoted = (name: string): string => name.replace(/["\n\r]/g, " ");
+      const projectTag =
+        session !== undefined
+          ? `[Telegram, topic of a project session you drive: project "${quoted(path.basename(session.root) || session.root)}" (${session.root}), session ${session.id} \u2014 the operator means this session. Do not send this text to the session unless the operator asks you to.] `
+          : project === undefined
+            ? ""
+            : `[Telegram, project topic "${quoted(project.name)}" \u2014 ${project.root}] `;
       // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
       const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
       const prefixed = `${projectTag}${voiceTag}${task}`;
@@ -676,7 +734,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           await sendToAssistantTopic(
             { bot: deps.bot, ...dirOption, telegram },
             { text: "That is not one of the options, and this question takes no own answer. Press Other answer again and reply with an option id or label." },
-            topicProject(read.request),
+            message.message_thread_id === undefined ? undefined : { threadId: message.message_thread_id },
           );
         } catch {
           event("prompt-failed", waiting.requestId);

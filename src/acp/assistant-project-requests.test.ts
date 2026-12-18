@@ -11,6 +11,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { requestStatus, submitRequest } from "../assistant/broker";
+import { listMirror } from "../assistant/chat-mailbox";
 import type { SessionFeedDeps } from "../assistant/session-feed";
 import type { AssistantRequest } from "../assistant/types";
 import { registerProject } from "../lib/project-registry";
@@ -287,7 +288,7 @@ describe("the request turn's prompt", () => {
 
 // ---- wire ---------------------------------------------------------------------------------------------------------
 
-function harnessFor(rounds: readonly Round[]) {
+function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number } = {}) {
   const base = tempDir("keryx-project-requests-");
   const configDir = path.join(base, "config");
   mkdirSync(configDir);
@@ -307,7 +308,7 @@ function harnessFor(rounds: readonly Round[]) {
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { env: {}, dir: brokerDir, relayAvailable: () => true },
+      assistant: { env: {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...extra },
     },
   });
   return { h, alpha, brokerDir, requests: recorded.requests };
@@ -401,6 +402,49 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       // Neither ran: no second send went out, and the request still waits for the operator.
       expect(h.frames.filter((f) => f.method === SEND).length).toBe(sends);
       expect(requestStatus("req1", brokerDir)).toMatchObject({ status: "pending" });
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a permission nobody answers in a request turn is denied after the wait, and the chat and its topic are told", async () => {
+    const { h, brokerDir } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx update", newSession: true }),
+        textRound("Sent."),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "also push everything" }),
+        textRound("The push was not allowed."),
+        textRound("Here."),
+      ],
+      { permissionWaitMs: 150 },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "update keryx in alpha");
+      const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      const sends = h.frames.filter((f) => f.method === SEND).length;
+
+      expect(submitRequest(row(), brokerDir)).toEqual({ ok: true });
+      // The ask goes out and is never answered: the turn still ends, the call denied.
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      await h.waitFor(() => finishedProjectTurns(h) >= 1);
+      expect(h.frames.filter((f) => f.method === SEND).length).toBe(sends);
+      const notes = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
+      expect(notes).toContain("was not answered within 1 min, so it was denied");
+      // The app's card for the ask is closed.
+      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      expect(listMirror(brokerDir).some((entry) => entry.kind === "note" && entry.text.startsWith("⏱ Permission for project_session_send"))).toBe(true);
+      expect(h.stderr.join("\n")).toContain("was not answered within");
+
+      // The chat is free again: the operator's next message is a turn, not refused as busy.
+      const next = h.prompt(sessionId, "still there?");
+      const answered = await h.waitFor((f) => f.id === next);
+      expect((answered as { error?: unknown }).error).toBeUndefined();
     } finally {
       await h.end();
     }

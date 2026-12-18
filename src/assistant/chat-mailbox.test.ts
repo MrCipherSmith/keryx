@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { createChatBridge } from "../acp/assistant-chat-bridge";
-import { announceProjectOpened } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
 import { OWNER_ID, STRANGER_ID, until } from "../remote/remote.test-helpers";
@@ -12,7 +11,7 @@ import { createCallbackHandler, VOICE_TASK_TAG } from "./callbacks";
 import {
   flushAccepted,
   flushMirror,
-  flushProjectsOpened,
+  flushDrivenSessions,
   flushVoice,
   listIncoming,
   listMirror,
@@ -20,14 +19,15 @@ import {
   MAILBOX_TTL_MS,
   queueIncoming,
   queueMirror,
-  queueProjectOpened,
+  queueDrivenSession,
   queueVoice,
   removeChatListener,
   writeChatListener,
 } from "./chat-mailbox";
 import { assistantDirPath } from "./paths";
-import { readProjectTopic } from "./project-topics";
-import { ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
+import { saveProjectTopic } from "./project-topics";
+import { readSessionTopic } from "./session-topics";
+import { ensureSessionTopic, sendToAssistantTopic } from "./telegram-topic";
 import { type KeshaRunner, VoiceError } from "./voice";
 import { DEADLINE_MS, makeDir, T0, TELEGRAM } from "./telegram.test-helpers";
 
@@ -195,24 +195,25 @@ describe("the chat process's bridge", () => {
     }
   });
 
-  test("an opened project gets its topic once, before anything is asked from it", async () => {
+  test("a driven session gets one topic, named by its project and title, before anything is asked from it", async () => {
     const bot = new FakeBotApi();
-    queueProjectOpened(dir, "/work/shop", Date.now());
-    queueProjectOpened(dir, "/work/shop", Date.now());
-    await flushProjectsOpened({ bot, dir, telegram: TELEGRAM });
-    expect(readProjectTopic(dir, "/work/shop", TELEGRAM.chatId)?.name).toBe("shop");
-    await flushProjectsOpened({ bot, dir, telegram: TELEGRAM });
-    expect(bot.calls.filter((call) => call.method === "createForumTopic")).toHaveLength(1);
+    queueDrivenSession(dir, { sessionId: "f26be8c3-1111-2222", project: "/work/shop", title: "Cart bug" }, Date.now());
+    queueDrivenSession(dir, { sessionId: "f26be8c3-1111-2222", project: "/work/shop", title: "Cart bug" }, Date.now());
+    queueDrivenSession(dir, { sessionId: "0a1b2c3d4e5f", project: "/work/shop" }, Date.now());
+    await flushDrivenSessions({ bot, dir, telegram: TELEGRAM });
+    expect(readSessionTopic(dir, "f26be8c3-1111-2222", TELEGRAM.chatId)?.name).toBe("shop · Cart bug");
+    // No title known: the session id's first characters name it.
+    expect(readSessionTopic(dir, "0a1b2c3d4e5f", TELEGRAM.chatId)?.name).toBe("shop · 0a1b2c3d");
+    await flushDrivenSessions({ bot, dir, telegram: TELEGRAM });
+    expect(bot.calls.filter((call) => call.method === "createForumTopic")).toHaveLength(2);
   });
 
-  test("opening a project asks for its topic, but not for a temporary folder or an opted-out process", () => {
-    const options = { dir, env: {}, relayAvailable: () => true };
-    announceProjectOpened(options, path.join(dir, "scratch"));
-    announceProjectOpened({ ...options, env: { KERYX_ASSISTANT: "0" } }, "/work/shop");
-    announceProjectOpened({ ...options, relayAvailable: () => false }, "/work/shop");
-    expect(existsSync(path.join(assistantDirPath(dir), "project-opened"))).toBe(false);
-    announceProjectOpened(options, "/work/shop");
-    expect(readdirSync(path.join(assistantDirPath(dir), "project-opened"))).toHaveLength(1);
+  test("the chat process names a driven session only while it mirrors", () => {
+    createChatBridge({ env: { KERYX_ASSISTANT: "0" }, dir, relayAvailable: () => true }).drivenSession({ sessionId: "s1", project: "/work/shop" });
+    createChatBridge({ env: {}, dir, relayAvailable: () => false }).drivenSession({ sessionId: "s1", project: "/work/shop" });
+    expect(existsSync(path.join(assistantDirPath(dir), "session-driven"))).toBe(false);
+    createChatBridge({ env: {}, dir, relayAvailable: () => true }).drivenSession({ sessionId: "s1", project: "/work/shop" });
+    expect(readdirSync(path.join(assistantDirPath(dir), "session-driven"))).toHaveLength(1);
   });
 });
 
@@ -246,8 +247,9 @@ describe("voice, reactions and project tasks from Telegram", () => {
   const handler = (voice?: KeshaRunner) =>
     createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => Date.now(), ...(voice === undefined ? {} : { voice: { run: voice } }) });
   const machineTopic = async (): Promise<number> => (await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "hi" })).threadId;
-  const projectTopic = (): Promise<number> => ensureProjectTopic(api, dir, TELEGRAM.chatId, "/work/shop");
-  const SHOP = '[Telegram, project topic "shop" — /work/shop]';
+  const sessionTopic = (): Promise<number> => ensureSessionTopic(api, dir, TELEGRAM.chatId, { sessionId: "sess-shop-1", project: "/work/shop", title: "Cart" });
+  const SHOP_SESSION =
+    '[Telegram, topic of a project session you drive: project "shop" (/work/shop), session sess-shop-1 — the operator means this session. Do not send this text to the session unless the operator asks you to.]';
 
   test("a text in the machine topic gets 👀, and 👍 once the app has accepted it", async () => {
     const threadId = await machineTopic();
@@ -287,21 +289,28 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(listIncoming(dir).map((entry) => entry.text)).toEqual(["go"]);
   });
 
-  test("a text in a project topic is queued with the project named; General is not read", async () => {
-    const threadId = await projectTopic();
+  test("a text in a session topic is queued for the chat with the project and session named; General gets a hint", async () => {
+    const mainThread = await machineTopic();
+    const threadId = await sessionTopic();
     writeChatListener(dir, process.pid);
+    api.sent.length = 0;
     await handler().handle([
-      api.pushMessage({ fromId: OWNER_ID, text: "fix the cart bug in a new session", threadId }),
+      api.pushMessage({ fromId: OWNER_ID, text: "fix the cart bug", threadId }),
       api.pushMessage({ fromId: OWNER_ID, text: "general chatter" }),
+      api.pushMessage({ fromId: OWNER_ID, text: "more chatter" }),
       api.pushMessage({ fromId: STRANGER_ID, text: "from a stranger", threadId }),
     ]);
     const queued = listIncoming(dir);
-    expect(queued.map((entry) => entry.text)).toEqual([`${SHOP} fix the cart bug in a new session`]);
-    expect(queued[0]?.project).toBe("/work/shop");
+    expect(queued.map((entry) => entry.text)).toEqual([`${SHOP_SESSION} fix the cart bug`]);
+    expect(queued[0]?.session).toBe("sess-shop-1");
+    // General: one hint (not one per message) naming the machine topic; nothing queued from it.
+    const hints = api.sent.filter((sent) => sent.text.startsWith("The assistant does not read this topic"));
+    expect(hints.map((hint) => [hint.text, hint.messageThreadId])).toEqual([[`The assistant does not read this topic. Write to it in “${TELEGRAM.topicName}”.`, undefined]]);
+    expect(mainThread).not.toBe(threadId);
   });
 
-  test("a project topic gets the same refusals, in that topic", async () => {
-    const threadId = await projectTopic();
+  test("a session topic gets the same refusals, in that topic", async () => {
+    const threadId = await sessionTopic();
     writeChatListener(dir, process.pid);
     removeChatListener(dir, process.pid);
     await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "do it", threadId })]);
@@ -329,13 +338,14 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(tempFilesLeft()).toEqual([]);
   });
 
-  test("a voice note in a project topic is queued for that project", async () => {
-    const threadId = await projectTopic();
+  test("a voice note in a project topic of the earlier design is still queued for that project", async () => {
+    const threadId = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "shop" })).message_thread_id;
+    saveProjectTopic(dir, { project: "/work/shop", chatId: TELEGRAM.chatId, threadId, name: "shop" });
     writeChatListener(dir, process.pid);
     api.registerFile("f2", new Uint8Array([1]));
     await handler(transcriber("start a new session")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f2", duration: 2, threadId, kind: "audio" })]);
     await wait(() => listIncoming(dir).length === 1, "the transcript to be queued");
-    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice, entry.project])).toEqual([[`${SHOP} ${VOICE_TASK_TAG} start a new session`, true, "/work/shop"]]);
+    expect(listIncoming(dir).map((entry) => [entry.text, entry.voice, entry.project])).toEqual([[`[Telegram, project topic "shop" — /work/shop] ${VOICE_TASK_TAG} start a new session`, true, "/work/shop"]]);
   });
 
   test("a failed transcription is reported and nothing is queued", async () => {
@@ -374,7 +384,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
   });
 
   test("the reply to a voice message is retold, queued, then spoken with its quote", async () => {
-    const threadId = await projectTopic();
+    const threadId = await sessionTopic();
     writeChatListener(dir, process.pid);
     api.registerFile("f5", new Uint8Array([1]));
     await handler(transcriber("status please")).handle([api.pushVoice({ fromId: OWNER_ID, fileId: "f5", duration: 2, threadId })]);
@@ -400,7 +410,7 @@ describe("voice, reactions and project tasks from Telegram", () => {
     turn.finish(false);
     await wait(() => listVoice(dir).length > 0, "the spoken recap to be queued");
     expect(recaps).toEqual(["s9:Two tests fail in shop. See `a.ts`."]);
-    expect(listVoice(dir).map((entry) => [entry.text, entry.project])).toEqual([["Two tests fail <b>in</b> shop.", "/work/shop"]]);
+    expect(listVoice(dir).map((entry) => [entry.text, entry.session])).toEqual([["Two tests fail <b>in</b> shop.", "sess-shop-1"]]);
 
     const spoken: string[] = [];
     api.sent.length = 0;
@@ -514,19 +524,41 @@ describe("voice, reactions and project tasks from Telegram", () => {
     expect(listIncoming(dir)).toEqual([]);
   });
 
-  test("the text reply to a project topic goes to that topic, next to its voice note", async () => {
-    const threadId = await projectTopic();
-    queueMirror(dir, "assistant", "Two tests fail.", Date.now(), "/work/shop");
+  test("a reply about a driven session goes to the machine topic and to the session's topic, quoting only where it was asked", async () => {
+    const mainThread = await machineTopic();
+    const threadId = await sessionTopic();
+    api.sent.length = 0;
+    queueMirror(dir, "assistant", "Two tests fail.", Date.now(), "sess-shop-1", { reply: { chatId: TELEGRAM.chatId, messageId: 77 }, fromSessionTopic: true });
     queueMirror(dir, "assistant", "Machine news.", Date.now());
-    queueVoice(dir, "Two tests fail.", "/work/shop", Date.now());
+    queueMirror(dir, "assistant", "Unknown session news.", Date.now(), "sess-without-topic");
+    queueVoice(dir, "Two tests fail.", "sess-shop-1", Date.now());
     const deps = { bot: api, telegram: TELEGRAM, dir, now: () => Date.now(), voice: { run: sayRunner() } };
     await flushMirror(deps);
     await flushVoice(deps);
-    const text = api.sent.find((message) => message.text === "Two tests fail.");
-    expect(text?.messageThreadId).toBe(threadId);
-    expect(api.sentVoices[0]?.messageThreadId).toBe(threadId);
-    expect(api.sent.find((message) => message.text.includes("Said aloud"))?.messageThreadId).toBe(threadId);
-    expect(api.sent.find((message) => message.text.includes("Machine news."))?.messageThreadId).not.toBe(threadId);
+    const copies = api.sent.filter((message) => message.text === "Two tests fail.");
+    expect(copies.map((message) => [message.messageThreadId, message.replyToMessageId])).toEqual([
+      [mainThread, undefined],
+      [threadId, 77],
+    ]);
+    // The voice note goes only where the message it answers was written.
+    expect(api.sentVoices.map((voice) => voice.messageThreadId)).toEqual([threadId]);
+    expect(api.sent.filter((message) => message.text.includes("Said aloud")).map((message) => message.messageThreadId)).toEqual([threadId]);
+    expect(api.sent.filter((message) => message.text.includes("Machine news.")).map((message) => message.messageThreadId)).toEqual([mainThread]);
+    // A session with no topic is not given one by a mirror line: the machine topic only.
+    expect(api.sent.filter((message) => message.text.includes("Unknown session news.")).map((message) => message.messageThreadId)).toEqual([mainThread]);
+  });
+
+  test("a project topic of the earlier design gets no new posts: an old entry naming a project goes to the machine topic", async () => {
+    const mainThread = await machineTopic();
+    const old = (await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "shop" })).message_thread_id;
+    saveProjectTopic(dir, { project: "/work/shop", chatId: TELEGRAM.chatId, threadId: old, name: "shop" });
+    const box = path.join(assistantDirPath(dir), "chat-outbox");
+    queueMirror(dir, "assistant", "placeholder", Date.now());
+    const file = readdirSync(box)[0] as string;
+    writeFileSync(path.join(box, file), JSON.stringify({ kind: "assistant", text: "Old project reply.", at: new Date().toISOString(), project: "/work/shop" }));
+    api.sent.length = 0;
+    await flushMirror({ bot: api, telegram: TELEGRAM, dir, now: () => Date.now() });
+    expect(api.sent.map((message) => [message.text, message.messageThreadId])).toEqual([["Old project reply.", mainThread]]);
   });
 
   test("a typed turn is not spoken, and a voice turn without a model recap is retold from its first sentences", async () => {

@@ -207,6 +207,12 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    * its chat like a typed message and answers `{ accepted: true }`, or `false` while it cannot yet.
    */
   assistantIncoming: "_keryx/assistant/incoming",
+  /**
+   * Client → agent notification, assistant profile: `{ id }`, the id of an `assistantIncoming` message the client
+   * accepted but could not send after all (its chat stayed busy past the client's retries). keryx tells the Telegram
+   * topic it came from to send it again. An unknown id is ignored.
+   */
+  assistantIncomingUndelivered: "_keryx/assistant/incoming_undelivered",
 } as const;
 
 /**
@@ -231,6 +237,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         ...shellProfileExtensions(profile),
         KERYX_ACP_EXTENSION_METHODS.assistantSendToProject,
         KERYX_ACP_EXTENSION_METHODS.assistantIncoming,
+        KERYX_ACP_EXTENSION_METHODS.assistantIncomingUndelivered,
         KERYX_ACP_EXTENSION_METHODS.assistantProjectReply,
         KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects,
       ]

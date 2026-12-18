@@ -69,8 +69,7 @@ import { journalDropped, journalEscalation, journalUndelivered, type DecisionBas
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
 import { loadRights } from "./rights";
 import type { AssistantTelegramConfig } from "./telegram-config";
-import { topicProject } from "./project-topics";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { sendToTopics } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
 import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
@@ -302,6 +301,19 @@ export interface EscalationRecord {
   closeOutcome?: CloseOutcome;
   /** Failed transient attempts of the closing edit so far, kept so a restart does not reset the cap. */
   closeAttempts?: number;
+  /**
+   * The copy of the message in the topic of the asking session, when that session is one the assistant chat drives
+   * (session-topics.ts). Its buttons are the same: the first answer, in either topic, counts, and every edit of the
+   * message is made to the copy as well.
+   */
+  copies?: EscalationCopy[];
+}
+
+/** One more message showing the same card. */
+export interface EscalationCopy {
+  chatId: number;
+  threadId: number;
+  messageId: number;
 }
 
 export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as const;
@@ -348,9 +360,37 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
     if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
     if (value.closeAttempts !== undefined && (typeof value.closeAttempts !== "number" || !Number.isSafeInteger(value.closeAttempts) || value.closeAttempts < 0)) return undefined;
+    if (value.copies !== undefined && (!Array.isArray(value.copies) || !value.copies.every(isCopy))) return undefined;
     return value as unknown as EscalationRecord;
   } catch {
     return undefined;
+  }
+}
+
+function isCopy(value: unknown): value is EscalationCopy {
+  return isRecord(value) && typeof value.chatId === "number" && typeof value.threadId === "number" && typeof value.messageId === "number";
+}
+
+/**
+ * Edit every message of a card (the one in the machine topic, then its copies) the same way. The machine topic's
+ * message decides the outcome; a copy that cannot be edited is only reported through `onCopyFailed`.
+ */
+export async function editCardMessages(
+  bot: BotApi,
+  record: Pick<EscalationRecord, "chatId" | "messageId" | "copies">,
+  edit: { text: string; parseMode?: "HTML" },
+  onCopyFailed?: (error: unknown) => void,
+): Promise<void> {
+  try {
+    await bot.editMessageText({ chatId: record.chatId, messageId: record.messageId, ...edit });
+  } finally {
+    for (const copy of record.copies ?? []) {
+      try {
+        await bot.editMessageText({ chatId: copy.chatId, messageId: copy.messageId, ...edit });
+      } catch (error) {
+        onCopyFailed?.(error);
+      }
+    }
   }
 }
 
@@ -856,12 +896,17 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     const rendered = renderEscalation(row, { reason, ...(suggestion === undefined ? {} : { suggestion }) });
 
     let sent: { messageId: number; threadId: number };
+    let copies: EscalationCopy[] = [];
     try {
-      sent = await sendToAssistantTopic(
+      // The machine topic, and a copy in the topic of the asking session when the assistant chat drives it.
+      const posted = await sendToTopics(
         { bot: deps.bot, ...(deps.dir === undefined ? {} : { dir: deps.dir }), telegram: deps.telegram },
         { text: rendered.text, parseMode: "HTML", inlineKeyboard: rendered.inlineKeyboard },
-        topicProject(row),
+        isAssistantChatRequest(row) ? undefined : row.sessionId,
+        { onCopyFailed: (error) => event("copy-failed", `${row.id}: ${describeError(error)}`) },
       );
+      sent = posted.main;
+      if (posted.copy !== undefined) copies = [{ chatId: deps.telegram.chatId, threadId: posted.copy.threadId, messageId: posted.copy.messageId }];
     } catch (error) {
       const closed = resolveRequest(row.id, { status: "undelivered", reason: `send-failed: ${describeError(error)}` }, deps.dir);
       if (closed.ok) {
@@ -889,6 +934,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           verbs: rendered.verbs,
           ...(rendered.options.length > 0 ? { options: rendered.options } : {}),
           ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
+          ...(copies.length > 0 ? { copies } : {}),
         },
         deps.dir,
       );
@@ -903,9 +949,10 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
         // Somebody else closed the row first (the session settled it, or a press landed): theirs stands.
         event("record-failed-already-closed", `${row.id}: ${closed.reason}`);
       }
-      await deps.bot
-        .editMessageText({ chatId: deps.telegram.chatId, messageId: sent.messageId, text: finalText({ text: rendered.text, headline: headlineOf(row) }, "Closed", "this request could not be recorded; answer it where the session asks"), parseMode: "HTML" })
-        .catch(() => undefined);
+      await editCardMessages(deps.bot, { chatId: deps.telegram.chatId, messageId: sent.messageId, copies }, {
+        text: finalText({ text: rendered.text, headline: headlineOf(row) }, "Closed", "this request could not be recorded; answer it where the session asks"),
+        parseMode: "HTML",
+      }).catch(() => undefined);
       continue;
     }
 
@@ -919,7 +966,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     if (posted !== undefined && after.ok && after.status === "dropped") {
       const closure = sessionClosure(after.status, after.resolution);
       try {
-        await deps.bot.editMessageText({ chatId: posted.chatId, messageId: posted.messageId, text: finalText(posted, closure.label, closure.closing), parseMode: "HTML" });
+        await editCardMessages(deps.bot, posted, { text: finalText(posted, closure.label, closure.closing), parseMode: "HTML" });
         writeEscalation({ ...posted, closedAt: new Date(now()).toISOString(), closeOutcome: "edited" }, deps.dir);
       } catch {
         event("edit-failed", row.id);

@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, rmSync } from "node:fs";
-import { createChatBridge } from "../acp/assistant-chat-bridge";
+import { createChatBridge, EMPTY_TURN_NOTE, MODEL_FAILED_NOTE, UNDELIVERED_NOTE } from "../acp/assistant-chat-bridge";
 import { until } from "../remote/remote.test-helpers";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { flushMirror, listIncoming, listMirror, queueIncoming, queueMirror } from "./chat-mailbox";
@@ -272,6 +272,54 @@ describe("the bridge carries the turn's message through the turn", () => {
     expect(running?.replyToKey).toBe(you["key"] as string);
     turn.finish(false, true);
     expect(readTurnStatus(dir, running?.turnId as string)?.state).toBe("failed");
+  });
+
+  test("a failed model call ends the turn failed, and the topic is told what failed instead of 'no reply'", () => {
+    const turn = bridge().turnStarted("check the build");
+    const [running] = listTurnStatuses(dir);
+    turn.error("[error] provider deepseek: 402 Insufficient Balance\n");
+    turn.finish(false);
+    expect(readTurnStatus(dir, running?.turnId as string)?.state).toBe("failed");
+    const notes = listMirror(dir).filter((entry) => entry.kind === "note").map((entry) => entry.text);
+    expect(notes).toEqual([`${MODEL_FAILED_NOTE} provider deepseek: 402 Insufficient Balance`]);
+  });
+
+  test("one 'no reply' or 'failed' notice per topic per burst: follow-ups that end empty add none until a reply is posted", () => {
+    const chat = bridge();
+    const notes = (): string[] => listMirror(dir).filter((entry) => entry.kind === "note").map((entry) => entry.text);
+    chat.followUpStarted(undefined).finish(false);
+    chat.followUpStarted(undefined).finish(false);
+    const failed = chat.followUpStarted(undefined);
+    failed.error("[error] 500 upstream");
+    failed.finish(false);
+    expect(notes()).toEqual([EMPTY_TURN_NOTE]);
+    // Another topic has its own burst.
+    chat.followUpStarted("sess-1").finish(false);
+    expect(notes()).toEqual([EMPTY_TURN_NOTE, EMPTY_TURN_NOTE]);
+    // A reply ends the burst: the next empty turn is told again.
+    const replied = chat.followUpStarted(undefined);
+    replied.text("All green.");
+    replied.finish(false);
+    chat.followUpStarted(undefined).finish(false);
+    expect(notes()).toEqual([EMPTY_TURN_NOTE, EMPTY_TURN_NOTE, EMPTY_TURN_NOTE]);
+  });
+
+  test("a message the app took but could not send is answered in its topic: not delivered, send it again", async () => {
+    queueIncoming(dir, "deploy alpha", Date.now(), { chatId: TARGET.chatId, messageId: TARGET.messageId, threadId: 7 });
+    const id = listIncoming(dir)[0]?.id as string;
+    const chat = bridge();
+    chat.listen(async () => ({ kind: "result", result: { accepted: true } }));
+    await until(() => listIncoming(dir).length === 0, "the inbox to be taken", 2_000);
+    chat.close();
+    chat.undelivered("unknown-id");
+    chat.undelivered(id);
+    chat.undelivered(id);
+    const sorry = listMirror(dir).filter((entry) => entry.text.includes(UNDELIVERED_NOTE));
+    expect(sorry).toHaveLength(1);
+    expect(sorry[0] as unknown as Record<string, unknown>).toMatchObject({ kind: "assistant", text: `⚠️ ${UNDELIVERED_NOTE}`, replyTo: TARGET.messageId });
+    // The text no longer counts as delivered: the same words typed in the app are the operator's own.
+    chat.turnStarted("deploy alpha").finish(false);
+    expect(listMirror(dir).some((entry) => entry.kind === "you" && entry.text === "deploy alpha")).toBe(true);
   });
 
   test("no status while Telegram cannot be reached", () => {

@@ -18,8 +18,8 @@ export type TurnState = "running" | "done" | "failed" | "stopped";
 
 export interface TurnStatus {
   turnId: string;
-  /** The project topic the turn answers in; absent: the machine topic. */
-  project?: string;
+  /** The driven session whose topic the turn answers in (the message it answers was written there); absent: the machine topic. */
+  session?: string;
   /** The message the turn answers (see `replyFields`). */
   replyTo?: number;
   replyChat?: number;
@@ -153,7 +153,8 @@ export interface TurnStatusRecorder {
 export interface TurnStatusRecorderOptions {
   dir?: string;
   turnId: string;
-  project?: string;
+  /** See `TurnStatus.session`. */
+  session?: string;
   reply?: TurnReplyTarget;
   now?: () => number;
   intervalMs?: number;
@@ -170,7 +171,7 @@ export function createTurnStatusRecorder(options: TurnStatusRecorderOptions): Tu
   const startedAt = new Date(now()).toISOString();
   const status: TurnStatus = {
     turnId: options.turnId,
-    ...(options.project === undefined ? {} : { project: options.project }),
+    ...(options.session === undefined ? {} : { session: options.session }),
     ...replyFields(options.reply),
     startedAt,
     updatedAt: startedAt,

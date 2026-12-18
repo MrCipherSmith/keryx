@@ -6,7 +6,8 @@
 //   - a reply that comes while the session is busy waits for that turn to end, and starts before its answer is written;
 //   - a failed, stopped or closed project turn comes back as a turn too, never silence;
 //   - a reply nobody waits on starts nothing;
-//   - the follow-up's answer is mirrored to Telegram (into the topic the send came from), the framing never is.
+//   - the follow-up's answer is mirrored to Telegram (the machine topic, with a copy in the project session's topic),
+//     the framing never is.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { listMirror } from "../assistant/chat-mailbox";
 import type { SessionFeedDeps } from "../assistant/session-feed";
+import { listTurnStatuses } from "../assistant/turn-status";
 import { registerProject } from "../lib/project-registry";
 import { createChatBridge } from "./assistant-chat-bridge";
 import {
@@ -62,7 +64,7 @@ function machine(): { configDir: string; alpha: string } {
 
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
-function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirrorDir?: string } = {}) {
+function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirrorDir?: string; graceMs?: number } = {}) {
   const { configDir, alpha } = machine();
   const recorded = recordingProvider(rounds);
   const h = shellHarness({
@@ -76,7 +78,11 @@ function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirr
       assistantWorkspace: path.join(tempDir("keryx-project-replies-ws-"), "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      ...(options.mirrorDir !== undefined ? { assistant: { env: {}, dir: options.mirrorDir, relayAvailable: () => true } } : {}),
+      assistant: {
+        ...(options.mirrorDir !== undefined ? { env: {}, dir: options.mirrorDir, relayAvailable: () => true } : {}),
+        // No grace unless a test asks for one: most tests follow a reply's turn right after the turn it waited on.
+        followUpGraceMs: options.graceMs ?? 0,
+      },
     },
   });
   return { h, alpha, requests: recorded.requests };
@@ -288,6 +294,57 @@ describe("wire: the reply comes back as a turn of the asking session", () => {
     }
   }, TIMEOUT_MS);
 
+  test("a failed model call: stderr names it, and the Telegram mirror reports the turn failed with the error", async () => {
+    const mirrorDir = tempDir("keryx-project-replies-error-");
+    const { h } = harnessFor([[{ kind: "provider_error", error: { kind: "authentication", retryable: false, message: "401 Insufficient Balance" } }]], { mirrorDir });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const id = h.prompt(sessionId, "status?");
+      await h.waitFor((f) => f.id === id);
+      expect(h.stderr.join("\n")).toContain(`acp: session ${sessionId}: the model call failed: 401 Insufficient Balance`);
+      const notes = listMirror(mirrorDir).filter((entry) => entry.kind === "note").map((entry) => entry.text);
+      expect(notes).toEqual(["The model call failed: 401 Insufficient Balance"]);
+      expect(listTurnStatuses(mirrorDir).map((status) => status.state)).toEqual(["failed"]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("with a grace: a message the app sends as the turn ends is not refused as busy, and the reply's turn follows it", async () => {
+    const { h, requests } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }),
+        textRound("Sent."),
+        textRound("The build is green."),
+        textRound("The tests failed in alpha."),
+      ],
+      { graceMs: 300 },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await trust(h, sessionId);
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "run alpha's tests");
+      const send = await sendFrom(h, start);
+      h.notify(REPLY, { requestId: send.id, status: "failed", reason: "the model provider is unreachable" });
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      // The app's queued message, sent the moment it saw the turn end (Desktop's queue): the session is free.
+      const queued = h.prompt(sessionId, "and the build?");
+      const queuedReply = await h.waitFor((f) => f.id === queued);
+      expect((queuedReply as { error?: unknown }).error).toBeUndefined();
+      await h.waitFor((f) => (f.params as { update?: { sessionUpdate?: string; phase?: string } } | undefined)?.update?.phase === "finished"
+        && (f.params as { update?: { sessionUpdate?: string } }).update?.sessionUpdate === KERYX_ASSISTANT_PROJECT_TURN_UPDATE);
+      const started = h.frames.findIndex((f) => (f.params as { update?: { sessionUpdate?: string } } | undefined)?.update?.sessionUpdate === KERYX_ASSISTANT_PROJECT_TURN_UPDATE);
+      expect(started).toBeGreaterThan(h.frames.indexOf(queuedReply));
+      expect(requests.length).toBe(4);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
   test("a reply nobody waits on starts nothing: an unknown id, a refused send, a client without the capability", async () => {
     for (const replies of [true, false]) {
       const { h } = harnessFor([toolRound("c1", "project_session_send", { project: "alpha", text: "hi" }), textRound("Not sent.")], { replies });
@@ -342,23 +399,23 @@ describe("wire: the reply comes back as a turn of the asking session", () => {
 });
 
 describe("the chat bridge's follow-up turn", () => {
-  test("mirrors only the reply, into the topic the send came from", () => {
+  test("mirrors only the reply, named by the project session it is about", () => {
     const dir = tempDir("keryx-project-replies-bridge-");
     const bridge = createChatBridge({ env: {}, dir, relayAvailable: () => true, pollMs: 5 });
-    const turn = bridge.followUpStarted("/work/alpha");
-    expect(turn.topic).toBe("/work/alpha");
+    const turn = bridge.followUpStarted("proj-session-1");
+    expect(turn.session).toBe("proj-session-1");
     turn.text("alpha has 3 open review requests.");
     turn.finish(false);
     const entries = listMirror(dir);
-    expect(entries.map((entry) => [entry.kind, entry.text, (entry as { project?: string }).project])).toEqual([
-      ["assistant", "alpha has 3 open review requests.", "/work/alpha"],
+    expect(entries.map((entry) => [entry.kind, entry.text, (entry as { session?: string }).session])).toEqual([
+      ["assistant", "alpha has 3 open review requests.", "proj-session-1"],
     ]);
     bridge.close();
   });
 });
 
 describe("projectFollowUpReplayHeadline", () => {
-  const wait = { sessionId: "s1", project: "/work/alpha", topic: undefined } as never;
+  const wait = { sessionId: "s1", project: "/work/alpha" } as never;
   const stored = (status: "answered" | "failed" | "cancelled" | "closed", text = "PR #12") =>
     renderAcpPrompt(projectFollowUpPrompt({ wait, reply: { requestId: "r1", status, text } } as never)).text;
 
