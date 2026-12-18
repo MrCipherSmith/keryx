@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-18
+
+**Keryx Desktop 0.4.4** bundles Keryx CLI 0.6.4. A small fix for the assistant chat: a project session's reply replays correctly after a reload.
+
 ### Fixed
 
 - Keryx Desktop: a project session's reply in the assistant chat, read back after the chat reloads, shows as "Reply from <project>" again, not as keryx's prompt with a "Cannot resend" note under it.
