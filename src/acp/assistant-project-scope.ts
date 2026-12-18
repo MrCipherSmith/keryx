@@ -1,0 +1,158 @@
+// The assistant chat's session is bound to its own workspace (`~/.keryx/assistant`, `assistant-workspace.ts`), so
+// every tool the shell roster binds to the session root would act on that folder: the operator cards (`review_*`,
+// `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create`,
+// `schedule_list` and `search_code`. In the assistant profile each of them is replaced by a project-scoped copy: it
+// takes a required `project` (a path, name or projectId from projects_list, resolved as project_session_send resolves
+// it) and runs the same tool bound to that project's root. A call that names no project, or one nobody knows, is
+// refused before anyone is asked.
+//
+// One bound instance per project root, kept for the session: an operator card's one-time token lives in the instance
+// that issued it, so the yes reaches the instance whose card was shown. A project that resolves to another root
+// between the card and the yes finds no token there and changes nothing.
+
+import path from "node:path";
+import { buildProjectTools } from "../commands/project-tools";
+import { operatorConfirmSpecs, operatorConfirmTool, type OperatorConfirmSpec } from "../commands/operator-confirm-tools";
+import { scheduleTools, type ScheduleToolBinding } from "../commands/schedule-tools";
+import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
+import { sanitizeForDisplay } from "../lib/project-registry";
+import { assistantKeryxCardSpecs, keryxQueryTool, projectRoot, type AssistantKeryxDeps } from "./assistant-keryx";
+
+const PROJECT_PROPERTY = {
+  type: "string",
+  description: "The project this acts on: its path, name or projectId, as projects_list shows it. Required in the assistant chat.",
+} as const;
+
+function withoutProject(input: Record<string, unknown>): Record<string, unknown> {
+  const { project: _project, ...rest } = input;
+  return rest;
+}
+
+/** `schema` with a required `project` property. */
+function scopedSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const properties = typeof schema["properties"] === "object" && schema["properties"] !== null ? (schema["properties"] as Record<string, unknown>) : {};
+  const required = Array.isArray(schema["required"]) ? (schema["required"] as string[]) : [];
+  return { ...schema, type: "object", properties: { project: PROJECT_PROPERTY, ...properties }, required: ["project", ...required.filter((name) => name !== "project")] };
+}
+
+/**
+ * `sample` (the tool as the roster built it) made to take `project`, every call delegated to `build(root)` for that
+ * project's root. `sample` itself is never invoked: it only lends its name, description, risk and gate shape.
+ */
+export function projectScopedTool(sample: InteractiveTool, build: (root: string) => InteractiveTool, deps: AssistantKeryxDeps): InteractiveTool {
+  const name = sample.definition.name;
+  const bound = new Map<string, InteractiveTool>();
+  const toolFor = (root: string): InteractiveTool => {
+    let tool = bound.get(root);
+    if (tool === undefined) {
+      tool = build(root);
+      bound.set(root, tool);
+    }
+    return tool;
+  };
+  const resolveNow = (input: Record<string, unknown>) => projectRoot(deps.listProjects(() => undefined), input["project"], name);
+  const resolveFresh = async (input: Record<string, unknown>) =>
+    projectRoot(deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined), input["project"], name);
+  const refusal = (error: string): InteractiveToolResult => ({ output: error, isError: true });
+
+  const scoped: InteractiveTool = {
+    definition: {
+      ...sample.definition,
+      description: `${sample.definition.description} In this assistant chat it acts on the project you name in \`project\`, never on the chat's own folder.`,
+      inputSchema: scopedSchema(sample.definition.inputSchema as Record<string, unknown>),
+    },
+    ...(sample.autoModeGrant === true ? { autoModeGrant: true } : {}),
+    refuseBeforeApproval: (input) => {
+      const where = resolveNow(input);
+      if (!where.ok) return refusal(where.error);
+      return toolFor(where.value.root).refuseBeforeApproval?.(withoutProject(input));
+    },
+    approvalSummary: (input) => {
+      const where = resolveNow(input);
+      if (!where.ok) return undefined;
+      const inner = toolFor(where.value.root).approvalSummary?.(withoutProject(input));
+      return `${inner ?? name} in ${sanitizeForDisplay(where.value.root)}`;
+    },
+    invoke: async (input, ctx) => {
+      const where = await resolveFresh(input);
+      if (!where.ok) return refusal(where.error);
+      return toolFor(where.value.root).invoke(withoutProject(input), ctx);
+    },
+  };
+  if (sample.confirmation !== undefined) {
+    scoped.confirmation = async (input) => {
+      const where = await resolveFresh(input);
+      if (!where.ok) return { error: where.error };
+      const inner = toolFor(where.value.root).confirmation;
+      if (inner === undefined) return { error: `${name}: nothing to confirm` };
+      const card = await inner(withoutProject(input));
+      if ("error" in card) return card;
+      const project = `Project: ${sanitizeForDisplay(where.value.root)}`;
+      const [title, ...lines] = card.card;
+      const shown = lines.includes(project) ? card.card : [title ?? name, project, ...lines];
+      const titled = card.title !== undefined ? `${card.title} (project ${sanitizeForDisplay(path.basename(where.value.root))})` : undefined;
+      return { ...card, card: shown, ...(titled !== undefined ? { title: titled } : {}) };
+    };
+    scoped.confirmationDeclined = (token) => {
+      for (const tool of bound.values()) tool.confirmationDeclined?.(token);
+    };
+  }
+  if (sample.confirmationApplies !== undefined) {
+    scoped.confirmationApplies = (input) => {
+      const where = resolveNow(input);
+      // Unknown project: the card path, whose confirmation refuses it.
+      return !where.ok || (toolFor(where.value.root).confirmationApplies?.(withoutProject(input)) ?? true);
+    };
+  }
+  return scoped;
+}
+
+export interface AssistantProjectScopeInput extends AssistantKeryxDeps {
+  /** As the shell roster's schedule binding: the session's provider and model for `schedule_create`. */
+  readonly scheduleDefaults?: ScheduleToolBinding["defaults"];
+  /** Spec list seam for tests; `operatorConfirmSpecs()` otherwise. */
+  readonly specs?: readonly OperatorConfirmSpec[];
+}
+
+/** The workspace-bound tools this module rebinds (and only when the roster offered them). */
+export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["search_code", "schedule_create", "schedule_list"]);
+
+/**
+ * The assistant roster: `tools` with every workspace-bound project tool replaced by its project-scoped copy, plus
+ * `keryx_query` and, when the roster offers operator cards, the keryx card tools.
+ */
+export function scopeAssistantTools(tools: readonly InteractiveTool[], input: AssistantProjectScopeInput, operatorCards: boolean): InteractiveTool[] {
+  const specs = input.specs ?? operatorConfirmSpecs();
+  const cardSpecs = new Map(specs.map((spec) => [spec.name, spec] as const));
+  const binding = (root: string) => ({ projectRoot: root, localVia: "desktop-card" as const });
+  const scheduleBinding = (root: string): ScheduleToolBinding => ({ projectRoot: root, ...(input.scheduleDefaults !== undefined ? { defaults: input.scheduleDefaults } : {}) });
+  const builderFor = (name: string): ((root: string) => InteractiveTool) | undefined => {
+    const spec = cardSpecs.get(name);
+    if (spec !== undefined) return (root) => operatorConfirmTool(spec, binding(root));
+    if (name === "schedule_create" || name === "schedule_list") {
+      return (root) => scheduleTools(scheduleBinding(root)).find((tool) => tool.definition.name === name) as InteractiveTool;
+    }
+    if (name === "search_code") {
+      return (root) => buildProjectTools(root, createMetaprojectAdapter(root)).all.find((tool) => tool.definition.name === name) as InteractiveTool;
+    }
+    return undefined;
+  };
+  const scoped = tools.map((tool) => {
+    const name = tool.definition.name;
+    if (!cardSpecs.has(name) && !PROJECT_SCOPED_NAMES.has(name)) return tool;
+    const build = builderFor(name);
+    if (build === undefined) return tool;
+    // A card's gate shape comes from its spec, so the scoped copy is a card whatever the roster passed.
+    const spec = cardSpecs.get(name);
+    return projectScopedTool(spec !== undefined ? operatorConfirmTool(spec, binding("")) : tool, build, input);
+  });
+  scoped.push(keryxQueryTool(input));
+  if (operatorCards) {
+    for (const spec of assistantKeryxCardSpecs(input.runKeryx)) {
+      // The sample is bound to no folder; only the per-project instances run.
+      scoped.push(projectScopedTool(operatorConfirmTool(spec, binding("")), (root) => operatorConfirmTool(spec, binding(root)), input));
+    }
+  }
+  return scoped;
+}

@@ -31,6 +31,11 @@ The chat can see your projects and your live sessions, and it can send text to a
 | `project_session_set_model` | Switches the model of a project session the chat sent work to, between turns. | Yes, under the session's permission mode |
 | `project_requests_list` | Lists the pending requests of the project sessions the chat sent work to, with each question's options and whether the chat may answer it. | No |
 | `project_request_answer` | Answers one of those requests. | See [Sessions the assistant drives](#sessions-the-assistant-drives) |
+| `keryx_query` | Runs one read-only keryx command in a project's folder and returns its output (see [Reading a project](#reading-a-project)). | No |
+| `project_flow_start` | Starts a new flow in a project (`keryx flow init --title <title>`). | Yes, a card in every mode |
+| `project_flow_block` | Marks a project's flow blocked with a reason (`keryx flow block <id> --reason <why>`). | Yes, a card in every mode |
+| `project_gdgraph_build` | Rebuilds a project's code graph (`keryx gdgraph build`). | Yes, a card in every mode |
+| `schedule_pause`, `schedule_resume`, `schedule_run` | Pause, resume or run now a schedule of a project. | Yes, a card in every mode |
 
 The shell tools follow the permission mode of the chat session:
 
@@ -43,6 +48,22 @@ The chat starts in **trust** in Keryx Desktop. A mode you pick is remembered for
 The chat can act outside its workspace, so choose the mode with that in mind. See [Permission modes](../desktop-app.md#permission-modes).
 
 Session names come from other processes, so `sessions_list` results are treated as untrusted. After the chat calls `sessions_list` in a turn, every tool that is not read-only asks you again for the rest of that turn, even in **trust** and **auto**. This includes `project_session_send`.
+
+### Reading a project
+
+The chat's own folder is its workspace (`~/.keryx/assistant`), not a project. To read a project's keryx state it calls `keryx_query` with the project and the words after `keryx`. Only these commands run, and only with the options listed for each:
+
+- `flow list`, `flow status [<id>]`, `flow next <id>`, `review status <id>`
+- `gdgraph affected <file>`, `gdgraph context`, `gdgraph find`, `gdgraph symbol`, `gdgraph path`, `gdgraph query cycles|orphans --json`
+- `wiki ask <question>` (local search, no model), `wiki status`, `memory search <query>`
+- `test related <file>`, `health status|gate|sources|trend`, `governance show`
+- `schedule list`, `schedule show <name>`, `assistant pending`, `commands`, `openspec list|show|search`, `--version`
+
+Anything else is refused before it runs: other commands (`update`, `governance report`, `health run`, `gdgraph build`, any `ctx` command), other options, words with shell syntax or control characters, and paths outside the project. Each listed command was checked to write nothing in the project and to call no network and no model. The command runs without a shell, in the project's real folder, without credentials in its environment (variables named like tokens, keys, secrets or passwords are removed), for at most 60 seconds. The output is cut at about 16 KB with a note saying how much was left out. It is the project's own text, so it is treated as untrusted: after it, every tool call that is not read-only asks you for the rest of the turn.
+
+Changes go through cards. `project_flow_start`, `project_flow_block`, `project_gdgraph_build` and the schedule cards show you the exact command and the project, and run only after your yes, in every permission mode. `schedule_run` starts an agent turn that spends model money, so Auto mode never answers its card either.
+
+The other tools the shell roster binds to a folder take a `project` in this chat and act on that project: every operator card (`review_*`, `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create`, `schedule_list` and `search_code`. A call that names no project, or one keryx and Keryx Desktop do not know, is refused before you are asked.
 
 ### Which projects it sees
 
