@@ -5,6 +5,16 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- The assistant chat now handles the requests of the project sessions it gives tasks to. While it waits for a session's reply, a permission request or question from that session comes to the chat as a turn of its own, and the assistant answers it with the new `project_request_answer` tool. It may not answer a request that deletes files, publishes, forces anything, reaches outside the project or is unknown to keryx: those stay yours. You can answer first in Desktop or Telegram; the first answer wins.
+- Keryx Desktop: the Assistant view's Status panel lists pending requests as live cards with Allow, Deny or the question's options, and a dialog with the full request. `keryx assistant answer <request-id> allow|deny|answer` answers a pending request from a terminal; the Telegram card then closes as answered by you in Keryx Desktop.
+
+### Changed
+
+- A new project session the assistant chat opens starts in the chat's mode (trust by default, ask when the chat is in ask), so a task no longer stops on every tool call. Sessions that are already open keep their own mode.
+- The assistant's history and journal name who answered: you in Telegram, you in Keryx Desktop, or the assistant for a session it drove.
+
 ### Fixed
 
 - Keryx Desktop: picking a project in the rail, the palette or the recent list always shows that project's sessions; an Assistant view left open in that project no longer comes back with it. Clicking the Assistant button opens the chat, and re-focusing the window keeps it.

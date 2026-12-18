@@ -45,6 +45,14 @@ Session names come from other processes, so `sessions_list` results are treated 
 
 When the chat sends text to a project session with `project_session_send`, Desktop follows the turn that text starts. At its end, the session's final reply comes back to the assistant as a follow-up turn, and the assistant passes it on to you in the chat (and in Telegram, when it is mirrored there). A turn that failed, was stopped or was closed comes back as a short note instead of silence. The reply is handled as untrusted data, so the follow-up turn is subject to the rule above. This needs Keryx Desktop to be running.
 
+### Sessions the assistant drives
+
+- **Mode.** A new session the chat opens with `project_session_send` starts in the chat's own mode: **trust** by default, **ask** when you switched the chat to ask. A session that is already open keeps its own mode; the chat never changes it.
+- **Their requests come to the assistant.** While the chat waits for the reply of a task it sent, a permission request or question that session raises comes to the chat as a turn of its own, marked "<project> asks for permission" or "<project> asks a question". The request text is untrusted data.
+- **The assistant answers what it may.** It answers with `project_request_answer` (allow, deny, or an answer to a question). Only this tool stays usable in such a turn without asking you again, and in **ask** mode it asks you first. The first answer wins: you can answer the same request earlier in Desktop's Status panel or in Telegram.
+- **What stays yours.** The assistant may not answer a request that deletes files (`rm`, `git clean`, `git reset --hard`, and the like), publishes (`git push`, a release, a publish), forces anything (`--force`), reaches outside the project, is a call keryx cannot place, or comes from the assistant itself. The tool refuses it and names why, and the assistant tells you to answer it. A rights file that sets a class to `never` also keeps it yours.
+- **What it needs.** A session hands its requests on only while the background assistant runs with Telegram set up and **Send requests from app sessions to Telegram** is on. Otherwise the session asks you on its own card, as before. A text that went into a busy session's queue is not followed for requests.
+
 ## Send a message to a project
 
 1. Ask the chat to tell a project something, for example "Tell the billing project to rerun its tests."
@@ -105,6 +113,10 @@ An approval from the assistant chat appears as a card in the chat. When the back
 - These approvals use the assistant's own bot, never the `keryx serve` bot.
 
 To set up the bot, see the next section.
+
+### Pending requests in the Status panel
+
+The Assistant view's **Status** panel lists every pending request as a card: the project, what is asked (a command, a file, or the question) and buttons to answer it (**Allow** and **Deny**, or the options of a question). **Open** shows the full request in a dialog, with a field for your own answer where the question takes one. The panel refreshes on its own. An answer here is the same as a Telegram button press: it is recorded as yours, the Telegram card closes as answered "by you in Keryx Desktop", and the first answer wins. `keryx assistant answer <request-id> allow|deny|answer` does the same from a terminal (the answer text on standard input).
 
 ## The chat in Telegram
 
@@ -196,11 +208,13 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Show rights | `keryx assistant rights show [--json]` |
 | Replace rights | `keryx assistant rights set < rights.json` |
 | Start, stop, status | `keryx assistant start`, `stop`, `status` |
+| Answer a pending request | `keryx assistant answer <request-id> allow\|deny\|answer` (answer text on standard input) |
 
 ## Limits and what is not done
 
 - The Telegram path has not been run against real Telegram; it is tested only against a fake Bot API.
-- Automatic answers are not enabled. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Nothing is answered without your button press.
+- The background assistant does not answer on its own. `answer` in the rights file is loaded and checked, but it acts as `suggest-only`. Only the assistant chat answers, and only the requests of sessions it drives, within the limits above.
+- Pending requests come to the assistant chat only while the background assistant relays them (see "Sessions the assistant drives").
 - The model does not see the late-delivery system note. It goes to you and to the log only.
 - If the owner view shows the chat while a send is delivered, the text still goes to the project session behind it. Desktop does not switch the view.
 - Hub session sync drops the "assistant" source mark and keeps only "telegram".
