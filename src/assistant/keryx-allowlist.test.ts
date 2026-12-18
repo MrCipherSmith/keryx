@@ -41,8 +41,16 @@ describe("checkKeryxQuery: the reads it runs", () => {
       ["openspec", "show", "openspec/specs/x/spec.md", "--json"],
       ["openspec", "search", "lease", "--scope", "spec"],
     ]) {
-      expect({ argv, verdict: ok(argv) }).toEqual({ argv, verdict: { ok: true, argv } });
+      const verdict = ok(argv);
+      const expected = argv.flatMap((word) => (/^--[a-z-]+=/.test(word) ? [word.slice(0, word.indexOf("=")), word.slice(word.indexOf("=") + 1)] : [word]));
+      expect({ argv, verdict }).toEqual({ argv, verdict: { ok: true, argv: expected, paths: expect.any(Array) } });
     }
+  });
+
+  test("operands run first and options after them as --opt value, so keryx reads the operand the model meant", () => {
+    expect(ok(["wiki", "ask", "--k", "5", "how are retries done?"])).toEqual({ ok: true, argv: ["wiki", "ask", "how are retries done?", "--k", "5"], paths: [] });
+    expect(ok(["memory", "search", "--limit=3", "--json", "lease"])).toEqual({ ok: true, argv: ["memory", "search", "lease", "--limit", "3", "--json"], paths: [] });
+    expect(ok(["gdgraph", "affected", "--depth", "2", "src/a.ts"])).toEqual({ ok: true, argv: ["gdgraph", "affected", "src/a.ts", "--depth", "2"], paths: ["src/a.ts"] });
   });
 
   test("the usage lines name every allowed command", () => {

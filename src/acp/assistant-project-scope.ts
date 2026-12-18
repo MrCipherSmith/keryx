@@ -1,21 +1,25 @@
 // The assistant chat's session is bound to its own workspace (`~/.keryx/assistant`, `assistant-workspace.ts`), so
 // every tool the shell roster binds to the session root would act on that folder: the operator cards (`review_*`,
-// `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create`,
-// `schedule_list` and `search_code`. In the assistant profile each of them is replaced by a project-scoped copy: it
-// takes a required `project` (a path, name or projectId from projects_list, resolved as project_session_send resolves
-// it) and runs the same tool bound to that project's root. A call that names no project, or one nobody knows, is
-// refused before anyone is asked.
+// `flow_confirm`, `flow_complete_exceptions`, `external_apply`, `learn_*`, `schedule_*`), `schedule_create` and
+// `schedule_list`. In the assistant profile each of them is replaced by a project-scoped copy: it takes a required
+// `project` (a path, name or projectId from projects_list, resolved as project_session_send resolves it) and runs the
+// same tool bound to that project's root. A call that names no project, or one nobody knows, is refused before anyone
+// is asked.
+//
+// `search_code` is left out of the assistant roster altogether: it runs `keryx ctx rg`, which writes gdctx logs into
+// the folder it searches, so a project-scoped copy would write into the project unasked, and the workspace-bound one
+// searches only the chat's own folder. `keryx_query` (read-only, untrusted result) is the assistant's way into a
+// project's code knowledge.
 //
 // One bound instance per project root, kept for the session: an operator card's one-time token lives in the instance
 // that issued it, so the yes reaches the instance whose card was shown. A project that resolves to another root
-// between the card and the yes finds no token there and changes nothing.
+// between the card and the yes finds no token there and changes nothing. The same holds for a plain approval: the
+// root the approval prompt named is remembered, and a run that would land in another root is refused.
 
 import path from "node:path";
-import { buildProjectTools } from "../commands/project-tools";
 import { operatorConfirmSpecs, operatorConfirmTool, type OperatorConfirmSpec } from "../commands/operator-confirm-tools";
 import { scheduleTools, type ScheduleToolBinding } from "../commands/schedule-tools";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
-import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { assistantKeryxCardSpecs, keryxQueryTool, projectRoot, type AssistantKeryxDeps } from "./assistant-keryx";
 
@@ -51,7 +55,14 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
     }
     return tool;
   };
-  const resolveNow = (input: Record<string, unknown>) => projectRoot(deps.listProjects(() => undefined), input["project"], name);
+  // The root each approval prompt named, by the `project` words it was asked for; the run must land there.
+  const shown = new Map<string, string>();
+  const projectKey = (input: Record<string, unknown>): string => (typeof input["project"] === "string" ? input["project"].trim() : "");
+  const resolveNow = (input: Record<string, unknown>) => {
+    const where = projectRoot(deps.listProjects(() => undefined), input["project"], name);
+    if (where.ok) shown.set(projectKey(input), where.value.root);
+    return where;
+  };
   const resolveFresh = async (input: Record<string, unknown>) =>
     projectRoot(deps.refreshProjects !== undefined ? await deps.refreshProjects(() => undefined) : deps.listProjects(() => undefined), input["project"], name);
   const refusal = (error: string): InteractiveToolResult => ({ output: error, isError: true });
@@ -75,8 +86,16 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
       return `${inner ?? name} in ${sanitizeForDisplay(where.value.root)}`;
     },
     invoke: async (input, ctx) => {
+      const asked = shown.get(projectKey(input));
+      shown.delete(projectKey(input));
       const where = await resolveFresh(input);
       if (!where.ok) return refusal(where.error);
+      if (asked !== undefined && asked !== where.value.root) {
+        return refusal(
+          `${name} refused: the approval named ${sanitizeForDisplay(asked)}, but "${sanitizeForDisplay(projectKey(input))}" now resolves to ` +
+            `${sanitizeForDisplay(where.value.root)}; nothing was run. Ask again so the operator sees the folder it runs in.`,
+        );
+      }
       return toolFor(where.value.root).invoke(withoutProject(input), ctx);
     },
   };
@@ -116,10 +135,14 @@ export interface AssistantProjectScopeInput extends AssistantKeryxDeps {
 }
 
 /** The workspace-bound tools this module rebinds (and only when the roster offered them). */
-export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["search_code", "schedule_create", "schedule_list"]);
+export const PROJECT_SCOPED_NAMES: ReadonlySet<string> = new Set(["schedule_create", "schedule_list"]);
+
+/** Workspace-bound tools the assistant roster drops: see the header (`search_code` writes gdctx logs where it searches). */
+export const ASSISTANT_DROPPED_NAMES: ReadonlySet<string> = new Set(["search_code"]);
 
 /**
- * The assistant roster: `tools` with every workspace-bound project tool replaced by its project-scoped copy, plus
+ * The assistant roster: `tools` without `search_code`, every workspace-bound project tool replaced by its
+ * project-scoped copy, plus
  * `keryx_query` and, when the roster offers operator cards, the keryx card tools.
  */
 export function scopeAssistantTools(tools: readonly InteractiveTool[], input: AssistantProjectScopeInput, operatorCards: boolean): InteractiveTool[] {
@@ -133,12 +156,9 @@ export function scopeAssistantTools(tools: readonly InteractiveTool[], input: As
     if (name === "schedule_create" || name === "schedule_list") {
       return (root) => scheduleTools(scheduleBinding(root)).find((tool) => tool.definition.name === name) as InteractiveTool;
     }
-    if (name === "search_code") {
-      return (root) => buildProjectTools(root, createMetaprojectAdapter(root)).all.find((tool) => tool.definition.name === name) as InteractiveTool;
-    }
     return undefined;
   };
-  const scoped = tools.map((tool) => {
+  const scoped = tools.filter((tool) => !ASSISTANT_DROPPED_NAMES.has(tool.definition.name)).map((tool) => {
     const name = tool.definition.name;
     if (!cardSpecs.has(name) && !PROJECT_SCOPED_NAMES.has(name)) return tool;
     const build = builderFor(name);
