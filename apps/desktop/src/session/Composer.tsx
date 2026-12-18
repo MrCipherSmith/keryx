@@ -160,6 +160,11 @@ export function modelChoices(option: ConfigOption | undefined): ConfigSelectOpti
   return (option?.options ?? []).flatMap((o) => (isGroup(o) ? o.options : [o]));
 }
 
+/** OpenRouter's `:free` suffix covers a keryx that does not send the flag yet. */
+export function isFreeChoice(o: ConfigSelectOption): boolean {
+  return o._meta?.keryx?.free === true || o.value.endsWith(":free");
+}
+
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
@@ -179,6 +184,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   useLayoutEffect(() => setSlashSession(null), [sessionId]);
   const showAllCommands = sessionId !== null && slashSession === sessionId;
   const [menu, setMenu] = useState<"add" | "mode" | "provider" | "model" | null>(null);
+  const [modelQuery, setModelQuery] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  // Each opening starts with an empty search; the free filter is a preference and stays.
+  useLayoutEffect(() => { if (menu !== "model") setModelQuery(""); }, [menu]);
   const addBtn = useRef<HTMLButtonElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -436,13 +445,18 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       onSelect: () => m.id !== modes?.currentModeId && onMode(m.id),
     })),
   ];
+  const providerChoices = choices.filter((x) => !currentProvider || providerOf(x) === currentProvider);
+  const hasFree = providerChoices.some(isFreeChoice);
+  const words = modelQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const modelItems: MenuItem[] = model
-    ? choices
-        .filter((x) => !currentProvider || providerOf(x) === currentProvider)
+    ? providerChoices
+        .filter((x) => !(freeOnly && hasFree) || isFreeChoice(x))
+        .filter((x) => words.every((w) => `${x.name} ${x.value}`.toLowerCase().includes(w)))
         .map<MenuItem>((x) => ({
           id: x.value,
           label: x.name,
           description: x.description ?? undefined,
+          hint: isFreeChoice(x) ? "free" : undefined,
           checked: x.value === model.currentValue,
           onSelect: () => onModel(model.id, x.value),
         }))
@@ -711,7 +725,23 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
         />
       ) : null}
       {menu === "provider" ? <Menu anchor={providerBtn.current} items={providerItems} onClose={() => setMenu(null)} placement="above" label="Provider" width={260} /> : null}
-      {menu === "model" ? <Menu anchor={modelBtn.current} items={modelItems} onClose={() => setMenu(null)} placement="above" label="Model" width={300} /> : null}
+      {menu === "model" ? (
+        <Menu anchor={modelBtn.current} items={modelItems} onClose={() => setMenu(null)} placement="above" label="Model" width={340}
+          header={<>
+            <label className="search-field">
+              <Icon name="search" size={14} />
+              <input data-menu-search type="search" aria-label="Search models" placeholder="Search models" value={modelQuery}
+                onChange={(e) => setModelQuery(e.target.value)} />
+            </label>
+            {hasFree ? (
+              <label className="menu-check">
+                <input type="checkbox" checked={freeOnly} onChange={(e) => setFreeOnly(e.target.checked)} />
+                Free only
+              </label>
+            ) : null}
+          </>}
+          footer={modelItems.length === 0 ? "No model matches." : undefined} />
+      ) : null}
     </div>
   );
 });

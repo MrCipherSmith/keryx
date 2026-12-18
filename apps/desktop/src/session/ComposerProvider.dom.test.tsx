@@ -85,3 +85,28 @@ test("a config_option_update refreshes the selector; a lone provider is still li
   await click(providerChip());
   expect(names()).toEqual(["anthropic", "Addormanageproviders…"]);
 });
+
+const type = (el: HTMLInputElement, value: string) =>
+  act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    el.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+
+test("the model menu is searched by text and narrowed to free models", async () => {
+  const flagged = { ...opt("openrouter", "vendor/priced-zero"), _meta: { keryx: { free: true } } };
+  const options = [opt("openrouter", "vendor/paid"), opt("openrouter", "vendor/small:free"), flagged, opt("grok", "grok-4")];
+  await act(() => mount([])(modelOption("openrouter/vendor/paid", options)));
+  await click(modelChip());
+  const search = document.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+  expect(document.activeElement).toBe(search);
+  expect(names().length).toBe(3);
+  await type(search, "small vendor");
+  expect(names()).toEqual(["vendor/small:freeopenrouterfree"]);
+  await type(search, "");
+  await click(document.querySelector('.menu input[type="checkbox"]')!);
+  expect(names().length).toBe(2);
+  await type(search, "paid");
+  expect(names()).toEqual([]);
+  expect(document.querySelector(".menu-footer")?.textContent).toBe("No model matches.");
+  await click(modelChip()); // close
+});

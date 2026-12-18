@@ -26,6 +26,8 @@ export interface AcpModelChoice {
   readonly providerId: string;
   readonly modelId: string;
   readonly baseUrl?: string;
+  /** The provider lists it at no cost; sent as `_meta.keryx.free` so a client can filter on it. */
+  readonly free?: boolean;
 }
 
 /** What a turn runs against: the provider and the per-provider settings resolved for it. */
@@ -101,6 +103,7 @@ export function acpModelConfigOption(
       value: choice.value,
       name: choice.name,
       ...(choice.description !== undefined ? { description: choice.description } : {}),
+      ...(choice.free === true ? { _meta: { keryx: { free: true } } } : {}),
     })),
   };
 }

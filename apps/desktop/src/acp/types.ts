@@ -137,7 +137,12 @@ export interface CommandResult {
 export interface SessionMode { id: string; name: string; description?: string | null }
 export interface SessionModeState { currentModeId: string; availableModes: SessionMode[] }
 
-export interface ConfigSelectOption { value: string; name: string; description?: string | null }
+export interface ConfigSelectOption {
+  value: string;
+  name: string;
+  description?: string | null;
+  _meta?: { keryx?: { free?: boolean } };
+}
 export interface ConfigSelectGroup { group: string; name: string; options: ConfigSelectOption[] }
 export interface ConfigOption {
   id: string;

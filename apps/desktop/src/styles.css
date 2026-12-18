@@ -164,6 +164,10 @@ button { font: inherit; }
 .menu-label { font-weight: 500; }
 .menu-desc { font-size: var(--fs-sm); color: var(--fg-muted); line-height: 1.4; min-width: 0; }
 .menu-hint { font-size: var(--fs-xs); color: var(--fg-subtle); padding-top: 2px; }
+/* Stays above the scrolling rows; the negative margins cover the menu's own padding. */
+.menu-top { position: sticky; top: -4px; z-index: 1; margin: -4px -4px 4px; padding: 6px; display: grid; gap: 6px; background: var(--bg-surface); border-bottom: 1px solid var(--border); }
+.menu-top .search-field { width: auto; max-width: none; }
+.menu-check { display: flex; align-items: center; gap: var(--sp-2); padding: 0 2px; font-size: var(--fs-sm); color: var(--fg-muted); }
 .menu-sep { height: 1px; margin: 4px 6px; background: var(--border); }
 .menu-header { padding: 6px var(--sp-2) 2px; font-size: var(--fs-xs); font-weight: 600; color: var(--fg-muted); display: flex; min-width: 0; }
 .menu-footer { padding: 6px var(--sp-2) 4px; margin-top: 4px; border-top: 1px solid var(--border); font-size: var(--fs-xs); color: var(--fg-muted); }

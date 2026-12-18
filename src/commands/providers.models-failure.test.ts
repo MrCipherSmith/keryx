@@ -199,3 +199,17 @@ describe("modelsFailureLine says which of the four things went wrong", () => {
     expect(line).not.toContain("HTTP");
   });
 });
+
+test("ids priced at zero or named :free are reported as free from the same response", async () => {
+  const body = {
+    data: [
+      { id: "v/paid", pricing: { prompt: "0.000001", completion: "0.000002" } },
+      { id: "v/zero", pricing: { prompt: "0", completion: "0" } },
+      { id: "v/half", pricing: { prompt: "0", completion: "0.000002" } },
+      { id: "v/named:free" },
+    ],
+  };
+  const fetchFn = (async () => new Response(JSON.stringify(body))) as unknown as typeof fetch;
+  const result = await resolveModelsForPicker(fetchFn, { name: "openrouter", models: [] }, {});
+  expect(result.free).toEqual(["v/named:free", "v/zero"]);
+});
