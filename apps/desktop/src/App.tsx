@@ -16,7 +16,7 @@ import { watchAppearance, setPrefs, MOD } from "./lib/prefs";
 import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
 import { checkNext, openNativeSession, openNextToCheck, useNextToCheckShortcut } from "./session/nextToCheck";
-import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, type View } from "./shell/AppShell";
+import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, leaveAssistant, type View } from "./shell/AppShell";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { openReview } from "./changes/reviewOpen";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
@@ -85,7 +85,7 @@ import { PROJECT_COMMANDS, reviewDoctorArgs } from "./project/projectCommands";
 import { useProjectRunner, useSetupRunner } from "./project/useProjectRunner";
 import { providersLister, WikiEnrichDialog } from "./project/WikiEnrichDialog";
 import { supportsProviders, supportsRouting } from "./acp/providers";
-import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeProjectSettings } from "./platform/projects";
+import { projectRegister, projectSwitch, requestBackgroundProjectClose, requestProjectClose, watchNativeOpenSession, watchNativeShowSessions, watchNativeProjectSettings } from "./platform/projects";
 import { activeProjectSessions, projectActivity, useProjectRail } from "./shell/projectRail";
 
 const LazyMetaprojectView = lazy(() => import("./metaproject/MetaprojectView").then(module => ({ default: module.MetaprojectView })));
@@ -299,6 +299,11 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     setView(next);
   }, []);
   const settingsReturn = useRef<Exclude<View, "settings">>("session");
+  // A project switch to this window shows its sessions, never an Assistant view left selected from before.
+  useEffect(() => watchNativeShowSessions(() => {
+    if (settingsReturn.current === "assistant") settingsReturn.current = "session";
+    setView(current => leaveAssistant(current));
+  }), []);
   const settingsFocus = useRef<HTMLElement | null>(null);
   const settingsProjectReturn = useRef(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("appearance");

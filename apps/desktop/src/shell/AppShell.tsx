@@ -20,6 +20,11 @@ import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
 
 /** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
 export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
+/** The view a project switch lands on: the Assistant is opened only from its rail button, every other view is kept. */
+export function leaveAssistant(view: View): View {
+  return view === "assistant" ? "session" : view;
+}
+
 /** Views that belong to no project: no rail, no project menu and no project side panel. */
 export function isGlobalView(view: View | undefined): boolean {
   return view === "assistant" || view === "settings";
