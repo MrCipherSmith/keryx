@@ -50,6 +50,15 @@ describe("shellAnswerable: options of allowed programs", () => {
     ], false);
     expectAll(["sort -n README.md", "uniq -c README.md", "tree -L 2 src", "tsc --noEmit", "tsc -p tsconfig.json", "eslint src", "prettier --check src"], true);
   });
+
+  test("R1: a git option whose value is optional is accepted only with the value attached", () => {
+    expectAll([
+      "git log --pretty --output=src/index.ts -1", "git log --format --output=src/index.ts", "git show --pretty --output=src/a.ts",
+      "git diff -U --output=src/a.ts", "git diff --unified --output=src/a.ts", "git log --pretty --ext-diff -p", "git diff -U --ext-diff",
+      "git log --pretty oneline", "git describe --abbrev 7",
+    ], false);
+    expectAll(["git log --pretty=oneline -3", "git log --format=%H -n 2", "git diff -U5", "git diff --unified=3 --stat", "git describe --abbrev=7 --tags"], true);
+  });
 });
 
 describe("shellAnswerable: cd", () => {

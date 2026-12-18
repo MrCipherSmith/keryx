@@ -125,11 +125,14 @@ function forces(word: string): boolean {
 
 /**
  * A program's allowed options: `flags` take no value, `valued` take one (`--opt value`, `--opt=value`, `-n5`).
+ * `attached` take an optional value, so they are accepted only with it attached (`--pretty=x`, `-U5`): bare, the
+ * program reads the next word as an option of its own, which the walk would wrongly skip as a value.
  * `numeric` lets `-5` stand for a count (git log). Anything else that starts with `-` is refused.
  */
 interface OptionSpec {
   readonly flags?: readonly string[];
   readonly valued?: readonly string[];
+  readonly attached?: readonly string[];
   readonly numeric?: boolean;
 }
 
@@ -137,6 +140,7 @@ interface OptionSpec {
 function operandsOf(args: readonly string[], spec: OptionSpec): { ok: true; operands: string[] } | { ok: false; option: string } {
   const flags = new Set(spec.flags ?? []);
   const valued = new Set(spec.valued ?? []);
+  const attached = new Set(spec.attached ?? []);
   const operands: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -154,6 +158,10 @@ function operandsOf(args: readonly string[], spec: OptionSpec): { ok: true; oper
       const eq = arg.indexOf("=");
       const name = eq < 0 ? arg : arg.slice(0, eq);
       if (flags.has(name) && eq < 0) continue;
+      if (attached.has(name)) {
+        if (eq < 0) return { ok: false, option: arg };
+        continue;
+      }
       if (valued.has(name)) {
         if (eq < 0) i++;
         continue;
@@ -168,7 +176,7 @@ function operandsOf(args: readonly string[], spec: OptionSpec): { ok: true; oper
       continue;
     }
     const letters = arg.slice(1);
-    if (valued.has(`-${letters[0]}`) && /^\d+$/.test(letters.slice(1))) continue;
+    if ((valued.has(`-${letters[0]}`) || attached.has(`-${letters[0]}`)) && /^\d+$/.test(letters.slice(1))) continue;
     if ([...letters].every((letter) => flags.has(`-${letter}`))) continue;
     return { ok: false, option: arg };
   }
@@ -235,7 +243,8 @@ const GIT_LOG_LIKE: OptionSpec = {
   flags: ["--oneline", "--stat", "--shortstat", "--numstat", "--graph", "--decorate", "--all", "-p", "--patch", "--name-only",
     "--name-status", "--reverse", "--first-parent", "--no-merges", "--follow", "--abbrev-commit", "--no-color", "--no-patch",
     "-s", "--no-ext-diff", "--summary"],
-  valued: ["-n", "--max-count", "--format", "--pretty", "--since", "--until", "--after", "--before", "--author", "--grep",
+  attached: ["--format", "--pretty"],
+  valued: ["-n", "--max-count", "--since", "--until", "--after", "--before", "--author", "--grep",
     "-S", "-G", "--date", "--skip"],
   numeric: true,
 };
@@ -245,7 +254,8 @@ const GIT_VERBS: ReadonlyMap<string, OptionSpec> = new Map<string, OptionSpec>([
   ["diff", {
     flags: ["--stat", "--shortstat", "--numstat", "--name-only", "--name-status", "--cached", "--staged", "-w", "--no-color",
       "--word-diff", "--check", "--patch", "-p", "--no-ext-diff", "--summary", "--ignore-all-space"],
-    valued: ["-U", "--unified", "--diff-filter"],
+    attached: ["-U", "--unified"],
+    valued: ["--diff-filter"],
   }],
   ["log", GIT_LOG_LIKE],
   ["show", GIT_LOG_LIKE],
@@ -258,7 +268,7 @@ const GIT_VERBS: ReadonlyMap<string, OptionSpec> = new Map<string, OptionSpec>([
   ["blame", { flags: ["-w", "-e", "-s"], valued: ["-L"] }],
   ["grep", { flags: ["-n", "-i", "-l", "-c", "-w", "-v", "-E", "-F", "--cached", "-I"], valued: ["-e"] }],
   ["shortlog", { flags: ["-s", "-n", "-e", "--summary", "--numbered"] }],
-  ["describe", { flags: ["--tags", "--always", "--dirty"], valued: ["--abbrev"] }],
+  ["describe", { flags: ["--tags", "--always", "--dirty"], attached: ["--abbrev"] }],
   ["branch", { flags: ["--list", "-a", "--all", "-v", "-vv", "--show-current", "-r", "--remotes"] }],
 ]);
 
