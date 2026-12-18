@@ -29,7 +29,7 @@ import path from "node:path";
 import { listPending } from "../assistant/broker";
 import { assistantMayAnswer, requestCut, requestDetailView } from "../assistant/request-answer";
 import type { AskRowOption } from "../assistant/escalation";
-import { redactSensitiveText } from "../security/redact";
+import { redactSensitiveText } from "../security/service";
 import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
 import { sanitizeForDisplay } from "../lib/project-registry";
