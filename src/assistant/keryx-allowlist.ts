@@ -6,8 +6,12 @@
 // no `.metaproject/data` artifact), calls no network and no model, and spawns no agent. What it may still touch,
 // and how the runner holds that off (`assistant-keryx.ts` sets the environment):
 //
-//   - `flow …` and `review …` open the user-global review account store (`~/.keryx/desktop-review/watchers.sqlite`,
-//     `applyProjectGithubAccount` in the CLI entry): a schema check on keryx's own file, never the project's.
+//   - `flow …` and `review …` go through `applyProjectGithubAccount` in the CLI entry: it opens the user-global review
+//     account store (`~/.keryx/desktop-review/watchers.sqlite`, keryx's own file, never the project's) and, when the
+//     project has a GitHub account selected, runs `gh auth token --user <login>` and sets `GH_TOKEN` in that child's
+//     own environment. None of the listed verbs calls GitHub with it, and the token never reaches the assistant: the
+//     run's output is the command's own stdout/stderr. It is not skipped under `KERYX_TOOL_CALL=1`, because an agent's
+//     `shell_exec` sets that too and its `keryx review …` needs the project's account.
 //   - graph reads run `git status` to judge freshness: `GIT_OPTIONAL_LOCKS=0` keeps git from refreshing the index.
 //   - `memory search` notes the call in an active review's log: `KERYX_REVIEW_RECORDED=1` turns that off.
 //
@@ -19,7 +23,14 @@
 //
 // Pure: the runner and the project lookup live in `../acp/assistant-keryx.ts`.
 
-export type KeryxQueryVerdict = { readonly ok: true; readonly argv: readonly string[] } | { readonly ok: false; readonly reason: string };
+/**
+ * An accepted command: `argv` to run, with the verb's operands first and each option after them as `--opt value`
+ * (keryx's own parsers take the first word that is not an option as the operand, so `wiki ask --k 5 "q"` would ask
+ * "5"); `paths` are the path operands, which the runner checks against the project's real folder.
+ */
+export type KeryxQueryVerdict =
+  | { readonly ok: true; readonly argv: readonly string[]; readonly paths: readonly string[] }
+  | { readonly ok: false; readonly reason: string };
 
 /** An option's value: any text that passes the argument checks, or one that must match `pattern`. */
 interface OptionSpec {
@@ -188,6 +199,8 @@ export function checkKeryxQuery(argv: unknown): KeryxQueryVerdict {
     return { ok: false, reason: `keryx ${words.slice(0, 2).join(" ")} is not a read keryx_query runs; it runs only: ${KERYX_QUERY_USAGE.join("; ")}` };
   }
   const operands: string[] = [];
+  const paths: string[] = [];
+  const options: string[] = [];
   const seen = new Set<string>();
   const rest = words.slice(spec.words.length);
   for (let index = 0; index < rest.length; index++) {
@@ -199,6 +212,7 @@ export function checkKeryxQuery(argv: unknown): KeryxQueryVerdict {
       const problem = operandProblem(word, kind);
       if (problem !== undefined) return { ok: false, reason: `keryx ${spec.words.join(" ")}: ${problem}` };
       operands.push(word);
+      if (kind.kind === "path") paths.push(word);
       continue;
     }
     const equals = word.indexOf("=");
@@ -209,6 +223,7 @@ export function checkKeryxQuery(argv: unknown): KeryxQueryVerdict {
     seen.add(name);
     if (!option.valued) {
       if (equals > 0) return { ok: false, reason: `${name} takes no value` };
+      options.push(name);
       continue;
     }
     let value: string | undefined;
@@ -219,9 +234,10 @@ export function checkKeryxQuery(argv: unknown): KeryxQueryVerdict {
     }
     if (value === undefined || value.length === 0 || value.startsWith("-")) return { ok: false, reason: `${name} needs a value` };
     if (option.pattern !== undefined && !option.pattern.test(value)) return { ok: false, reason: `${name} does not take "${value}"` };
+    options.push(name, value);
   }
   if (operands.length < spec.min) return { ok: false, reason: `keryx ${spec.words.join(" ")} needs ${spec.min} operand(s): ${KERYX_QUERY_USAGE[SPECS.indexOf(spec)]}` };
   const missing = (spec.required ?? []).filter((name) => !seen.has(name));
   if (missing.length > 0) return { ok: false, reason: `keryx ${spec.words.join(" ")} needs ${missing.join(", ")}` };
-  return { ok: true, argv: words };
+  return { ok: true, argv: [...spec.words, ...operands, ...options], paths };
 }

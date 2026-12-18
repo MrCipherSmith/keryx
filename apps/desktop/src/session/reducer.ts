@@ -23,7 +23,7 @@ import { keryxPlanStatus } from "./planStaleness";
 import { readTelegramAttachment, TELEGRAM_SESSION, TELEGRAM_TURN, type TelegramAttachment } from "./telegramSession";
 import { HUB_SHARE, HUB_SHARE_IDLE, HUB_SHARE_TURN, readHubShareState, type HubShareDirection, type HubShareView } from "./hubShare";
 import { SESSION_SYNC, readSessionSyncState, sameSessionSync, type SessionSyncView } from "./sessionSync";
-import { isMessageSource, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type MessageSource as SourceOfMessage, type RemoteTurn } from "./remoteTurn";
+import { isMessageSource, PROJECT_REPLY_TURN, readRemoteTurn, remoteTurnMessageId, sameRemoteTurn, type MessageSource as SourceOfMessage, type RemoteTurn } from "./remoteTurn";
 
 /** Where a user message came from when not typed in this window (`remoteTurn.ts`). */
 export type MessageSource = SourceOfMessage;
@@ -186,6 +186,8 @@ export interface QueuedPrompt {
   resumeIssueQuestions?: true;
   /** The assistant chat sent this text (flow 542, review r1 F-024); dropped when the operator rewords it. */
   source?: "assistant";
+  /** The assistant chat: the Telegram message this text came from, so its topic can be told if it never goes out. */
+  incomingId?: string;
   id: number;
   text: string;
 }
@@ -603,7 +605,9 @@ function applyUpdate(d: ConvState, u: SessionUpdate, at: number): boolean {
       return true;
     }
     case TELEGRAM_TURN:
-    case HUB_SHARE_TURN: {
+    case HUB_SHARE_TURN:
+    // The assistant chat: keryx's own turn relaying a project's reply holds the chat busy, as any remote turn does.
+    case PROJECT_REPLY_TURN: {
       const event = readRemoteTurn(u);
       if (!d.held || !event) return false;
       if (event.phase === "started") {
@@ -817,7 +821,7 @@ export type Action =
   /** keryx stored nothing of a results prompt (busy, refused, wait): the turn `terminalSent` counted did not start. */
   | { t: "terminalUnsent"; sessionId: string }
   | { t: "command"; sessionId: string; card: Omit<CommandItem, "kind" | "id">; replaceId?: number }
-  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant" }
+  | { t: "queueAdd"; sessionId: string; text: string; issueLaunchId?: string; resumeIssueQuestions?: true; source?: "assistant"; incomingId?: string }
   | { t: "queueEdit"; sessionId: string; id: number; edit: QueueEdit }
   | { t: "queueRemove"; sessionId: string; index: number }
   | { t: "queuePause"; sessionId: string; paused: boolean }
@@ -1026,7 +1030,7 @@ export function reducer(state: WindowState, a: Action): WindowState {
       return withConv(state, a.sessionId, c => {
         if (!a.text.trim() || (a.issueLaunchId && c.queue.some(prompt => prompt.issueLaunchId === a.issueLaunchId)) || (a.resumeIssueQuestions && c.queue.some(prompt => prompt.resumeIssueQuestions))) return c;
         const prompt: QueuedPrompt = { id: c.nextId, text: a.text, ...(a.issueLaunchId ? { issueLaunchId: a.issueLaunchId } : {}), ...(a.resumeIssueQuestions ? { resumeIssueQuestions: true as const } : {}),
-          ...(a.source ? { source: a.source } : {}) };
+          ...(a.source ? { source: a.source } : {}), ...(a.incomingId ? { incomingId: a.incomingId } : {}) };
         return { ...c, nextId: c.nextId + 1, queue: [...c.queue, prompt] };
       });
     case "queueEdit":

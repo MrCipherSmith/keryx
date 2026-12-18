@@ -1,14 +1,18 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import { otherConfirmSpecs } from "../commands/operator-confirm-other";
 import type { OperatorConfirmSpec } from "../commands/operator-confirm-tools";
+import type { CommandResult, ScheduleHost } from "../trigger/install";
+import { confirmSchedule, draftSchedule } from "../trigger/schedules";
 import type { AssistantProject } from "./assistant-project-refresh";
 import {
   assistantKeryxCardSpecs,
   assistantKeryxEnv,
   keryxQueryTool,
+  pathStaysInProject,
   projectRoot,
   renderKeryxRun,
   spawnKeryxRunner,
@@ -44,6 +48,8 @@ writeFileSync(
     'else if (verb === "sleep") await Bun.sleep(5_000);',
     'else if (verb === "big") process.stdout.write("x".repeat(40_000));',
     'else if (verb === "fail") { console.error("boom"); process.exit(3); }',
+    // A grandchild that keeps stdout open, then the child waits: only a group kill frees the pipes.
+    'else if (verb === "grandchild") { const g = Bun.spawn(["sleep", "30"], { stdout: "inherit", stderr: "inherit" }); console.log(String(g.pid)); await Bun.sleep(30_000); }',
     "else console.log(JSON.stringify(process.argv.slice(2)));",
   ].join("\n"),
 );
@@ -85,6 +91,26 @@ describe("assistantKeryxEnv", () => {
     expect(env).toMatchObject({ PATH: "/usr/bin", HOME: "/home/x", KERYX_DATA_DIR: "/data", KERYX_TOOL_CALL: "1", GIT_OPTIONAL_LOCKS: "0", KERYX_REVIEW_RECORDED: "1" });
   });
 
+  test("only allowlisted names pass: PATH, HOME, locale, XDG and KERYX settings; anything else stays behind", () => {
+    const env = assistantKeryxEnv("read", {
+      PATH: "/usr/bin",
+      LC_ALL: "C",
+      XDG_CONFIG_HOME: "/cfg",
+      TMPDIR: "/tmp",
+      KERYX_HOME: "/k",
+      KERYX_HUB_TOKEN: "t",
+      HTTPS_PROXY: "http://user:pw@proxy",
+      NODE_OPTIONS: "--require /evil.js",
+      GIT_SSH_COMMAND: "ssh -i x",
+      BUN_INSTALL: "/b",
+      SOMETHING_ELSE: "x",
+    });
+    expect(env).toMatchObject({ PATH: "/usr/bin", LC_ALL: "C", XDG_CONFIG_HOME: "/cfg", TMPDIR: "/tmp", KERYX_HOME: "/k" });
+    for (const name of ["KERYX_HUB_TOKEN", "HTTPS_PROXY", "NODE_OPTIONS", "GIT_SSH_COMMAND", "BUN_INSTALL", "SOMETHING_ELSE"]) {
+      expect({ name, kept: name in env }).toEqual({ name, kept: false });
+    }
+  });
+
   test("a card's command is not marked nested", () => {
     const env = assistantKeryxEnv("card", source);
     expect("KERYX_TOOL_CALL" in env).toBe(false);
@@ -111,6 +137,34 @@ describe("spawnKeryxRunner (a real child)", () => {
     expect(Date.now() - started).toBeLessThan(4_000);
     expect(result.timedOut).toBe(true);
     expect(renderKeryxRun(["sleep"], alphaDir, result)).toMatchObject({ isError: true, output: expect.stringContaining("stopped after 60 s without finishing") });
+  });
+
+  test("a stop kills the whole process group, so a grandchild holding the pipe neither outlives the run nor holds it", async () => {
+    const started = Date.now();
+    const result = await fakeRunner({ argv: ["grandchild"], cwd: alphaDir, env: { PATH: process.env["PATH"] ?? "" }, timeoutMs: 500 });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect(result.timedOut).toBe(true);
+    const grandchild = Number.parseInt(result.output.trim(), 10);
+    expect(Number.isInteger(grandchild)).toBe(true);
+    await Bun.sleep(100);
+    let alive = true;
+    try {
+      process.kill(grandchild, 0);
+    } catch {
+      alive = false;
+    }
+    if (alive) process.kill(grandchild, "SIGKILL");
+    expect(alive).toBe(false);
+  });
+
+  test("an abort stops the run the same way", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    const running = fakeRunner({ argv: ["grandchild"], cwd: alphaDir, env: { PATH: process.env["PATH"] ?? "" }, signal: controller.signal });
+    await Bun.sleep(300);
+    controller.abort();
+    await running;
+    expect(Date.now() - started).toBeLessThan(5_000);
   });
 
   test("output over the cap is cut with a visible note", async () => {
@@ -172,6 +226,30 @@ describe("keryx_query", () => {
     expect(calls).toHaveLength(0);
   });
 
+  test("a path operand that leaves the project through a link is refused before running", async () => {
+    const root = realpathSync(alphaDir);
+    const outside = tempDir("keryx-q-outside-");
+    symlinkSync(outside, path.join(root, "escape-link"));
+    mkdirSync(path.join(root, "src"), { recursive: true });
+    expect(pathStaysInProject(root, "escape-link/secret.ts")).toBe(false);
+    expect(pathStaysInProject(root, "src/a.ts")).toBe(true);
+    expect(pathStaysInProject(root, "not/yet/there.ts")).toBe(true);
+    const { run, calls } = recordingRunner();
+    const tool = keryxQueryTool({ listProjects, runKeryx: run });
+    const refused = await tool.invoke({ project: "alpha", argv: ["gdgraph", "affected", "escape-link/secret.ts"] });
+    expect(refused).toMatchObject({ isError: true, output: expect.stringContaining("leads out of the project") });
+    expect(calls).toHaveLength(0);
+    await tool.invoke({ project: "alpha", argv: ["gdgraph", "affected", "src/a.ts"] });
+    expect(calls).toHaveLength(1);
+  });
+
+  test("wiki ask with its options first runs with the question first", async () => {
+    const { run, calls } = recordingRunner();
+    const tool = keryxQueryTool({ listProjects, runKeryx: run });
+    await tool.invoke({ project: "alpha", argv: ["wiki", "ask", "--k", "5", "how are retries done?"] });
+    expect(calls[0]?.argv).toEqual(["wiki", "ask", "how are retries done?", "--k", "5"]);
+  });
+
   test("with the real runner over a fake keryx: the env reaching the child has no tokens", async () => {
     const saved = process.env["GH_TOKEN"];
     process.env["GH_TOKEN"] = "must-not-leak";
@@ -199,6 +277,9 @@ describe("keryx card tools", () => {
       ["project_flow_block", { id: "541", reason: "waiting on review" }, ["flow", "block", "541", "--reason", "waiting on review"]],
       ["project_gdgraph_build", {}, ["gdgraph", "build"]],
     ];
+    const graphCard = await (specs.get("project_gdgraph_build") as OperatorConfirmSpec<readonly string[]>).buildCard({}, ctx);
+    if ("refusal" in graphCard) throw new Error(graphCard.refusal);
+    expect(graphCard.lines).toContain("It may run the project's own graph runner (.metaproject/core/gdgraph/cli.ts): the project's code, run with your yes.");
     for (const [name, input, argv] of cases) {
       const spec = specs.get(name) as OperatorConfirmSpec<readonly string[]>;
       const card = await spec.buildCard(input, ctx);
@@ -256,6 +337,24 @@ describe("project-scoped tools (the workspace-bound ones)", () => {
     expect(log.some((line) => line.includes(workspace))).toBe(false);
   });
 
+  test("a run that would land in another root than the approval prompt named is refused", async () => {
+    const log: string[] = [];
+    let current: AssistantProject[] = projects;
+    const deps = { listProjects, refreshProjects: async () => current };
+    const scoped = projectScopedTool(boundTool("schedule_list", workspace, log), (root) => boundTool("schedule_list", root, log), deps);
+    expect(scoped.refuseBeforeApproval?.({ project: "alpha", x: "1" })).toBeUndefined();
+    expect(scoped.approvalSummary?.({ project: "alpha", x: "1" })).toContain(realpathSync(alphaDir));
+    // Between the prompt and the run, the name "alpha" now names beta's folder.
+    current = [project(betaDir, "alpha")];
+    const result = await scoped.invoke({ project: "alpha", x: "1" });
+    expect(result).toMatchObject({ isError: true, output: expect.stringContaining("the approval named") });
+    expect(log).toEqual([]);
+    // Asked again, the prompt resolves the same way the run does.
+    current = projects;
+    scoped.approvalSummary?.({ project: "alpha", x: "1" });
+    expect(await scoped.invoke({ project: "alpha", x: "1" })).toEqual({ output: realpathSync(alphaDir), isError: false });
+  });
+
   test("a card carries the project, and its yes reaches the instance that issued it", async () => {
     const log: string[] = [];
     const scoped = projectScopedTool(boundTool("schedule_run", workspace, log, true), (root) => boundTool("schedule_run", root, log, true), { listProjects });
@@ -268,11 +367,12 @@ describe("project-scoped tools (the workspace-bound ones)", () => {
     expect(await scoped.confirmation?.({ project: "nope", x: "nightly" })).toMatchObject({ error: expect.stringContaining("refused") });
   });
 
-  test("scopeAssistantTools rebinds operator cards, schedules and search_code, adds keryx_query, and the keryx cards only with operator cards", () => {
+  test("scopeAssistantTools drops search_code, rebinds operator cards and schedules, adds keryx_query, and the keryx cards only with operator cards", () => {
     const tools = ["read_file", "search_code", "schedule_create", "schedule_list", "schedule_run", "flow_confirm"].map((name) => boundTool(name, workspace, []));
     const withCards = scopeAssistantTools(tools, { listProjects }, true);
     const names = withCards.map((tool) => tool.definition.name);
-    expect(names).toEqual(["read_file", "search_code", "schedule_create", "schedule_list", "schedule_run", "flow_confirm", "keryx_query", "project_flow_start", "project_flow_block", "project_gdgraph_build"]);
+    // search_code runs `keryx ctx rg`, which writes gdctx logs where it searches: neither into a project nor the chat folder.
+    expect(names).toEqual(["read_file", "schedule_create", "schedule_list", "schedule_run", "flow_confirm", "keryx_query", "project_flow_start", "project_flow_block", "project_gdgraph_build"]);
     for (const tool of withCards) {
       const takesProject = (tool.definition.inputSchema as { required?: string[] }).required?.includes("project") === true;
       expect({ name: tool.definition.name, takesProject }).toEqual({ name: tool.definition.name, takesProject: tool.definition.name !== "read_file" });
@@ -296,5 +396,72 @@ describe("project-scoped tools (the workspace-bound ones)", () => {
     expect(card).toMatchObject({ error: expect.any(String) });
     const invoked = await runCard.invoke({ project: "alpha", name: "nightly" });
     expect(invoked).toMatchObject({ isError: true, output: expect.stringContaining("no operator-confirmed card") });
+  });
+});
+
+describe("the real schedule_run card, scoped over a seeded schedule", () => {
+  let keyHome = "";
+  const saved = { HOME: process.env["HOME"], XDG_DATA_HOME: process.env["XDG_DATA_HOME"] };
+  const NOW = new Date("2026-10-15T18:30:00.000Z");
+  const host = (): ScheduleHost => ({
+    backend: "systemd",
+    unitDir: path.join(keyHome, "units"),
+    user: "someone",
+    invocation: { execPath: "/bin/true", scriptPath: "/bin/true" },
+    run: async (command): Promise<CommandResult> => (command === "loginctl" ? { code: 0, stdout: "Linger=yes\n", stderr: "" } : { code: 0, stdout: "", stderr: "" }),
+  });
+  let alpha = "";
+  let beta = "";
+  let scheduleProjects: AssistantProject[] = [];
+
+  beforeEach(async () => {
+    keyHome = tempDir("keryx-q-schedule-key-");
+    alpha = realpathSync(tempDir("keryx-q-schedule-alpha-"));
+    beta = realpathSync(tempDir("keryx-q-schedule-beta-"));
+    for (const root of [alpha, beta]) mkdirSync(path.join(root, ".metaproject"), { recursive: true });
+    scheduleProjects = [project(alpha, "alpha"), project(beta, "beta")];
+    process.env["HOME"] = keyHome;
+    process.env["XDG_DATA_HOME"] = path.join(keyHome, ".local", "share");
+    const drafted = await draftSchedule(
+      { name: "nightly", cadence: "every 4 hours", prompt: "Summarise open work", provider: "anthropic", model: "claude-x", rates: { inputUsdPerMTok: 3, outputUsdPerMTok: 15 }, ceilingUsd: 0.5, tools: [], repos: [] },
+      { projectRoot: alpha, host: host(), now: () => NOW, accountOf: async () => "someone", checkCredential: async () => ({ ok: true }) },
+    );
+    if (!drafted.ok) throw new Error(drafted.problems.join("; "));
+    await confirmSchedule(alpha, drafted.draft, host());
+  });
+  afterEach(() => {
+    for (const [name, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+
+  function scopedRun(ran: string[]): InteractiveTool {
+    const specs = otherConfirmSpecs({ host: host(), runSchedule: async (root, name) => void ran.push(`${root} ${name}`) });
+    const tools = scopeAssistantTools([boundTool("schedule_run", workspace, [])], { listProjects: () => scheduleProjects, specs }, true);
+    return tools.find((tool) => tool.definition.name === "schedule_run") as InteractiveTool;
+  }
+
+  test("the card is built from alpha's own store and its yes runs the schedule there", async () => {
+    const ran: string[] = [];
+    const runCard = scopedRun(ran);
+    const card = await runCard.confirmation?.({ project: "alpha", name: "nightly" });
+    if (card === undefined || "error" in card) throw new Error(`expected a card, got ${JSON.stringify(card)}`);
+    expect(card.card).toContain(`Project: ${alpha}`);
+    expect(card.card.join("\n")).toContain("schedule: nightly");
+    const result = await runCard.invoke({ project: "alpha", name: "nightly" }, { confirmationToken: card.token as string, confirmationVia: "local" });
+    expect(result.isError).not.toBe(true);
+    expect(ran).toEqual([`${alpha} nightly`]);
+  });
+
+  test("beta has no such schedule, and alpha's card token used for beta is refused and runs nothing", async () => {
+    const ran: string[] = [];
+    const runCard = scopedRun(ran);
+    expect(await runCard.confirmation?.({ project: "beta", name: "nightly" })).toMatchObject({ error: expect.stringContaining("no schedule named") });
+    const card = await runCard.confirmation?.({ project: "alpha", name: "nightly" });
+    if (card === undefined || "error" in card) throw new Error("expected a card");
+    const crossed = await runCard.invoke({ project: "beta", name: "nightly" }, { confirmationToken: card.token as string, confirmationVia: "local" });
+    expect(crossed.isError).toBe(true);
+    expect(ran).toEqual([]);
   });
 });

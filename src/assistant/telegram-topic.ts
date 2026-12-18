@@ -83,7 +83,8 @@ const pinnedMarkPath = (dir: string | undefined): string => path.join(assistantD
 /**
  * The machine topic's pinned "write here" message: posted and pinned once per topic (a topic created again gets it
  * again). Called by the assistant process on its tick. Best effort: a bot that may not pin still has its topic, and
- * the mark is written only once the message is out, so a failed send is tried on a later tick.
+ * the mark is written only once the message is out, so a failed send is tried on a later tick. A stored topic that
+ * Telegram no longer has is forgotten (false), so it is created again instead of failing the same way every tick.
  */
 export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): Promise<boolean> {
   const threadId = await ensureAssistantTopic(bot, dir, telegram);
@@ -96,7 +97,15 @@ export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined
       // Unreadable: post again.
     }
   }
-  const sent = await bot.sendMessage({ chatId: telegram.chatId, text: WRITE_HERE_TEXT, messageThreadId: threadId });
+  let sent: Awaited<ReturnType<BotApi["sendMessage"]>>;
+  try {
+    sent = await bot.sendMessage({ chatId: telegram.chatId, text: WRITE_HERE_TEXT, messageThreadId: threadId });
+  } catch (error) {
+    if (!isTopicGone(error)) throw error;
+    // The stored topic is gone: forget it, so the next send (or the next tick) creates it again and pins there.
+    forgetAssistantTopic(dir, telegram);
+    return false;
+  }
   try {
     await bot.pinChatMessage?.({ chatId: telegram.chatId, messageId: sent.message_id });
   } catch {

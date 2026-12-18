@@ -345,6 +345,40 @@ describe("wire: the reply comes back as a turn of the asking session", () => {
     }
   }, TIMEOUT_MS);
 
+  test("with a grace: a reply that arrives just after a turn ended waits out the grace, so the app's queued message goes first", async () => {
+    const { h, requests } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }),
+        textRound("Sent."),
+        textRound("The build is green."),
+        textRound("The tests failed in alpha."),
+      ],
+      { graceMs: 1_000 },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await trust(h, sessionId);
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "run alpha's tests");
+      const send = await sendFrom(h, start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      // The reply lands the moment the turn ended, and the app's queued message right behind it.
+      h.notify(REPLY, { requestId: send.id, status: "failed", reason: "the model provider is unreachable" });
+      const queued = h.prompt(sessionId, "and the build?");
+      const queuedReply = await h.waitFor((f) => f.id === queued);
+      expect((queuedReply as { error?: unknown }).error).toBeUndefined();
+      await h.waitFor((f) => (f.params as { update?: { sessionUpdate?: string; phase?: string } } | undefined)?.update?.phase === "finished"
+        && (f.params as { update?: { sessionUpdate?: string } }).update?.sessionUpdate === KERYX_ASSISTANT_PROJECT_TURN_UPDATE);
+      const started = h.frames.findIndex((f) => (f.params as { update?: { sessionUpdate?: string } } | undefined)?.update?.sessionUpdate === KERYX_ASSISTANT_PROJECT_TURN_UPDATE);
+      expect(started).toBeGreaterThan(h.frames.indexOf(queuedReply));
+      expect(requests.length).toBe(4);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
   test("a reply nobody waits on starts nothing: an unknown id, a refused send, a client without the capability", async () => {
     for (const replies of [true, false]) {
       const { h } = harnessFor([toolRound("c1", "project_session_send", { project: "alpha", text: "hi" }), textRound("Not sent.")], { replies });

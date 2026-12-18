@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
-import type { AssistantChatHost, DesktopProjectSource } from "./useAssistantChat";
+import { SEND_RETRY_DEADLINE_MS, type AssistantChatHost, type AssistantChatOptions, type DesktopProjectSource } from "./useAssistantChat";
 
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -67,6 +67,8 @@ class FakeAssistant {
   holdPrompts = false;
   /** The next this many prompts are refused as busy, as keryx does while a turn it started itself runs. */
   refusePrompts = 0;
+  /** A turn keryx started by itself (a project's reply) runs: every prompt is refused as busy until it ends. */
+  projectTurn: { sessionId: string; turnId: string } | null = null;
   /** Prompts refused as busy. */
   refused = 0;
   /** `_keryx/assistant/incoming_undelivered` notifications. */
@@ -206,6 +208,20 @@ class FakeAssistant {
     return id;
   }
 
+  /** keryx starts a turn of its own in `sessionId` (a project's reply), announced as keryx announces it. */
+  startProjectTurn(sessionId: string, turnId = "pt-1") {
+    this.projectTurn = { sessionId, turnId };
+    this.update(sessionId, { sessionUpdate: "_keryx/assistant/project_turn", phase: "started", turnId });
+  }
+
+  /** That turn ends. */
+  finishProjectTurn() {
+    const turn = this.projectTurn;
+    if (!turn) return;
+    this.projectTurn = null;
+    this.update(turn.sessionId, { sessionUpdate: "_keryx/assistant/project_turn", phase: "finished", turnId: turn.turnId });
+  }
+
   releaseNew() {
     for (const f of this.heldNews.splice(0)) f();
   }
@@ -275,8 +291,8 @@ class FakeAssistant {
         return;
       }
       case "session/prompt": {
-        if (this.refusePrompts > 0) {
-          this.refusePrompts -= 1;
+        if (this.refusePrompts > 0 || this.projectTurn) {
+          if (!this.projectTurn) this.refusePrompts -= 1;
           this.refused += 1;
           return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "Invalid request", data: { condition: "session-busy" } } });
         }
@@ -326,15 +342,18 @@ const mounted: Mounted[] = [];
 /** The fake of the test that runs: `settle` watches its activity. */
 let activeFake: FakeAssistant | null = null;
 
-async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean } = {}): Promise<Mounted> {
+const CHAT_OPTIONS: AssistantChatOptions = { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 2_000 };
+
+async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean; chatOptions?: AssistantChatOptions } = {}): Promise<Mounted> {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
   const host = fake.host(label);
   const load = opts.load ?? (async () => STATUS);
+  const chatOptions = opts.chatOptions ?? CHAT_OPTIONS;
   const render = async (visible = true) => {
     await React.act(async () => {
-      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5, sendRetryMs: [5, 5] }} load={load} pollMs={3_600_000} visible={visible} />);
+      root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible} />);
     });
   };
   const m: Mounted = {
@@ -998,20 +1017,105 @@ test("a send refused as busy (keryx's own turn took the chat first) goes again a
   expect(text(view.el)).not.toContain("was not sent");
 });
 
-test("a Telegram message keryx keeps refusing as busy fails once the tries run out, and its topic is told", async () => {
+test("a Telegram message keryx keeps refusing as busy fails once the deadline passes, and its topic is told", async () => {
   const fake = new FakeAssistant();
-  const view = await mount(fake, "a");
+  const view = await mount(fake, "a", { chatOptions: { ...CHAT_OPTIONS, sendRetryDeadlineMs: 60 } });
   await waitFor(ready(view));
-  fake.refusePrompts = 3;
+  fake.refusePrompts = 1_000_000;
   await React.act(async () => {
     fake.request("_keryx/assistant/incoming", { id: "tg-7", text: "Ты тут?", at: new Date().toISOString() });
   });
   await waitFor(() => fake.undelivered.length > 0);
   expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
   expect(fake.undelivered).toEqual([{ id: "tg-7" }]);
-  expect(fake.refused).toBe(3);
+  expect(fake.refused).toBeGreaterThan(1);
   expect(fake.prompts).toEqual([]);
   await waitFor(() => text(view.el).includes("The assistant stayed busy and the message was not sent. Send it again."));
+});
+
+test("a refused send outlasts keryx's 5 min permission wait of a project request's turn", () => {
+  expect(SEND_RETRY_DEADLINE_MS).toBeGreaterThan(5 * 60_000);
+});
+
+test("keryx's own turn (a project's reply) holds the chat busy: a Telegram message queues behind it and goes when it ends", async () => {
+  const fake = new FakeAssistant();
+  // No fallback timer to speak of: only the turn's end can send it again.
+  const view = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 3_600_000 } });
+  await waitFor(ready(view));
+  await React.act(async () => fake.startProjectTurn(fake.storedId!));
+  // The operator's message is sent the instant the composer sees the chat free (it raced the project turn).
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-1", text: "status?", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.answers.length > 0);
+  // Queued behind the project turn, or refused by it: either way it has not run yet.
+  expect(fake.prompts).toEqual([]);
+  await React.act(async () => fake.finishProjectTurn());
+  await waitFor(() => text(view.el).includes("You said: status?"), 500);
+  expect(fake.undelivered).toEqual([]);
+});
+
+test("a refused send that raced keryx's own turn goes again when that turn ends", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 3_600_000 } });
+  await waitFor(ready(view));
+  // keryx's turn takes the chat between the operator's Enter and the prompt's arrival: the send is refused.
+  fake.projectTurn = { sessionId: fake.storedId!, turnId: "pt-race" };
+  await type(view.el, "and the build?");
+  await waitFor(() => fake.refused === 1);
+  // Only now does the view hear the turn started (the notification was on its way), then that it ended.
+  await React.act(async () => {
+    fake.projectTurn = null;
+    fake.startProjectTurn(fake.storedId!, "pt-race");
+  });
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+  expect(fake.prompts).toEqual([]);
+  // The turn's end sends it at once: well inside the shortest fixed wait a timer would have used (1 s).
+  await React.act(async () => fake.finishProjectTurn());
+  await waitFor(() => text(view.el).includes("You said: and the build?"), 300);
+});
+
+test("a Telegram message with the same text as a typed one keeps its own id: its topic is told when it alone fails", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  fake.holdPrompts = true;
+  await type(view.el, "ok");
+  await waitFor(() => fake.prompts.length === 1);
+  // The same words from Telegram while the typed one runs: queued, with their own id.
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-ok", text: "ok", at: new Date().toISOString() });
+  });
+  await waitFor(() => queueRows(view.el).length === 1);
+  fake.holdPrompts = false;
+  fake.refusePrompts = 1_000_000;
+  // The typed "ok" ends well; the Telegram "ok" then goes from the queue and keryx stays busy until the deadline.
+  await React.act(async () => fake.finishTurn());
+  await waitFor(() => fake.undelivered.length > 0);
+  expect(fake.undelivered).toEqual([{ id: "tg-ok" }]);
+});
+
+test("a Telegram message waiting out a busy chat is not dropped when another view takes the chat: it is queued again, paused", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 60_000 } });
+  await waitFor(ready(a));
+  fake.refusePrompts = 1_000_000;
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-9", text: "still waiting", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.refused >= 1);
+  // Another window opens the assistant and takes the chat while the message waits.
+  await mount(fake, "b");
+  await waitFor(() => queueRows(a.el).length === 1);
+  expect(queueRows(a.el)).toEqual(["still waiting"]);
+  expect(button(a.el, "Resume queue")).not.toBeUndefined();
+  // Use here, then Resume: it goes, and a failure would still name its Telegram id.
+  fake.refusePrompts = 0;
+  await React.act(async () => button(a.el, "Use here")!.click());
+  await waitFor(() => ready(a)() && button(a.el, "Resume queue") !== undefined);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => text(a.el).includes("You said: still waiting"));
+  expect(fake.undelivered).toEqual([]);
 });
 
 test("the chat has the same voice buttons as a project session, and none where voice is not available", async () => {

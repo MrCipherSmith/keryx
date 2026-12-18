@@ -11,7 +11,8 @@
 // The schedule cards (`schedule_pause`/`schedule_resume`/`schedule_run`) are the existing ones, bound to a project by
 // `assistant-project-scope.ts`.
 
-import { realpathSync, statSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
+import path from "node:path";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { keryxSelfCommand } from "../harness/tool/builtin/metaproject-tools";
 import { sanitizeForDisplay } from "../lib/project-registry";
@@ -26,23 +27,34 @@ export const KERYX_RUN_TIMEOUT_MS = 60_000;
 /** The most output a run returns; the rest is cut with a visible note. */
 export const KERYX_RUN_OUTPUT_MAX = 16 * 1024;
 
-/** Variables a child keryx never inherits from the assistant: credentials of any kind, and the assistant's own answer seam. */
+/**
+ * Variables a child keryx may inherit from the assistant (an allowlist): where programs and home are, the locale and
+ * terminal, the XDG folders and keryx's own settings. Anything else (provider keys, cloud and git credentials,
+ * proxies with passwords, editor hooks) stays behind.
+ */
+const INHERITED = new Set(["PATH", "HOME", "USER", "LOGNAME", "LANG", "TMPDIR", "TERM", "SHELL"]);
+const INHERITED_PREFIXES = ["LC_", "XDG_", "KERYX_"];
+/** A keryx setting that still names a credential, or the assistant's own answer seam: never inherited. */
 const SECRET_NAME = /(TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|_KEY$|^KEY$|CREDENTIAL|COOKIE|AUTH)/i;
-const DROPPED = new Set(["KERYX_ASSISTANT_ANSWER_FROM"]);
+const DROPPED = new Set(["KERYX_ASSISTANT_ANSWER_FROM", "KERYX_TOOL_CALL"]);
+
+function inherited(name: string): boolean {
+  if (DROPPED.has(name) || SECRET_NAME.test(name)) return false;
+  return INHERITED.has(name) || INHERITED_PREFIXES.some((prefix) => name.startsWith(prefix));
+}
 
 /**
- * The environment of a keryx the assistant runs: the assistant's own, without anything that names a credential and
- * without `KERYX_ASSISTANT_ANSWER_FROM`. A read also gets `KERYX_TOOL_CALL=1` (keryx's nested-agent refusals apply),
- * `GIT_OPTIONAL_LOCKS=0` (a freshness check never refreshes the git index) and `KERYX_REVIEW_RECORDED=1` (a memory read
- * is not logged into an active review). A card's command runs after the operator's yes, so it is not marked nested.
+ * The environment of a keryx the assistant runs: only the allowlisted part of the assistant's own (`INHERITED`, `LC_*`,
+ * `XDG_*`, `KERYX_*`), never a name that looks like a credential and never `KERYX_ASSISTANT_ANSWER_FROM`. A read also
+ * gets `KERYX_TOOL_CALL=1` (keryx's nested-agent refusals apply), `GIT_OPTIONAL_LOCKS=0` (a freshness check never
+ * refreshes the git index) and `KERYX_REVIEW_RECORDED=1` (a memory read is not logged into an active review). A card's
+ * command runs after the operator's yes, so it is not marked nested.
  */
 export function assistantKeryxEnv(kind: "read" | "card", source: Readonly<Record<string, string | undefined>> = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined || DROPPED.has(name) || SECRET_NAME.test(name)) continue;
-    env[name] = value;
+    if (value !== undefined && inherited(name)) env[name] = value;
   }
-  delete env["KERYX_TOOL_CALL"];
   env["NO_COLOR"] = "1";
   env["KERYX_NONINTERACTIVE"] = "1";
   env["GIT_TERMINAL_PROMPT"] = "0";
@@ -78,12 +90,24 @@ export interface KeryxRunResult {
 /** Runs keryx: `command` is the program and its leading words (`keryxSelfCommand()`), `argv` the rest. No shell. */
 export type KeryxRunFn = (request: KeryxRunRequest) => Promise<KeryxRunResult>;
 
-/** Reads `stream` into at most `room()` bytes; the rest is counted and dropped. */
-async function drain(stream: ReadableStream<Uint8Array>, sink: { chunks: Uint8Array[]; kept: number; dropped: number; max: number }): Promise<void> {
-  const reader = stream.getReader();
+interface Sink {
+  readonly chunks: Uint8Array[];
+  kept: number;
+  dropped: number;
+  readonly max: number;
+}
+
+/** Reads `reader` into at most `sink.max` bytes; the rest is counted and dropped. Ends when the reader is cancelled. */
+async function drain(reader: ReadableStreamDefaultReader<Uint8Array>, sink: Sink): Promise<void> {
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return;
+    let chunk: Awaited<ReturnType<typeof reader.read>>;
+    try {
+      chunk = await reader.read();
+    } catch {
+      return;
+    }
+    if (chunk.done || chunk.value === undefined) return;
+    const value = chunk.value;
     const room = sink.max - sink.kept;
     if (room <= 0) {
       sink.dropped += value.byteLength;
@@ -96,7 +120,14 @@ async function drain(stream: ReadableStream<Uint8Array>, sink: { chunks: Uint8Ar
   }
 }
 
-/** The default runner: `Bun.spawn` of this keryx with an argv array, bounded in time and output. */
+/** How long the readers wait for the pipes to close after the run was stopped, before they are cancelled. */
+const DRAIN_GRACE_MS = 1_000;
+
+/**
+ * The default runner: `Bun.spawn` of this keryx with an argv array, bounded in time and output. The child leads its
+ * own process group, so a stop (time out or abort) kills everything it started too, and the pipe readers are cancelled
+ * shortly after, so a grandchild that kept a pipe open cannot hold the run.
+ */
 export function spawnKeryxRunner(command: readonly string[] = keryxSelfCommand()): KeryxRunFn {
   return async (request) => {
     const max = request.maxBytes ?? KERYX_RUN_OUTPUT_MAX;
@@ -109,27 +140,40 @@ export function spawnKeryxRunner(command: readonly string[] = keryxSelfCommand()
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
+        detached: true,
       });
     } catch (cause) {
       return { exitCode: null, output: "", truncated: false, droppedBytes: 0, timedOut: false, error: `keryx could not start: ${cause instanceof Error ? cause.message : String(cause)}` };
     }
+    const readers = [(proc.stdout as ReadableStream<Uint8Array>).getReader(), (proc.stderr as ReadableStream<Uint8Array>).getReader()] as const;
     let timedOut = false;
+    let cancelTimer: ReturnType<typeof setTimeout> | undefined;
+    const cancelReaders = (): void => {
+      for (const reader of readers) reader.cancel().catch(() => undefined);
+    };
     const stop = (): void => {
       try {
-        proc.kill("SIGKILL");
+        process.kill(-proc.pid, "SIGKILL");
       } catch {
-        // Already gone.
+        // The group is already gone; the child itself may not be.
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // Already gone.
+        }
       }
+      cancelTimer ??= setTimeout(cancelReaders, DRAIN_GRACE_MS);
     };
     const timer = setTimeout(() => {
       timedOut = true;
       stop();
     }, timeoutMs);
     request.signal?.addEventListener("abort", stop, { once: true });
-    const out = { chunks: [] as Uint8Array[], kept: 0, dropped: 0, max };
-    const err = { chunks: [] as Uint8Array[], kept: 0, dropped: 0, max };
+    if (request.signal?.aborted === true) stop();
+    const out: Sink = { chunks: [], kept: 0, dropped: 0, max };
+    const err: Sink = { chunks: [], kept: 0, dropped: 0, max };
     try {
-      await Promise.all([drain(proc.stdout as ReadableStream<Uint8Array>, out), drain(proc.stderr as ReadableStream<Uint8Array>, err)]);
+      await Promise.all([drain(readers[0], out), drain(readers[1], err)]);
       const exitCode = await proc.exited;
       const decoder = new TextDecoder();
       const stdout = decoder.decode(Buffer.concat(out.chunks));
@@ -141,6 +185,7 @@ export function spawnKeryxRunner(command: readonly string[] = keryxSelfCommand()
       return { exitCode: timedOut ? null : exitCode, output, truncated: droppedBytes > 0, droppedBytes, timedOut };
     } finally {
       clearTimeout(timer);
+      if (cancelTimer !== undefined) clearTimeout(cancelTimer);
       request.signal?.removeEventListener("abort", stop);
     }
   };
@@ -175,6 +220,26 @@ export function projectRoot(projects: readonly AssistantProject[], requested: un
   } catch {
     return { ok: false, error: `${tool} refused: the folder ${sanitizeForDisplay(resolved.value.path)} cannot be opened as a directory; nothing was run` };
   }
+}
+
+/**
+ * Whether `operand` (a project-relative path) stays inside `root` (a real folder) once links are followed: the path
+ * itself when it exists, else its nearest existing parent. A link inside the project that points out of it is outside.
+ */
+export function pathStaysInProject(root: string, operand: string): boolean {
+  let probe = path.resolve(root, operand);
+  while (!existsSync(probe)) {
+    const parent = path.dirname(probe);
+    if (parent === probe) return false;
+    probe = parent;
+  }
+  let real: string;
+  try {
+    real = realpathSync(probe);
+  } catch {
+    return false;
+  }
+  return real === root || real.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 
 /** What the keryx tools need from the assistant seam. */
@@ -217,6 +282,10 @@ export function keryxQueryTool(deps: AssistantKeryxDeps): InteractiveTool {
       if (!checked.ok) return { output: `keryx_query refused: ${checked.reason}; nothing was run`, isError: true };
       const where = projectRoot(await currentProjects(deps), input["project"], "keryx_query");
       if (!where.ok) return { output: where.error, isError: true };
+      const escaping = checked.paths.find((operand) => !pathStaysInProject(where.value.root, operand));
+      if (escaping !== undefined) {
+        return { output: `keryx_query refused: "${sanitizeForDisplay(escaping)}" leads out of the project through a link; only paths inside the project are read; nothing was run`, isError: true };
+      }
       const result = await run({
         argv: checked.argv,
         cwd: where.value.root,
@@ -250,7 +319,7 @@ function keryxCardSpec(
   description: string,
   properties: Record<string, unknown>,
   required: readonly string[],
-  argvOf: (input: Record<string, unknown>) => { argv: readonly string[]; what: string } | { refusal: string },
+  argvOf: (input: Record<string, unknown>) => { argv: readonly string[]; what: string | readonly string[] } | { refusal: string },
   run: () => KeryxRunFn,
 ): OperatorConfirmSpec<readonly string[]> {
   return {
@@ -263,7 +332,7 @@ function keryxCardSpec(
       const command = `keryx ${built.argv.map((word) => (/\s/.test(word) ? JSON.stringify(word) : word)).join(" ")}`;
       return {
         title: `Run ${command} in ${sanitizeForDisplay(ctx.projectRoot)}?`,
-        lines: [`Command: ${command}`, `Project: ${sanitizeForDisplay(ctx.projectRoot)}`, built.what],
+        lines: [`Command: ${command}`, `Project: ${sanitizeForDisplay(ctx.projectRoot)}`, ...(typeof built.what === "string" ? [built.what] : built.what)],
         subject: `${ctx.projectRoot}: ${command}`,
         prepared: built.argv,
       };
@@ -318,7 +387,13 @@ export function assistantKeryxCardSpecs(runKeryx?: KeryxRunFn): OperatorConfirmS
       "Rebuild a project's code graph: `keryx gdgraph build` in its root (local, no model; it rewrites .metaproject/data/gdgraph).",
       {},
       [],
-      () => ({ argv: ["gdgraph", "build"], what: "Rewrites the project's code graph from its working tree; takes up to a few minutes on a large project." }),
+      () => ({
+        argv: ["gdgraph", "build"],
+        what: [
+          "Rewrites the project's code graph from its working tree; takes up to a few minutes on a large project.",
+          "It may run the project's own graph runner (.metaproject/core/gdgraph/cli.ts): the project's code, run with your yes.",
+        ],
+      }),
       run,
     ) as OperatorConfirmSpec,
   ];
