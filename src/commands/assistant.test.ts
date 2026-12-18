@@ -280,6 +280,20 @@ describe("revoke", () => {
 });
 
 describe("answer", () => {
+  const FROM_DESKTOP = { isTerminal: false, env: { KERYX_ASSISTANT_ANSWER_FROM: "desktop" } };
+
+  test("without a terminal or Keryx Desktop's marker it refuses and writes nothing (an agent's shell has neither)", async () => {
+    submitRequest(request("r1", { askerPid: process.pid }), dir);
+    await assistantCommand(["answer", "r1", "allow", "--json", "--dir", dir], { isTerminal: false, env: {} });
+    expect(process.exitCode).toBe(1);
+    expect(JSON.parse(printed())).toMatchObject({ ok: false, reason: expect.stringContaining("only at a terminal or from Keryx Desktop") });
+    expect(listDecisions(dir)).toEqual([]);
+    out.length = 0;
+    process.exitCode = 0;
+    await assistantCommand(["answer", "r1", "allow", "--json", "--dir", dir], { isTerminal: true, env: {} });
+    expect(JSON.parse(printed())).toEqual({ ok: true });
+  });
+
   const live = { askerPid: process.pid };
   const ask = (id: string): AssistantRequest =>
     request(id, {
@@ -292,7 +306,7 @@ describe("answer", () => {
 
   test("allow answers a pending permission as the operator, from Keryx Desktop", async () => {
     submitRequest(request("r1", live), dir);
-    await assistantCommand(["answer", "r1", "allow", "--json", "--dir", dir]);
+    await assistantCommand(["answer", "r1", "allow", "--json", "--dir", dir], FROM_DESKTOP);
     expect(JSON.parse(printed())).toEqual({ ok: true });
     expect(process.exitCode ?? 0).toBe(0);
     expect(listDecisions(dir)).toMatchObject([{ requestId: "r1", decidedBy: "operator", via: "desktop", answer: { decision: "allow" } }]);
@@ -300,21 +314,21 @@ describe("answer", () => {
 
   test("answer reads its text from stdin and names an option", async () => {
     submitRequest(ask("q1"), dir);
-    await assistantCommand(["answer", "q1", "answer", "--dir", dir], { readInput: async () => "A\n" });
+    await assistantCommand(["answer", "q1", "answer", "--dir", dir], { ...FROM_DESKTOP, readInput: async () => "A\n" });
     expect(printed()).toContain("Answered q1");
     expect(listDecisions(dir)).toMatchObject([{ requestId: "q1", answer: { decision: "other", text: "a" } }]);
   });
 
   test("a refusal exits 1 with its reason and writes nothing", async () => {
     submitRequest(ask("q1"), dir);
-    await assistantCommand(["answer", "q1", "allow", "--dir", dir]);
+    await assistantCommand(["answer", "q1", "allow", "--dir", dir], FROM_DESKTOP);
     expect(process.exitCode).toBe(1);
     expect(err.join("\n")).toContain("not offered");
     err.length = 0;
-    await assistantCommand(["answer", "q1", "answer", "--dir", dir], { readInput: async () => "   " });
+    await assistantCommand(["answer", "q1", "answer", "--dir", dir], { ...FROM_DESKTOP, readInput: async () => "   " });
     expect(err.join("\n")).toContain("empty");
     err.length = 0;
-    await assistantCommand(["answer", "q1", "maybe", "--dir", dir]);
+    await assistantCommand(["answer", "q1", "maybe", "--dir", dir], FROM_DESKTOP);
     expect(err.join("\n")).toContain("Usage: keryx assistant answer");
     expect(listDecisions(dir)).toEqual([]);
   });

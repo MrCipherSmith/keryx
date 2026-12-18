@@ -182,6 +182,9 @@ const MAX_SETTINGS_OUTPUT: usize = 4 * MAX_RIGHTS;
 const _: () = assert!(MAX_SETTINGS_OUTPUT >= MAX_RIGHTS);
 /// The longest answer text, in bytes (dev/assistantSettingsLimits.ts `MAX_ANSWER_BYTES` mirrors it).
 const MAX_ANSWER: usize = 4000;
+/// Set to `desktop` for `keryx assistant answer`: without it (or a terminal) the CLI refuses to answer as the operator.
+/// A marker, not a secret; keryx's permission floor is what keeps an agent from running that command unasked.
+pub(crate) const ANSWER_FROM_ENV: &str = "KERYX_ASSISTANT_ANSWER_FROM";
 
 /// A request id as keryx issues it: 1 to 40 of letters, digits, `_` and `-`, not starting with `-` (so never a flag).
 fn request_id(value: &str) -> Result<String, String> {
@@ -448,10 +451,15 @@ pub(crate) fn run_cli(program: &Path, call: &CliCall, env: &HashMap<String, Stri
 #[tauri::command]
 pub async fn assistant_settings(app: AppHandle, action: SettingsAction) -> Result<CliOutput, String> {
     let call = settings_call(&action)?;
+    let answers = matches!(action, SettingsAction::Answer { .. });
     tauri::async_runtime::spawn_blocking(move || {
         let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
         let program = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
-        let env = app.state::<crate::bridge::AppState>().environment().clone();
+        let mut env = app.state::<crate::bridge::AppState>().environment().clone();
+        if answers {
+            // `keryx assistant answer` runs only at a terminal or with this marker (src/commands/assistant.ts).
+            env.insert(ANSWER_FROM_ENV.into(), "desktop".into());
+        }
         run_cli(&program, &call, &env)
     })
     .await

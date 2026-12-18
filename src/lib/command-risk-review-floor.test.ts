@@ -203,3 +203,25 @@ describe("learn and external-apply floors (flow 456)", () => {
     }
   });
 });
+
+describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
+  test("answering another session's pending request asks in every mode, in any spelling the shell resolves", () => {
+    for (const command of [
+      "keryx assistant answer r1 allow",
+      "echo ok | keryx assistant answer q1 answer --json",
+      "KERYX_ASSISTANT_ANSWER_FROM=desktop keryx assistant answer r1 allow",
+      "bash -c 'keryx assistant answer r1 allow'",
+      "keryx assistant ans''wer r1 allow",
+      "keryx assistant $VERB r1 allow",
+    ]) {
+      expect(touchesOperatorDecision(command)).toBe(true);
+      expect(touchesHumanConfirmation(command)).toBe(true);
+    }
+  });
+
+  test("reading the assistant's state does not ask", () => {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "echo keryx assistant answer"]) {
+      expect(touchesOperatorDecision(command)).toBe(false);
+    }
+  });
+});

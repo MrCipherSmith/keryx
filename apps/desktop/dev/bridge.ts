@@ -929,6 +929,8 @@ async function assistantSettings(action: Json): Promise<Json> {
     cwd: REPO_ROOT,
     stdin: call.stdin === undefined ? "ignore" : new TextEncoder().encode(call.stdin),
     stdout: "pipe", stderr: "pipe", signal,
+    // As the host does (src-tauri `ANSWER_FROM_ENV`): `keryx assistant answer` runs only at a terminal or with this marker.
+    ...(call.argv[1] === "answer" ? { env: { ...process.env, KERYX_ASSISTANT_ANSWER_FROM: "desktop" } } : {}),
   });
   const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
   if (signal.aborted) throw new Error(`\`keryx ${call.argv.slice(0, 3).join(" ")}\` did not finish within 30 s and was stopped.`);
