@@ -4720,6 +4720,8 @@ async function runAgentTurnCore(
       const deliveredChildren = deps.childInbox?.drain();
       if (deliveredChildren !== undefined) {
         untrustedContentSeen = true;
+        // A child's message in the turn: `project_request_answer` loses its exemption (review r2 m2).
+        childTextSeen = true;
         history.push({ role: "user", content: scrub(deliveredChildren), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         continue;
@@ -5396,6 +5398,7 @@ async function runAgentTurnCore(
     const childDelivered = deps.childInbox?.drain();
     if (childDelivered !== undefined) {
       untrustedContentSeen = true;
+      childTextSeen = true;
       history.push({ role: "user", content: scrub(childDelivered), provenance: "tool", ts: now() });
       io.onHistoryChange?.("tool");
     }

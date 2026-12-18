@@ -1,6 +1,7 @@
 // The assistant leg of the ACP races (flow 540, task T6, A1.1). Without opt-in the race is the one that
 // was there before; with it, the operator's answer through the assistant is one more way to settle it.
 
+import { assistantMayAnswer } from "../assistant/request-answer";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -176,6 +177,9 @@ describe("the permission leg", () => {
     const row = await waitFor(() => listPending(dir)[0]);
     resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
     const again = await waitFor(() => listPending(dir).find((pending) => pending.id !== row.id));
+    // The row raised again is the operator's only: the assistant chat cannot answer it a second time.
+    expect(again.operatorOnly).toBe(true);
+    expect(assistantMayAnswer(again, undefined, dir)).toMatchObject({ ok: false, reason: expect.stringContaining("only the operator") });
     resolveRequest(again.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
     expect(desktop.cancelled()).toBe(1);
