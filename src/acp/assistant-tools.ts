@@ -217,7 +217,7 @@ function display(value: string): string {
   return clean.length <= REASON_MAX ? clean : `${clean.slice(0, REASON_MAX - 1)}…`;
 }
 
-type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
+export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: string };
 
 interface SendInput {
   readonly project: string;
@@ -260,7 +260,12 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
  * matches as stored or as `projects_list` shows it, control characters stripped (review r1 F-033): the model copies
  * what it was shown. A project whose folder is gone is refused.
  */
-function resolveProject(projects: readonly AssistantProject[], requested: string): Parsed<AssistantProject> {
+export function resolveProject(
+  projects: readonly AssistantProject[],
+  requested: string,
+  tool = "project_session_send",
+  nothing = "nothing was sent",
+): Parsed<AssistantProject> {
   const identity = path.isAbsolute(requested) ? projectIdentity(requested) : undefined;
   // The stored path, its identity and the projectId are exact addresses. A path shown with its control characters
   // stripped is only a candidate: it counts when nothing matched exactly, and two such candidates are ambiguous.
@@ -276,14 +281,14 @@ function resolveProject(projects: readonly AssistantProject[], requested: string
   const quoted = `"${display(requested)}"`;
   const [only] = matches;
   if (only === undefined) {
-    return { ok: false, error: `project_session_send refused: ${quoted} is not a project keryx or Keryx Desktop knows; projects_list shows them` };
+    return { ok: false, error: `${tool} refused: ${quoted} is not a project keryx or Keryx Desktop knows; projects_list shows them` };
   }
   if (matches.length > 1) {
     const paths = matches.map((entry) => (entry.projectId !== undefined ? `${display(entry.path)} [projectId ${entry.projectId}]` : display(entry.path))).join(", ");
-    return { ok: false, error: `project_session_send refused: ${quoted} names ${matches.length} projects (${paths}); pass the project's path or projectId` };
+    return { ok: false, error: `${tool} refused: ${quoted} names ${matches.length} projects (${paths}); pass the project's path or projectId` };
   }
   if (only.gone === true) {
-    return { ok: false, error: `project_session_send refused: the folder ${display(only.path)} no longer exists; nothing was sent` };
+    return { ok: false, error: `${tool} refused: the folder ${display(only.path)} no longer exists; ${nothing}` };
   }
   return { ok: true, value: only };
 }
@@ -837,8 +842,8 @@ function planSetModel(deps: AcpAssistantToolsInput, projects: readonly Assistant
   if (deps.setSessionModel === undefined) return { ok: false, refused: failure(SET_MODEL_NO_CAPABILITY) };
   const parsed = parseSetModelInput(input);
   if (!parsed.ok) return { ok: false, refused: failure(parsed.error) };
-  const resolved = resolveProject(projects, parsed.value.project);
-  if (!resolved.ok) return { ok: false, refused: failure(resolved.error.replace("project_session_send refused", "project_session_set_model refused").replace("nothing was sent", "nothing was changed")) };
+  const resolved = resolveProject(projects, parsed.value.project, "project_session_set_model", "nothing was changed");
+  if (!resolved.ok) return { ok: false, refused: failure(resolved.error) };
   const entry = resolved.value;
   const { model, session } = parsed.value;
   const driven = deps.drivenSessionsOf?.(entry.path) ?? [];
