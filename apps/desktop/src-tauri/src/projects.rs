@@ -1436,6 +1436,7 @@ fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_setti
             }
             let _ = view.set_focus();
             state.inner.lock().unwrap().touch(view.label());
+            request_sessions_view(app, view.label());
             if open_settings { request_settings(app, view.label()); }
             return Ok((false, view.label().to_owned()));
         }
@@ -1448,8 +1449,17 @@ fn switch_project_view(app: &AppHandle, webview: &Webview, cwd: &str, open_setti
         None => add_view(app, &window, Some(cwd.to_owned()))?,
     };
     activate_project(app, &window, &target)?;
+    request_sessions_view(app, target.label());
     if open_settings { request_settings(app, target.label()); }
     Ok((true, target.label().to_owned()))
+}
+
+/// Event a project view gets when a switch brings it forward: the Assistant is its own destination, opened
+/// only by its rail button, so a view left on it shows the project's sessions again (see `watchNativeShowSessions`).
+const SHOW_SESSIONS_EVENT: &str = "projects://show-sessions";
+
+fn request_sessions_view(app: &AppHandle, label: &str) {
+    let _ = app.emit_to(EventTarget::webview(label), SHOW_SESSIONS_EVENT, ());
 }
 
 fn request_settings(app: &AppHandle, label: &str) {

@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Keryx Desktop: picking a project in the rail, the palette or the recent list always shows that project's sessions; an Assistant view left open in that project no longer comes back with it. Clicking the Assistant button opens the chat, and re-focusing the window keeps it.
+
 ## [0.6.4] - 2026-12-18
 
 **Keryx Desktop 0.4.4** bundles Keryx CLI 0.6.4. A small fix for the assistant chat: a project session's reply replays correctly after a reload.

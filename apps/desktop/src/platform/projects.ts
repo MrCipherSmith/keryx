@@ -48,6 +48,17 @@ export function watchNativeOpenSession(open: (sessionId: string) => void): () =>
   return () => { active = false; void off.then(unlisten => unlisten()).catch(() => {}); };
 }
 
+/**
+ * A project switch (rail, palette, recents) brought this view forward. The host emits it to the target view only,
+ * never on plain window focus, so the Assistant view does not stay selected behind a project the user picked.
+ */
+export function watchNativeShowSessions(show: () => void): () => void {
+  if (!isTauri()) return () => {};
+  let active = true;
+  const off = listen("projects://show-sessions", () => { if (active) show(); }).catch(() => () => {});
+  return () => { active = false; void off.then(unlisten => unlisten()).catch(() => {}); };
+}
+
 /** Switch this window to `cwd`, keeping the current project running in the background. False when the host cannot (browser dev mode). */
 export async function projectSwitch(cwd: string, openSettings?: boolean): Promise<boolean> {
   if (!isTauri()) return false;
