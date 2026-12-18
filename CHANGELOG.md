@@ -5,6 +5,15 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.6] - 2026-12-18
+
+**Keryx Desktop 0.4.6** bundles Keryx CLI 0.6.6. The composer's model menu gets a search box and a "Free only" filter, and `/model` opens it.
+
+### Added
+
+- Keryx Desktop: the composer's model menu has a text search (every word must match) and a **Free only** checkbox; free models carry a `free` hint, and the list stays narrowed to the selected provider. A bare `/model` opens that menu instead of printing the list as text; `/model <name>` is unchanged.
+- The CLI marks a model free when the same `/models` response prices input and output at zero, or the id ends in `:free`, and sends `_meta.keryx.free` on the ACP model option, with no extra request. With an older bundled CLI, Desktop falls back to the `:free` suffix.
+
 ## [0.6.5] - 2026-12-18
 
 **Keryx Desktop 0.4.5** bundles Keryx CLI 0.6.5. The assistant chat now drives its project sessions: it answers their requests, and new sessions start in the chat's mode.
