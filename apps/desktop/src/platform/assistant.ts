@@ -126,7 +126,17 @@ export async function listenAssistantChat(l: AssistantChatListeners): Promise<Un
  * resumes it. `reason` starts with a stable word: `invalid`, `path-missing`, `open-failed`, `queue-full`, `not-ready`,
  * `cancelled`, `closed` or `timeout`.
  */
-export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true; paused?: true } | { opened: false; reason: string };
+export type SendToProjectAnswer = { opened: true; sessionId?: string; queued?: true; paused?: true; model?: ModelOutcome } | { opened: false; reason: string };
+
+/**
+ * The model a new session the assistant opened was asked to run on (`value`, `provider/model`), and whether it does:
+ * `applied: false` with `reason` when the project could not run it, and the session stays on the project's default.
+ */
+export interface ModelOutcome {
+  value: string;
+  applied: boolean;
+  reason?: string;
+}
 
 /** The JSON-RPC id of an agent → client request, as keryx sent it. */
 export type RequestId = string | number;
@@ -136,8 +146,29 @@ export type RequestId = string | number;
  * `text`, and answers keryx itself, whichever view drives the chat by then (only the view that drives it now may ask).
  * True when this call ran the send; false when the request is already answered or being answered (a replay of it).
  */
-export const assistantSendToProject = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: string) =>
-  invoke<boolean>("assistant_send_to_project", { project, text, newSession, requestId, ...(mode !== undefined ? { mode } : {}) });
+export const assistantSendToProject = (
+  project: string,
+  text: string,
+  newSession: boolean,
+  requestId: RequestId,
+  mode?: string,
+  model?: string,
+  switchModel?: ModelSwitch,
+) =>
+  invoke<boolean>("assistant_send_to_project", {
+    project,
+    text,
+    newSession,
+    requestId,
+    ...(mode !== undefined ? { mode } : {}),
+    ...(model !== undefined ? { model } : {}),
+    ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
+  });
+
+/** A send that carries no text: it switches held project session `projectSessionId` to the send's model (`project_session_set_model`). */
+export interface ModelSwitch {
+  projectSessionId: string;
+}
 
 /** Approvals and questions waiting in the chat, and whether a turn runs: the rail's Assistant item shows them. */
 export interface AssistantAttention {
@@ -159,13 +190,21 @@ export interface AssistantDelivery {
   newSession: boolean;
   /** The assistant chat's mode, for a new session to start in (owner decision 2026-12-18). Absent: the session's default. */
   mode?: string;
+  /** The model a new session runs on: the assistant chat's, or one the assistant named. Absent: the session's default. */
+  model?: string;
+  /**
+   * No text: switch session `targetSession` to `model`, between turns and for that session only
+   * (`project_session_set_model`). Its report names the session and the model outcome; no reply is watched.
+   */
+  setModel?: true;
+  targetSession?: string;
 }
 
 /**
  * The session took the text (`queued`: into its queue, behind the running turn; `paused`: that queue is paused, so it
  * waits until the operator resumes it), or why nothing was sent.
  */
-export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true } | { error: string };
+export type AssistantDeliveryReport = { sessionId: string; queued?: true; paused?: true; model?: ModelOutcome } | { error: string };
 
 /**
  * The oldest delivery waiting for this view, if any, taken by page `mount`. It stays until `assistantDeliveryResult`
@@ -180,7 +219,13 @@ export const assistantTakeDelivery = (mount?: string) =>
 export const assistantDeliveryWanted = (id: number) => invoke<boolean>("assistant_delivery_wanted", { id });
 export const assistantDeliveryResult = (id: number, report: AssistantDeliveryReport) =>
   invoke<boolean>("assistant_delivery_result", "sessionId" in report
-    ? { id, sessionId: report.sessionId, ...(report.queued ? { queued: true } : {}), ...(report.paused ? { paused: true } : {}) }
+    ? {
+        id,
+        sessionId: report.sessionId,
+        ...(report.queued ? { queued: true } : {}),
+        ...(report.paused ? { paused: true } : {}),
+        ...(report.model ? { model: report.model } : {}),
+      }
     : { id, error: report.error });
 /**
  * The turn delivery `id` started in this view's session ended (or never will): the host sends keryx

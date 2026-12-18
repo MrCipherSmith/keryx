@@ -35,10 +35,6 @@
 // `dropped` with the reason `answered-in-chat`, and the assistant edits the Telegram message into its
 // answered state on its next poll (src/assistant/callbacks.ts).
 
-import { realpathSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { queueProjectOpened } from "../assistant/chat-mailbox";
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant, type AskViaAssistantResult } from "../assistant/answer-provider";
@@ -83,6 +79,83 @@ export interface AcpAssistantOptions {
   readonly desktop?: true;
   /** Test seam: whether the relay can reach the operator now. `assistantRelayAvailable(dir)` otherwise. */
   readonly relayAvailable?: () => boolean;
+  /**
+   * Assistant profile: how long a permission ask waits inside a turn a driven project session's request started,
+   * before it is denied and the operator told. `KERYX_ASSISTANT_PERMISSION_WAIT_SEC` (in `env`), else 5 minutes.
+   */
+  readonly permissionWaitMs?: number;
+  /**
+   * Assistant profile: how long a project's follow-up waits after a turn ends before it takes the session, so a
+   * message the app queued meanwhile goes first. 1.5 s by default.
+   */
+  readonly followUpGraceMs?: number;
+}
+
+/** The env variable that sets the permission wait of a project request's turn, in seconds. */
+export const PERMISSION_WAIT_ENV = "KERYX_ASSISTANT_PERMISSION_WAIT_SEC";
+export const DEFAULT_PERMISSION_WAIT_MS = 5 * 60_000;
+export const DEFAULT_FOLLOW_UP_GRACE_MS = 1_500;
+
+/** The permission wait of a project request's turn: the option, else the env variable (whole seconds > 0), else 5 min. */
+export function permissionWaitMsOf(options: AcpAssistantOptions = {}): number {
+  if (options.permissionWaitMs !== undefined) return options.permissionWaitMs;
+  const raw = (options.env ?? process.env)[PERMISSION_WAIT_ENV]?.trim();
+  const seconds = raw === undefined || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : DEFAULT_PERMISSION_WAIT_MS;
+}
+
+/** A permission wait as the chat note says it: whole seconds under a minute, whole minutes from a minute on. */
+export function permissionWaitText(ms: number): string {
+  if (ms < 60_000) return `${Math.max(1, Math.round(ms / 1000))} s`;
+  return `${Math.round(ms / 60_000)} min`;
+}
+
+/** The timers a permission wait runs on; the real ones by default, a recording pair in tests. */
+export interface PermissionWaitTimers<H> {
+  set(fire: () => void, ms: number): H;
+  clear(handle: H): void;
+}
+
+const REAL_TIMERS: PermissionWaitTimers<ReturnType<typeof setTimeout>> = {
+  set: (fire, ms) => {
+    const handle = setTimeout(fire, ms);
+    // A wait must never keep the process alive on its own.
+    handle.unref?.();
+    return handle;
+  },
+  clear: (handle) => clearTimeout(handle),
+};
+
+/**
+ * One permission ask of a project request's turn, raced against its wait. `ask` records its own client request id
+ * in `own` once minted; on expiry only that request is closed (`closeOwn`): the turn's other open requests (another
+ * ask, an ask_user, a project send) are not this ask's to close. The timer is cleared on every exit, a throw included.
+ */
+export async function raceWithPermissionWait<T, H = ReturnType<typeof setTimeout>>(input: {
+  readonly ms: number;
+  readonly ask: (own: { requestId?: string }) => Promise<T>;
+  readonly closeOwn: (requestId: string) => void;
+  readonly timedOut: () => void;
+  readonly timers?: PermissionWaitTimers<H>;
+}): Promise<T | undefined> {
+  // The default pair's handle type is the real one; a caller that passes its own pair names its own.
+  const timers = (input.timers ?? REAL_TIMERS) as PermissionWaitTimers<H>;
+  let timer: H | undefined;
+  try {
+    const expired = new Promise<"expired">((resolve) => {
+      timer = timers.set(() => resolve("expired"), input.ms);
+    });
+    const own: { requestId?: string } = {};
+    const asked = input.ask(own);
+    const first = await Promise.race([asked, expired]);
+    if (first !== "expired") return first;
+    if (own.requestId !== undefined) input.closeOwn(own.requestId);
+    void asked.catch(() => undefined);
+    input.timedOut();
+    return undefined;
+  } finally {
+    if (timer !== undefined) timers.clear(timer);
+  }
 }
 
 /** The seam options the server uses for a connection of `profile`: the assistant profile is the relay, `shell` is the desktop app. */
@@ -182,6 +255,18 @@ export function editPathsField(input: string): { paths?: string[] } {
   return paths.length > 0 ? { paths } : {};
 }
 
+/**
+ * What the relayed row shows as the call's arguments. A call with an operator card (`ApprovalMeta.card`, e.g. the
+ * assistant chat's `project_request_answer`) shows the card's lines first, as Keryx Desktop does, then the raw input:
+ * the operator answering in Telegram confirms the same text as on Desktop, not a bare `{"requestId":…,"option":"2"}`.
+ * A row that no longer parses as the call's input fails closed in every check that reads it (`assistantMayAnswer`).
+ */
+function relayedArgs(context: ApprovalLegContext): string {
+  const card = context.meta?.card;
+  if (card === undefined || card.length === 0) return context.input;
+  return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
+}
+
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
 function newRequestId(): string {
   return `ast${randomBytes(15).toString("hex")}`;
@@ -195,33 +280,6 @@ function clip(text: string, max: number): string {
 function desktopRelayOn(dir: string | undefined): boolean {
   const loaded = loadAssistantConfig(dir);
   return loaded.ok && loaded.config.relayDesktopSessions;
-}
-
-/**
- * A desktop app session was opened on `project`: ask the assistant process for the project's topic. Temporary
- * folders are left out, and nothing is written when the session would relay nothing.
- */
-export function announceProjectOpened(options: AcpAssistantOptions, project: string): void {
-  const env = options.env ?? process.env;
-  if (project === "" || assistantOptedOut(env) || isTemporary(project)) return;
-  try {
-    const available = options.relayAvailable ?? (() => assistantRelayAvailable(options.dir));
-    if (desktopRelayOn(options.dir) && available()) queueProjectOpened(options.dir, project);
-  } catch {
-    // Opening a session never depends on the assistant.
-  }
-}
-
-function isTemporary(project: string): boolean {
-  const resolved = (folder: string): string => {
-    try {
-      return realpathSync(folder);
-    } catch {
-      return path.resolve(folder);
-    }
-  };
-  const target = resolved(project);
-  return [tmpdir(), "/tmp"].some((root) => target.startsWith(resolved(root) + path.sep));
 }
 
 /**
@@ -312,8 +370,8 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           }),
           kind,
           tool: context.tool,
-          args: clip(context.input, REQUEST_ARGS_MAX),
-          reason: clip(context.reason, 1_000),
+          args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
+          reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...sessionNameField(context.sessionName),

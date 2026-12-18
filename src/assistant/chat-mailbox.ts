@@ -10,7 +10,6 @@
 // `chat-listener.json` names the chat process that reads the inbox. Without a live one nothing is queued: a task
 // written while nobody listens must not run whenever the chat happens to open.
 
-import { repositoryRoot } from "./project-topics";
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -20,7 +19,8 @@ import { type BotApi, isBotApiError } from "../remote/types";
 import { redactSensitiveText } from "../security/service";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { processIsAlive } from "./telegram-runtime";
-import { ensureAssistantTopic, ensureProjectTopic, sendToAssistantTopic } from "./telegram-topic";
+import { ensureAssistantTopic, ensureSessionTopic, sendToAssistantTopic, sendToTopics, type TopicTarget } from "./telegram-topic";
+import { type DrivenSession, readSessionTopic } from "./session-topics";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { synthesizeSpeech, type VoiceDeps, VoiceError } from "./voice";
 import { type MirrorEntry, type MirrorKind, renderMirror } from "./mirror-render";
@@ -37,8 +37,10 @@ export interface IncomingEntry {
   chatId?: number;
   messageId?: number;
   threadId?: number;
-  /** The repository root of the project topic it was written in; absent for the machine topic. */
+  /** The repository root of the (earlier design's) project topic it was written in; absent for any other topic. */
   project?: string;
+  /** The driven session whose topic it was written in; absent for the machine topic. */
+  session?: string;
 }
 
 export type IncomingMeta = Omit<IncomingEntry, "id" | "text" | "at">;
@@ -51,7 +53,7 @@ const MIRROR_TEXT_MAX = 60_000;
 
 const outbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-outbox");
 const inbox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-inbox");
-const opened = (dir: string | undefined): string => path.join(assistantDirPath(dir), "project-opened");
+const driven = (dir: string | undefined): string => path.join(assistantDirPath(dir), "session-driven");
 const accepted = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-accepted");
 const voiceBox = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-voice");
 const youSentPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "chat-you-sent.json");
@@ -121,6 +123,8 @@ export interface TurnReplyTarget {
 export interface MirrorTurnRef {
   /** The message the turn answers. */
   reply?: TurnReplyTarget;
+  /** The message the turn answers was written in the session's topic (`session` of `queueMirror`), not the machine topic. */
+  fromSessionTopic?: boolean;
   /** The turn's id: its reply waits until the turn's status message is in the topic (turn-status.ts). */
   turnId?: string;
 }
@@ -148,16 +152,17 @@ function normalizedForCompare(text: string): string {
 }
 
 /**
- * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. `project` is the
- * project topic the turn came from (the machine topic when absent), so the text lands where the user wrote. `reply`:
- * `turn`: the turn it ends, and the message that turn answers. Returns the key of a "you" line, which the turn it starts answers.
+ * Queue one line of the chat for the topic. Redacted here, so a secret never reaches the outbox. It goes to the machine
+ * topic, and when `session` is a driven session with a topic of its own, a copy goes there too (owner decision
+ * 2026-12-18). `turn`: the turn it ends, the message that turn answers and the topic that message is in. Returns the key
+ * of a "you" line, which the turn it starts answers.
  */
 export function queueMirror(
   dir: string | undefined,
   kind: MirrorKind,
   text: string,
   now: number = Date.now(),
-  project?: string,
+  session?: string,
   turn: MirrorTurnRef = {},
 ): string | undefined {
   const safe = redactSensitiveText(text).trim();
@@ -172,9 +177,10 @@ export function queueMirror(
         kind,
         text: clipped,
         at: new Date(now).toISOString(),
-        ...(project === undefined ? {} : { project }),
+        ...(session === undefined ? {} : { session }),
         ...(key === undefined ? {} : { key }),
         ...(kind === "assistant" ? replyFields(turn.reply) : {}),
+        ...(kind === "assistant" && turn.fromSessionTopic === true ? { replyIn: "session" } : {}),
         ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
       }) satisfies MirrorEntry & Record<string, unknown>,
     now,
@@ -224,7 +230,9 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
   let sent = 0;
   for (const { file, value } of entries(outbox(deps.dir))) {
     const entry = value as unknown as MirrorEntry;
-    const project = typeof value["project"] === "string" ? value["project"] : undefined;
+    // An entry queued before the session topics (`project`) goes to the machine topic.
+    const session = typeof value["session"] === "string" ? value["session"] : undefined;
+    const replyIn = value["replyIn"] === "session" && session !== undefined ? "session" : "main";
     if (stale(entry.at, now())) {
       remove(file);
       continue;
@@ -236,14 +244,15 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
       const key = entry.kind === "you" && typeof value["key"] === "string" ? value["key"] : undefined;
       let first = true;
       for (const message of renderMirror(entry)) {
-        const sent = await sendToAssistantTopic(
+        const sent = await sendToTopics(
           { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) },
           { ...message, ...(first && replyToMessageId !== undefined ? { replyToMessageId } : {}) },
-          project,
+          session,
+          { replyIn, onCopyFailed: () => deps.onEvent?.("mirror-copy-failed", path.basename(file)) },
         );
         if (first && key !== undefined) {
           try {
-            recordYouSent(deps.dir, key, sent.messageId);
+            recordYouSent(deps.dir, key, sent.main.messageId);
           } catch {
             // Only spares the quote of the reply.
           }
@@ -260,20 +269,27 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
   return sent;
 }
 
-/** A session of `project` was opened in the app: the assistant process gives the project its topic. */
-export function queueProjectOpened(dir: string | undefined, project: string, now: number = Date.now()): void {
-  put(opened(dir), dir, () => ({ text: project, at: new Date(now).toISOString() }), now);
+/** The assistant chat drives `session` now (it sent it a text): the assistant process gives the session its topic. */
+export function queueDrivenSession(dir: string | undefined, session: DrivenSession, now: number = Date.now()): void {
+  put(
+    driven(dir),
+    dir,
+    () => ({ text: session.sessionId, at: new Date(now).toISOString(), project: session.project, ...(session.title === undefined ? {} : { title: session.title }) }),
+    now,
+  );
 }
 
-/** Create the topic of every opened project that has none. A network or server error is tried again next poll. */
-export async function flushProjectsOpened(deps: MirrorDeps): Promise<void> {
+/** Create the topic of every driven session that has none. A network or server error is tried again next poll. */
+export async function flushDrivenSessions(deps: MirrorDeps): Promise<void> {
   const now = deps.now ?? Date.now;
-  for (const { file, value } of entries(opened(deps.dir))) {
-    if (!stale(value.at, now())) {
+  for (const { file, value } of entries(driven(deps.dir))) {
+    const project = value["project"];
+    const title = typeof value["title"] === "string" ? value["title"] : undefined;
+    if (!stale(value.at, now()) && typeof project === "string" && value.text !== "") {
       try {
-        await ensureProjectTopic(deps.bot, deps.dir, deps.telegram.chatId, repositoryRoot(value.text));
+        await ensureSessionTopic(deps.bot, deps.dir, deps.telegram.chatId, { sessionId: value.text, project, ...(title === undefined ? {} : { title }) });
       } catch (error) {
-        deps.onEvent?.("project-topic-failed", path.basename(file));
+        deps.onEvent?.("session-topic-failed", path.basename(file));
         if (!isBotApiError(error) || error.kind !== "rejected") break;
       }
     }
@@ -315,8 +331,8 @@ export interface VoiceEntry {
   /** The recap to speak. Redacted before it reaches the disk. */
   text: string;
   at: string;
-  /** The project topic to speak into; absent for the machine topic. */
-  project?: string;
+  /** The driven session whose topic the note goes to (the message it answers was written there); absent: the machine topic. */
+  session?: string;
   /** The message of the topic the note and its quote answer. Absent in entries queued before this field. */
   replyTo?: number;
   replyChat?: number;
@@ -333,7 +349,7 @@ export interface VoiceTurn {
 }
 
 /** Queue a spoken recap for the topic. Redacted here, so a secret never reaches the disk or the speech engine. */
-export function queueVoice(dir: string | undefined, recap: string, project: string | undefined, now: number = Date.now(), turn: VoiceTurn = {}): void {
+export function queueVoice(dir: string | undefined, recap: string, session: string | undefined, now: number = Date.now(), turn: VoiceTurn = {}): void {
   const safe = redactSensitiveText(recap).trim();
   if (safe.length === 0) return;
   const spoken = normalizedForCompare(safe);
@@ -345,7 +361,7 @@ export function queueVoice(dir: string | undefined, recap: string, project: stri
     () => ({
       text: safe,
       at: new Date(now).toISOString(),
-      ...(project === undefined ? {} : { project }),
+      ...(session === undefined ? {} : { session }),
       ...replyFields(turn.reply),
       ...(repeats ? { quote: false } : {}),
     }),
@@ -444,11 +460,10 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
     const replyToMessageId = replyTarget(deps.dir, entry as unknown as Record<string, unknown>, deps.telegram.chatId);
     const reply = replyToMessageId === undefined ? {} : { replyToMessageId };
     let voiceSent = existsSync(sentMarkOf(file));
+    const target: TopicTarget = entry.session === undefined ? undefined : { session: entry.session };
     try {
-      const threadId =
-        entry.project === undefined
-          ? await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram)
-          : await ensureProjectTopic(deps.bot, deps.dir, deps.telegram.chatId, entry.project);
+      const session = entry.session === undefined ? undefined : readSessionTopic(deps.dir, entry.session, deps.telegram.chatId);
+      const threadId = session === undefined ? await ensureAssistantTopic(deps.bot, deps.dir, deps.telegram) : session.threadId;
       if (!voiceSent && deps.bot.sendVoice !== undefined) {
         await deps.bot.sendChatAction({ chatId: deps.telegram.chatId, action: "record_voice", messageThreadId: threadId });
         const audio = await voiceAudio(deps, file, entry.text);
@@ -462,7 +477,7 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
       }
       const quoted = entry.text.length > SAID_ALOUD_MAX ? `${entry.text.slice(0, SAID_ALOUD_MAX - 1)}…` : entry.text;
       if (entry.quote !== false) {
-        await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML", ...reply }, entry.project);
+        await sendToAssistantTopic(context, { text: `🔊 <b>Said aloud</b>\n<blockquote expandable>${escapeHtml(quoted)}</blockquote>`, parseMode: "HTML", ...reply }, target);
       }
       sent += 1;
     } catch (error) {
@@ -474,7 +489,7 @@ async function flushVoiceItems(deps: VoiceFlushDeps): Promise<number> {
       if (!voiceSent) {
         const reason = error instanceof VoiceError ? error.message : isBotApiError(error) ? "Telegram refused the voice note" : "the speech step failed";
         try {
-          await sendToAssistantTopic(context, { text: `ℹ️ <i>${escapeHtml(`The reply could not be spoken: ${reason}.`)}</i>`, parseMode: "HTML" }, entry.project);
+          await sendToAssistantTopic(context, { text: `ℹ️ <i>${escapeHtml(`The reply could not be spoken: ${reason}.`)}</i>`, parseMode: "HTML" }, target);
         } catch {
           // One note, and only when it can be sent.
         }

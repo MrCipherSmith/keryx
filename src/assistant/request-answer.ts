@@ -8,7 +8,14 @@
 //     kind can use, a question's text naming an option or an own answer the question accepts);
 //   - the assistant chat, with its `project_request_answer` tool, for a request raised by a project session it
 //     sent work to (`decidedBy: "assistant"`, reason `assistant-chat`). On top of the checks above the request
-//     must pass `assistantMayAnswer`: the dangerous ones stay with the operator.
+//     must pass `assistantMayAnswer`: the dangerous ones stay with the operator;
+//   - the operator through the assistant chat (`operator-via-chat`): an answer the operator told the chat for a
+//     request the chat may not answer itself, written only after the operator confirmed the chat's approval card
+//     (`decidedBy: "operator"`, reason `assistant-chat-confirmed`). Checked as the operator's own answer.
+//
+// A question's option is named with `option` (strictly: id, exact label, or 1-based number; `resolveOption`).
+// `text` with `textIsOwn` is own words only, refused when the question takes none; plain `text` (the CLI's stdin,
+// a Telegram reply) may still name an option (`matchAskText`).
 //
 // The rule for the assistant (`assistantMayAnswer`), written down once and read by both sides (this writer and
 // the session leg that receives the answer, answer-provider.ts `askViaAssistant`):
@@ -39,7 +46,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { effectiveClass } from "./answer-provider";
 import { resolveRequest, requestStatus } from "./broker";
-import { askArgsOf, fullRequestText, isAskRow, markHidden, matchAskText, requestHasHiddenChars, requestSummary } from "./escalation";
+import { askArgsOf, fullRequestText, isAskRow, markHidden, matchAskText, requestHasHiddenChars, requestSummary, type AskRowArgs, type AskRowOption } from "./escalation";
 import { journalAssistantAnswer, journalOperatorAnswer } from "./journal";
 import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
@@ -50,6 +57,7 @@ import { processIsAlive } from "./telegram-runtime";
 import { redactSensitiveText } from "../security/service";
 import {
   ANSWERED_BY_ASSISTANT_REASON,
+  ANSWERED_CONFIRMED_IN_CHAT_REASON,
   ANSWERED_IN_DESKTOP_REASON,
   isAssistantChatRequest,
   REQUEST_ARGS_MAX,
@@ -232,8 +240,15 @@ export const ANSWER_VERBS: readonly AnswerVerb[] = ["allow", "deny", "answer"];
 
 export interface AnswerInput {
   readonly verb: AnswerVerb;
-  /** The option id, label or own text; `answer` only. */
+  /**
+   * `answer` only. Without `option`: an option id or label, or an own answer (Keryx Desktop's dialog, Telegram's Other).
+   * With `textIsOwn`: an own answer only, refused when the question takes none.
+   */
   readonly text?: string;
+  /** `answer` only: the option, named strictly by its id, its exact label, or its 1-based number (`resolveOption`). */
+  readonly option?: string;
+  /** `text` is an own answer, never read as an option (the assistant's `project_request_answer`). */
+  readonly textIsOwn?: boolean;
 }
 
 /** The verbs a surface may offer for `request`: a permission allows (unless it holds hidden characters) or denies; a question is answered or dismissed. */
@@ -242,22 +257,68 @@ export function answerVerbsFor(request: AssistantRequest): AnswerVerb[] {
   return requestHasHiddenChars(request) ? ["deny"] : ["allow", "deny"];
 }
 
-/** `input` as the answer the session leg reads, or why it is not one for `request`. */
-export function answerOf(request: AssistantRequest, input: AnswerInput): { ok: true; answer: AssistantAnswer } | { ok: false; reason: string } {
+export type OptionMatch = { ok: true; option: AskRowOption } | { ok: false; reason: string };
+
+/**
+ * The one option `raw` names, strictly: its exact id first, then its exact label (when only one option has it), then a
+ * 1-based number. Nothing else (no case folding, no partial match): a name that fits none, or two, is refused with the
+ * options listed.
+ */
+export function resolveOption(args: AskRowArgs, raw: string): OptionMatch {
+  const wanted = raw.trim();
+  const list = args.options.map((option, index) => `${index + 1}. ${option.id} (${option.label})`).join(", ");
+  const refused = (why: string): OptionMatch => ({ ok: false, reason: `${why}; the options are ${list.length === 0 ? "none" : list}` });
+  if (wanted.length === 0) return refused("no option was named");
+  const byId = args.options.find((option) => option.id === wanted);
+  if (byId !== undefined) return { ok: true, option: byId };
+  const byLabel = args.options.filter((option) => option.label === wanted);
+  if (byLabel.length === 1 && byLabel[0] !== undefined) return { ok: true, option: byLabel[0] };
+  if (byLabel.length > 1) return refused(`"${wanted}" is the label of ${byLabel.length} options; name one by its id`);
+  if (/^[1-9][0-9]*$/.test(wanted)) {
+    const option = args.options[Number(wanted) - 1];
+    if (option !== undefined) return { ok: true, option };
+    return refused(`there is no option ${wanted}`);
+  }
+  return refused(`"${wanted}" is not an option id, label or number`);
+}
+
+/** `input` as the answer the session leg reads, or why it is not one for `request`; `option` names the option chosen. */
+export function answerOf(
+  request: AssistantRequest,
+  input: AnswerInput,
+): { ok: true; answer: AssistantAnswer; option?: AskRowOption } | { ok: false; reason: string } {
   if (!answerVerbsFor(request).includes(input.verb)) {
     return { ok: false, reason: `${input.verb} is not offered for this ${isAskRow(request) ? "question" : "permission request"}` };
   }
+  if (input.verb !== "answer" && input.option !== undefined) return { ok: false, reason: `an option goes with verb answer, not ${input.verb}` };
   if (input.verb === "allow") return { ok: true, answer: { decision: "allow" } };
   if (input.verb === "deny") return { ok: true, answer: { decision: "deny" } };
   const args = askArgsOf(request);
+  if (args === undefined) return { ok: false, reason: "the question cannot be read" };
+  if (input.option !== undefined && input.text !== undefined) return { ok: false, reason: "name an option or give your own text, not both" };
+  if (input.option !== undefined) {
+    const chosen = resolveOption(args, input.option);
+    if (!chosen.ok) return chosen;
+    return { ok: true, answer: { decision: "other", text: chosen.option.id }, option: chosen.option };
+  }
   const text = input.text?.trim() ?? "";
-  if (args === undefined || text.length === 0) return { ok: false, reason: "the answer is empty" };
+  if (text.length === 0) return { ok: false, reason: "the answer is empty" };
+  if (input.textIsOwn === true) {
+    if (!args.allowFreeform) return { ok: false, reason: "this question takes no own answer; choose one of its options with `option`" };
+    return { ok: true, answer: { decision: "other", text } };
+  }
   const match = matchAskText(args, text);
   if (match.kind === "refused") return { ok: false, reason: "the answer names no option and the question takes no own answer" };
-  return { ok: true, answer: { decision: "other", text: match.kind === "option" ? match.id : match.text } };
+  const option = match.kind === "option" ? args.options.find((candidate) => candidate.id === match.id) : undefined;
+  return { ok: true, answer: { decision: "other", text: match.kind === "option" ? match.id : match.text }, ...(option === undefined ? {} : { option }) };
 }
 
-export type AnswerBy = "operator" | "assistant";
+/**
+ * Who answers: the operator in Keryx Desktop (`operator`), the assistant chat on its own (`assistant`), or the operator
+ * through the assistant chat, having confirmed the chat's approval card (`operator-via-chat`, owner decision 2026-12-18:
+ * a request the assistant may not answer is relayed only through that card).
+ */
+export type AnswerBy = "operator" | "assistant" | "operator-via-chat";
 
 export interface AnswerDeps {
   readonly dir?: string;
@@ -266,7 +327,13 @@ export interface AnswerDeps {
   readonly rights?: () => LoadRightsResult;
 }
 
-export type AnswerResult = { ok: true; answer: AssistantAnswer } | { ok: false; reason: string };
+export type AnswerResult = { ok: true; answer: AssistantAnswer; option?: { id: string; label: string } } | { ok: false; reason: string };
+
+const RESOLUTION_REASON: Record<AnswerBy, string> = {
+  operator: ANSWERED_IN_DESKTOP_REASON,
+  assistant: ANSWERED_BY_ASSISTANT_REASON,
+  "operator-via-chat": ANSWERED_CONFIRMED_IN_CHAT_REASON,
+};
 
 /**
  * Answer pending request `id` as `by`. Refused, with nothing written, when the row is not pending, its session no
@@ -275,20 +342,20 @@ export type AnswerResult = { ok: true; answer: AssistantAnswer } | { ok: false; 
 export function answerRequest(id: string, input: AnswerInput, by: AnswerBy, deps: AnswerDeps = {}): AnswerResult {
   const checked = checkAnswer(id, input, by, deps);
   if (!checked.ok) return checked;
-  const { request, answer } = checked;
+  const { request, answer, option } = checked;
   const resolved =
-    by === "operator"
-      ? resolveRequest(id, { status: "answered", answer, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON }, deps.dir)
-      : resolveRequest(id, { status: "answered", answer, decidedBy: "assistant", reason: ANSWERED_BY_ASSISTANT_REASON }, deps.dir);
+    by === "assistant"
+      ? resolveRequest(id, { status: "answered", answer, decidedBy: "assistant", reason: RESOLUTION_REASON[by] }, deps.dir)
+      : resolveRequest(id, { status: "answered", answer, decidedBy: "operator", reason: RESOLUTION_REASON[by] }, deps.dir);
   if (!resolved.ok) return { ok: false, reason: resolved.reason === "already-resolved" ? "already answered or closed" : `the answer could not be written (${resolved.reason})` };
   try {
     const base = { request, ruleMatched: null, rightsVersion: null, model: null, answer };
-    if (by === "operator") journalOperatorAnswer({ ...base, press: { via: "desktop" } }, deps.dir);
-    else journalAssistantAnswer(base, deps.dir);
+    if (by === "assistant") journalAssistantAnswer(base, deps.dir);
+    else journalOperatorAnswer({ ...base, press: { via: by === "operator" ? "desktop" : "assistant-chat-confirmed" } }, deps.dir);
   } catch {
     // The answer stands; a missing journal line is the lesser failure.
   }
-  return { ok: true, answer };
+  return { ok: true, answer, ...(option === undefined ? {} : { option: { id: option.id, label: option.label } }) };
 }
 
 /** Every check `answerRequest` makes, writing nothing: the request and the answer it would record, or why not. */
@@ -297,7 +364,7 @@ export function checkAnswer(
   input: AnswerInput,
   by: AnswerBy,
   deps: AnswerDeps = {},
-): { ok: true; request: AssistantRequest; answer: AssistantAnswer } | { ok: false; reason: string } {
+): { ok: true; request: AssistantRequest; answer: AssistantAnswer; option?: AskRowOption } | { ok: false; reason: string } {
   const read = readRequest(id, deps.dir);
   if (!read.ok) return { ok: false, reason: read.reason === "malformed" ? "the request cannot be read" : "no such request" };
   const request = read.request;
@@ -316,7 +383,7 @@ export function checkAnswer(
     const fits = assistantAnswerFits(may, answered.answer);
     if (!fits.ok) return fits;
   }
-  return { ok: true, request, answer: answered.answer };
+  return { ok: true, request, answer: answered.answer, ...(answered.option === undefined ? {} : { option: answered.option }) };
 }
 
 /** Longest full request text a view carries. */

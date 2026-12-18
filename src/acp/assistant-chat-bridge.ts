@@ -2,7 +2,8 @@
 // chat goes to the outbox, and what arrives in the topic is handed to the app as a request, which the app answers
 // after sending it like a typed message. Built by the server for the `assistant` profile only.
 
-import { chatListening, listIncoming, queueAccepted, queueMirror, queueVoice, removeChatListener, removeIncoming, type TurnReplyTarget, writeChatListener } from "../assistant/chat-mailbox";
+import { chatListening, listIncoming, queueAccepted, queueDrivenSession, queueMirror, queueVoice, removeChatListener, removeIncoming, type TurnReplyTarget, writeChatListener } from "../assistant/chat-mailbox";
+import type { DrivenSession } from "../assistant/session-topics";
 import { createTurnStatusRecorder, newTurnId, type TurnStatusRecorder } from "../assistant/turn-status";
 import { fallbackRecap } from "../assistant/voice";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
@@ -21,10 +22,17 @@ export interface MirroredTurn {
   thought(chunk: string): void;
   /** Output tokens of one model call. */
   usage(outputTokens: number): void;
+  /**
+   * A model call failed (keryx's `[error]` note, or the error the turn ended on). The turn then ends failed, and the
+   * topic is told what failed instead of that the turn ended without a reply. The last one counts.
+   */
+  error(text: string): void;
+  /** Something keryx tells the topics about this turn right away (a permission wait that timed out), not deduplicated. */
+  note(text: string): void;
   /** The turn ended: `cancelled` (stopped), else `failed` when it ended with an error, else done. */
   finish(cancelled: boolean, failed?: boolean): void;
-  /** The project topic the turn's message came from (its reply goes there); absent: the assistant's own topic. */
-  readonly topic?: string;
+  /** The driven session the turn is about: its reply is copied into that session's topic. Absent: the machine topic only. */
+  readonly session?: string;
 }
 
 export interface ChatBridgeHooks {
@@ -38,12 +46,19 @@ export interface ChatBridgeHooks {
 export interface ChatBridge {
   turnStarted(userText: string, sessionId?: string): MirroredTurn;
   /**
-   * A turn keryx started to relay a project session's reply (`assistant-project-replies.ts`): nobody's message is
-   * mirrored, and the reply goes to `topic`, the topic of the turn that sent to the project.
+   * A turn keryx started to relay a project session's reply or request (`assistant-project-replies.ts`): nobody's
+   * message is mirrored, and the reply goes to the machine topic and to the topic of `session`, the project session.
    */
-  followUpStarted(topic: string | undefined): MirroredTurn;
+  followUpStarted(session: string | undefined): MirroredTurn;
+  /** The chat drives `session` now (it sent it a text): the assistant process gives it a topic. */
+  drivenSession(session: DrivenSession): void;
   /** Start taking messages from the topic. Only for a client that handles the request. */
   listen(deliver: (params: { id: string; text: string; at: string }) => Promise<AcpClientRequestOutcome>): void;
+  /**
+   * The app took the message `id` (it was 👍'd) but could not send it after all: the topic it came from is told to
+   * send it again. Unknown or old ids are ignored.
+   */
+  undelivered(id: string): void;
   close(): void;
 }
 
@@ -51,9 +66,22 @@ export interface ChatBridge {
 interface Delivered {
   text: string;
   voice: boolean;
-  project: string | undefined;
+  /** The driven session whose topic the text was written in; absent: the machine topic (or an older project topic). */
+  session: string | undefined;
   /** The topic's message: the turn's status, reply and voice note answer it. */
   reply: TurnReplyTarget | undefined;
+}
+
+/** Messages the app took, kept to tell their topic when the app could not send them after all. */
+const ACCEPTED_KEEP = 32;
+export const UNDELIVERED_NOTE = "Not delivered, send it again.";
+export const EMPTY_TURN_NOTE = "The assistant ended the turn without a reply. See the chat in the app.";
+/** What the topic is told when a model call failed; the error follows. */
+export const MODEL_FAILED_NOTE = "The model call failed:";
+
+/** The text of an `[error]` note without its mark, on one line. */
+function errorText(text: string): string {
+  return text.replace(/^\s*\[error\]\s*/i, "").replace(/\s+/g, " ").trim();
 }
 
 export function createChatBridge(options: AcpAssistantOptions = {}, pid: number = process.pid, hooks: ChatBridgeHooks = {}): ChatBridge {
@@ -85,11 +113,20 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
   };
   /** Texts handed to the app: the turn each one starts is not echoed back into the topic. */
   const delivered: Delivered[] = [];
+  /** Texts the app took, by inbox id, newest last. */
+  const accepted = new Map<string, Delivered>();
+  /**
+   * The topics told in this burst that a turn ended empty or failed (`main`, or a session id). One notice per topic per
+   * burst: follow-up turns keryx starts after a failure do not repeat it. A message from the operator in that topic, or
+   * a reply posted there, starts a new burst.
+   */
+  const noticed = new Set<string>();
+  const topicKey = (session: string | undefined): string => session ?? "main";
   const inFlight = new Set<string>();
   let timer: ReturnType<typeof setInterval> | undefined;
 
   /** Queue the spoken recap of `reply`; the model's retelling when the host has one, else the first sentences. */
-  const speak = async (reply: string, project: string | undefined, sessionId: string | undefined, target: TurnReplyTarget | undefined): Promise<void> => {
+  const speak = async (reply: string, topic: string | undefined, sessionId: string | undefined, target: TurnReplyTarget | undefined): Promise<void> => {
     let recap: string | undefined;
     try {
       recap = await hooks.recap?.(reply, sessionId);
@@ -97,16 +134,19 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       recap = undefined;
     }
     const spoken = recap !== undefined && recap.trim() !== "" ? recap : fallbackRecap(reply);
-    quietly(() => queueVoice(dir, spoken, project, undefined, { ...(target === undefined ? {} : { reply: target }), replyText: reply }));
+    quietly(() => queueVoice(dir, spoken, topic, undefined, { ...(target === undefined ? {} : { reply: target }), replyText: reply }));
   };
 
   /**
-   * The mirror of one turn's reply. `project`: the topic it goes to. `noteEmpty`: an empty reply is said, since someone
-   * in the topic waits for it. `voice`: the reply is spoken too. `target`: the message the turn answers; its status,
-   * reply and voice note answer it. The turn's live status (turn-status.ts) is recorded only while mirroring.
+   * The mirror of one turn's reply. `session`: the driven session the turn is about; its reply is copied into that
+   * session's topic. `fromSessionTopic`: the turn's message was written in that topic, so the turn's status, its quote
+   * and its voice note go there. `noteEmpty`: an empty reply is said, since someone in the topic waits for it. `voice`:
+   * the reply is spoken too. `target`: the message the turn answers. The turn's live status (turn-status.ts) is
+   * recorded only while mirroring.
    */
   const mirroredTurn = (
-    project: string | undefined,
+    session: string | undefined,
+    fromSessionTopic: boolean,
     noteEmpty: boolean,
     voice: boolean,
     sessionId: string | undefined,
@@ -114,12 +154,14 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
   ): MirroredTurn => {
     let reply = "";
     let broken = false;
+    let failure: string | undefined;
     let status: TurnStatusRecorder | undefined;
     let turnId: string | undefined;
+    const origin = fromSessionTopic ? session : undefined;
     if (mirroring()) {
       quietly(() => {
         const id = newTurnId();
-        status = createTurnStatusRecorder({ ...(dir === undefined ? {} : { dir }), turnId: id, ...(project === undefined ? {} : { project }), ...(target === undefined ? {} : { reply: target }) });
+        status = createTurnStatusRecorder({ ...(dir === undefined ? {} : { dir }), turnId: id, ...(origin === undefined ? {} : { session: origin }), ...(target === undefined ? {} : { reply: target }) });
         turnId = id;
       });
     }
@@ -127,8 +169,15 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
     const record = (step: (recorder: TurnStatusRecorder) => void): void => {
       if (status !== undefined) quietly(() => step(status as TurnStatusRecorder));
     };
+    /** Tell `session`'s topics something, once per burst. */
+    const noticeOnce = (text: string): void => {
+      const key = topicKey(session);
+      if (noticed.has(key)) return;
+      noticed.add(key);
+      queueMirror(dir, "note", text, undefined, session);
+    };
     return {
-      ...(project !== undefined ? { topic: project } : {}),
+      ...(session !== undefined ? { session } : {}),
       text(chunk) {
         if (broken && reply !== "") reply += "\n\n";
         broken = false;
@@ -148,19 +197,29 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       usage(outputTokens) {
         record((recorder) => recorder.usage(outputTokens));
       },
+      error(text) {
+        const said = errorText(text);
+        if (said !== "") failure = said;
+      },
+      note(text) {
+        if (mirroring()) quietly(() => queueMirror(dir, "note", text, undefined, session));
+      },
       finish(cancelled, failed = false) {
+        const broke = !cancelled && (failed || failure !== undefined);
         // The status ends first, so its message is final before the reply below it is posted.
-        record((recorder) => recorder.finish(cancelled ? "stopped" : failed ? "failed" : "done"));
+        record((recorder) => recorder.finish(cancelled ? "stopped" : broke ? "failed" : "done"));
         if (!mirroring()) return;
-        const turn = { ...(target === undefined ? {} : { reply: target }), ...(turnId === undefined ? {} : { turnId }) };
+        const turn = { ...(target === undefined ? {} : { reply: target }), ...(turnId === undefined ? {} : { turnId }), ...(fromSessionTopic ? { fromSessionTopic: true } : {}) };
         quietly(() => {
-          // A message from a project topic is answered in that topic, so text and voice stay together.
-          queueMirror(dir, "assistant", reply, undefined, project, turn);
-          if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.", undefined, project);
-          else if (reply.trim() === "" && noteEmpty) queueMirror(dir, "note", "The assistant ended the turn without a reply. See the chat in the app.", undefined, project);
+          // The machine topic gets the reply, and the session's topic a copy, so both read the whole conversation.
+          queueMirror(dir, "assistant", reply, undefined, session, turn);
+          if (reply.trim() !== "") noticed.delete(topicKey(session));
+          if (cancelled) queueMirror(dir, "note", "The reply was stopped in the app.", undefined, session);
+          else if (failure !== undefined) noticeOnce(`${MODEL_FAILED_NOTE} ${failure}`);
+          else if (reply.trim() === "" && (noteEmpty || failed)) noticeOnce(failed ? "The turn failed before the assistant replied. See the chat in the app." : EMPTY_TURN_NOTE);
         });
         // A voice note asked, so the answer is spoken as well: a recap, never the whole reply.
-        if (!cancelled && voice && reply.trim() !== "") void speak(reply, project, sessionId, target);
+        if (!cancelled && voice && reply.trim() !== "") void speak(reply, origin, sessionId, target);
       },
     };
   };
@@ -174,12 +233,31 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       // A typed message is answered as a reply to its "You · in the app" mirror.
       const typed = !fromTopic && mirroring() ? queueQuietly(() => queueMirror(dir, "you", userText)) : undefined;
       const target: TurnReplyTarget | undefined = origin?.reply ?? (typed === undefined ? undefined : { key: typed });
-      return mirroredTurn(origin?.project, fromTopic, origin?.voice === true, sessionId, target);
+      // The operator wrote: a new burst in that topic, which may be told of an empty or failed turn again.
+      noticed.delete(topicKey(origin?.session));
+      return mirroredTurn(origin?.session, origin?.session !== undefined, fromTopic, origin?.voice === true, sessionId, target);
     },
 
-    followUpStarted(topic) {
+    followUpStarted(session) {
       // Nobody wrote the turn's message: only the assistant's relay of the project's reply is mirrored.
-      return mirroredTurn(topic, true, false, undefined, undefined);
+      return mirroredTurn(session, false, true, false, undefined, undefined);
+    },
+
+    drivenSession(session) {
+      if (mirroring()) quietly(() => queueDrivenSession(dir, session));
+    },
+
+    undelivered(id) {
+      const mark = accepted.get(id);
+      if (mark === undefined) return;
+      accepted.delete(id);
+      // No turn will start for it: a later message with the same text must not take its place.
+      const at = delivered.lastIndexOf(mark);
+      if (at >= 0) delivered.splice(at, 1);
+      if (!mirroring()) return;
+      const turn = mark.reply === undefined ? {} : { reply: mark.reply, ...(mark.session === undefined ? {} : { fromSessionTopic: true }) };
+      // An "assistant" line, so it quotes the message that was not delivered, in the topic it was written in.
+      quietly(() => queueMirror(dir, "assistant", `⚠️ ${UNDELIVERED_NOTE}`, undefined, mark.session, turn));
     },
 
     listen(deliver) {
@@ -194,7 +272,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
           if (next === undefined || inFlight.size > 0) return;
           inFlight.add(next.id);
           const reply = next.chatId !== undefined && next.messageId !== undefined ? { chatId: next.chatId, messageId: next.messageId } : undefined;
-          const mark: Delivered = { text: next.text.trim(), voice: next.voice === true, project: next.project, reply };
+          const mark: Delivered = { text: next.text.trim(), voice: next.voice === true, session: next.session, reply };
           delivered.push(mark);
           const forget = (): void => {
             const at = delivered.lastIndexOf(mark);
@@ -203,13 +281,19 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
           const refused = (): void => {
             forget();
             removeIncoming(dir, next.id);
-            quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again."));
+            quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again.", undefined, mark.session));
           };
           void deliver({ id: next.id, text: next.text, at: next.at })
             .then((outcome) => {
               if (outcome.kind === "error") refused();
               else if (outcome.kind === "result" && (outcome.result as { accepted?: unknown } | null)?.accepted === true) {
                 removeIncoming(dir, next.id);
+                accepted.set(next.id, mark);
+                while (accepted.size > ACCEPTED_KEEP) {
+                  const oldest = accepted.keys().next().value;
+                  if (oldest === undefined) break;
+                  accepted.delete(oldest);
+                }
                 // The topic's message is in the chat now: 👍 on it, by the process that holds the bot.
                 if (next.chatId !== undefined && next.messageId !== undefined) {
                   const target = { chatId: next.chatId, messageId: next.messageId };

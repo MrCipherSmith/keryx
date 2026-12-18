@@ -1,7 +1,7 @@
 // The shell rule's option, cd, package-script and remote checks (review of PR #1633 round 2: N1-N4 and the git minor).
 
 import { describe, expect, test } from "bun:test";
-import { shellAnswerable, type ShellContext } from "./shell-answerable";
+import { shellAnswerable, shellReadOnly, type ShellContext } from "./shell-answerable";
 
 const CONTEXT: ShellContext = {
   scripts: {
@@ -117,11 +117,32 @@ describe("shellAnswerable: git remotes", () => {
 describe("shellAnswerable: ordinary project work stays answerable", () => {
   test("the owner's list", () => {
     expectAll([
-      "keryx update", "bun test", "bun install", "npm ci", "bun run test", "git status", "git log --oneline -5", "git diff --stat",
+      "keryx status", "bun test", "bun install", "npm ci", "bun run test", "git status", "git log --oneline -5", "git diff --stat",
       "git add src/a.ts src/b.ts", "git add .", "git commit -m \"x\"", "git pull", "rg -n foo src", "cd sub && bun test",
       "keryx ctx rg -n foo src", "git log | head -5", "ls -la src", "cat package.json", "mkdir -p tmp/out", "cargo test", "git branch",
       "rg -C3 -i --glob '*.ts' foo src", "git log -n5 --format=%H", "head -20 README.md",
     ], true);
     expectAll(["git add -A", "git add -A && git commit -m x"], false);
+  });
+
+  test("keryx update and verbs keryx does not dispatch always go to the operator", () => {
+    expectAll([
+      "keryx update", "keryx update --dry-run", "keryx gdgraph status", "keryx gdgraph impact x", "keryx wiki show x", "keryx wiki search x",
+      "keryx wiki list", "keryx health show", "keryx health report", "keryx flow show 1",
+    ], false);
+  });
+});
+
+describe("shellReadOnly: what a project-request turn may run without asking", () => {
+  test("reads, listings and read-only git and keryx commands pass", () => {
+    for (const command of ["ls -la", "git status", "git diff --stat", "git log -5 --oneline", "keryx flow status", "rg TODO src", "wc -l src/a.ts"]) {
+      expect({ command, readOnly: shellReadOnly(command).ok }).toEqual({ command, readOnly: true });
+    }
+  });
+
+  test("anything that writes, removes, publishes or cannot be judged fails closed", () => {
+    for (const command of ["mkdir out", "touch a", "rm -rf node_modules", "git push", "git commit -m x", "ls > out.txt", "echo $(rm x)", "npm install", "keryx update", ""]) {
+      expect({ command, readOnly: shellReadOnly(command).ok }).toEqual({ command, readOnly: false });
+    }
   });
 });

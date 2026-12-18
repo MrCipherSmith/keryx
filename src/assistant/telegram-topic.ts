@@ -1,6 +1,6 @@
 // The assistant's forum topics: created once, verified before every send (flow 540, task T7, AC10). The machine
-// topic takes the assistant's own chat and anything without a project; a project has a topic of its own
-// (project-topics.ts).
+// topic takes everything; a project session the assistant chat drives has a topic of its own (session-topics.ts),
+// which gets a copy of what concerns that session (`sendToTopics`).
 //
 // The topic id lives in `ServiceTopics({dir})`, the same owner-only store the serve-side hub uses for
 // its service topics. This module never keeps the id in memory:
@@ -22,9 +22,12 @@
 // small, but a hub that saves its own topics in the same instant can still overwrite the record; the
 // next send then simply creates the topic again.
 
+import path from "node:path";
+import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { ServiceTopics } from "../remote/service-topics";
+import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { type BotApi, isBotApiError, type InlineKeyboard } from "../remote/types";
-import { forgetProjectTopic, projectTopicName, readProjectTopic, saveProjectTopic } from "./project-topics";
+import { type DrivenSession, forgetSessionTopic, readSessionTopic, saveSessionTopic, sessionTopicName } from "./session-topics";
 import type { AssistantTelegramConfig } from "./telegram-config";
 
 export interface TopicContext {
@@ -57,6 +60,10 @@ export function forgetAssistantTopic(dir: string | undefined, telegram: Pick<Ass
   openStore(dir).remove(telegram.topicName);
 }
 
+/** The message pinned at the top of the machine topic when it is created. */
+export const WRITE_HERE_TEXT =
+  "✍️ Write to the assistant here. Each project session the assistant drives gets its own topic: what you write there reaches the assistant with that session named.";
+
 /**
  * The topic id for this machine's assistant, creating the topic on first use. The id is read from the
  * store on every call; a created id is written to the store before it is returned.
@@ -71,13 +78,51 @@ export async function ensureAssistantTopic(bot: BotApi, dir: string | undefined,
   return created.message_thread_id;
 }
 
-/** The topic of `project` in the configured chat, creating it on first use. */
-export async function ensureProjectTopic(bot: BotApi, dir: string | undefined, chatId: number, project: string): Promise<number> {
-  const existing = readProjectTopic(dir, project, chatId);
+const pinnedMarkPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "write-here-pinned.json");
+
+/**
+ * The machine topic's pinned "write here" message: posted and pinned once per topic (a topic created again gets it
+ * again). Called by the assistant process on its tick. Best effort: a bot that may not pin still has its topic, and
+ * the mark is written only once the message is out, so a failed send is tried on a later tick. A stored topic that
+ * Telegram no longer has is forgotten (false), so it is created again instead of failing the same way every tick.
+ */
+export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): Promise<boolean> {
+  const threadId = await ensureAssistantTopic(bot, dir, telegram);
+  const read = readConfigFile(pinnedMarkPath(dir));
+  if (read.ok) {
+    try {
+      const mark = JSON.parse(read.text) as { chatId?: unknown; threadId?: unknown } | null;
+      if (mark?.chatId === telegram.chatId && mark.threadId === threadId) return false;
+    } catch {
+      // Unreadable: post again.
+    }
+  }
+  let sent: Awaited<ReturnType<BotApi["sendMessage"]>>;
+  try {
+    sent = await bot.sendMessage({ chatId: telegram.chatId, text: WRITE_HERE_TEXT, messageThreadId: threadId });
+  } catch (error) {
+    if (!isTopicGone(error)) throw error;
+    // The stored topic is gone: forget it, so the next send (or the next tick) creates it again and pins there.
+    forgetAssistantTopic(dir, telegram);
+    return false;
+  }
+  try {
+    await bot.pinChatMessage?.({ chatId: telegram.chatId, messageId: sent.message_id });
+  } catch {
+    // Only a sign; the message is there either way.
+  }
+  ensureAssistantDir(dir);
+  writeOwnerOnlyFileAtomic(pinnedMarkPath(dir), `${JSON.stringify({ chatId: telegram.chatId, threadId })}\n`);
+  return true;
+}
+
+/** The topic of a driven session in the configured chat, creating it on first use. */
+export async function ensureSessionTopic(bot: BotApi, dir: string | undefined, chatId: number, session: DrivenSession): Promise<number> {
+  const existing = readSessionTopic(dir, session.sessionId, chatId);
   if (existing !== undefined) return existing.threadId;
-  const name = projectTopicName(dir, project, chatId);
+  const name = session.name ?? sessionTopicName(session);
   const created = await bot.createForumTopic({ chatId, name });
-  saveProjectTopic(dir, { project, chatId, name, threadId: created.message_thread_id });
+  saveSessionTopic(dir, { sessionId: session.sessionId, project: session.project, chatId, name, threadId: created.message_thread_id });
   return created.message_thread_id;
 }
 
@@ -96,29 +141,87 @@ export interface TopicSendResult {
 }
 
 /**
- * Send one message into the topic of `project` (the machine topic without one): read the id, probe it, send.
- * When the probe or the send says the topic is gone, forget it, recreate it and try once more.
+ * Where a message goes: the machine topic (nothing), the topic of a driven session (`session`; the machine topic when
+ * that session has no open topic), or a thread the caller already knows (`threadId`, the one a press came from; the
+ * machine topic when that thread is gone).
  */
-export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage, project?: string): Promise<TopicSendResult> {
+export type TopicTarget = { session: string } | { threadId: number } | undefined;
+
+async function post(context: TopicContext, threadId: number, message: TopicMessage): Promise<TopicSendResult> {
+  const { bot, telegram } = context;
+  await bot.sendChatAction({ chatId: telegram.chatId, action: "typing", messageThreadId: threadId });
+  const sent = await bot.sendMessage({
+    chatId: telegram.chatId,
+    text: message.text,
+    messageThreadId: threadId,
+    ...(message.parseMode === undefined ? {} : { parseMode: message.parseMode }),
+    ...(message.inlineKeyboard === undefined ? {} : { inlineKeyboard: message.inlineKeyboard }),
+    ...(message.forceReply === undefined ? {} : { forceReply: message.forceReply }),
+    ...(message.replyToMessageId === undefined ? {} : { replyToMessageId: message.replyToMessageId }),
+  });
+  return { messageId: sent.message_id, threadId };
+}
+
+/**
+ * Send one message into the topic `target` names (the machine topic without one): read the id, probe it, send.
+ * When the probe or the send says the topic is gone, forget it, recreate it and try once more. A thread named by id
+ * is not recreated: the message goes to the machine topic instead.
+ */
+export async function sendToAssistantTopic(context: TopicContext, message: TopicMessage, target?: TopicTarget): Promise<TopicSendResult> {
   const { bot, dir, telegram } = context;
-  for (let attempt = 0; ; attempt += 1) {
-    const threadId = project === undefined ? await ensureAssistantTopic(bot, dir, telegram) : await ensureProjectTopic(bot, dir, telegram.chatId, project);
+  const session = target !== undefined && "session" in target ? readSessionTopic(dir, target.session, telegram.chatId) : undefined;
+  if (target !== undefined && "threadId" in target) {
     try {
-      await bot.sendChatAction({ chatId: telegram.chatId, action: "typing", messageThreadId: threadId });
-      const sent = await bot.sendMessage({
-        chatId: telegram.chatId,
-        text: message.text,
-        messageThreadId: threadId,
-        ...(message.parseMode === undefined ? {} : { parseMode: message.parseMode }),
-        ...(message.inlineKeyboard === undefined ? {} : { inlineKeyboard: message.inlineKeyboard }),
-        ...(message.forceReply === undefined ? {} : { forceReply: message.forceReply }),
-        ...(message.replyToMessageId === undefined ? {} : { replyToMessageId: message.replyToMessageId }),
-      });
-      return { messageId: sent.message_id, threadId };
+      return await post(context, target.threadId, message);
+    } catch (error) {
+      if (!isTopicGone(error)) throw error;
+    }
+    return sendToAssistantTopic(context, message);
+  }
+  for (let attempt = 0; ; attempt += 1) {
+    const threadId =
+      session === undefined ? await ensureAssistantTopic(bot, dir, telegram) : await ensureSessionTopic(bot, dir, telegram.chatId, session);
+    try {
+      return await post(context, threadId, message);
     } catch (error) {
       if (attempt > 0 || !isTopicGone(error)) throw error;
-      if (project === undefined) forgetAssistantTopic(dir, telegram);
-      else forgetProjectTopic(dir, project, telegram.chatId);
+      if (session === undefined) forgetAssistantTopic(dir, telegram);
+      else forgetSessionTopic(dir, session.sessionId, telegram.chatId);
     }
+  }
+}
+
+export interface TopicsSendResult {
+  /** The message in the machine topic. */
+  main: TopicSendResult;
+  /** The copy in the session's topic, when it has one and the copy went out. */
+  copy?: TopicSendResult;
+}
+
+/**
+ * Send one message to the machine topic and, when `session` has an open topic, a copy there (owner decision
+ * 2026-12-18: everything about a driven session is in both places). The machine topic's send decides the outcome; a
+ * copy that fails is reported through `onCopyFailed` and does not fail the send. `replyIn` says which of the two
+ * messages quotes `replyToMessageId`: a quote only works in the topic the quoted message is in.
+ */
+export async function sendToTopics(
+  context: TopicContext,
+  message: TopicMessage,
+  session: string | undefined,
+  options: { replyIn?: "main" | "session"; onCopyFailed?: (error: unknown) => void } = {},
+): Promise<TopicsSendResult> {
+  const { replyToMessageId, ...plain } = message;
+  const replyIn = options.replyIn ?? "main";
+  const quoted = (where: "main" | "session"): TopicMessage => (replyToMessageId !== undefined && replyIn === where ? { ...plain, replyToMessageId } : plain);
+  const copyTo = session === undefined ? undefined : readSessionTopic(context.dir, session, context.telegram.chatId);
+  const main = await sendToAssistantTopic(context, quoted("main"));
+  if (copyTo === undefined || session === undefined) return { main };
+  try {
+    const copy = await sendToAssistantTopic(context, quoted("session"), { session });
+    // A session whose topic could not be had falls back to the machine topic: that is not a copy.
+    return copy.threadId === main.threadId ? { main } : { main, copy };
+  } catch (error) {
+    options.onCopyFailed?.(error);
+    return { main };
   }
 }

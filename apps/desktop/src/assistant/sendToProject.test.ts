@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { Fatal } from "../session/useAcpSession";
 import { NO_REPLY } from "../acp/client";
 import { readFileSync } from "node:fs";
-import { initialState, pendingQueueSend, reducer, type Action, type WindowState } from "../session/reducer";
+import { initialState, newConv, pendingQueueSend, reducer, type Action, type AssistantReservation, type ConvState, type WindowState } from "../session/reducer";
 import { assistantInitializeParams } from "./assistantChatModel";
 import {
   answerSendToProject,
   assistantClientMeta,
   deliverToSession,
   deliveryReadiness,
+  isUntouched,
   parseSendToProject,
   ASSISTANT_CLIENT_META,
   SEND_TO_PROJECT_ANSWER_MS_META,
@@ -79,6 +80,26 @@ describe("answerSendToProject (the assistant chat's side)", () => {
     expect(calls).toEqual([["/work/app", "update keryx", true, 5, "trust"], ["/work/app", "again", true, 6]]);
     expect(parseSendToProject({ project: "/p", text: "t", mode: "ask" })).toMatchObject({ mode: "ask" });
   });
+
+  test("the model a new session runs on goes to the host; one for the shown session, or a malformed one, is dropped", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "openai-codex/gpt-6.1-terra" }, 1, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, mode: "trust", model: "a/b" }, 2, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: false, model: "a/b" }, 3, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "a\u001bb" }, 4, forward);
+    await answerSendToProject({ project: "/work/app", text: "go", newSession: true, model: "x".repeat(201) }, 5, forward);
+    expect(calls).toEqual([
+      ["/work/app", "go", true, 1, undefined, "openai-codex/gpt-6.1-terra"],
+      ["/work/app", "go", true, 2, "trust", "a/b"],
+      ["/work/app", "go", false, 3],
+      ["/work/app", "go", true, 4],
+      ["/work/app", "go", true, 5],
+    ]);
+  });
 });
 
 const ready: DeliveryState = { phase: "ready", sessionId: "s1", held: true, replaying: false, opening: false };
@@ -144,6 +165,20 @@ function surface(overrides: Partial<DeliverySurface> = {}): DeliverySurface & { 
   };
 }
 
+/** A reservation of `sessionId`; set `touched` to make it no longer untouched. */
+function reserved(sessionId: string): AssistantReservation & { touched: boolean; released: boolean } {
+  const r = {
+    sessionId,
+    touched: false,
+    released: false,
+    untouched: () => !r.touched && !r.released,
+    release: () => {
+      r.released = true;
+    },
+  };
+  return r;
+}
+
 describe("deliverToSession", () => {
   test("submits the text to the shown session", async () => {
     const s = surface();
@@ -172,6 +207,137 @@ describe("deliverToSession", () => {
     expect(await deliverToSession({ id: 10, text: "update keryx", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
     expect(await deliverToSession({ id: 11, text: "status?", newSession: false, mode: "trust" }, s)).toEqual({ sessionId: "shown" });
     expect(order).toEqual(["mode fresh trust", "send fresh update keryx", "send shown status?"]);
+  });
+
+  test("a new session runs on the chat's model, set after its mode and before the text; the report says it does", async () => {
+    const order: string[] = [];
+    const s = surface({
+      setSessionMode: async (sessionId, modeId) => {
+        order.push(`mode ${sessionId} ${modeId}`);
+        return true;
+      },
+      setSessionModel: async (sessionId, value) => {
+        order.push(`model ${sessionId} ${value}`);
+        return true;
+      },
+      sendPrompt: (text, sessionId) => {
+        order.push(`send ${sessionId} ${text}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 13, text: "go", newSession: true, mode: "trust", model: "a/b" }, s)).toEqual({
+      sessionId: "fresh",
+      model: { value: "a/b", applied: true },
+    });
+    expect(order).toEqual(["mode fresh trust", "model fresh a/b", "send fresh go"]);
+  });
+
+  test("a model the project cannot run still sends the text, and the report says why the session is on its default", async () => {
+    const refusing = surface({ setSessionModel: async () => "openai-codex is not connected" });
+    expect(await deliverToSession({ id: 14, text: "go", newSession: true, model: "openai-codex/x" }, refusing)).toEqual({
+      sessionId: "fresh",
+      model: { value: "openai-codex/x", applied: false, reason: "openai-codex is not connected" },
+    });
+    expect(refusing.sent).toEqual([["go", "fresh"]]);
+    const throwing = surface({ setSessionModel: async () => { throw new Error("keryx is not running"); } });
+    expect(await deliverToSession({ id: 15, text: "go", newSession: true, model: "a/b" }, throwing)).toMatchObject({
+      model: { value: "a/b", applied: false, reason: "keryx is not running" },
+    });
+    const old = surface();
+    expect(await deliverToSession({ id: 16, text: "go", newSession: true, model: "a/b" }, old)).toMatchObject({ model: { applied: false } });
+  });
+
+  // Live test 2026-12-18: one send to a project that was not open left two "New session" entries. Opening the project
+  // started an empty session; the send then opened another one beside it.
+  test("a new session takes the untouched session the view just opened instead of opening a second one", async () => {
+    let opened = 0;
+    const reservation = reserved("empty-on-start");
+    const s = surface({
+      reserveUntouched: () => reservation,
+      newSession: async () => {
+        opened += 1;
+        return "fresh";
+      },
+    });
+    expect(await deliverToSession({ id: 17, text: "go", newSession: true }, s)).toEqual({ sessionId: "empty-on-start" });
+    expect(opened).toBe(0);
+    expect(s.sent).toEqual([["go", "empty-on-start"]]);
+    expect(reservation.released).toBe(true);
+    const used = surface({ reserveUntouched: () => null });
+    expect(await deliverToSession({ id: 18, text: "go", newSession: true }, used)).toEqual({ sessionId: "fresh" });
+  });
+
+  // Review of PR #1636: the operator may start using the empty session while the delivery sets its mode or model. Then
+  // the text goes to a session of its own: never into the operator's conversation, never queued there.
+  test("a reused session the operator starts using during the model switch is given up for a new one", async () => {
+    const reservation = reserved("empty-on-start");
+    const calls: string[] = [];
+    const s = surface({
+      reserveUntouched: () => reservation,
+      setSessionMode: async (sessionId, modeId) => {
+        calls.push(`mode ${sessionId} ${modeId}`);
+        return true;
+      },
+      setSessionModel: async (sessionId, value) => {
+        calls.push(`model ${sessionId} ${value}`);
+        // The operator's message lands while keryx switches the model.
+        if (sessionId === "empty-on-start") reservation.touched = true;
+        return true;
+      },
+      sendPrompt: (text, sessionId) => {
+        calls.push(`send ${sessionId} ${text}`);
+        return true;
+      },
+      queuePrompt: (_text, sessionId) => {
+        calls.push(`queue ${sessionId}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 19, text: "go", newSession: true, mode: "trust", model: "a/b" }, s)).toEqual({
+      sessionId: "fresh",
+      model: { value: "a/b", applied: true },
+    });
+    expect(calls).toEqual(["mode empty-on-start trust", "model empty-on-start a/b", "mode fresh trust", "model fresh a/b", "send fresh go"]);
+    expect(reservation.released).toBe(true);
+  });
+
+  test("a reused session touched before anything was set gets nothing; one whose slot is taken is not queued into", async () => {
+    const early = reserved("empty-on-start");
+    early.touched = true;
+    const calls: string[] = [];
+    const s = surface({
+      reserveUntouched: () => early,
+      setSessionMode: async (sessionId) => {
+        calls.push(`mode ${sessionId}`);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 20, text: "go", newSession: true, mode: "trust" }, s)).toEqual({ sessionId: "fresh" });
+    expect(calls).toEqual(["mode fresh"]);
+
+    const busy = reserved("empty-on-start");
+    const queued: string[] = [];
+    const t = surface({
+      reserveUntouched: () => busy,
+      canStartTurn: (sessionId) => sessionId !== "empty-on-start",
+      queuePrompt: (_text, sessionId) => {
+        queued.push(sessionId);
+        return true;
+      },
+    });
+    expect(await deliverToSession({ id: 21, text: "go", newSession: true }, t)).toEqual({ sessionId: "fresh" });
+    expect(queued).toEqual([]);
+    expect(busy.released).toBe(true);
+  });
+
+  test("the reservation ends when the chat that sent the text ended meanwhile, and nothing is sent", async () => {
+    const reservation = reserved("empty-on-start");
+    let asks = 0;
+    const s = surface({ reserveUntouched: () => reservation, stillWanted: async () => ++asks === 1 });
+    const report = await deliverToSession({ id: 22, text: "go", newSession: true }, s);
+    expect("error" in report && report.error.startsWith("cancelled:")).toBe(true);
+    expect(s.sent).toEqual([]);
+    expect(reservation.released).toBe(true);
   });
 
   test("a mode that could not be set still sends the text: the session asks as its default mode does", async () => {
@@ -359,6 +525,92 @@ describe("a text whose assistant chat ended after the view took it", () => {
 });
 
 // Review r1 F-051: Desktop spells keryx's method and capability flag by hand; nothing else says when they drift apart.
+describe("a model switch (project_session_set_model)", () => {
+  test("the chat side forwards it with no text, its model and its session; one without either is refused", async () => {
+    const calls: unknown[][] = [];
+    const forward: Forward = async (...args) => {
+      calls.push(args);
+      return true;
+    };
+    await answerSendToProject({ project: "/work/app", text: "", setModel: true, projectSessionId: "s-7", model: "a/b" }, 1, forward);
+    expect(calls).toEqual([["/work/app", "", false, 1, undefined, "a/b", { projectSessionId: "s-7" }]]);
+    expect(own(await answerSendToProject({ project: "/work/app", setModel: true, projectSessionId: "s-7" }, 2, forward))).toEqual({ opened: false, reason: "invalid: `model` is not a model value" });
+    expect(own(await answerSendToProject({ project: "/work/app", setModel: true, model: "a/b" }, 3, forward))).toEqual({ opened: false, reason: "invalid: `projectSessionId` is missing" });
+    expect(calls).toHaveLength(1);
+  });
+
+  const delivery = { id: 9, text: "", newSession: false, model: "openai-codex/gpt-6.1-terra", setModel: true as const, targetSession: "s-7" };
+
+  test("between turns: the session is switched with a notice, no prompt is sent, and the report names the model", async () => {
+    const switched: unknown[][] = [];
+    const s = surface({
+      setSessionModel: async (...args) => {
+        switched.push(args);
+        return true;
+      },
+      waitingOnOperator: () => false,
+      queuedPrompts: () => 0,
+    });
+    expect(await deliverToSession(delivery, s)).toEqual({ sessionId: "s-7", model: { value: "openai-codex/gpt-6.1-terra", applied: true } });
+    expect(switched).toEqual([["s-7", "openai-codex/gpt-6.1-terra", "Model set to openai-codex/gpt-6.1-terra by the assistant."]]);
+    expect(s.sent).toEqual([]);
+  });
+
+  test("a running turn, a queued prompt or an open card keeps the model, and the report says why", async () => {
+    const never = async (): Promise<true> => {
+      throw new Error("not switched while busy");
+    };
+    const kept = async (overrides: Partial<DeliverySurface>): Promise<string> => {
+      const report = await deliverToSession(delivery, surface({ setSessionModel: never, ...overrides }));
+      if (!("sessionId" in report) || report.sessionId !== "s-7" || report.model?.applied !== false) throw new Error(`expected a kept model, got ${JSON.stringify(report)}`);
+      return report.model.reason ?? "";
+    };
+    expect(await kept({ canStartTurn: () => false })).toContain("running a turn");
+    expect(await kept({ queuedPrompts: () => 1 })).toContain("queued prompt");
+    expect(await kept({ waitingOnOperator: () => true })).toContain("card");
+  });
+
+  test("the session is held from the checks until the switch returns, and released after it, whatever the outcome", async () => {
+    const events: string[] = [];
+    const hold = (sessionId: string) => {
+      events.push(`hold ${sessionId}`);
+      return { sessionId, untouched: () => true, release: () => events.push("release") };
+    };
+    const s = surface({
+      holdSession: hold,
+      canStartTurn: () => {
+        events.push("check");
+        return true;
+      },
+      setSessionModel: async () => {
+        events.push("switch");
+        return true;
+      },
+    });
+    expect(await deliverToSession(delivery, s)).toMatchObject({ model: { applied: true } });
+    expect(events).toEqual(["hold s-7", "check", "switch", "release"]);
+    events.length = 0;
+    await deliverToSession(delivery, surface({ holdSession: hold, waitingOnOperator: () => true }));
+    expect(events).toEqual(["hold s-7", "release"]);
+    events.length = 0;
+    await deliverToSession(delivery, surface({ holdSession: hold, setSessionModel: async () => { throw new Error("boom"); } }));
+    expect(events).toEqual(["hold s-7", "release"]);
+  });
+
+  test("a session that cannot be held (another delivery holds one) keeps its model", async () => {
+    const report = await deliverToSession(delivery, surface({ holdSession: () => null, setSessionModel: async () => { throw new Error("not switched"); } }));
+    if (!("sessionId" in report) || report.model?.applied !== false) throw new Error(`expected a kept model, got ${JSON.stringify(report)}`);
+    expect(report.model.reason).toContain("another assistant delivery");
+  });
+
+  test("a model the project cannot run is reported as not applied; a chat that ended changes nothing", async () => {
+    const refused = await deliverToSession(delivery, surface({ setSessionModel: async () => "openai-codex is not connected" }));
+    expect(refused).toEqual({ sessionId: "s-7", model: { value: "openai-codex/gpt-6.1-terra", applied: false, reason: "openai-codex is not connected" } });
+    const ended = await deliverToSession(delivery, surface({ stillWanted: async () => false }));
+    expect("error" in ended && ended.error.startsWith("cancelled:")).toBe(true);
+  });
+});
+
 describe("the names Desktop copies from keryx for send_to_project", () => {
   const keryx = (file: string) => readFileSync(new URL(`../../../../src/acp/${file}`, import.meta.url), "utf8");
 
@@ -402,5 +654,23 @@ describe("the host's send bound, stated to keryx", () => {
   test("the chat's client passes the start answer's bound to initialize", () => {
     const chat = readFileSync(new URL("./useAssistantChat.ts", import.meta.url), "utf8");
     expect(chat).toContain("assistantInitializeParams(start.sendToProjectAnswerMs)");
+  });
+});
+
+describe("isUntouched: the session the view opened empty counts as new", () => {
+  const conv = (over: Partial<ConvState> = {}): ConvState => ({ ...newConv("s", { replaying: false }), held: true, ...over });
+
+  test("an empty held session is untouched; a notice does not change that", () => {
+    expect(isUntouched(conv())).toBe(true);
+    expect(isUntouched(conv({ items: [{ kind: "notice", id: 1, level: "info", text: "Opened." }] as ConvState["items"] }))).toBe(true);
+  });
+
+  test("anything said, running, queued or not held makes it a session in use", () => {
+    expect(isUntouched(conv({ held: false }))).toBe(false);
+    expect(isUntouched(conv({ busy: true }))).toBe(false);
+    expect(isUntouched(conv({ replaying: true }))).toBe(false);
+    expect(isUntouched(conv({ queue: [{ text: "x" }] as ConvState["queue"] }))).toBe(false);
+    expect(isUntouched(conv({ items: [{ kind: "user", id: 1, text: "hi" }] as ConvState["items"] }))).toBe(false);
+    expect(isUntouched(conv({ items: [{ kind: "agent", id: 1, text: "hello" }] as ConvState["items"] }))).toBe(false);
   });
 });

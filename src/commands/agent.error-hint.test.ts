@@ -100,3 +100,26 @@ test("AC4: the /compact suggestion is NOT appended for a different error kind", 
   expect(errorLine).toBeDefined();
   expect(errorLine?.toLowerCase()).not.toContain("/compact");
 });
+
+test("a turn that ended on a provider error reports it, redacted, so a host can say the turn failed", async () => {
+  const secret = `sk-${"a1B2c3D4".repeat(5)}`;
+  const { provider } = scriptedProvider([
+    [{ kind: "provider_error", error: { kind: "authentication", retryable: false, message: `401 invalid api key ${secret}` } }],
+  ]);
+  const { io } = collectingIo();
+
+  const result = await runAgentTurn(io, baseDeps(provider), [], "hi");
+
+  expect(result.providerError?.kind).toBe("authentication");
+  expect(result.providerError?.message).toContain("401 invalid api key");
+  expect(result.providerError?.message).not.toContain(secret);
+});
+
+test("a turn that ended normally reports no provider error", async () => {
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "hello" } as never, { kind: "model_end", finishReason: "stop" } as never]]);
+  const { io } = collectingIo();
+
+  const result = await runAgentTurn(io, baseDeps(provider), [], "hi");
+
+  expect(result.providerError).toBeUndefined();
+});

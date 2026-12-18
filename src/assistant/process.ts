@@ -30,7 +30,9 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
-import { flushAccepted, flushMirror, flushProjectsOpened, flushVoice } from "./chat-mailbox";
+import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
+import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
 import type { VoiceDeps } from "./voice";
 import { escalatePending, type EscalationReport } from "./escalation";
@@ -181,7 +183,12 @@ export interface RunAssistantOptions {
   onTelegramEvent?: (kind: string, detail: string) => void;
   /** Test seam: replaces the `kesha` process that transcribes voice notes and speaks recaps. */
   voice?: VoiceDeps;
+  /** How long a tick waits for the pinned "write here" message before going on without it. Default `PIN_WAIT_MS`. */
+  pinWaitMs?: number;
 }
+
+/** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
+export const PIN_WAIT_MS = 5_000;
 
 export type RunAssistantResult =
   | { ok: true; ticks: number }
@@ -205,6 +212,12 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
 
   const pollMs = Math.max(1, options.pollMs ?? DEFAULT_POLL_MS);
   let ticks = 0;
+  /** When topics of gone projects were last looked for (closeGoneTopics). */
+  let lastGoneCheck = 0;
+  /** The topics whose project folder the last gone check found missing: a second miss in a row retires them. */
+  const missingFolders = new Set<string>();
+  /** The pinned "write here" message in flight, if any: one at a time, and a tick never waits on it for long. */
+  let pinning: Promise<void> | undefined;
   let telegram: TelegramRuntime | undefined;
   let telegramBase: TelegramTick = { state: "not-configured" };
   let reportedState: TelegramTick["state"] | undefined;
@@ -292,6 +305,15 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       if (telegram !== undefined && tick.error === undefined) {
         try {
           const current = liveTelegram();
+          // The topics of newly driven sessions first, so a card of such a session already finds its topic.
+          if (current !== undefined) {
+            await flushDrivenSessions({
+              bot: telegram.bot,
+              telegram: current,
+              ...(options.dir === undefined ? {} : { dir: options.dir }),
+              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+            });
+          }
           const escalation =
             current === undefined
               ? undefined
@@ -306,12 +328,21 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
           if (current !== undefined) {
-            await flushProjectsOpened({
-              bot: telegram.bot,
-              telegram: current,
-              ...(options.dir === undefined ? {} : { dir: options.dir }),
-              ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
-            });
+            // After the cards: the pinned message is a convenience and must never hold a card back. A tick waits for it
+            // a little (so it does not race the sends below for creating the topic) and then goes on without it.
+            if (pinning === undefined) {
+              const bot = telegram.bot;
+              pinning = ensureWriteHerePinned(bot, options.dir, current)
+                .then(() => undefined, (error: unknown) => {
+                  options.onTelegramEvent?.("pin-failed", error instanceof Error ? error.message : String(error));
+                })
+                .finally(() => {
+                  pinning = undefined;
+                });
+              let timer: ReturnType<typeof setTimeout> | undefined;
+              await Promise.race([pinning, new Promise<void>((resolve) => { timer = setTimeout(resolve, options.pinWaitMs ?? PIN_WAIT_MS); })]);
+              clearTimeout(timer);
+            }
             const topicDeps = {
               bot: telegram.bot,
               telegram: current,
@@ -328,6 +359,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.
+            // Topics whose project folder is gone: renamed "(gone)" and closed, at most every few minutes.
+            if (Date.now() - lastGoneCheck >= GONE_CHECK_MS) {
+              lastGoneCheck = Date.now();
+              await closeGoneTopics({ ...topicDeps, missing: missingFolders });
+            }
             void flushVoice({ ...topicDeps, ...(options.voice === undefined ? {} : { voice: options.voice }) }).catch((error: unknown) => {
               options.onTelegramEvent?.("voice-flush-failed", error instanceof Error ? error.message : String(error));
             });

@@ -33,7 +33,7 @@ function deps(provider = stubProvider(), now = T0 + 30_000) {
 }
 
 describe("the escalation message", () => {
-  test("posts one message in the project's topic with the parts in order and the permission's two buttons", async () => {
+  test("posts one message in the assistant's topic with the parts in order and the permission's two buttons", async () => {
     submitRequest(request("r1", { tool: "shell_exec", args: "bun test src/a.test.ts", project: "/work/app", sessionName: "refactor" }), dir);
     const report = await escalatePending(deps());
     expect(report.sent).toEqual(["r1"]);
@@ -42,7 +42,7 @@ describe("the escalation message", () => {
     const message = api.sent[0];
     expect(message?.parseMode).toBe("HTML");
     const topic = api.topics()[0];
-    expect(topic?.name).toBe("app");
+    expect(topic?.name).toBe(TELEGRAM.topicName);
     expect(message?.messageThreadId).toBe(topic?.messageThreadId);
 
     const text = message?.text ?? "";
@@ -229,17 +229,22 @@ describe("the operator can never allow what they cannot see (SEC-W3-001)", () =>
   });
 });
 
-describe("a question names the option Allow selects (SEC-W2-001)", () => {
-  const askRow = (options: Array<{ id: string; label: string; recommended: boolean }>, over: Partial<ReturnType<typeof request>> = {}) =>
+describe("a question offers one button per option (owner decision 2026-12-18)", () => {
+  const askRow = (
+    options: Array<{ id: string; label: string; recommended: boolean; description?: string }>,
+    over: Partial<ReturnType<typeof request>> = {},
+    args: Record<string, unknown> = {},
+  ) =>
     request("q1", {
       kind: "ask",
       tool: "_keryx/ask_user",
       class: "question-clarify",
-      args: { question: "Which branch strategy?", options: options.map((o) => ({ ...o, description: "" })), allowFreeform: false },
+      args: { question: "Which branch strategy?", options: options.map((o) => ({ description: "", ...o })), allowFreeform: false, ...args },
       ...over,
     });
+  const buttons = (rendered: ReturnType<typeof renderEscalation>) => rendered.inlineKeyboard.flat().map((button) => [button.text, button.callback_data]);
 
-  test("the options are listed, the recommended one marked, and Allow names it", () => {
+  test("the options are listed, numbered, the recommended one starred, and each has its button", () => {
     const rendered = renderEscalation(
       askRow([
         { id: "a", label: "keep the branch", recommended: false },
@@ -247,66 +252,124 @@ describe("a question names the option Allow selects (SEC-W2-001)", () => {
       ]),
       { reason: "suggest-only" },
     );
-    expect(rendered.text).toContain("a: keep the branch");
-    expect(rendered.text).toContain("b: delete the branch and force-push (recommended)");
-    expect(rendered.text).toContain("<b>Allow selects</b>: b: delete the branch and force-push");
-    expect(rendered.verbs).toEqual(["allow", "deny", "other"]);
+    expect(rendered.text).toContain("1. a: keep the branch");
+    expect(rendered.text).toContain("2. b: delete the branch and force-push ★ recommended");
+    expect(rendered.verbs).toEqual(["deny", "opt"]);
+    expect(rendered.options).toEqual(["a", "b"]);
+    expect(buttons(rendered)).toEqual([
+      ["keep the branch", "ast:opt:0:q1"],
+      ["★ delete the branch and force-push", "ast:opt:1:q1"],
+      ["❌ Cancel question", "ast:deny:q1"],
+    ]);
+    // No Allow beside the option buttons, and Other only for a question that takes an own answer.
+    expect(rendered.text).not.toContain("Allow selects");
   });
 
-  test("no Allow without exactly one recommended option", () => {
-    for (const recommended of [[false, false], [true, true]]) {
-      const rendered = renderEscalation(
-        askRow([
-          { id: "a", label: "A", recommended: recommended[0] as boolean },
-          { id: "b", label: "B", recommended: recommended[1] as boolean },
-        ]),
-        { reason: "suggest-only" },
-      );
-      expect(rendered.verbs).toEqual(["deny", "other"]);
-      expect(rendered.text).toContain("<b>Allow</b>: not offered");
-    }
+  test("a question that takes an own answer also offers Other answer", () => {
+    const rendered = renderEscalation(askRow([{ id: "a", label: "A", recommended: false }], {}, { allowFreeform: true }), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "other", "opt"]);
+    expect(buttons(rendered).at(-1)).toEqual(["✏️ Other answer", "ast:other:q1"]);
+    expect(rendered.text).toContain("Own answer allowed: yes");
   });
 
-  test("no Allow on a floor-class question, even with one recommended option", () => {
-    const rendered = renderEscalation(askRow([{ id: "a", label: "A", recommended: true }], { class: "destructive" }), { reason: "floor-class" });
-    expect(rendered.verbs).toEqual(["deny", "other"]);
-    expect(rendered.inlineKeyboard.flat().map((button) => button.text)).toEqual(["❌ Deny", "✏️ Other answer"]);
+  test("a floor-class question still offers its option buttons: a named option is the operator's explicit choice", () => {
+    const rendered = renderEscalation(askRow([{ id: "a", label: "A", recommended: true }, { id: "b", label: "B", recommended: false }], { class: "destructive" }), { reason: "floor-class" });
+    expect(rendered.verbs).toEqual(["deny", "opt"]);
+    expect(buttons(rendered)).toEqual([
+      ["★ A", "ast:opt:0:q1"],
+      ["B", "ast:opt:1:q1"],
+      ["❌ Cancel question", "ast:deny:q1"],
+    ]);
   });
 
-  // logic F-001, SEC-R2-001: the session leg cuts a description at 500 characters. The cut row is short
-  // enough to show here, yet the operator never saw the whole option, so Allow must not be offered.
-  const describedRow = (description: string, truncated: boolean) =>
-    request("q1", {
-      kind: "ask",
-      tool: "_keryx/ask_user",
-      class: "question-clarify",
-      args: {
-        question: "Which branch strategy?",
-        options: [
-          { id: "a", label: "keep the branch", description: "", recommended: false },
-          { id: "b", label: "tidy the branch", description, recommended: true },
-        ],
-        allowFreeform: false,
-        ...(truncated ? { truncated: true } : {}),
-      },
-    });
+  test("a floor-class question whose body was shortened says so above its option buttons; a whole one does not", () => {
+    const options = [{ id: "a", label: "A", recommended: true }, { id: "b", label: "B", recommended: false }];
+    const long = renderEscalation(askRow(options, { class: "destructive" }, { question: "Q".repeat(5_000) }), { reason: "floor-class" });
+    expect(long.text).toContain("<b>Question shortened</b>: open in Keryx for the full text.");
+    expect(long.text.indexOf("Question shortened")).toBeLessThan(long.text.indexOf("<b>Answer</b>"));
+    expect(long.verbs).toEqual(["deny", "opt"]);
+    const whole = renderEscalation(askRow(options, { class: "destructive" }), { reason: "floor-class" });
+    expect(whole.text).not.toContain("Question shortened");
+    const routine = renderEscalation(askRow(options, {}, { question: "Q".repeat(5_000) }), { reason: "suggest-only" });
+    expect(routine.text).not.toContain("Question shortened");
+  });
 
-  test("a question the session cut (a 600-character description) gets no Allow and says it was cut", () => {
-    const cut = `${"d".repeat(499)}…`;
-    const rendered = renderEscalation(describedRow(cut, true), { reason: "suggest-only" });
-    expect(rendered.verbs).toEqual(["deny", "other"]);
+  test("an option button's label is redacted like the message", () => {
+    const secret = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+    const rendered = renderEscalation(askRow([{ id: "a", label: `use ${secret}`, recommended: false }]), { reason: "suggest-only" });
+    const [first] = rendered.inlineKeyboard.flat();
+    expect(first?.text ?? "").not.toContain("abcdefghijklmnopqrstuvwxyz");
+  });
+
+  test("a long label is clipped on its button but listed whole in the message", () => {
+    const label = `${"long label words ".repeat(5)}end`;
+    const rendered = renderEscalation(askRow([{ id: "a", label, recommended: false }]), { reason: "suggest-only" });
+    const [first] = rendered.inlineKeyboard.flat();
+    expect(Array.from(first?.text ?? "").length).toBeLessThanOrEqual(40);
+    expect(rendered.text).toContain(`1. a: ${label}`);
+  });
+
+  test("a long question body is cut, the option list and its buttons stay whole", () => {
+    const rendered = renderEscalation(
+      askRow([{ id: "yes", label: "Ship it", recommended: true }, { id: "no", label: "Hold", recommended: false }], {}, { question: "Q".repeat(5_000) }),
+      { reason: "suggest-only" },
+    );
+    expect(rendered.text).toContain("1. yes: Ship it ★ recommended");
+    expect(rendered.text).toContain("2. no: Hold");
+    expect(rendered.text).toContain("the question text is longer than this message can show; every option is listed whole");
+    expect(rendered.options).toEqual(["yes", "no"]);
     expect(rendered.fullyShown).toBe(false);
-    expect(rendered.inlineKeyboard.flat().map((button) => button.text)).toEqual(["❌ Deny", "✏️ Other answer"]);
-    expect(rendered.text).toContain("the session cut the request before it reached the assistant");
-    expect(rendered.text).toContain("<b>Allow</b>: not offered, the question was cut");
-    expect(rendered.text).not.toContain("<b>Allow selects</b>");
   });
 
-  test("an uncut question with a long description still offers Allow", () => {
-    const rendered = renderEscalation(describedRow("d".repeat(500), false), { reason: "suggest-only" });
-    expect(rendered.verbs).toEqual(["allow", "deny", "other"]);
-    expect(rendered.fullyShown).toBe(true);
-    expect(rendered.text).toContain("<b>Allow selects</b>: b: tidy the branch");
+  test("more options than buttons: none is offered, Other answer takes an id", () => {
+    const many = Array.from({ length: 7 }, (_, index) => ({ id: `o${index}`, label: `O${index}`, recommended: false }));
+    const rendered = renderEscalation(askRow(many, { class: "unknown" }), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "other"]);
+    expect(rendered.options).toEqual([]);
+    expect(rendered.text).toContain("not offered, the question has more than 6 options");
+  });
+
+  // logic F-001, SEC-R2-001: the session leg cuts a description at 500 characters, so the option was never seen whole.
+  test("a question whose option the session cut gets no option buttons and says why", () => {
+    const rendered = renderEscalation(
+      askRow([{ id: "a", label: "keep", recommended: false }, { id: "b", label: "tidy", description: `${"d".repeat(499)}…`, recommended: true }], {}, { truncated: true }),
+      { reason: "suggest-only" },
+    );
+    expect(rendered.verbs).toEqual(["deny", "other"]);
+    expect(rendered.text).toContain("an option was cut before it reached the assistant");
+    expect(rendered.text).toContain("the session cut the question before it reached the assistant");
+  });
+
+  test("a question whose text alone the session cut keeps its option buttons", () => {
+    const rendered = renderEscalation(askRow([{ id: "a", label: "keep", recommended: true }], {}, { truncated: true, question: `${"q".repeat(1_999)}…` }), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "opt"]);
+    expect(rendered.fullyShown).toBe(false);
+  });
+
+  test("a long description is shortened in the list and the buttons stay", () => {
+    const rendered = renderEscalation(askRow([{ id: "b", label: "tidy the branch", description: "d".repeat(500), recommended: true }]), { reason: "suggest-only" });
+    expect(rendered.verbs).toEqual(["deny", "opt"]);
+    expect(rendered.text).toContain("option descriptions are shortened here");
+    expect(rendered.text).not.toContain("d".repeat(200));
+  });
+
+  test("option callback data stays within 64 bytes and parses back to its index", () => {
+    const id = "a".repeat(40);
+    for (let index = 0; index < 6; index += 1) {
+      const data = callbackData("opt", id, index);
+      expect(Buffer.byteLength(data, "utf8")).toBeLessThanOrEqual(64);
+      expect(parseCallbackData(data)).toEqual({ verb: "opt", requestId: id, index });
+    }
+    expect(parseCallbackData(`ast:opt:6:${id}`)).toBeUndefined();
+    expect(parseCallbackData("ast:opt::q1")).toBeUndefined();
+    expect(() => callbackData("opt", id)).toThrow();
+    expect(() => callbackData("deny", id, 0)).toThrow();
+  });
+
+  test("the posted record keeps the offered option ids", async () => {
+    submitRequest(askRow([{ id: "a", label: "A", recommended: false }, { id: "b", label: "B", recommended: true }]), dir);
+    await escalatePending(deps());
+    expect(readEscalation("q1", dir)).toMatchObject({ verbs: ["deny", "opt"], options: ["a", "b"] });
   });
 });
 
@@ -355,10 +418,11 @@ describe("hidden characters are made visible and cost Allow (SEC-R2-002)", () =>
       }),
       { reason: "suggest-only" },
     );
-    expect(rendered.text).toContain("a: keep ⏎ c: delete everything (recommended) - x ⏎ y");
+    expect(rendered.text).toContain("1. a: keep ⏎ c: delete everything (recommended) - x ⏎ y");
     expect(rendered.text).not.toContain("\nc: delete everything");
-    // The real target is still named on its own line.
-    expect(rendered.text).toContain("<b>Allow selects</b>: b: tidy");
+    // The real recommended option is still starred on its own line and its own button.
+    expect(rendered.text).toContain("2. b: tidy ★ recommended");
+    expect(rendered.inlineKeyboard.flat().map((button) => button.text)).toContain("★ tidy");
   });
 
   test("ordinary text has no markers and keeps its Allow", () => {

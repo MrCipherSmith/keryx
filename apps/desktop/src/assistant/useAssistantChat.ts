@@ -49,7 +49,19 @@ import {
   type ChatStatus,
 } from "./assistantChatModel";
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
+import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
+
+/** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
+export interface DesktopProjectSource {
+  /** The list now; null when it could not be read (keryx keeps the last one it was told). */
+  read(): Promise<readonly DesktopProjectEntry[] | null>;
+  /** Calls `update` on each change of the list; returns the stop. */
+  watch(update: () => void): () => void;
+}
+
+/** `_keryx/assistant/desktop_projects`: tells keryx the projects Desktop knows; each statement replaces the last. */
+export const DESKTOP_PROJECTS_METHOD = "_keryx/assistant/desktop_projects";
 
 /** What the chat needs from the host; the platform by default, a fake in tests. */
 export interface AssistantChatHost {
@@ -59,6 +71,8 @@ export interface AssistantChatHost {
   listen(listeners: AssistantChatListeners): Promise<Unlisten>;
   sendToProject: Forward;
   sessions: ChatSessionStore;
+  /** Absent: keryx is told no projects of Desktop's, and the assistant offers its registry's only. */
+  projects?: DesktopProjectSource;
 }
 
 export const platformChatHost: AssistantChatHost = {
@@ -68,6 +82,7 @@ export const platformChatHost: AssistantChatHost = {
   listen: listenAssistantChat,
   sendToProject: assistantSendToProject,
   sessions: localChatSessionStore,
+  projects: { read: readDesktopProjects, watch: watchDesktopProjects },
 };
 
 export interface AssistantChatOptions {
@@ -75,6 +90,16 @@ export interface AssistantChatOptions {
   busyRetryMs?: number;
   /** The longest `initialize` may take before the chat counts as failed. */
   initializeTimeoutMs?: number;
+  /**
+   * How long a send keryx refused as busy keeps trying in all before it counts as failed. Longer than keryx's
+   * permission wait in a project request's turn (5 min), so a send never fails while that turn may still end.
+   */
+  sendRetryDeadlineMs?: number;
+  /**
+   * The most a refused send waits before it tries again. It goes again at once when the turn that held the chat ends
+   * (the busy→idle update); this covers a busy chat whose turn this view is not told about.
+   */
+  sendRetryPollMs?: number;
 }
 
 const BUSY_RETRY_MS = 2000;
@@ -82,6 +107,15 @@ const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
 /** A message written in the assistant's Telegram topic (`KERYX_ACP_EXTENSION_METHODS.assistantIncoming`). */
 const INCOMING_METHOD = "_keryx/assistant/incoming";
+/** A Telegram message this view took and then could not send: keryx tells its topic to send it again. */
+const INCOMING_UNDELIVERED_METHOD = "_keryx/assistant/incoming_undelivered";
+/**
+ * A send refused as busy (a turn keryx started by itself took the chat first, e.g. a project's reply) is tried again
+ * when that turn ends, for at most this long in all: above keryx's 5 min permission wait of a project request's turn.
+ */
+export const SEND_RETRY_DEADLINE_MS = 6 * 60_000;
+/** The longest a refused send waits for the busy→idle update before it tries again anyway. */
+const SEND_RETRY_POLL_MS = 10_000;
 /** One handed over later than this is not sent: the operator no longer expects it to run. */
 const INCOMING_MAX_AGE_MS = 10 * 60_000;
 /** The composer's hold while New chat waits for keryx's new session. */
@@ -110,6 +144,8 @@ interface Live {
 export function useAssistantChat(host: AssistantChatHost = platformChatHost, options: AssistantChatOptions = {}) {
   const busyRetryMs = options.busyRetryMs ?? BUSY_RETRY_MS;
   const initializeTimeoutMs = options.initializeTimeoutMs ?? INITIALIZE_TIMEOUT_MS;
+  const sendRetryDeadlineMs = options.sendRetryDeadlineMs ?? SEND_RETRY_DEADLINE_MS;
+  const sendRetryPollMs = options.sendRetryPollMs ?? SEND_RETRY_POLL_MS;
   const [win, rawDispatch] = useReducer(reducer, initialState);
   const winRef = useRef(win);
   winRef.current = win;
@@ -120,8 +156,15 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   const dialogs = dialogsRef.current;
   const live = useRef<Live>({ client: null, gen: 0, initialized: false, sessionId: null, turn: false, unlisten: null, retry: 0 });
   const sendSequence = useRef(0);
-  /** `submit` and "the chat is loaded", for a message that arrives from Telegram. */
-  const incoming = useRef<{ submit: (text: string) => boolean; ready: boolean }>({ submit: () => false, ready: false });
+  /**
+   * `submit` and "the chat is loaded", for a message that arrives from Telegram. The message's id travels with it
+   * (into the queue, into the send), so one that never goes out is reported back to its topic.
+   */
+  const incoming = useRef<{ submit: (text: string, incomingId?: string) => boolean; ready: boolean }>({ submit: () => false, ready: false });
+  /** Sends refused as busy, waiting for the turn that holds the chat to end: woken when it does. */
+  const idleWaiters = useRef(new Set<() => void>());
+  /** The chat had a turn this view did not send running (a project's reply) at the last look. */
+  const remoteBusy = useRef(false);
   /** `connect` itself, for the reload that finds the session gone and opens the chat again. */
   const connectRef = useRef<((banner?: string) => Promise<void>) | null>(null);
 
@@ -219,12 +262,39 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   }, [busyRetryMs, loadSession]);
 
   /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
+  /**
+   * Tells the chat's keryx the projects Desktop knows, on `client` while it is the live, initialized one. A list that
+   * could not be read, or a send that failed (another view took the chat), is not retried: the next change or the next
+   * connect sends it again.
+   */
+  const projectsRead = useRef(0);
+  const tellProjects = useCallback(async (client: AcpClient) => {
+    const source = host.projects;
+    if (!source) return;
+    // Reads may resolve out of order: only the latest one is sent, so an older list never lands last.
+    const read = ++projectsRead.current;
+    const projects = await source.read().catch(() => null);
+    if (read !== projectsRead.current) return;
+    const l = live.current;
+    // A view that is not the chat's owner any more has its write refused by the host; the owner tells keryx itself.
+    if (projects !== null && l.client === client && l.initialized) client.notify(DESKTOP_PROJECTS_METHOD, { projects });
+  }, [host]);
+
+  useEffect(() => {
+    const source = host.projects;
+    if (!source) return;
+    return source.watch(() => {
+      const client = live.current.client;
+      if (client && live.current.initialized) void tellProjects(client);
+    });
+  }, [host, tellProjects]);
+
   const connect = useCallback(async (banner?: string) => {
     const l = live.current;
     const gen = ++l.gen;
     // The queue this view kept from its last connection: it comes back paused (see the header).
     const priorId = l.sessionId;
-    const leftover = priorId ? (winRef.current.convs[priorId]?.queue ?? []).map((q) => q.text) : [];
+    const leftover = priorId ? (winRef.current.convs[priorId]?.queue ?? []).map((q) => ({ text: q.text, incomingId: q.incomingId })) : [];
     l.unlisten?.();
     l.unlisten = null;
     drop(l.client);
@@ -274,12 +344,13 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         seenRequests.add(key);
       }
       if (method === INCOMING_METHOD) {
-        const { text, at } = (params ?? {}) as { text?: unknown; at?: unknown };
+        const { text, at, id: incomingId } = (params ?? {}) as { text?: unknown; at?: unknown; id?: unknown };
         if (typeof text !== "string" || typeof at !== "string" || Date.now() - Date.parse(at) > INCOMING_MAX_AGE_MS) {
           return Promise.reject(new RpcError(-32602, "that message is too old or malformed"));
         }
         // Not loaded yet: keryx keeps it and asks again.
-        return Promise.resolve({ accepted: current() && incoming.current.ready && incoming.current.submit(text) });
+        const accepted = current() && incoming.current.ready && incoming.current.submit(text, typeof incomingId === "string" ? incomingId : undefined);
+        return Promise.resolve({ accepted });
       }
       return method === SEND_TO_PROJECT_METHOD
         ? answerSendToProject(params, id, host.sendToProject)
@@ -334,6 +405,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
       initialized = true;
       l.initialized = true;
+      // Before the chat's session opens, so the first turn's projects_list already sees Desktop's projects.
+      await tellProjects(client);
+      if (!current()) return;
 
       let sessionId: string | null = null;
       // The reducer's load keeps the queue of the session it reloads; any other way in starts with an empty one.
@@ -365,7 +439,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       l.sessionId = sessionId;
       host.sessions.write(sessionId);
       if (leftover.length > 0) {
-        if (!queueKept) for (const t of leftover) dispatch({ t: "queueAdd", sessionId, text: t });
+        if (!queueKept) for (const q of leftover) dispatch({ t: "queueAdd", sessionId, text: q.text, ...(q.incomingId ? { incomingId: q.incomingId } : {}) });
         dispatch({ t: "queuePause", sessionId, paused: true });
       }
       // Requests the previous owner left unanswered (an approval card): this view answers them now.
@@ -379,7 +453,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       drop(client);
       setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
     }
-  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload]);
+  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects]);
   connectRef.current = connect;
 
   useEffect(() => {
@@ -461,8 +535,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
       void applyDefaultMode(client, r.sessionId, r.modes);
       // What Stop left in the queue goes with the operator into the new chat, paused: they send it or delete it.
-      const carried = previous && previous !== r.sessionId ? (winRef.current.convs[previous]?.queue ?? []).map((q) => q.text) : [];
-      for (const t of carried) dispatch({ t: "queueAdd", sessionId: r.sessionId, text: t });
+      const carried = previous && previous !== r.sessionId ? (winRef.current.convs[previous]?.queue ?? []) : [];
+      for (const q of carried) dispatch({ t: "queueAdd", sessionId: r.sessionId, text: q.text, ...(q.incomingId ? { incomingId: q.incomingId } : {}) });
       if (carried.length > 0) dispatch({ t: "queuePause", sessionId: r.sessionId, paused: true });
       if (previous && previous !== r.sessionId) {
         dialogs.dropSession(previous);
@@ -480,8 +554,36 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }
   }, [host, dialogs, dispatch]);
 
-  /** Start a turn; true only when the prompt went out (the composer clears its draft then). */
-  const sendPrompt = useCallback((text: string): boolean => {
+  // A send refused as busy goes again the moment the turn that held the chat ends (keryx tells this view when its own
+  // turn, a project's reply, starts and finishes), not on a fixed timer.
+  useEffect(() => {
+    const sessionId = live.current.sessionId;
+    const conv = sessionId ? win.convs[sessionId] : undefined;
+    const busyElsewhere = !!conv && (!!conv.remoteTurn || !!conv.childWake);
+    if (remoteBusy.current && !busyElsewhere) {
+      const waiters = [...idleWaiters.current];
+      idleWaiters.current.clear();
+      for (const wake of waiters) wake();
+    }
+    remoteBusy.current = busyElsewhere;
+  }, [win.convs]);
+
+  /** Resolves when the chat's other turn ends, or after `ms` at the latest. */
+  const chatIdle = useCallback((ms: number) => new Promise<void>((resolve) => {
+    const done = () => {
+      window.clearTimeout(timer);
+      idleWaiters.current.delete(done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, ms);
+    idleWaiters.current.add(done);
+  }), []);
+
+  /**
+   * Start a turn; true only when the prompt went out (the composer clears its draft then). `incomingId`: the Telegram
+   * message the text came from, told back to its topic when the send fails.
+   */
+  const sendPrompt = useCallback((text: string, incomingId?: string): boolean => {
     const l = live.current;
     const client = l.client;
     const sessionId = l.sessionId;
@@ -491,19 +593,52 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     l.turn = true;
     dispatch({ t: "userSent", sessionId, sendId, text });
     dispatch({ t: "busy", sessionId, busy: true, at: Date.now() });
+    const prompt = () => client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
     void (async () => {
       try {
-        const r = await client.request<{ stopReason?: string }>("session/prompt", { sessionId, prompt: buildUserPrompt(text, []) });
+        let r: { stopReason?: string } | undefined;
+        const deadline = Date.now() + sendRetryDeadlineMs;
+        for (;;) {
+          try {
+            r = await prompt();
+            break;
+          } catch (e) {
+            // A turn keryx started by itself (a project's reply) took the chat first: the message waits for that turn to
+            // end and goes again, still shown as sent, while this view holds the chat. Anything else, or the deadline
+            // passing, fails it.
+            const left = deadline - Date.now();
+            if (!isBusyRefusal(e) || left <= 0 || l.client !== client) throw e;
+            await chatIdle(Math.min(left, sendRetryPollMs));
+            if (l.client !== client) throw e;
+          }
+        }
         if (l.client !== client) return;
         const notice = (level: "info" | "warn", t: string) => dispatch({ t: "notice", sessionId, level, text: t });
         const stop = stopReasonNotice(r?.stopReason);
         if (stop) notice(stop.level, stop.text);
       } catch (e) {
-        if (l.client !== client) return;
         const busyRefusal = isBusyRefusal(e);
+        if (l.client !== client) {
+          // The connection ended under a prompt in flight: it may have run, so nothing is sent again.
+          if (!busyRefusal) return;
+          // The chat changed hands while this message waited out a busy chat, so it surely did not run: it is not
+          // dropped. A Telegram message is told back to its topic through the chat's live connection here; otherwise the
+          // text goes back to this view's queue, paused, with its Telegram id, and comes back with the queue when the
+          // view holds the chat again.
+          const now = l.client;
+          if (incomingId !== undefined && now && l.initialized) now.notify(INCOMING_UNDELIVERED_METHOD, { id: incomingId });
+          else {
+            dispatch({ t: "queueAdd", sessionId, text, ...(incomingId === undefined ? {} : { incomingId }) });
+            dispatch({ t: "queuePause", sessionId, paused: true });
+          }
+          dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
+          return;
+        }
+        // A message from Telegram: its topic is told it was not delivered, so it is not lost silently.
+        if (incomingId !== undefined) client.notify(INCOMING_UNDELIVERED_METHOD, { id: incomingId });
         dispatch({ t: "userSendFailed", sessionId, sendId, busyRefusal });
         dispatch({ t: "notice", sessionId, level: busyRefusal ? "warn" : "error",
-          text: busyRefusal ? "The assistant is already answering. Send again once it finishes." : errMessage(e) });
+          text: busyRefusal ? "The assistant stayed busy and the message was not sent. Send it again." : errMessage(e) });
       } finally {
         if (l.client === client) {
           l.turn = false;
@@ -513,22 +648,22 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       }
     })();
     return true;
-  }, [dialogs, dispatch]);
+  }, [dialogs, dispatch, sendRetryDeadlineMs, sendRetryPollMs, chatIdle]);
 
   /**
    * The composer's send: while a turn runs (this view's, or one another window started) the message joins the queue,
    * which shows it for editing or removal and sends it once the turn ends; otherwise it is sent now.
    */
-  const submit = useCallback((text: string): boolean => {
+  const submit = useCallback((text: string, incomingId?: string): boolean => {
     const l = live.current;
     const sessionId = l.sessionId;
     // New chat is switching sessions: the message is neither sent nor queued into the session it leaves.
     if (startingChat.current || !l.client || !l.initialized || !sessionId || !text.trim()) return false;
     if (l.turn || chatBusy(winRef.current.convs[sessionId])) {
-      dispatch({ t: "queueAdd", sessionId, text });
+      dispatch({ t: "queueAdd", sessionId, text, ...(incomingId === undefined ? {} : { incomingId }) });
       return true;
     }
-    return sendPrompt(text);
+    return sendPrompt(text, incomingId);
   }, [dispatch, sendPrompt]);
 
   /** Stop the running turn; `pauseQueue` holds the queue too (Stop does, as in project sessions; Send now does not). */
@@ -552,7 +687,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     const conv = sessionId ? win.convs[sessionId] : undefined;
     if (!sessionId || !conv) return;
     const next = pendingQueueSend(conv, l.turn);
-    if (next && sendPrompt(next.text)) dispatch({ t: "queueShift", sessionId });
+    if (next && sendPrompt(next.text, next.incomingId)) dispatch({ t: "queueShift", sessionId });
   }, [win.convs, status, sendPrompt, dispatch]);
 
   const queueActions = useMemo(() => {

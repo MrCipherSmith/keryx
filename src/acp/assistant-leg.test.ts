@@ -16,7 +16,7 @@ import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
+import { assistantOptedIn, createAssistantSeam, permissionWaitText, raceWithAssistant, raceWithPermissionWait, stateRefOf } from "./assistant-leg";
 import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
@@ -138,6 +138,23 @@ describe("the permission leg", () => {
     expect(secret.sessionTask ?? "").not.toContain("abcdefghijklmnopqrstuvwxyz");
     for (const row of listPending(dir)) resolveRequest(row.id, { status: "dropped", reason: "test" }, dir);
     expect((await stamp("   ")).sessionTask).toBeUndefined();
+  });
+
+  test("a call with an operator card is relayed with the card's lines and title, not only its raw input", async () => {
+    const desktop = pendingDesktop();
+    const title = "Answer no-force: Do not force to alpha's question: Close how??";
+    const card = [title, "Answer: no-force: Do not force", "Request: Close how?"];
+    const result = race(seamOf(), desktop, {
+      tool: "project_request_answer",
+      input: '{"requestId":"q1","option":"2"}',
+      reason: "project_request_answer",
+      meta: { risk: "write", fingerprint: "f", alwaysAsk: true, card, cardTitle: title },
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row.args).toBe(`${card.join("\n")}\n\nCall: project_request_answer {"requestId":"q1","option":"2"}`);
+    expect(row.reason).toBe(title);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
   });
 
   test("deny becomes reject_once, never an always option", async () => {
@@ -377,14 +394,14 @@ describe("each verb on each kind, pressed in Telegram", () => {
   };
 
   /** Post the pending row and press `verb`; for `other`, reply `text` in the topic. Returns the refusal notice, if any. */
-  async function pressThrough(api: FakeBotApi, verb: CallbackVerb, text?: string): Promise<{ rowId: string; offered: string[]; notices: (string | undefined)[] }> {
+  async function pressThrough(api: FakeBotApi, verb: CallbackVerb, text?: string, index?: number): Promise<{ rowId: string; offered: string[]; notices: (string | undefined)[] }> {
     const row = await waitFor(() => listPending(dir)[0]);
     await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: 120_000 });
     const record = readEscalation(row.id, dir);
     if (record === undefined) throw new Error("expected a posted escalation");
     const offered = (api.message(record.messageId)?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1] ?? "");
     const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: 120_000 });
-    await handler.handle([press(api, verb, row.id, { messageId: record.messageId })]);
+    await handler.handle([press(api, verb, row.id, { messageId: record.messageId, ...(index === undefined ? {} : { index }) })]);
     if (verb === "other" && text !== undefined) {
       await handler.handle([api.pushMessage({ fromId: OWNER_ID, text, threadId: record.threadId })]);
     }
@@ -434,15 +451,15 @@ describe("each verb on each kind, pressed in Telegram", () => {
     const start = (request: AskUserRequest, desktop: ReturnType<typeof pendingDesktop>) =>
       raceWithAssistant({ desktop: desktop.promise, assistant: seamOf().askLeg({ sessionId: "s", project: "/work/app", request, stateRef: "r" }), cancelDesktop: () => undefined });
 
-    test("allow: offered, names the option it selects, and the session gets that option", async () => {
+    test("an option button: one per option, and the session gets the option pressed", async () => {
       const api = new FakeBotApi();
       const raced = start(ask, pendingDesktop());
-      const pressed = await pressThrough(api, "allow");
-      expect(pressed.offered).toEqual(["allow", "deny", "other"]);
-      expect(api.sent[0]?.text).toContain("✅ <b>Allowed</b>");
-      expect(api.sent[0]?.text).toContain("<i>allowed by you: a: Concise</i>");
+      const pressed = await pressThrough(api, "opt", undefined, 0);
+      expect(pressed.offered).toEqual(["opt", "opt", "deny"]);
+      expect(api.sent[0]?.text).toContain("✅ <b>Answered</b>");
+      expect(api.sent[0]?.text).toContain("<i>answered by you: a: Concise</i>");
       expect(await raced).toEqual({ from: "assistant", answer: "a" });
-      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "allow" } }]);
+      expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "other", text: "a" } }]);
     });
 
     test("deny: the session gets the question's cancel", async () => {
@@ -453,9 +470,9 @@ describe("each verb on each kind, pressed in Telegram", () => {
       expect(operatorAnswers()).toMatchObject([{ requestId: pressed.rowId, answer: { decision: "deny" } }]);
     });
 
-    test("other naming an option: the session gets that option", async () => {
+    test("other naming an option, on a question that takes own answers: the session gets that option", async () => {
       const api = new FakeBotApi();
-      const raced = start(ask, pendingDesktop());
+      const raced = start({ ...ask, allowFreeform: true }, pendingDesktop());
       await pressThrough(api, "other", "Detailed");
       expect(await raced).toEqual({ from: "assistant", answer: "b" });
       expect(operatorAnswers()).toMatchObject([{ answer: { decision: "other", text: "Detailed" } }]);
@@ -469,44 +486,52 @@ describe("each verb on each kind, pressed in Telegram", () => {
       expect(operatorAnswers()).toHaveLength(1);
     });
 
-    test("other with own text on a question that takes none: refused, nothing recorded, the desktop decides", async () => {
+    test("other on a question that takes no own answer: not offered beside the option buttons, refused, the desktop decides", async () => {
       const api = new FakeBotApi();
       const desktop = pendingDesktop();
       const raced = start(ask, desktop);
       const pressed = await pressThrough(api, "other", "neither, use a table");
+      expect(pressed.offered).not.toContain("other");
+      expect(pressed.notices).toEqual(["That answer is not offered for this request."]);
       expect(requestStatus(pressed.rowId, dir)).toMatchObject({ status: "pending" });
-      expect(api.sent.at(-1)?.text).toContain("not one of the options");
       expect(operatorAnswers()).toEqual([]);
       desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
       expect((await raced).from).toBe("desktop");
     });
 
-    test("allow on a question whose recommended option is long but not cut: offered (logic F-001)", async () => {
+    test("option buttons on a question whose option is long but not cut (logic F-001)", async () => {
       const api = new FakeBotApi();
       const long = { ...ask, options: [{ id: "a", label: "Concise", description: "d".repeat(500), recommended: true }, { id: "b", label: "Detailed", description: "long" }] };
       const raced = start(long, pendingDesktop());
-      const pressed = await pressThrough(api, "allow");
-      expect(pressed.offered).toEqual(["allow", "deny", "other"]);
-      expect(await raced).toEqual({ from: "assistant", answer: "a" });
+      const pressed = await pressThrough(api, "opt", undefined, 1);
+      expect(pressed.offered).toEqual(["opt", "opt", "deny"]);
+      expect(await raced).toEqual({ from: "assistant", answer: "b" });
     });
 
-    // The leg cuts a description at 500 characters; the operator would allow text they never saw (logic F-001, SEC-R2-001).
+    test("an option button on a floor-class (irreversible) question: the operator's explicit choice reaches the session", async () => {
+      const api = new FakeBotApi();
+      const raced = start({ ...ask, irreversible: true }, pendingDesktop());
+      const pressed = await pressThrough(api, "opt", undefined, 1);
+      expect(pressed.offered).toEqual(["opt", "opt", "deny"]);
+      expect(await raced).toEqual({ from: "assistant", answer: "b" });
+    });
+
+    // The leg cuts a description at 500 characters; the operator would choose text they never saw (logic F-001, SEC-R2-001).
     const cutOptions: AskUserRequest["options"] = [
       { id: "a", label: "Concise", description: `${"d".repeat(550)} and then deletes the branch`, recommended: true },
       { id: "b", label: "Detailed", description: "long" },
     ];
-    for (const [name, request] of [
-      ["no recommended option", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: false })) }],
-      ["a floor-class (irreversible) question", { ...ask, irreversible: true }],
-      ["a question whose recommended option's 600-character description was cut", { ...ask, options: cutOptions }],
+    for (const [name, request, offered] of [
+      ["no recommended option", { ...ask, options: ask.options.map((o) => ({ ...o, recommended: false })) }, ["opt", "opt", "deny"]],
+      ["a floor-class (irreversible) question", { ...ask, irreversible: true }, ["opt", "opt", "deny"]],
+      ["a question whose recommended option's 600-character description was cut", { ...ask, options: cutOptions }, ["deny", "other"]],
     ] as const) {
       test(`allow on ${name}: not offered, refused when pressed, nothing recorded`, async () => {
         const api = new FakeBotApi();
         const desktop = pendingDesktop();
         const raced = start(request, desktop);
         const pressed = await pressThrough(api, "allow");
-        expect(pressed.offered).toEqual(["deny", "other"]);
-        expect(api.sent[0]?.text).toContain("<b>Allow</b>: not offered");
+        expect(pressed.offered).toEqual([...offered]);
         expect(pressed.notices).toEqual(["That answer is not offered for this request."]);
         expect(requestStatus(pressed.rowId, dir)).toMatchObject({ status: "pending" });
         expect(operatorAnswers()).toEqual([]);
@@ -514,6 +539,17 @@ describe("each verb on each kind, pressed in Telegram", () => {
         expect((await raced).from).toBe("desktop");
       });
     }
+
+    test("an option button on a question whose option was cut: not offered, refused when forged", async () => {
+      const api = new FakeBotApi();
+      const desktop = pendingDesktop();
+      const raced = start({ ...ask, options: cutOptions }, desktop);
+      const pressed = await pressThrough(api, "opt", undefined, 0);
+      expect(pressed.notices).toEqual(["That answer is not offered for this request."]);
+      expect(operatorAnswers()).toEqual([]);
+      desktop.resolve({ kind: "result", result: "x" } as unknown as AcpClientRequestOutcome);
+      expect((await raced).from).toBe("desktop");
+    });
   });
 });
 
@@ -524,5 +560,93 @@ describe("stateRefOf", () => {
     expect(stateRefOf("s", a)).toBe(stateRefOf("s", a));
     expect(stateRefOf("s", a)).not.toBe(stateRefOf("s", b));
     expect(stateRefOf("s", undefined)).toBe("s:idle");
+  });
+});
+
+describe("permissionWaitText", () => {
+  test("a wait under a minute is said in seconds, not rounded up to a minute", () => {
+    expect(permissionWaitText(150)).toBe("1 s");
+    expect(permissionWaitText(30_000)).toBe("30 s");
+    expect(permissionWaitText(59_000)).toBe("59 s");
+    expect(permissionWaitText(60_000)).toBe("1 min");
+    expect(permissionWaitText(300_000)).toBe("5 min");
+  });
+});
+
+describe("raceWithPermissionWait", () => {
+  function recordingTimers() {
+    const log: string[] = [];
+    let fire: (() => void) | undefined;
+    const timers = {
+      set: (f: () => void, ms: number) => {
+        fire = f;
+        log.push(`set ${ms}`);
+        return 7;
+      },
+      clear: (handle: number) => {
+        log.push(`clear ${handle}`);
+      },
+    };
+    return { log, timers, expire: () => fire?.() };
+  }
+
+  test("on expiry only this ask's own request is closed, never another open request of the turn", async () => {
+    // The turn has another open request (an ask_user, a project send): it is not this ask's to close.
+    const openRequests = new Set(["other-ask", "own-ask"]);
+    const closed: string[] = [];
+    const { timers, expire, log } = recordingTimers();
+    let timedOut = 0;
+    const result = raceWithPermissionWait({
+      ms: 300_000,
+      ask: (own) => {
+        own.requestId = "own-ask";
+        return new Promise<string>(() => undefined);
+      },
+      closeOwn: (id) => {
+        closed.push(id);
+        openRequests.delete(id);
+      },
+      timedOut: () => { timedOut += 1; },
+      timers,
+    });
+    expire();
+    expect(await result).toBeUndefined();
+    expect(closed).toEqual(["own-ask"]);
+    expect([...openRequests]).toEqual(["other-ask"]);
+    expect(timedOut).toBe(1);
+    expect(log).toEqual(["set 300000", "clear 7"]);
+  });
+
+  test("an answer in time clears the timer and closes nothing", async () => {
+    const { timers, log } = recordingTimers();
+    const closed: string[] = [];
+    const result = await raceWithPermissionWait({ ms: 1000, ask: async () => "allowed", closeOwn: (id) => closed.push(id), timedOut: () => undefined, timers });
+    expect(result).toBe("allowed");
+    expect(closed).toEqual([]);
+    expect(log).toEqual(["set 1000", "clear 7"]);
+  });
+
+  test("an ask that throws still clears the timer", async () => {
+    const { timers, log } = recordingTimers();
+    const result = raceWithPermissionWait({ ms: 1000, ask: async () => { throw new Error("client gone"); }, closeOwn: () => undefined, timedOut: () => undefined, timers });
+    await expect(result).rejects.toThrow("client gone");
+    expect(log).toEqual(["set 1000", "clear 7"]);
+  });
+
+  test("the real timer does not keep the process alive", async () => {
+    const realSet = globalThis.setTimeout;
+    let unrefed = false;
+    globalThis.setTimeout = ((fire: () => void, ms?: number) => {
+      const handle = realSet(fire, ms);
+      const unref = handle.unref.bind(handle);
+      handle.unref = () => { unrefed = true; return unref(); };
+      return handle;
+    }) as typeof setTimeout;
+    try {
+      expect(await raceWithPermissionWait({ ms: 60_000, ask: async () => "ok", closeOwn: () => undefined, timedOut: () => undefined })).toBe("ok");
+    } finally {
+      globalThis.setTimeout = realSet;
+    }
+    expect(unrefed).toBe(true);
   });
 });

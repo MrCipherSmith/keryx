@@ -8,7 +8,17 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { ServiceTopics } from "../remote/service-topics";
 import { BotApiError } from "../remote/types";
 import { defaultTopicName, telegramFromConfig } from "./telegram-config";
-import { ensureAssistantTopic, forgetAssistantTopic, isTopicGone, readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
+import {
+  ensureAssistantTopic,
+  ensureSessionTopic,
+  ensureWriteHerePinned,
+  forgetAssistantTopic,
+  isTopicGone,
+  readAssistantTopicId,
+  sendToAssistantTopic,
+  sendToTopics,
+  WRITE_HERE_TEXT,
+} from "./telegram-topic";
 import { defaultAssistantConfig } from "./config";
 import { makeDir, TELEGRAM } from "./telegram.test-helpers";
 
@@ -127,5 +137,59 @@ describe("sendToAssistantTopic", () => {
     expect(isTopicGone(new BotApiError("rejected", "sendMessage: 400 Bad Request: chat not found", { status: 400 }))).toBe(false);
     expect(isTopicGone(new BotApiError("network", "message thread not found"))).toBe(false);
     expect(isTopicGone(new Error("message thread not found"))).toBe(false);
+  });
+});
+
+describe("ensureWriteHerePinned", () => {
+  test("posts and pins the 'write here' message once per topic, and again in a topic created anew", async () => {
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    const first = await ensureAssistantTopic(api, dir, TELEGRAM);
+    expect(api.sentTo(first).map((message) => message.text)).toEqual([WRITE_HERE_TEXT]);
+    expect(api.pins.filter((pin) => pin.kind === "pin").map((pin) => pin.messageId)).toEqual([api.sentTo(first)[0]?.messageId as number]);
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
+
+    // Deleted in Telegram: the next send finds it gone and creates it again; that topic gets its own pinned message.
+    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: first });
+    const second = (await sendToAssistantTopic(context(), { text: "news" })).threadId;
+    expect(second).not.toBe(first);
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    expect(api.sentTo(second).map((message) => message.text)).toEqual(["news", WRITE_HERE_TEXT]);
+  });
+
+  test("a stored topic Telegram no longer has is forgotten, and the next call pins in a topic created anew", async () => {
+    const first = await ensureAssistantTopic(api, dir, TELEGRAM);
+    await api.deleteForumTopic({ chatId: TELEGRAM.chatId, messageThreadId: first });
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
+    expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    const second = readAssistantTopicId(dir, TELEGRAM);
+    expect(second).not.toBe(first);
+    expect(api.sentTo(second ?? 0).map((message) => message.text)).toEqual([WRITE_HERE_TEXT]);
+  });
+
+  test("a bot that may not pin still posts the message, once", async () => {
+    api.failNext("pinChatMessage", new BotApiError("rejected", "pinChatMessage: 400 Bad Request: not enough rights", { status: 400 }));
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(true);
+    expect(await ensureWriteHerePinned(api, dir, TELEGRAM)).toBe(false);
+    expect(api.sent.filter((message) => message.text === WRITE_HERE_TEXT)).toHaveLength(1);
+  });
+});
+
+describe("sendToTopics", () => {
+  test("no session topic: the machine topic only; with one, a copy there, quoting only where asked", async () => {
+    const only = await sendToTopics(context(), { text: "news", replyToMessageId: 5 }, "no-such-session");
+    expect(only.copy).toBeUndefined();
+    const session = await ensureSessionTopic(api, dir, TELEGRAM.chatId, { sessionId: "s1", project: "/work/app", title: "Fix" });
+    const both = await sendToTopics(context(), { text: "news", replyToMessageId: 5 }, "s1", { replyIn: "session" });
+    expect(both.copy?.threadId).toBe(session);
+    const main = api.sent.find((message) => message.messageId === both.main.messageId);
+    const copy = api.sent.find((message) => message.messageId === both.copy?.messageId);
+    expect([main?.replyToMessageId, copy?.replyToMessageId]).toEqual([undefined, 5]);
+  });
+
+  test("a message sent to a thread Telegram no longer has goes to the machine topic", async () => {
+    const machine = await ensureAssistantTopic(api, dir, TELEGRAM);
+    const sent = await sendToAssistantTopic(context(), { text: "hint" }, { threadId: 999_999 });
+    expect(sent.threadId).toBe(machine);
   });
 });

@@ -15,15 +15,15 @@ import { callerSessionEnv } from "../lib/caller-session";
 // launches of the CLI) never see each other's state.
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { resolve as resolvePath } from "node:path";
+import { basename, resolve as resolvePath } from "node:path";
 import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
-import { answerRequest, checkAnswer } from "../assistant/request-answer";
+import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
-import { DRIVEN_POLL_MS, DrivenSessions, projectRequestNotice, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -184,8 +184,13 @@ import {
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
+  type NewSessionModel,
+  type ProjectRequestRoute,
+  type ProjectRequestsPort,
   type SendToProjectFn,
+  type SetSessionModelFn,
 } from "./assistant-tools";
+import { loadShellConfig } from "../lib/shell-config";
 import {
   clientReturnsProjectReplies,
   parseProjectReply,
@@ -196,7 +201,8 @@ import {
   type ProjectFollowUp,
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
-import { lastKnownProjects, listProjectsBounded, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { lastKnownAssistantProjects, listAssistantProjects, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
@@ -363,6 +369,13 @@ export interface AcpServerOptions {
   readonly assistantSessionFeed?: SessionFeedDeps;
   /** Assistant profile test seam: how and how long `projects_list` / `project_session_send` check the registered paths. */
   readonly assistantProjectRefresh?: ProjectRefreshSeams;
+  /**
+   * Assistant profile: the `<provider>/<model>` a project session starts on by default (keryx shell's saved selection,
+   * the one a project session's model pick saves), read for each send that opens a new session; undefined when none is
+   * saved. A new session the call names no model for runs on it, so a project kept on a model on purpose stays on it;
+   * the chat's model only when there is none. `loadShellConfig(shellConfigDir)`'s provider/model otherwise. Test seam.
+   */
+  readonly projectDefaultModel?: () => string | undefined;
   /** Shell profile: a project's stored default mode. `getProjectPermissionMode` otherwise. */
   readonly permissionModeDefault?: (projectRoot: string) => PermissionMode | undefined;
   /**
@@ -730,10 +743,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
     /**
-     * Assistant profile: the Telegram project topic the turn's message came from, so a project session's reply to a
-     * send this turn makes goes back to the same topic (`assistant-project-replies.ts`).
+     * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
+     * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
      */
-    assistantTopic?: string;
+    permissionWait?: { readonly ms: number; readonly timedOut: (tool: string) => void };
   }
   const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
@@ -955,7 +968,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
       const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir) });
       if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
-      startFollowUp(wait.sessionId);
+      followUpArrived(wait.sessionId);
     }
   };
   const watchDriven = (): void => {
@@ -996,6 +1009,37 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  const followUpGraceMs = options.assistant?.followUpGraceMs ?? DEFAULT_FOLLOW_UP_GRACE_MS;
+  /**
+   * After a turn or a command freed the session: a held follow-up starts once the grace has passed, if the session is
+   * still free then. A queued operator message that took the slot meanwhile goes first; its own end defers again.
+   */
+  /** When each session was last freed by a turn or a command: a follow-up arriving within the grace waits it out. */
+  const freedAt = new Map<string, number>();
+  const startFollowUpAfter = (sessionId: string, ms: number): void => {
+    if (ms <= 0) {
+      startFollowUp(sessionId);
+      return;
+    }
+    const timer = setTimeout(() => startFollowUp(sessionId), ms);
+    timer.unref?.();
+  };
+  const deferFollowUp = (sessionId: string): void => {
+    freedAt.set(sessionId, Date.now());
+    if (!projectReplies.holds(sessionId)) return;
+    startFollowUpAfter(sessionId, followUpGraceMs);
+  };
+  /**
+   * A follow-up that arrives on its own (a project's reply, a driven session's request): it starts now, unless the
+   * session was freed less than the grace ago — then it waits out the rest, so the app's queued message goes first.
+   */
+  const followUpArrived = (sessionId: string): void => {
+    const freed = freedAt.get(sessionId);
+    const left = freed === undefined ? 0 : followUpGraceMs - (Date.now() - freed);
+    if (left <= 0) freedAt.delete(sessionId);
+    startFollowUpAfter(sessionId, left);
+  };
+
   /**
    * `_keryx/assistant/project_reply` (assistant profile): the turn a send started in a project's session ended. A reply
    * to a send keryx is not waiting on (never sent, already answered, a client that did not declare the capability) is
@@ -1017,7 +1061,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     const dropped = projectReplies.hold(followUp);
     if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project replies waiting; the oldest was dropped`);
-    startFollowUp(followUp.wait.sessionId);
+    followUpArrived(followUp.wait.sessionId);
   }
 
   /** Delegate-result notes that arrived while the session's turn was running; they join the history when it ends. */
@@ -1209,20 +1253,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
-    const topic = turn?.assistantTopic;
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
-      if (requestId === undefined || !repliesFollow) return;
+      if (requestId === undefined) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
       if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) {
-        projectReplies.forget(requestId);
+        if (repliesFollow) projectReplies.forget(requestId);
         return;
       }
-      // The session took the text now: its requests until the reply come to this chat (`assistant-project-requests.ts`).
-      // A queued text is not watched: what the session raises before it is sent belongs to the turn it waits behind.
+      // The session took the text, now or into its queue: its pending requests are this chat's to list, and those of the
+      // turns this chat's texts start are its to answer (`assistant-project-requests.ts`). A row the session raises before
+      // a queued text is sent belongs to the turn it waits behind: its task tells them apart (`DrivenSessions.ownerOf`).
       const projectSessionId = answer?.["sessionId"];
-      if (outcome.kind === "result" && typeof projectSessionId === "string" && answer?.["queued"] !== true && projectReplies.awaits(requestId)) {
-        drivenSessions.drive(projectSessionId, requestId, { sessionId, project, ...(topic !== undefined ? { topic } : {}) }, sentTask);
+      if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
+      const wait = { sessionId, project };
+      // The session gets a Telegram topic of its own, which gets a copy of everything about it.
+      const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
+      chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
+      if (repliesFollow && projectReplies.awaits(requestId)) {
+        drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
+      } else {
+        drivenSessions.remember(projectSessionId, wait, sentTask);
       }
     };
     const reportLate: LateAnswerListener = (late) => {
@@ -1235,10 +1286,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
     // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
-    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request, mode: modeOf(sessionId) }, (id) => {
+    // The new session's model is already in the request (`newSessionModelFor`).
+    const params = { sessionId, ...request, mode: modeOf(sessionId) };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
-      if (repliesFollow) projectReplies.expect(id, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
+      if (repliesFollow) projectReplies.expect(id, { sessionId, project });
     });
     if (signal.aborted) withdraw();
     else signal.addEventListener("abort", withdraw, { once: true });
@@ -1252,10 +1305,68 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
   };
 
+  /**
+   * `project_session_set_model` for one assistant session: the same agent → client request as a send
+   * (`_keryx/assistant/send_to_project`), marked `setModel`, with no text. Keryx Desktop switches the held project session
+   * `projectSessionId` to `model` for that session only (`rememberModel: false`), and only between turns. Nothing is
+   * watched and no reply follows. An aborted `signal` withdraws it; a late answer is logged and noted in the chat.
+   */
+  const setSessionModelFor = (sessionId: string): SetSessionModelFn => async (request, signal) => {
+    const turn = activeTurns.get(sessionId);
+    let requestId: string | undefined;
+    const reportLate: LateAnswerListener = (late) => {
+      const answer = late.kind === "result" && typeof late.result === "object" && late.result !== null ? (late.result as Record<string, unknown>) : {};
+      const model = typeof answer["model"] === "object" && answer["model"] !== null ? (answer["model"] as Record<string, unknown>) : {};
+      const name = basename(request.project) || request.project;
+      const note =
+        model["applied"] === true
+          ? `The model switch for ${name} was applied after all: the session runs on ${request.model}.`
+          : `[warning] The model switch for ${name} got a late answer; the session may still run on its earlier model.`;
+      options.logError(`acp: session ${sessionId}: ${note}`);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+    };
+    const withdraw = (): void => {
+      if (requestId !== undefined) clientRequests.withdraw(requestId, "the model switch was withdrawn", reportLate);
+    };
+    const params = { sessionId, project: request.project, text: "", newSession: false, setModel: true, projectSessionId: request.projectSessionId, model: request.model };
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, params, (id) => {
+      requestId = id;
+      turn?.permissionRequestIds.add(id);
+    });
+    if (signal.aborted) withdraw();
+    else signal.addEventListener("abort", withdraw, { once: true });
+    try {
+      return await pending;
+    } finally {
+      signal.removeEventListener("abort", withdraw);
+      if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    }
+  };
+
+  /**
+   * Keryx Desktop's local projects, as the assistant chat's client last stated them (`_keryx/assistant/desktop_projects`):
+   * the assistant tools offer them beside the registry's. Undefined until a client states them. One list per connection:
+   * the views that drive the chat in turn share the app's one process and send the same list.
+   */
+  let desktopProjects: readonly DesktopProject[] | undefined;
+
+  /** `_keryx/assistant/desktop_projects` (assistant profile): the client's list replaces the last one. */
+  function handleDesktopProjects(params: unknown): void {
+    const parsed = parseDesktopProjects(params);
+    if ("invalid" in parsed) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects} ignored: ${parsed.invalid}`);
+      return;
+    }
+    if (parsed.dropped > 0) {
+      options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects}: ${parsed.dropped} entries were not absolute local paths or over the limit, and were dropped`);
+    }
+    desktopProjects = parsed.projects;
+  }
+
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
-    listProjects: (onWarn) => lastKnownProjects(options.shellConfigDir, onWarn),
-    refreshProjects: (onWarn) => listProjectsBounded(options.shellConfigDir, onWarn, options.assistantProjectRefresh),
+    listProjects: (onWarn) => lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn),
+    refreshProjects: (onWarn) => listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh),
     listSessions: () =>
       listLiveSessions({
         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
@@ -1266,29 +1377,76 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
           sendToProject: sendToProjectFor(sessionId),
+          newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
-          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true, projectRequests: projectRequestsFor(sessionId) } : {}),
+          projectRequests: projectRequestsFor(sessionId),
+          setSessionModel: setSessionModelFor(sessionId),
+          drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
+          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
       : {}),
   });
 
-  /** `project_request_answer` for one assistant session: only a request handed to this session is answered. */
-  const projectRequestsFor = (sessionId: string): NonNullable<AcpAssistantToolsInput["projectRequests"]> => {
-    const mine = (requestId: string): { ok: false; reason: string } | undefined =>
-      drivenSessions.handedTo(requestId, sessionId) ? undefined : { ok: false, reason: `${requestId} is not a request of a project session this chat drives` };
+  /**
+   * The model a new project session the call names none for starts on (owner decision 2026-12-18): the project's saved
+   * default when there is one (`projectDefaultModel`, read now, so a default saved after a project's keryx started
+   * still counts), else this chat's own. The tool checks the value; a reader that throws is reported, never guessed past.
+   */
+  const newSessionModelFor = (sessionId: string): NewSessionModel => {
+    let saved: string | undefined;
+    try {
+      saved = options.projectDefaultModel !== undefined ? options.projectDefaultModel() : savedShellModel(options.shellConfigDir);
+    } catch (error) {
+      return { dropped: `the project's saved default model could not be read (${error instanceof Error ? error.message : String(error)})` };
+    }
+    return saved !== undefined ? { value: saved, source: "project-default" } : { value: chatModelValue(sessionId), source: "chat" };
+  };
+
+  /**
+   * `project_requests_list` and `project_request_answer` for one assistant session: only requests of project sessions this
+   * chat sent to. A request of a turn this chat started, which `assistantMayAnswer` lets it answer, it answers itself; any
+   * other is answered only as the operator, after they confirmed the chat's approval card (owner decision 2026-12-18).
+   */
+  const projectRequestsFor = (sessionId: string): ProjectRequestsPort => {
     const deps = brokerDir === undefined ? {} : { dir: brokerDir };
+    const route = (requestId: string, input: AnswerInput): ProjectRequestRoute => {
+      const read = readRequest(requestId, brokerDir);
+      if (!read.ok) return { ok: false, reason: read.reason === "malformed" ? "the request cannot be read" : `${requestId} is not a pending request` };
+      const owner = drivenSessions.ownerOf(read.request, sessionId);
+      if (owner === undefined) return { ok: false, reason: `${requestId} is not a request of a project session this chat sent work to` };
+      // Every check of the answer itself (pending, still waited for, the verb and option fit) comes first.
+      const asOperator = checkAnswer(requestId, input, "operator-via-chat", deps);
+      if (!asOperator.ok) return asOperator;
+      const asAssistant = owner === "chat" ? checkAnswer(requestId, input, "assistant", deps) : undefined;
+      if (asAssistant?.ok === true) return { ok: true, by: "assistant" };
+      // The operator's card shows the request whole and the answer resolved; a request cut before it reached keryx is
+      // not confirmed here except as a deny (the Telegram card refuses Allow on it too).
+      const card = operatorRelayCard(read.request, asOperator);
+      if (!card.ok) return card;
+      const why = asAssistant !== undefined && !asAssistant.ok ? asAssistant.reason : OPERATOR_TURN_REASON;
+      return { ok: true, by: "operator-via-chat", why, answerShown: card.answerShown, detail: card.detail };
+    };
     return {
-      check: (requestId, input) => {
-        const refused = mine(requestId);
-        if (refused !== undefined) return refused;
-        const checked = checkAnswer(requestId, input, "assistant", deps);
-        return checked.ok ? { ok: true } : checked;
+      route,
+      answer: (requestId, input, by) => {
+        const now = route(requestId, input);
+        if (!now.ok) return now;
+        if (now.by !== by) return { ok: false, reason: "who may answer this request changed since it was approved; call project_request_answer again" };
+        return answerRequest(requestId, input, by, deps);
       },
-      answer: (requestId, input) => mine(requestId) ?? answerRequest(requestId, input, "assistant", deps),
       summary: (requestId) => {
-        if (mine(requestId) !== undefined) return undefined;
         const read = readRequest(requestId, brokerDir);
-        return read.ok ? projectRequestSummary(read.request) : undefined;
+        if (!read.ok || drivenSessions.ownerOf(read.request, sessionId) === undefined) return undefined;
+        return projectRequestSummary(read.request);
+      },
+      list: () => drivenSessions.rowsOf(readPendingRows(brokerDir), sessionId).map(({ request, owner }) => projectRequestRow(request, owner, brokerDir)),
+      // Only the session a send would go to holds it: the one of that project this chat sent to last (Desktop sends to the
+      // session it shows, which is that one unless the operator switched). A card of any other session (one the operator
+      // opened, say) does not hold the send; with no session sent to yet, nothing is known to hold it.
+      pendingForProject: (project) => {
+        const target = drivenSessions.sessionsSentTo(sessionId, project).at(-1);
+        if (target === undefined) return [];
+        return pendingRequestsOfProject(readPendingRows(brokerDir), project).filter((pending) => pending.sessionId === target);
       },
     };
   };
@@ -1716,7 +1874,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
   const askPermissionFor = (sessionId: string, turn: AcpActiveTurn): AcpPermissionAsker => {
-    const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>): Promise<AcpRequestPermissionResponse | undefined> => {
+    /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
+    const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
       // (above) puts a genuine process spawn — `firePreToolUseHook`'s built-in
       // command hooks — between `io.onToolCall`'s `tool_call` announcement and
@@ -1764,7 +1923,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
-              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; turn.permissionRequestIds.add(id); });
+              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); });
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
               if (outcome.kind === "error" && telegramPrompt === undefined) {
                 clientAnswersPermissions = false;
@@ -1798,6 +1957,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         params,
         (id) => {
           requestId = id;
+          own.requestId = id;
           turn.permissionRequestIds.add(id);
         },
       );
@@ -1843,7 +2003,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       try {
-        return await askClient(ask, hub);
+        const wait = turn.permissionWait;
+        if (wait === undefined) return await askClient(ask, hub);
+        // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
+        return await raceWithPermissionWait({
+          ms: wait.ms,
+          ask: (own) => askClient(ask, hub, own),
+          closeOwn: (id) => {
+            if (clientRequests.cancel(id, "the permission wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+          },
+          timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
+        });
       } finally {
         hub?.close();
       }
@@ -1934,7 +2104,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly hold: number | undefined;
   }
   function beginHold(sessionId: string): void {
-    if (profile === "shell") announceProjectOpened({ ...options.assistant }, registry.get(sessionId)?.resolvedRoot ?? "");
     holdSeq += 1;
     holdGeneration.set(sessionId, holdSeq);
   }
@@ -1986,6 +2155,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   function sessionModel(sessionId: string, method: string): SessionModel {
     return sessionModels.get(sessionId) ?? launchModel(method);
+  }
+
+  /** The `<provider>/<model>` value session `sessionId` runs on, read without building a provider. */
+  function chatModelValue(sessionId: string): string {
+    return sessionModels.get(sessionId)?.choice.value ?? launchChoice.value;
   }
 
   /**
@@ -2164,7 +2338,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * Switch `sessionId` to the model `requested` names, from its next turn on.
    * Refused — with the reason, and the session left on its current model —
    * when `requested` is not a choice or its provider cannot be built. An
-   * explicit switch is also handed to `options.rememberModel` (the saved default for new sessions).
+   * explicit switch is also handed to `options.rememberModel` (the saved default for new sessions), unless `remember`
+   * is false: a session Keryx Desktop opened for the assistant chat takes the chat's model without making it the
+   * default of the operator's own new sessions.
    * `"cancelled"` when `signal` (a `/model` command's turn slot) was aborted
    * while the provider was being built: nothing is applied.
    */
@@ -2174,6 +2350,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     method: string,
     allowBareModelId: boolean,
     signal?: AbortSignal,
+    remember = true,
   ): Promise<SessionModel | "cancelled"> {
     const choices = await modelChoices(sessionId, method);
     const choice = findAcpModelChoice(choices, requested, allowBareModelId);
@@ -2206,6 +2383,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         data: { sessionId, condition: "session-released" },
       });
     }
+    if (!remember) return sessionModels.get(sessionId) ?? next;
     rememberedValue = choice.value;
     try {
       options.rememberModel?.(choice);
@@ -3441,8 +3619,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           activeTurns.delete(sessionId);
         }
         touch(sessionId);
-        // A project's reply that came while the command held the slot.
-        startFollowUp(sessionId);
+        // A project's reply that came while the command held the slot, after the grace a queued message gets.
+        deferFollowUp(sessionId);
       }
     }
 
@@ -3571,11 +3749,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
     // reply, which is answered in the topic the send came from.
     const chatTurn = projectReply !== undefined
-      ? chatBridge?.followUpStarted(projectReply.wait.topic)
+      ? chatBridge?.followUpStarted(projectReply.reply?.projectSessionId ?? projectReply.request?.request.sessionId)
       : wake === undefined && terminalResults === undefined && !resumePreparation
         ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
         : undefined;
-    if (chatTurn?.topic !== undefined) turn.assistantTopic = chatTurn.topic;
+    if (projectReply?.request !== undefined) {
+      const ms = permissionWaitMsOf(options.assistant);
+      turn.permissionWait = {
+        ms,
+        timedOut: (tool) => {
+          const note = `Permission for ${tool} was not answered within ${permissionWaitText(ms)}, so it was denied. A project session's request cannot keep the chat waiting longer.`;
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+          options.logError(`acp: session ${sessionId}: ${note}`);
+          chatTurn?.note(`⏱ ${note}`);
+        },
+      };
+    }
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
@@ -3630,6 +3819,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         sendUpdate(id, update);
         if (update.sessionUpdate === "tool_call") chatTurn?.tool(update.name ?? update.title, update.rawInput);
         else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === undefined) chatTurn?.text(update.content.text);
+        // keryx's own `[error]` note (a model call failed): the Telegram mirror says so instead of "no reply".
+        else if (update.sessionUpdate === "agent_message_chunk" && update.content.type === "text" && update._meta === SYSTEM_NOTE_META && /^\s*\[error\]/.test(update.content.text)) chatTurn?.error(update.content.text);
         else if (update.sessionUpdate === "agent_thought_chunk" && update.content.type === "text") chatTurn?.thought(update.content.text);
         // Assistant message text only: a thought chunk and keryx's own notes never reach the Hub preview.
         if (update.sessionUpdate === "tool_call") trackHubPreview(turn, hubShares.state(id) !== "off", { boundary: true });
@@ -3789,6 +3980,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(shellProfile ? { planDir: () => (registry.canPersist(sessionId) ? state.handle.dir : undefined) } : {}),
       });
       syncAcpArchive(archive, state.history);
+      if (result.providerError !== undefined) {
+        // Said in the chat already (its `[error]` note); stderr keeps it for the app's log, and the mirror reports the turn failed.
+        options.logError(`acp: session ${sessionId}: the model call failed: ${result.providerError.message}`);
+        chatTurn?.error(result.providerError.message);
+      }
       if (!registry.canPersist(sessionId)) {
         // Another instance took the lease over mid-turn: its transcript is not
         // ours to rewrite. Said to the client instead of writing silently.
@@ -3883,9 +4079,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // A turn whose slot was no longer its own still clears its mark (a no-op once closed above).
       turnMark.close();
       touch(sessionId);
-      // A project's reply that came while this turn ran starts its own turn now, before this turn's answer is written,
-      // so the client hears that turn begin before it sees this one end.
-      startFollowUp(sessionId);
+      // A project's reply that came while this turn ran starts its own turn after a short grace: a message the app
+      // queued behind this turn sends when it sees this one end, and must find the session free (it is refused as
+      // busy otherwise). With no grace the follow-up starts now, before this turn's answer is written.
+      deferFollowUp(sessionId);
     }
   }
 
@@ -4399,6 +4596,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * `session/set_config_option` (flow 288, AC6). keryx has one option, the
    * model. Answered with the COMPLETE option list, as the spec requires. Not
    * refused while a turn runs: that turn keeps the model it started with.
+   * `_meta.keryx.rememberModel: false` switches the session only: the choice is
+   * not saved as the default for new sessions (a session opened for the
+   * assistant chat runs on the chat's model).
    */
   async function handleSetConfigOption(params: unknown): Promise<AcpSetSessionConfigOptionResponse> {
     const method = ACP_AGENT_METHODS.sessionSetConfigOption;
@@ -4428,8 +4628,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     touch(sessionId);
     // Counted as work on the session, so the idle cap does not release it while its provider is built.
+    const meta = typeof obj["_meta"] === "object" && obj["_meta"] !== null ? (obj["_meta"] as Record<string, unknown>)["keryx"] : undefined;
+    const remember = !(typeof meta === "object" && meta !== null && (meta as Record<string, unknown>)["rememberModel"] === false);
     return withSessionWork(sessionId, async () => {
-      await switchSessionModel(sessionId, value, method, false);
+      await switchSessionModel(sessionId, value, method, false, undefined, remember);
       return { configOptions: await configOptionsFor(sessionId, method) };
     });
   }
@@ -4544,7 +4746,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.sessionShown]: (params: unknown) => handleSessionShown(params),
               [KERYX_ACP_EXTENSION_METHODS.delegateExited]: (params: unknown) => handleDelegateExited(params),
               [ACP_CANCEL_REQUEST_METHOD]: (params: unknown) => handleCancelRequest(params),
-              ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params) } : {}),
+              ...(profile === "assistant"
+                ? {
+                    [KERYX_ACP_EXTENSION_METHODS.assistantProjectReply]: (params: unknown) => handleProjectReply(params),
+                    [KERYX_ACP_EXTENSION_METHODS.assistantIncomingUndelivered]: (params: unknown) => {
+                      const id = (params as { id?: unknown } | null)?.id;
+                      if (typeof id === "string") chatBridge?.undelivered(id);
+                    },
+                    [KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects]: (params: unknown) => handleDesktopProjects(params),
+                  }
+                : {}),
             }
           : {}),
       },
@@ -4739,4 +4950,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...[...keryxMcpRuntimes.values()].map((runtime) => runtime?.close()),
     ]);
   }
+}
+
+/**
+ * keryx shell's saved provider/model (`auth.json`, what `rememberAcpModel` writes): the model every project session
+ * starts on unless it is switched. There is no per-project model setting; this one is the user's, shared by all projects.
+ */
+function savedShellModel(configDir: string | undefined): string | undefined {
+  const { provider, model } = loadShellConfig(configDir);
+  return typeof provider === "string" && provider.length > 0 && typeof model === "string" && model.length > 0 ? acpModelValue(provider, model) : undefined;
 }

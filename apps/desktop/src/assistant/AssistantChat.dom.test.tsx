@@ -7,7 +7,7 @@ import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
 import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
-import type { AssistantChatHost } from "./useAssistantChat";
+import { SEND_RETRY_DEADLINE_MS, type AssistantChatHost, type AssistantChatOptions, type DesktopProjectSource } from "./useAssistantChat";
 
 let React: typeof import("react");
 let createRoot: typeof import("react-dom/client").createRoot;
@@ -65,6 +65,14 @@ class FakeAssistant {
   turnRunning = false;
   /** Prompts wait for `finishTurn` instead of answering at once. */
   holdPrompts = false;
+  /** The next this many prompts are refused as busy, as keryx does while a turn it started itself runs. */
+  refusePrompts = 0;
+  /** A turn keryx started by itself (a project's reply) runs: every prompt is refused as busy until it ends. */
+  projectTurn: { sessionId: string; turnId: string } | null = null;
+  /** Prompts refused as busy. */
+  refused = 0;
+  /** `_keryx/assistant/incoming_undelivered` notifications. */
+  undelivered: Json[] = [];
   /** Every prompt text keryx received, in order. */
   prompts: string[] = [];
   cancels = 0;
@@ -97,6 +105,9 @@ class FakeAssistant {
   loadOutcomes: Array<{ label: string; sessionId: string; ok: boolean }> = [];
   /** A count of everything the fake did, so a test can tell when nothing more is going to happen. */
   activity = 0;
+  /** Desktop's project list, when the test gives the host one; every statement of it keryx received, in order. */
+  projectsSource: DesktopProjectSource | undefined;
+  desktopProjects: Json[] = [];
   private held: Array<(stopReason: string) => void> = [];
   private nextRequest = 100;
 
@@ -137,6 +148,7 @@ class FakeAssistant {
         return true;
       },
       sessions: { read: () => this.storedId, write: (id) => { this.storedId = id; } },
+      ...(this.projectsSource ? { projects: this.projectsSource } : {}),
     };
   }
 
@@ -194,6 +206,20 @@ class FakeAssistant {
     const l = this.owner ? this.views.get(this.owner) : undefined;
     queueMicrotask(() => l?.onMessage(line));
     return id;
+  }
+
+  /** keryx starts a turn of its own in `sessionId` (a project's reply), announced as keryx announces it. */
+  startProjectTurn(sessionId: string, turnId = "pt-1") {
+    this.projectTurn = { sessionId, turnId };
+    this.update(sessionId, { sessionUpdate: "_keryx/assistant/project_turn", phase: "started", turnId });
+  }
+
+  /** That turn ends. */
+  finishProjectTurn() {
+    const turn = this.projectTurn;
+    if (!turn) return;
+    this.projectTurn = null;
+    this.update(turn.sessionId, { sessionUpdate: "_keryx/assistant/project_turn", phase: "finished", turnId: turn.turnId });
   }
 
   releaseNew() {
@@ -265,6 +291,11 @@ class FakeAssistant {
         return;
       }
       case "session/prompt": {
+        if (this.refusePrompts > 0 || this.projectTurn) {
+          if (!this.projectTurn) this.refusePrompts -= 1;
+          this.refused += 1;
+          return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32600, message: "Invalid request", data: { condition: "session-busy" } } });
+        }
         const sessionId = String(p.sessionId);
         const prompt = p.prompt as Array<{ text?: string }>;
         const text = prompt.map((b) => b.text ?? "").join("");
@@ -288,6 +319,12 @@ class FakeAssistant {
       case "session/cancel":
         this.cancels += 1;
         return this.finishTurn("cancelled");
+      case "_keryx/assistant/desktop_projects":
+        this.desktopProjects.push(p);
+        return;
+      case "_keryx/assistant/incoming_undelivered":
+        this.undelivered.push(p);
+        return;
       default:
         return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
     }
@@ -305,15 +342,18 @@ const mounted: Mounted[] = [];
 /** The fake of the test that runs: `settle` watches its activity. */
 let activeFake: FakeAssistant | null = null;
 
-async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean } = {}): Promise<Mounted> {
+const CHAT_OPTIONS: AssistantChatOptions = { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 2_000 };
+
+async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean; chatOptions?: AssistantChatOptions } = {}): Promise<Mounted> {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
   const host = fake.host(label);
   const load = opts.load ?? (async () => STATUS);
+  const chatOptions = opts.chatOptions ?? CHAT_OPTIONS;
   const render = async (visible = true) => {
     await React.act(async () => {
-      root.render(<AssistantView chatHost={host} chatOptions={{ busyRetryMs: 5 }} load={load} pollMs={3_600_000} visible={visible} />);
+      root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible} />);
     });
   };
   const m: Mounted = {
@@ -965,6 +1005,119 @@ test("a message from the Telegram topic is sent like a typed one and shows in th
   expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
 });
 
+test("a send refused as busy (keryx's own turn took the chat first) goes again and runs", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  fake.refusePrompts = 2;
+  await type(view.el, "still there?");
+  await waitFor(() => text(view.el).includes("You said: still there?"));
+  expect(fake.refused).toBe(2);
+  expect(fake.prompts).toEqual(["still there?"]);
+  expect(text(view.el)).not.toContain("was not sent");
+});
+
+test("a Telegram message keryx keeps refusing as busy fails once the deadline passes, and its topic is told", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a", { chatOptions: { ...CHAT_OPTIONS, sendRetryDeadlineMs: 60 } });
+  await waitFor(ready(view));
+  fake.refusePrompts = 1_000_000;
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-7", text: "Ты тут?", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.undelivered.length > 0);
+  expect(fake.answers.at(-1)).toMatchObject({ result: { accepted: true } });
+  expect(fake.undelivered).toEqual([{ id: "tg-7" }]);
+  expect(fake.refused).toBeGreaterThan(1);
+  expect(fake.prompts).toEqual([]);
+  await waitFor(() => text(view.el).includes("The assistant stayed busy and the message was not sent. Send it again."));
+});
+
+test("a refused send outlasts keryx's 5 min permission wait of a project request's turn", () => {
+  expect(SEND_RETRY_DEADLINE_MS).toBeGreaterThan(5 * 60_000);
+});
+
+test("keryx's own turn (a project's reply) holds the chat busy: a Telegram message queues behind it and goes when it ends", async () => {
+  const fake = new FakeAssistant();
+  // No fallback timer to speak of: only the turn's end can send it again.
+  const view = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 3_600_000 } });
+  await waitFor(ready(view));
+  await React.act(async () => fake.startProjectTurn(fake.storedId!));
+  // The operator's message is sent the instant the composer sees the chat free (it raced the project turn).
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-1", text: "status?", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.answers.length > 0);
+  // Queued behind the project turn, or refused by it: either way it has not run yet.
+  expect(fake.prompts).toEqual([]);
+  await React.act(async () => fake.finishProjectTurn());
+  await waitFor(() => text(view.el).includes("You said: status?"), 500);
+  expect(fake.undelivered).toEqual([]);
+});
+
+test("a refused send that raced keryx's own turn goes again when that turn ends", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 3_600_000 } });
+  await waitFor(ready(view));
+  // keryx's turn takes the chat between the operator's Enter and the prompt's arrival: the send is refused.
+  fake.projectTurn = { sessionId: fake.storedId!, turnId: "pt-race" };
+  await type(view.el, "and the build?");
+  await waitFor(() => fake.refused === 1);
+  // Only now does the view hear the turn started (the notification was on its way), then that it ended.
+  await React.act(async () => {
+    fake.projectTurn = null;
+    fake.startProjectTurn(fake.storedId!, "pt-race");
+  });
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 300)); });
+  expect(fake.prompts).toEqual([]);
+  // The turn's end sends it at once: well inside the shortest fixed wait a timer would have used (1 s).
+  await React.act(async () => fake.finishProjectTurn());
+  await waitFor(() => text(view.el).includes("You said: and the build?"), 300);
+});
+
+test("a Telegram message with the same text as a typed one keeps its own id: its topic is told when it alone fails", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  fake.holdPrompts = true;
+  await type(view.el, "ok");
+  await waitFor(() => fake.prompts.length === 1);
+  // The same words from Telegram while the typed one runs: queued, with their own id.
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-ok", text: "ok", at: new Date().toISOString() });
+  });
+  await waitFor(() => queueRows(view.el).length === 1);
+  fake.holdPrompts = false;
+  fake.refusePrompts = 1_000_000;
+  // The typed "ok" ends well; the Telegram "ok" then goes from the queue and keryx stays busy until the deadline.
+  await React.act(async () => fake.finishTurn());
+  await waitFor(() => fake.undelivered.length > 0);
+  expect(fake.undelivered).toEqual([{ id: "tg-ok" }]);
+});
+
+test("a Telegram message waiting out a busy chat is not dropped when another view takes the chat: it is queued again, paused", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "a", { chatOptions: { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 60_000 } });
+  await waitFor(ready(a));
+  fake.refusePrompts = 1_000_000;
+  await React.act(async () => {
+    fake.request("_keryx/assistant/incoming", { id: "tg-9", text: "still waiting", at: new Date().toISOString() });
+  });
+  await waitFor(() => fake.refused >= 1);
+  // Another window opens the assistant and takes the chat while the message waits.
+  await mount(fake, "b");
+  await waitFor(() => queueRows(a.el).length === 1);
+  expect(queueRows(a.el)).toEqual(["still waiting"]);
+  expect(button(a.el, "Resume queue")).not.toBeUndefined();
+  // Use here, then Resume: it goes, and a failure would still name its Telegram id.
+  fake.refusePrompts = 0;
+  await React.act(async () => button(a.el, "Use here")!.click());
+  await waitFor(() => ready(a)() && button(a.el, "Resume queue") !== undefined);
+  await React.act(async () => button(a.el, "Resume queue")!.click());
+  await waitFor(() => text(a.el).includes("You said: still waiting"));
+  expect(fake.undelivered).toEqual([]);
+});
+
 test("the chat has the same voice buttons as a project session, and none where voice is not available", async () => {
   const button = (el: HTMLElement, label: string) => el.querySelector(`button[aria-label="${label}"]`);
   const silent = await mount(new FakeAssistant(), "no-voice");
@@ -982,4 +1135,63 @@ test("the chat has the same voice buttons as a project session, and none where v
   } finally {
     fakeVoice = null;
   }
+});
+
+// Live test 2026-12-18: the assistant listed only keryx's project registry, never the projects open in Desktop.
+test("the chat tells keryx the projects Desktop knows before its session opens, and again on each change", async () => {
+  const fake = new FakeAssistant();
+  let list = [{ path: "/work/keryx", name: "Keryx" }, { path: "/work/goodea" }];
+  let changed: (() => void) | null = null;
+  fake.projectsSource = {
+    read: async () => list,
+    watch: (update) => {
+      changed = update;
+      return () => { changed = null; };
+    },
+  };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.desktopProjects).toEqual([{ projects: list }]);
+  const methods = fake.attempts.map((attempt) => attempt.method);
+  const told = methods.indexOf("_keryx/assistant/desktop_projects");
+  expect(told > methods.indexOf("initialize") && told < methods.indexOf("session/new")).toBe(true);
+
+  list = [...list, { path: "/work/roomyx" }];
+  await React.act(async () => changed?.());
+  await waitFor(() => fake.desktopProjects.length === 2);
+  expect(fake.desktopProjects[1]).toEqual({ projects: list });
+});
+
+test("a project list that cannot be read is not sent, and the chat still opens", async () => {
+  const fake = new FakeAssistant();
+  fake.projectsSource = { read: async () => null, watch: () => () => {} };
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  expect(fake.desktopProjects).toEqual([]);
+});
+
+test("project lists read out of order: only the latest read is sent", async () => {
+  const fake = new FakeAssistant();
+  const reads: Array<(list: Array<{ path: string }>) => void> = [];
+  let changed: (() => void) | null = null;
+  fake.projectsSource = {
+    read: () => new Promise((resolve) => reads.push(resolve)),
+    watch: (update) => {
+      changed = update;
+      return () => { changed = null; };
+    },
+  };
+  const a = await mount(fake, "project-1");
+  await waitFor(() => reads.length === 1);
+  reads[0]!([{ path: "/work/first" }]);
+  await waitFor(ready(a));
+  await React.act(async () => changed?.());
+  await React.act(async () => changed?.());
+  await waitFor(() => reads.length === 3);
+  // The newer read answers first, the older one after it.
+  await React.act(async () => reads[2]!([{ path: "/work/newest" }]));
+  await React.act(async () => reads[1]!([{ path: "/work/older" }]));
+  await waitFor(() => fake.desktopProjects.length === 2);
+  await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(fake.desktopProjects).toEqual([{ projects: [{ path: "/work/first" }] }, { projects: [{ path: "/work/newest" }] }]);
 });

@@ -101,6 +101,31 @@ describe("a model chosen in the desktop is the default for new sessions", () => 
     }
   });
 
+  // A session Keryx Desktop opened for the assistant chat takes the chat's model; that must not become the operator's
+  // default for every new session.
+  test("set_config_option with _meta.keryx.rememberModel: false switches the session only", async () => {
+    const saved: string[] = [];
+    const h = harness({ ...LAUNCH, provider: textProvider("test-model"), models: source(), rememberModel: (c) => saved.push(c.value) });
+    try {
+      const first = await open(h, h.projectDir);
+      const id = h.request("session/set_config_option", {
+        sessionId: first.sessionId,
+        configId: "model",
+        value: "test/x",
+        _meta: { keryx: { rememberModel: false } },
+      });
+      const reply = await h.waitFor((f) => f.id === id);
+      expect(modelOf(reply.result?.["configOptions"]).currentValue).toBe("test/x");
+      expect((await prompt(h, first.sessionId, "go")).text).toBe("ran on x.");
+      expect(saved).toEqual([]);
+      const newId = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
+      const second = await h.waitFor((f) => f.id === newId);
+      expect(modelOf(second.result?.["configOptions"]).currentValue).toBe("test/test-model");
+    } finally {
+      await h.end();
+    }
+  });
+
   test("/model <x> is remembered too", async () => {
     const saved: string[] = [];
     const h = harness({ ...LAUNCH, provider: textProvider("test-model"), models: source(), rememberModel: (c) => saved.push(c.value) });

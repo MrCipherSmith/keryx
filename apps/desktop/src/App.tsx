@@ -280,7 +280,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const s = useAcpSession(cwd, host, config?.references, identity);
   // Texts the assistant chat sends to this project (`_keryx/assistant/send_to_project`) go to its session.
   // What the assistant chat sends is marked as from the assistant and never names the session (review r1 F-024).
-  useAssistantDeliveries(assistantDeliveryHost(s));
+  // `composer` is read when a delivery runs, after this render declared it below.
+  useAssistantDeliveries({ ...assistantDeliveryHost(s), hasComposerDraft: (sessionId: string) => composer.current?.hasDraftFor(sessionId) ?? false });
   // The chat's approvals and running turn, shown on the rail while the chat is not on screen here.
   const assistantAttention = useAssistantAttention();
   const [confirmClose, setConfirmClose] = useState(false);

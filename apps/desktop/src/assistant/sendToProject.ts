@@ -10,16 +10,23 @@
 //
 // keryx only sends the request to a client that set `_meta.keryx.assistantSendToProject: true` at `initialize`
 // (`ASSISTANT_CLIENT_META`), and only after the operator approved the send.
+//
+// The same request marked `setModel: true` carries no text: `project_session_set_model` switches held session
+// `projectSessionId` to `model`, for that session only and only between turns (`switchSessionModel`).
 
 import { NO_REPLY } from "../acp/client";
 import { errMessage } from "../lib/format";
 import { stopReasonNotice } from "../session/clientRules";
-import { lostText, type ConvState, type Item } from "../session/reducer";
+import { isUntouched, lostText, type AssistantReservation, type ConvState, type Item } from "../session/reducer";
+
+export { isUntouched };
 import type { Fatal } from "../session/useAcpSession";
 import {
   assistantSendToProject,
   type AssistantDelivery,
   type AssistantDeliveryReport,
+  type ModelOutcome,
+  type ModelSwitch,
   type RequestId,
   type SendToProjectAnswer,
 } from "../platform/assistant";
@@ -53,25 +60,77 @@ export interface SendToProjectParams {
   newSession: boolean;
   /** The assistant chat's permission mode: a new session opened for the text starts in it. Absent: its own default. */
   mode?: SessionMode;
+  /** The model a new session opened for the text runs on (`provider/model`). Absent: the project's default. */
+  model?: string;
+  /** A model switch, not a text (`project_session_set_model`): held session `projectSessionId` goes onto `model`. */
+  setModel?: true;
+  projectSessionId?: string;
 }
 
 /** The session modes a send may carry (keryx's `session/set_mode` ids). */
 export const SESSION_MODES = ["ask", "trust", "auto"] as const;
 export type SessionMode = (typeof SESSION_MODES)[number];
 
+/** The most characters a model value may have; keryx's own bound. */
+export const MODEL_VALUE_MAX = 200;
+
 /** Hands the request to the host, which answers keryx; false when the request is answered elsewhere already. */
-export type Forward = (project: string, text: string, newSession: boolean, requestId: RequestId, mode?: SessionMode) => Promise<boolean>;
+export type Forward = (
+  project: string,
+  text: string,
+  newSession: boolean,
+  requestId: RequestId,
+  mode?: SessionMode,
+  model?: string,
+  switchModel?: ModelSwitch,
+) => Promise<boolean>;
+
+// A C0 or C1 control character, or DEL.
+// eslint-disable-next-line no-control-regex
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+
+/** A model value a session can be switched to: a short plain string. */
+function modelValue(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed && trimmed.length <= MODEL_VALUE_MAX && !CONTROL.test(trimmed) ? trimmed : undefined;
+}
 
 /** The request's params, or what is wrong with them. */
 export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return { invalid: "the params are not an object" };
   const p = params as Record<string, unknown>;
   if (typeof p.project !== "string" || !p.project.trim()) return { invalid: "`project` is missing" };
+  if (p.setModel === true) {
+    // A model switch carries no text; its model and session are required, never dropped.
+    const model = modelValue(p.model);
+    if (!model) return { invalid: "`model` is not a model value" };
+    if (typeof p.projectSessionId !== "string" || !p.projectSessionId.trim()) return { invalid: "`projectSessionId` is missing" };
+    return {
+      sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
+      project: p.project,
+      text: "",
+      newSession: false,
+      model,
+      setModel: true,
+      projectSessionId: p.projectSessionId,
+    };
+  }
   if (typeof p.text !== "string" || !p.text.trim()) return { invalid: "`text` is missing" };
   if (p.newSession !== undefined && typeof p.newSession !== "boolean") return { invalid: "`newSession` is not a boolean" };
   // An unknown mode is dropped, not refused: the session then starts in its own default, as before keryx sent one.
   const mode = SESSION_MODES.find((known) => known === p.mode);
-  return { sessionId: typeof p.sessionId === "string" ? p.sessionId : "", project: p.project, text: p.text, newSession: p.newSession === true, ...(mode ? { mode } : {}) };
+  // A model is for a new session only; a value that is not a plain short string is dropped likewise.
+  const newSession = p.newSession === true;
+  const model = newSession ? modelValue(p.model) : undefined;
+  return {
+    sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
+    project: p.project,
+    text: p.text,
+    newSession,
+    ...(mode ? { mode } : {}),
+    ...(model ? { model } : {}),
+  };
 }
 
 /**
@@ -84,8 +143,11 @@ export async function answerSendToProject(params: unknown, id: RequestId, forwar
   const parsed = parseSendToProject(params);
   if ("invalid" in parsed) return { opened: false, reason: `invalid: ${parsed.invalid}` };
   try {
-    if (parsed.mode === undefined) await forward(parsed.project, parsed.text, parsed.newSession, id);
-    else await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
+    if (parsed.setModel && parsed.projectSessionId !== undefined) {
+      await forward(parsed.project, "", false, id, undefined, parsed.model, { projectSessionId: parsed.projectSessionId });
+    } else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
+    else if (parsed.mode !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
+    else await forward(parsed.project, parsed.text, parsed.newSession, id);
     return NO_REPLY;
   } catch (error) {
     return { opened: false, reason: `open-failed: ${errMessage(error) || "Desktop could not forward the text"}` };
@@ -100,8 +162,32 @@ export interface DeliverySurface {
   shownSessionId(): string | null;
   /** A new session, shown when it opens; null when it could not start. */
   newSession(): Promise<string | null>;
+  /**
+   * The shown session, reserved for this delivery, when it is still untouched (held here, nothing said, typed or queued
+   * in it, no turn running, no mode or model the operator set): the view opened it empty on start, and a delivery that
+   * asks for a new session takes it instead of opening a second empty one beside it. While reserved, the operator's
+   * composer and sends wait. Null otherwise; absent: a new session is always opened.
+   */
+  reserveUntouched?(): AssistantReservation | null;
+  /**
+   * Holds held session `sessionId` for the assistant from a check until the act it checked for is done (a model switch):
+   * the operator's sends, queue and mode/model switches wait meanwhile. Null when it cannot be held now (another
+   * delivery holds a session, or the window does not hold it). Absent, or undefined: this host cannot hold a session,
+   * and the switch goes ahead on its checks alone.
+   */
+  holdSession?(sessionId: string): AssistantReservation | null | undefined;
   /** Sets a held session's mode exactly; false when it could not. Absent: a delivery's mode is not applied. */
   setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
+  /**
+   * Switches a held session to model `value` for that session only (the project's saved default stays): true, or why
+   * it could not. `switched`: the notice the session shows once it runs on it (a switch of a session already running on
+   * another model). Absent: a delivery's model is reported as not applied.
+   */
+  setSessionModel?(sessionId: string, value: string, switched?: string): Promise<true | string>;
+  /** The session waits on a permission or question card. Absent: not known, and not refused for it. */
+  waitingOnOperator?(sessionId: string): boolean;
+  /** How many prompts wait in the session's queue. Absent: none known. */
+  queuedPrompts?(sessionId: string): number;
   /**
    * The session's turn slot is free: held here, no turn running, no keryx command in flight (/compact and /rewind
    * hold the slot) and no load holding it for its caller's own turn. A prompt sent otherwise is refused by keryx.
@@ -176,32 +262,117 @@ export function refusalFor(readiness: DeliveryReadiness, delivery: AssistantDeli
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
   const ended = { error: "cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent" };
-  let sessionId: string | null;
-  if (delivery.newSession) {
-    // Asked before a session is opened for it too, so a chat that already ended leaves no empty session behind.
-    if (!(await surface.stillWanted(delivery.id))) return ended;
-    try {
-      sessionId = await surface.newSession();
-    } catch (error) {
-      return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
-    }
-    if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
-    // The new session starts in the assistant chat's mode, so a Trust chat's task does not stop on every tool call. A
-    // mode that could not be set leaves the session in its default (it then asks), and the text still goes.
-    if (delivery.mode !== undefined && surface.setSessionMode) await surface.setSessionMode(sessionId, delivery.mode);
-  } else {
-    sessionId = surface.shownSessionId();
-    if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
-  }
+  if (delivery.setModel) return switchSessionModel(delivery, surface);
+  if (delivery.newSession) return deliverToNewSession(delivery, surface, ended);
+  const sessionId = surface.shownSessionId();
+  if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
   if (!(await surface.stillWanted(delivery.id))) return ended;
   if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
-  // A new session that refused the prompt with its slot free will not take it later either.
-  if ((!delivery.newSession || !surface.canStartTurn(sessionId)) && surface.queuePrompt(delivery.text, sessionId)) {
+  if (surface.queuePrompt(delivery.text, sessionId)) {
     return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true } : { sessionId, queued: true };
   }
-  return { error: delivery.newSession
-    ? "not-ready: the new session did not take the text; nothing was sent"
-    : "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+  return { error: "not-ready: the project's session cannot take or queue the text; nothing was sent" };
+}
+
+/**
+ * A delivery that asks for a new session. A view that just opened its project shows an empty session it started itself;
+ * that one is the new session, so one send leaves one session behind, not an empty one beside the one that took the
+ * text. It is reserved first (the operator's composer and sends wait), and checked again after every wait: one that is
+ * no longer untouched is given up, and a session of its own is opened, so the text never lands in the operator's
+ * conversation and the answer never names a session the operator was using. The reused session is only ever sent to,
+ * never queued into.
+ */
+async function deliverToNewSession(delivery: AssistantDelivery, surface: DeliverySurface, ended: AssistantDeliveryReport): Promise<AssistantDeliveryReport> {
+  // Asked before a session is opened for it too, so a chat that already ended leaves no empty session behind.
+  if (!(await surface.stillWanted(delivery.id))) return ended;
+  const reservation = surface.reserveUntouched?.() ?? null;
+  if (reservation) {
+    try {
+      const { sessionId } = reservation;
+      const model = await startIn(surface, sessionId, delivery, () => reservation.untouched());
+      if (model !== "touched") {
+        if (!(await surface.stillWanted(delivery.id))) return ended;
+        if (reservation.untouched() && surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) {
+          return { sessionId, ...(model ? { model } : {}) };
+        }
+      }
+    } finally {
+      reservation.release();
+    }
+  }
+  let sessionId: string | null;
+  try {
+    sessionId = await surface.newSession();
+  } catch (error) {
+    return { error: `not-ready: a new session could not start (${errMessage(error)}); nothing was sent` };
+  }
+  if (!sessionId) return { error: "not-ready: a new session could not start; nothing was sent" };
+  const model = await startIn(surface, sessionId, delivery);
+  if (!(await surface.stillWanted(delivery.id))) return ended;
+  const withModel = model && model !== "touched" ? { model } : {};
+  if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId, ...withModel };
+  // A new session that refused the prompt with its slot free will not take it later either.
+  if (!surface.canStartTurn(sessionId) && surface.queuePrompt(delivery.text, sessionId)) {
+    return surface.queuePaused(sessionId) ? { sessionId, queued: true, paused: true, ...withModel } : { sessionId, queued: true, ...withModel };
+  }
+  return { error: "not-ready: the new session did not take the text; nothing was sent" };
+}
+
+/**
+ * A new session takes the assistant chat's mode, so a Trust chat's task does not stop on every tool call, and the model
+ * the delivery names. A mode or model that could not be set leaves the session on its default, and the text still goes;
+ * the outcome says which model it runs on. `"touched"`: `untouched` went false before or between the two (a reused
+ * session the operator or keryx started using), and nothing more was set in it.
+ */
+async function startIn(
+  surface: DeliverySurface,
+  sessionId: string,
+  delivery: AssistantDelivery,
+  untouched: () => boolean = () => true,
+): Promise<ModelOutcome | undefined | "touched"> {
+  if (!untouched()) return "touched";
+  if (delivery.mode !== undefined && surface.setSessionMode) await surface.setSessionMode(sessionId, delivery.mode);
+  if (delivery.model === undefined) return untouched() ? undefined : "touched";
+  if (!untouched()) return "touched";
+  const model = await applyModel(surface, sessionId, delivery.model);
+  return untouched() ? model : "touched";
+}
+
+/**
+ * `project_session_set_model`: switch held session `targetSession` to the delivery's model, for that session only, and
+ * only between turns (owner decision 2026-12-18): a session that runs a turn or a command, has a queued prompt, or waits
+ * on a permission or question card keeps its model, and the report says why. On success the session's transcript says
+ * the assistant set it. Never sends a prompt.
+ */
+async function switchSessionModel(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
+  const sessionId = delivery.targetSession;
+  const value = delivery.model;
+  if (!sessionId || value === undefined) return { error: "invalid: a model switch needs a session and a model; nothing was changed" };
+  if (!(await surface.stillWanted(delivery.id))) return { error: "cancelled: the assistant chat that asked for the switch ended; nothing was changed" };
+  const kept = (reason: string): AssistantDeliveryReport => ({ sessionId, model: { value, applied: false, reason } });
+  const between = "a model is changed only between turns";
+  // Held from the checks until the switch returns: an operator send or queued prompt cannot slip in between.
+  const hold = surface.holdSession ? surface.holdSession(sessionId) : undefined;
+  if (hold === null) return kept(`the session is busy with another assistant delivery or is not open in this window; ${between}`);
+  try {
+    if (surface.waitingOnOperator?.(sessionId)) return kept(`the session waits on a permission or question card; ${between}`);
+    if (!surface.canStartTurn(sessionId)) return kept(`the session is running a turn or a command, or is not open in this window; ${between}`);
+    if ((surface.queuedPrompts?.(sessionId) ?? 0) > 0) return kept(`the session has a queued prompt; ${between}`);
+    return { sessionId, model: await applyModel(surface, sessionId, value, `Model set to ${value} by the assistant.`) };
+  } finally {
+    hold?.release();
+  }
+}
+
+/** Switches `sessionId` to `value` and says whether it runs on it now. */
+async function applyModel(surface: DeliverySurface, sessionId: string, value: string, switched?: string): Promise<ModelOutcome> {
+  if (!surface.setSessionModel) return { value, applied: false, reason: "this Keryx Desktop cannot switch a session's model" };
+  try {
+    const answer = switched === undefined ? await surface.setSessionModel(sessionId, value) : await surface.setSessionModel(sessionId, value, switched);
+    return answer === true ? { value, applied: true } : { value, applied: false, reason: answer };
+  } catch (error) {
+    return { value, applied: false, reason: errMessage(error) || "the model could not be set" };
+  }
 }
 
 // ---- the reply that goes back ------------------------------------------------------------------------------------

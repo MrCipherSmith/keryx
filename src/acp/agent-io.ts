@@ -116,10 +116,15 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   // `keryx acp --profile assistant` (flow 541): the assistant's own tools.
   projects_list: "read",
   sessions_list: "read",
+  project_requests_list: "read",
+  // Runs one allowlisted read-only keryx command in a project's root (`assistant-keryx.ts`).
+  keryx_query: "execute",
   // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
   project_session_send: "other",
   // Answers a request of a project session the assistant drives: no ACP kind says that either.
   project_request_answer: "other",
+  // Switches another project session's model: it reads, edits and runs nothing itself.
+  project_session_set_model: "other",
 };
 
 /**
@@ -133,8 +138,10 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
  *   `project_request_answer` answers a permission or question of a project session
  *                           the assistant chat drives (owner decision 2026-12-18): it
  *                           reads, edits and runs nothing itself.
+ *   `project_session_set_model` switches the model of a project session the assistant
+ *                           chat drives (owner decision 2026-12-18), through Keryx Desktop.
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer"]);
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer", "project_session_set_model"]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.

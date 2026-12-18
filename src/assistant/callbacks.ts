@@ -3,7 +3,9 @@
 // This is the ONLY place that turns Telegram input into an answer for a session, and the only place
 // that writes `decidedBy: "operator"`. A press or a reply is acted on when ALL of these hold:
 //
-//   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`);
+//   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`, or `ast:opt:<index>:<requestId>`
+//     for one option of a question, which answers that option only while the row's option at that index still has the
+//     id the posted button offered);
 //   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one. The
 //     allowlist and the chat are read from config.json on EVERY press and reply (`readLiveTelegram`),
 //     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
@@ -44,6 +46,7 @@
 // Limit, stated honestly: a press is verified by sender id and chat id, which is what Telegram's own
 // delivery gives us. It is not a cryptographic proof that a person pressed it.
 
+import path from "node:path";
 import { escapeHtml, isNotModified } from "../remote/format-html";
 import { isBotApiError, TELEGRAM_MAX_DOWNLOAD_BYTES, type BotApi, type BotCallbackQuery, type BotMessage, type BotUpdate } from "../remote/types";
 import { UpdatePoller, type PollerStatus } from "../remote/poller";
@@ -54,17 +57,21 @@ import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
   askArgsOf,
+  editCardMessages,
   finalText,
   isAskRow,
   listEscalatedIds,
   matchAskText,
   offeredVerbs,
   parseCallbackData,
+  pressedOption,
   readEscalation,
   requestSummary,
   sessionClosure,
   writeEscalation,
   type CloseOutcome,
+  type CopyEdit,
+  type EscalationCopy,
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
@@ -73,11 +80,13 @@ import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./jour
 import { acquireTelegramLock } from "./telegram-lock";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
-import { projectOfThread, topicProject } from "./project-topics";
+import { projectOfThread } from "./project-topics";
+import { sessionOfThread } from "./session-topics";
+import { ServiceTopics } from "../remote/service-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -85,6 +94,11 @@ const ANSWER_TEXT_MAX = 2_000;
 export const MAX_CLOSE_ATTEMPTS = 5;
 /** Wait after the first transient failure of that edit; it doubles with each further failure. */
 export const CLOSE_RETRY_BASE_MS = 5_000;
+
+/** A copy edit worth trying again: a network, server or rate-limit failure. "Not modified" and other refusals are final. */
+function copyEditRetryable(error: unknown): boolean {
+  return !isNotModified(error) && !(isBotApiError(error) && error.kind === "rejected");
+}
 
 /**
  * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
@@ -138,6 +152,10 @@ export interface CallbackHandler {
 }
 
 const OTHER_PROMPT = "Reply here with your answer to:";
+/** What an allowed user writing where the assistant does not read is told; the machine topic's name follows. */
+export const WRONG_PLACE_HINT = "The assistant does not read this topic. Write to it in";
+/** The hint is given at most once per thread in this time. */
+const HINT_EVERY_MS = 10 * 60_000;
 const COMMANDS_REFUSED = "Commands are not run from Telegram. Write the request in words.";
 const NOT_OPEN = "The assistant chat is not open in Keryx Desktop. Open Assistant there and send this again. Nothing was queued.";
 /** The echoed transcript has to fit a message with its icon. */
@@ -165,7 +183,7 @@ function closedBySession(reason: string | undefined): boolean {
  */
 function closedElsewhere(status: string, reason: string | undefined): boolean {
   if (status === "dropped") return closedBySession(reason);
-  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON);
+  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON || reason === ANSWERED_CONFIRMED_IN_CHAT_REASON);
 }
 
 function clip(text: string, max: number): string {
@@ -219,25 +237,87 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    * `failed`: network, server or rate limit, which a later attempt may get through. The resolution is what matters.
    */
   const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<"edited" | "unchanged" | "refused" | "failed"> => {
+    const edit = { text: finalText(record, label, closing), parseMode: "HTML" as const };
+    const owed: EscalationCopy[] = [];
     try {
-      await deps.bot.editMessageText({
-        chatId: record.chatId,
-        messageId: record.messageId,
-        text: finalText(record, label, closing),
-        parseMode: "HTML",
+      // The card in the machine topic and its copy in the session's topic end the same way.
+      await editCardMessages(deps.bot, record, edit, (error, copy) => {
+        event("copy-edit-failed", record.requestId);
+        if (copyEditRetryable(error)) owed.push(copy);
       });
       return "edited";
     } catch (error) {
       if (isNotModified(error)) return "unchanged";
       event("edit-failed", record.requestId);
       return isBotApiError(error) && error.kind === "rejected" ? "refused" : "failed";
+    } finally {
+      // A copy whose edit failed transiently keeps its buttons: the sweep edits it again.
+      if (owed.length > 0) owesCopyEdit(record.requestId, { ...edit, copies: owed, attempts: 0 });
+    }
+  };
+
+  /**
+   * Copies of closed cards whose closing edit failed transiently, by request id: the sweep retries them. Persisted on
+   * the record (`copyEdit`) too, so a restart picks them up; this map is what this process goes by.
+   */
+  const copyEdits = new Map<string, CopyEdit>();
+  /** When a copy edit that failed again may be tried next. In memory: a restart retries at once. */
+  const copyRetryAt = new Map<string, number>();
+
+  /** Write `record` with the copy edit it owes now (this process's view), never a stale one it was read with. */
+  const writeWithCopyEdit = (record: EscalationRecord): void => {
+    const owed = copyEdits.get(record.requestId);
+    const { copyEdit: _stale, ...rest } = record;
+    writeEscalation(owed === undefined ? rest : { ...rest, copyEdit: owed }, deps.dir);
+  };
+
+  /** Remember (and persist) the copies `requestId`'s card still owes its closing edit. Empty: forget it. */
+  const owesCopyEdit = (requestId: string, owed: CopyEdit | undefined): void => {
+    if (owed === undefined || owed.copies.length === 0) copyEdits.delete(requestId);
+    else copyEdits.set(requestId, owed);
+    const current = readEscalation(requestId, deps.dir);
+    if (current === undefined) return;
+    try {
+      writeWithCopyEdit(current);
+    } catch {
+      // The map still holds it for this process; a restart may not retry it.
+      event("record-failed", requestId);
+    }
+  };
+
+  /** A record read from disk may carry a copy edit an earlier process left owed: this process takes it over. */
+  const adoptCopyEdit = (record: EscalationRecord | undefined): void => {
+    if (record?.copyEdit !== undefined && !copyEdits.has(record.requestId)) copyEdits.set(record.requestId, record.copyEdit);
+  };
+
+  /** Try once more every copy edit that is due; give up on a copy after `MAX_CLOSE_ATTEMPTS` failed retries. */
+  const retryCopyEdits = async (): Promise<void> => {
+    for (const [id, owed] of [...copyEdits]) {
+      if ((copyRetryAt.get(id) ?? 0) > now()) continue;
+      const still: EscalationCopy[] = [];
+      for (const copy of owed.copies) {
+        try {
+          await deps.bot.editMessageText({ chatId: copy.chatId, messageId: copy.messageId, text: owed.text, ...(owed.parseMode === undefined ? {} : { parseMode: owed.parseMode }) });
+        } catch (error) {
+          if (copyEditRetryable(error)) still.push(copy);
+        }
+      }
+      const attempts = owed.attempts + 1;
+      if (still.length > 0 && attempts >= MAX_CLOSE_ATTEMPTS) event("copy-edit-gave-up", id);
+      if (still.length === 0 || attempts >= MAX_CLOSE_ATTEMPTS) {
+        copyRetryAt.delete(id);
+        owesCopyEdit(id, undefined);
+        continue;
+      }
+      copyRetryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
+      owesCopyEdit(id, { ...owed, copies: still, attempts });
     }
   };
 
   /** Mark the closing edit of `record` settled, so neither this process nor a restarted one edits it again. */
   const markClosed = (record: EscalationRecord, outcome: CloseOutcome): void => {
     try {
-      writeEscalation({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome }, deps.dir);
+      writeWithCopyEdit({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome });
     } catch {
       // Unmarked, the next sweep edits once more: the same state ("not modified" settles it) or the same refusal.
       event("record-failed", record.requestId);
@@ -277,6 +357,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       if (!openRows.has(id)) {
         // First sight of this id in this process: a record already marked closed needs nothing.
         const first = readEscalation(id, deps.dir);
+        adoptCopyEdit(first);
         if (first === undefined || first.closedAt !== undefined) {
           settledChecked.add(id);
           unsettled.delete(id);
@@ -293,6 +374,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       }
       if (status.status === "pending") continue;
       const record = readEscalation(id, deps.dir);
+      adoptCopyEdit(record);
       // An operator answer, an expiry and a failed record each edited the message when they closed the row.
       if (record === undefined || record.closedAt !== undefined || !closedElsewhere(status.status, status.resolution?.reason)) {
         settledChecked.add(id);
@@ -308,7 +390,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         if (attempts < MAX_CLOSE_ATTEMPTS) {
           retryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
           try {
-            writeEscalation({ ...record, closeAttempts: attempts }, deps.dir);
+            writeWithCopyEdit({ ...record, closeAttempts: attempts });
           } catch {
             // The count stays in `closeAttempts` through the backoff; a restart may then try once more than the cap.
             event("record-failed", id);
@@ -362,6 +444,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     record: EscalationRecord,
     answer: AssistantAnswer,
     press: { fromId: number; chatId: number },
+    option?: { id: string; label: string },
   ): Promise<"recorded" | "already" | "failed"> => {
     const resolved = resolveRequest(request.id, { status: "answered", answer, decidedBy: "operator", reason: "telegram" }, deps.dir);
     if (!resolved.ok) {
@@ -387,7 +470,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const target = answer.decision === "allow" && isAskRow(request) ? askAllowTarget(request) : undefined;
     const closing =
       answer.decision === "other"
-        ? `answered by you: ${clip(answer.text, 300)}`
+        ? `answered by you: ${clip(option === undefined ? answer.text : `${option.id}: ${option.label}`, 300)}`
         : answer.decision === "allow"
           ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
           : isAskRow(request) ? "dismissed by you" : "denied by you";
@@ -445,7 +528,21 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       return;
     }
 
+    if (parsed.verb === "opt") {
+      // The button names one option: it answers that option only while the row still has that id at that place.
+      const option = parsed.index === undefined ? undefined : pressedOption(read.request, record, parsed.index);
+      if (option === undefined) {
+        event("option-refused", `${parsed.requestId}: ${parsed.index ?? "?"}`);
+        await notice(query.id, "That option is not offered for this request.");
+        return;
+      }
+      const outcome = await commitAnswer(read.request, record, { decision: "other", text: option.id }, { fromId: query.from.id, chatId: chatId as number }, option);
+      await notice(query.id, outcome === "recorded" ? `Answered: ${clip(option.label, 120)}` : outcome === "already" ? "Already answered." : "Could not record the answer.");
+      return;
+    }
+
     if (parsed.verb === "other") {
+      const pressedIn = query.message?.message_thread_id;
       let promptThreadId: number;
       try {
         const prompt = await sendToAssistantTopic(
@@ -454,7 +551,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
             text: `${OTHER_PROMPT} ${projectName(read.request.project)} · ${requestSummary(read.request)}\nSend /cancel to stop.`,
             forceReply: { placeholder: "Your answer" },
           },
-          topicProject(read.request),
+          // The prompt goes where the button was pressed: the machine topic or the session's topic.
+          pressedIn === undefined ? undefined : { threadId: pressedIn },
         );
         promptThreadId = prompt.threadId;
       } catch {
@@ -481,35 +579,81 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
   };
 
+  /** When a thread (`""`: General) was last given the "write in the assistant's topic" hint. In memory only. */
+  const hinted = new Map<string, number>();
+
   /**
-   * A message an allowed user wrote in the machine topic or in a project topic, with no "Other answer" waiting for
-   * it, goes to the app's assistant chat (chat-mailbox.ts). A project topic's message carries its project, so the
-   * agent sends the work there. Messages anywhere else (General included) are not read.
+   * An allowed user wrote somewhere the assistant does not read (General, a topic it does not know, a closed one):
+   * a short hint says where to write, at most once per thread every `HINT_EVERY_MS`. Topics of the serve-side hub
+   * (`service-topics.json`) are that hub's, and are left alone.
+   */
+  const hintWhereToWrite = async (message: BotMessage, telegram: AssistantTelegramConfig, threadId: number | undefined): Promise<void> => {
+    if (threadId !== undefined) {
+      try {
+        const hub = new ServiceTopics(deps.dir === undefined ? {} : { dir: deps.dir });
+        hub.load();
+        if (hub.owns(telegram.chatId, threadId)) return;
+      } catch {
+        // Unreadable: no hub topic is known.
+      }
+    }
+    const key = String(threadId ?? "");
+    const last = hinted.get(key);
+    if (last !== undefined && now() - last < HINT_EVERY_MS) return;
+    hinted.set(key, now());
+    try {
+      await deps.bot.sendMessage({
+        chatId: message.chat.id,
+        text: `${WRONG_PLACE_HINT} “${telegram.topicName}”.`,
+        replyToMessageId: message.message_id,
+        ...(threadId === undefined ? {} : { messageThreadId: threadId }),
+      });
+    } catch {
+      event("hint-failed", String(message.message_id));
+    }
+  };
+
+  /**
+   * A message an allowed user wrote in the machine topic, in the topic of a driven session, or in a project topic of
+   * the earlier design, with no "Other answer" waiting for it, goes to the app's assistant chat (chat-mailbox.ts). A
+   * session topic's message carries its project and session, so the assistant knows which one is meant; it is never
+   * handed to the session itself. Anywhere else (General included) the writer is told where to write.
    */
   const handleChatMessage = async (message: BotMessage, fromId: number, text: string | undefined): Promise<void> => {
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
     const threadId = message.message_thread_id;
-    if (threadId === undefined) return;
     let project: { root: string; name: string } | undefined;
-    if (threadId !== readAssistantTopicId(deps.dir, telegram)) {
-      const record = projectOfThread(deps.dir, telegram.chatId, threadId);
-      if (record === undefined) return;
-      project = { root: record.project, name: record.name };
+    let session: { id: string; root: string; name: string } | undefined;
+    if (threadId === undefined || threadId !== readAssistantTopicId(deps.dir, telegram)) {
+      const driven = threadId === undefined ? undefined : sessionOfThread(deps.dir, telegram.chatId, threadId);
+      const legacy = threadId === undefined || driven !== undefined ? undefined : projectOfThread(deps.dir, telegram.chatId, threadId);
+      if (driven !== undefined && driven.closed !== true) session = { id: driven.sessionId, root: driven.project, name: driven.name };
+      else if (legacy !== undefined && legacy.closed !== true) project = { root: legacy.project, name: legacy.name };
+      else {
+        await hintWhereToWrite(message, telegram, threadId);
+        return;
+      }
     }
     // A late reply to an "Other answer" prompt is an answer nobody waits for, not a task.
     if (message.reply_to_message?.text?.startsWith(OTHER_PROMPT) === true) return;
     const topic = { bot: deps.bot, ...dirOption, telegram };
     const say = async (note: string, replyToMessageId?: number): Promise<void> => {
-      await sendToAssistantTopic(topic, { text: note, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) }, project?.root);
+      // Said in the topic the message was written in.
+      await sendToAssistantTopic(
+        topic,
+        { text: note, parseMode: "HTML", ...(replyToMessageId === undefined ? {} : { replyToMessageId }) },
+        session === undefined && project === undefined ? undefined : { threadId: threadId as number },
+      );
     };
     const voice = text === undefined ? (message.voice ?? message.audio) : undefined;
     const metaOf = (): IncomingMeta => ({
       chatId: message.chat.id,
       messageId: message.message_id,
-      threadId,
+      ...(threadId === undefined ? {} : { threadId }),
       ...(voice === undefined ? {} : { voice: true }),
       ...(project === undefined ? {} : { project: project.root }),
+      ...(session === undefined ? {} : { session: session.id }),
     });
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
@@ -518,7 +662,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         await say(escapeHtml(refusal));
         return;
       }
-      const projectTag = project === undefined ? "" : `[Telegram, project topic "${project.name.replace(/["\n\r]/g, " ")}" \u2014 ${project.root}] `;
+      const quoted = (name: string): string => name.replace(/["\n\r]/g, " ");
+      const projectTag =
+        session !== undefined
+          ? `[Telegram, topic of a project session you drive: project "${quoted(path.basename(session.root) || session.root)}" (${session.root}), session ${session.id} \u2014 the operator means this session. Do not send this text to the session unless the operator asks you to.] `
+          : project === undefined
+            ? ""
+            : `[Telegram, project topic "${quoted(project.name)}" \u2014 ${project.root}] `;
       // The model only sees text: without this it tells a speaker it cannot answer by voice, while the bridge does.
       const voiceTag = voice === undefined ? "" : `${VOICE_TASK_TAG} `;
       const prefixed = `${projectTag}${voiceTag}${task}`;
@@ -659,7 +809,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           await sendToAssistantTopic(
             { bot: deps.bot, ...dirOption, telegram },
             { text: "That is not one of the options, and this question takes no own answer. Press Other answer again and reply with an option id or label." },
-            topicProject(read.request),
+            message.message_thread_id === undefined ? undefined : { threadId: message.message_thread_id },
           );
         } catch {
           event("prompt-failed", waiting.requestId);
@@ -724,6 +874,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           if (!stillPending.has(id)) recordedDeadlines.delete(id);
         }
         report.settledInChat = await closeSettledBySession(stillPending);
+        // Copies whose closing edit failed: their buttons are taken away on a later pass.
+        await retryCopyEdits();
       } catch {
         event("sweep-failed", "");
       }

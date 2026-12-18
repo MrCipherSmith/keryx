@@ -30,7 +30,7 @@ import * as runtimeModule from "./telegram-runtime";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { saveAssistantBotToken } from "./telegram-config";
 import { acquireTelegramLock } from "./telegram-lock";
-import { makeDir, press, request, stubProvider, TELEGRAM } from "./telegram.test-helpers";
+import { makeDir, press, request, stubProvider, TELEGRAM, cardsSent } from "./telegram.test-helpers";
 import { FLOOR_CLASSES, REQUEST_CLASSES, type AssistantRequest } from "./types";
 
 let dir: string;
@@ -179,7 +179,7 @@ describe("AC5: relayed to the assistant topic without a model call, never answer
     const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: spy.propose }), dir, deadlineMs: DEADLINE_MS });
     expect(report.sent).toEqual([row.id]);
     expect(spy.calls()).toBe(0);
-    const text = api.sent[0]?.text ?? "";
+    const text = cardsSent(api)[0]?.text ?? "";
     expect(text).toContain("<i>self-request · ");
     expect(text.startsWith("🔐 <b>Allow?</b> · <b>Assistant chat</b>")).toBe(true);
     expect(text).not.toContain("Suggested answer");
@@ -350,7 +350,7 @@ describe("AC6: failure paths", () => {
     expect(row).toMatchObject({ asker: "assistant-chat", class: "self-request", tool: "_keryx/ask_user" });
     await escalatePending({ bot: api, telegram: TELEGRAM, provider: createAssistantProvider({ dir, propose: proposeSpy().propose }), dir, deadlineMs: DEADLINE_MS });
     // A floor-class question never offers Allow with one press.
-    const offered = (api.sent[0]?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1]);
+    const offered = (cardsSent(api)[0]?.inlineKeyboard ?? []).flat().map((button) => (button.callback_data ?? "").split(":")[1]);
     expect(offered).not.toContain("allow");
     desktop.resolve({ kind: "result", result: { answer: "b" } } as unknown as AcpClientRequestOutcome);
     expect((await raced).from).toBe("desktop");
@@ -523,7 +523,7 @@ describe("F-016: the relay probe and a running assistant agree", () => {
       expect(ticks.at(-1)?.telegram?.state).toBe("active");
 
       expect(submitRequest(request("relay1", { asker: "assistant-chat", class: "self-request", kind: "execute", tool: "shell_exec", args: "bun test", raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
-      await until(() => api.sent.length === 1, "the relayed row posted");
+      await until(() => cardsSent(api).length === 1, "the relayed row posted");
       expect(readEscalation("relay1", dir)).toMatchObject({ reason: "assistant-chat" });
     } finally {
       controller.abort();
@@ -786,7 +786,7 @@ describe("flow 542: a running assistant", () => {
     const running = startDaemon(api, ticks, controller);
     try {
       expect(submitRequest(request("relay2", { asker: "assistant-chat", class: "self-request", kind: "execute", tool: "shell_exec", args: "bun test", raisedAt: new Date().toISOString() }), dir)).toEqual({ ok: true });
-      await until(() => api.sent.length === 1, "the relayed row posted");
+      await until(() => cardsSent(api).length === 1, "the relayed row posted");
       expect(resolveRequest("relay2", { status: "dropped", reason: "answered-in-chat" }, dir)).toMatchObject({ ok: true });
       await until(() => ticks.some((tick) => tick.telegram?.settledInChat?.includes("relay2") === true), "a tick that reports the closed chat row");
     } finally {

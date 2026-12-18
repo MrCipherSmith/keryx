@@ -487,7 +487,7 @@ describe("createAcpAgentIo — project_session_send is not a command", () => {
     expect(ACP_TOOL_KIND_OTHER_EXCEPTIONS.has("project_session_send")).toBe(true);
     // The only exceptions, both the assistant's: every other roster tool keeps a kind of its own. `project_request_answer`
     // answers a project session's request; it reads, edits and runs nothing itself (owner decision 2026-12-18).
-    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send", "project_request_answer"]);
+    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send", "project_request_answer", "project_session_set_model"]);
     expect(toolKindFor("project_request_answer")).toBe("other");
     const asked: AcpPermissionRequest[] = [];
     const io = createAcpAgentIo("s1", () => undefined, async (request) => {

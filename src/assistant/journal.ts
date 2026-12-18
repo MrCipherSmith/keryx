@@ -43,7 +43,7 @@ export interface JournalDecision extends AssistantDecision {
   project: string;
   class: RequestClass;
   /** How the answer arrived: a Telegram press, Keryx Desktop's Status panel, or the assistant chat's own tool. */
-  via?: "telegram" | "desktop" | "assistant-chat";
+  via?: "telegram" | "desktop" | "assistant-chat" | "assistant-chat-confirmed";
   /** Why a request was dropped, or other free text for the reader. Redacted. */
   note?: string;
 }
@@ -70,7 +70,9 @@ export interface DecisionBase {
 export type OperatorPress =
   | { via: "telegram"; fromId: number; chatId: number }
   /** The operator answered in Keryx Desktop (`keryx assistant answer`, run by the local user's own app). */
-  | { via: "desktop" };
+  | { via: "desktop" }
+  /** The operator confirmed, on the assistant chat's approval card, an answer the chat relayed (`project_request_answer`). */
+  | { via: "assistant-chat-confirmed" };
 
 const NOTE_MAX = 500;
 const ANSWER_TEXT_MAX = 2_000;
@@ -132,7 +134,7 @@ export function journalUndelivered(base: DecisionBase & { note: string }, dir?: 
  */
 export function journalOperatorAnswer(base: DecisionBase & { answer: AssistantAnswer; press: OperatorPress }, dir?: string): JournalDecision {
   const { press } = base;
-  if (press.via === "telegram" ? !Number.isSafeInteger(press.fromId) || !Number.isSafeInteger(press.chatId) : press.via !== "desktop") {
+  if (press.via === "telegram" ? !Number.isSafeInteger(press.fromId) || !Number.isSafeInteger(press.chatId) : press.via !== "desktop" && press.via !== "assistant-chat-confirmed") {
     throw new Error("an operator answer needs a verified press");
   }
   const answer: AssistantAnswer = base.answer.decision === "other" ? { decision: "other", text: clean(base.answer.text, ANSWER_TEXT_MAX) } : { decision: base.answer.decision };

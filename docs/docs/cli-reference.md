@@ -600,10 +600,14 @@ differences:
   loading, `_keryx/hub_sessions`, `_keryx/hub_session_pull` and
   `_keryx/routing/get|set` use the workspace too and ignore the `cwd` the client
   sends; in the `shell` profile they keep reading the client's project.
-- **Tools:** the `shell` roster plus `projects_list` (the project registry:
-  name, path, projectId, state), `sessions_list` (the machine's live sessions
-  with the sources that saw them, and which sources answered) and
-  `project_session_send {project, text, newSession?}`. The `sessions_list`
+- **Tools:** the `shell` roster plus `projects_list` (the project registry
+  merged by path with the local projects Keryx Desktop states in the client →
+  agent notification `_keryx/assistant/desktop_projects {projects: [{path,
+  name?}]}`, each statement replacing the last: name, path, projectId when
+  registered, `registered`, `desktop`, `initialized`; a project whose folder
+  is gone is left out and counted in `missingFolders`), `sessions_list` (the
+  machine's live sessions with the sources that saw them, and which sources
+  answered) and `project_session_send {project, text, newSession?, model?}`. The `sessions_list`
   result is untrusted: session names are other processes' text, so a
   `project_session_send` later in the same turn asks the operator in every
   permission mode (`trust` and `auto` included). `project` may also be given
@@ -611,13 +615,34 @@ differences:
   approval is a tool call of ACP kind `other`. The send is gated by
   the session's permission mode like any other mutating tool; only after it
   is allowed does keryx send the agent → client request
-  `_keryx/assistant/send_to_project {sessionId, project, text, newSession}`
-  (`project` is the registry path), which the client answers `{opened: true,
-  sessionId?}` or `{opened: false, reason}`. keryx sends it only to a client
-  that set `clientCapabilities._meta.keryx.assistantSendToProject: true` at
-  `initialize`; for any other client, and for a project the registry does
-  not hold, the tool returns an error and nothing is asked or sent. The
+  `_keryx/assistant/send_to_project {sessionId, project, text, newSession,
+  mode?, model?}` (`project` is the project's path; `model`, for a new
+  session only, is the one the call names, else keryx shell's saved
+  provider/model read at the send, else the chat session's own; none when
+  that value is not a model value of at most 200 characters without control
+  characters), which the client answers `{opened: true, sessionId?, model?:
+  {value, applied, reason?}}` or `{opened: false, reason}`. The tool result
+  of a new session carries `model` and `modelSource` (`requested`,
+  `project-default` or `chat`), or `model: "default"` and `modelNote` when
+  the session could not run it or none was sent. keryx sends it only to a
+  client that set `clientCapabilities._meta.keryx.assistantSendToProject: true`
+  at `initialize`; for any other client, and for a project neither list
+  holds or whose folder is gone, the tool returns an error and nothing is
+  asked or sent. A client switches the new session with
+  `session/set_config_option` and `_meta.keryx.rememberModel: false`, which
+  changes that session's model without saving it as the default for new
+  sessions. The
   request is listed in `_meta.keryx.extensions` of this profile only.
+  `project_session_set_model {project, session?, model}` switches an open
+  project session the chat sent work to (queued sends included) onto another
+  provider/model, for that session only: the same request goes out marked
+  `{setModel: true, projectSessionId, model, text: ""}`, and the client
+  answers `{opened: true, sessionId, model: {value, applied, reason?}}`. It
+  is refused, with nothing sent, when the session waits on a question or
+  permission card keryx knows of; the client refuses it (`applied: false`)
+  while the session runs a turn or a command or has a queued prompt. The tool
+  result is `{applied, model, sessionId, reason?}`. It is `write`-risk like
+  the send, with an ACP kind of `other`; the saved default model never changes.
 
   Desktop answers once per request: `{opened: true, sessionId, queued?: true,
   paused?: true}` or `{opened: false, reason}`. When the project's session is
@@ -3459,7 +3484,9 @@ Settings → Assistant, or with `KERYX_ASSISTANT=0` in the app's environment.
 keryx assistant start
 keryx assistant stop
 keryx assistant status [--json]
-keryx assistant pending [--json]
+keryx assistant pending [--session <session-id>] [--json]
+keryx assistant answer <request-id> allow|deny|answer [--json]
+keryx assistant answer <request-id> option <id|label|number> [--json]
 keryx assistant history [--json]
 keryx assistant revoke <request-id> --reason "<why>"
 keryx assistant telegram set-token
@@ -3478,7 +3505,9 @@ keryx assistant rights set [--expected-revision <n>] < rights.json
 | `start` | Start the assistant as a detached background process. Says so when one already runs for this machine. |
 | `stop` | Send `SIGTERM` and wait for the process to exit. It is never killed by force: a process that does not exit is reported, and you decide. |
 | `status` | Whether it runs (and its pid), whether its Telegram bot is set up and the Telegram chat id saved for it, which session sources it covers, the sessions it sees with their pending counts, and the pending requests. |
-| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. |
+| `pending` | The requests waiting for an answer, oldest first: id, time, class, tool, project and session. `--session <session-id>` keeps the rows of one session. |
+| `answer <request-id> allow\|deny\|answer` | Answer a pending request as you: `allow` or `deny` a permission, `deny` (cancel) a question, or `answer` with the text on standard input (an option's id or label, or own words when the question takes them). It runs only at a terminal or from Keryx Desktop's Status panel; an agent's `shell_exec` of it asks in every mode. The first answer wins; a refusal exits 1 with its reason and writes nothing. `--json` prints `{ ok: true }` (with `option` when one was chosen) or `{ ok: false, reason }`. |
+| `answer <request-id> option <id\|label\|number>` | Answer a question with one of its options, named strictly: its id, its exact label, or its 1-based number. Anything else is refused with the list of options. Gated as `answer`; `--json` prints `{ ok: true, option: { id, label } }`. |
 | `history` | The last requests the assistant relayed, newest first (at most 40): time, project, session title, the command or question (redacted), the outcome (`waiting`, `allowed`, `denied`, `dismissed`, `answered`, `settled`, `expired`, `undelivered`, `closed`) and where it was answered (`Telegram`, `assistant chat` or `session`). `--json` prints `{ entries: [...] }`, the shape Desktop reads. Built from the decision journal. |
 | `revoke <request-id> --reason "<why>"` | Mark a recorded operator answer as revoked in the assistant's own decision journal. The reason is required. The session already acted on the answer; nothing is undone there. A request that was only escalated or dropped has no answer to revoke. |
 | `telegram set-token` | Store the assistant's bot token in an owner-only file. The token is read from standard input (`printf '%s' "$TOKEN" \| keryx assistant telegram set-token`) or, on a terminal, from a prompt that does not echo it. It is never printed. |

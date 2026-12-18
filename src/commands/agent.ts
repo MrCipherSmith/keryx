@@ -7,6 +7,7 @@ import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStep
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
+import { shellReadOnly } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
 //
@@ -170,7 +171,25 @@ export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_sen
  * every dangerous request for the operator (src/assistant/request-answer.ts). Scoped per source: it is not lifted by a
  * child's message, and the child channel's tools are not lifted by a project request.
  */
-export const PROJECT_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_request_answer"]);
+export const PROJECT_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_request_answer", "project_requests_list"]);
+/**
+ * The tools whose (untrusted) results carry the driven project sessions' requests themselves (the list; an answer's
+ * option label or refusal naming the options): they latch the same source as a request turn (`project-request`), so
+ * `project_request_answer` stays usable after them, as in a request turn.
+ */
+export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_requests_list", "project_request_answer"]);
+/**
+ * The assistant chat's request turn may also run a read-only shell command without the operator (owner decision
+ * 2026-12-18), judged fail-closed by `shellReadOnly` (src/assistant/shell-answerable.ts): a lookup such as `git status`
+ * must not stall the turn on an approval. Anything else still asks.
+ */
+const READ_ONLY_SHELL_TOOL = "shell_exec";
+
+/** The `shell_exec` call's command is read-only (`shellReadOnly`); false when the input cannot be read. */
+function readOnlyShellCommand(rawInput: string): boolean {
+  const command = parseToolInput(rawInput)["command"];
+  return typeof command === "string" && shellReadOnly(command).ok;
+}
 
 /** Whose managed text holds a call back: what the model and the operator are told. */
 export type UntrustedSource = "external" | "child-message" | "project-request";
@@ -1222,6 +1241,20 @@ export interface RunAgentTurnResult {
    * child as `STATUS: RATE_LIMITED`, the signal the review orchestrator halves its wave on.
    */
   rateLimited?: { retryAfterMs?: number };
+  /**
+   * The turn ended because a model call failed (a provider error or a transport failure) and nothing retried it.
+   * `message` is what the `[error]` note said, redacted. A host that shows the turn elsewhere (the assistant chat's
+   * Telegram mirror) reports the turn failed with it instead of as one that ended without a reply.
+   */
+  providerError?: { message: string; kind?: string };
+}
+
+/** The `providerError` result of a turn that ended on `error` (or on the transport failure `cause`). */
+function providerErrorResult(error: NormalizedError | undefined, cause?: unknown): Pick<RunAgentTurnResult, "providerError"> {
+  if (error === undefined && cause === undefined) return {};
+  const raw = error !== undefined ? (error.message || error.kind) : cause instanceof Error ? cause.message : String(cause);
+  const message = redactSensitiveText(raw).trim() || "provider error";
+  return { providerError: { message, ...(error?.kind === undefined ? {} : { kind: error.kind }) } };
 }
 
 /** The `rateLimited` result for a turn that ended on `error`, or nothing when the error was not a load refusal. */
@@ -3794,7 +3827,7 @@ async function runAgentTurnCore(
   // Which managed text the turn holds, kept apart: each lifts only its own tools (a child's message the channel's, a
   // project session's request `project_request_answer`). Both in one turn lift neither.
   let childTextSeen = childMessageAtTurnStart;
-  const projectRequestSeen = managedSessionPrompt;
+  let projectRequestSeen = managedSessionPrompt;
   // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
   // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
   // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
@@ -4233,6 +4266,7 @@ async function runAgentTurnCore(
     let pendingOverflowError: NormalizedError | undefined;
     // The provider error the round's final attempt ended on, read after the attempt loop.
     let roundError: NormalizedError | undefined;
+    let roundTransportCause: unknown;
 
     let recoveryAttempt = 0;
     // Separate from generic recovery; reset only after a completed round.
@@ -4442,7 +4476,7 @@ async function runAgentTurnCore(
             if (["authentication", "invalid_request"].includes(attemptError?.kind ?? "") || /\b403\b/.test(attemptError?.message ?? "")) {
               system("Check /connect and your provider account, model entitlement and access policy; reconnect after correcting access. This error is not retried automatically.\n");
             }
-            return { finishReason: "interrupted" };
+            return { finishReason: "interrupted", ...providerErrorResult(attemptError, transportCause) };
           }
         } else if (assistantMessage !== undefined) {
           history.push(assistantMessage);
@@ -4450,6 +4484,7 @@ async function runAgentTurnCore(
       }
       attemptComplete = !errored;
       roundError = attemptError;
+      roundTransportCause = transportCause;
       break;
     }
 
@@ -4548,7 +4583,7 @@ async function runAgentTurnCore(
         }
         system(formatProviderErrorMessage(pendingOverflowError));
       }
-      return rateLimitedResult(roundError);
+      return { ...rateLimitedResult(roundError), ...providerErrorResult(pendingOverflowError ?? roundError, roundTransportCause) };
     }
     overflowRetried = false;
     let reviewScan: ReturnType<typeof scanReviewGate> | undefined;
@@ -5078,9 +5113,14 @@ async function runAgentTurnCore(
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
       // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
+      // A read-only shell command in a turn whose only untrusted text is a project session's request: a lookup, not an act.
+      const readOnlyShellOnProjectRequest =
+        !untrustedFromOtherSources && !childTextSeen && projectRequestSeen && call.name === READ_ONLY_SHELL_TOOL &&
+        readOnlyShellCommand(call.input);
       const childChannelCallOnChildText =
-        !untrustedFromOtherSources &&
-        ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen));
+        readOnlyShellOnProjectRequest ||
+        (!untrustedFromOtherSources &&
+          ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen)));
       const untrustedOrigin =
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
@@ -5291,8 +5331,11 @@ async function runAgentTurnCore(
       if (untrusted) {
         untrustedContentSeen = true;
         // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
-        if (call.name !== "child_wait") untrustedFromOtherSources = true;
-        else childTextSeen = true;
+        // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
+        // same source as a request turn.
+        if (call.name === "child_wait") childTextSeen = true;
+        else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
+        else untrustedFromOtherSources = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
@@ -6764,7 +6807,7 @@ async function executeCallUnbounded(
     // `credentials`: every mode, `auto` included, asks.
     let card: readonly string[] | undefined;
     let cardTitle: string | undefined;
-    if (tool.confirmation !== undefined) {
+    if (tool.confirmation !== undefined && tool.confirmationApplies?.(input) !== false) {
       const confirmation = await tool.confirmation(input);
       if ("error" in confirmation) {
         return { output: `${call.name} refused: ${confirmation.error}`, isError: true };

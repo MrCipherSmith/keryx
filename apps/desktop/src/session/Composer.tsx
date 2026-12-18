@@ -18,6 +18,8 @@ import { appendDictation } from "./speech";
 export interface ComposerHandle {
   focus(): void;
   hasDrafts(): boolean;
+  /** Something is typed or attached for `sessionId` (or waits for the next session): it is the operator's, not empty. */
+  hasDraftFor(sessionId: string): boolean;
   /** Prefill the target session independently of which session the view has rendered. */
   setText(text: string, sessionId?: string): void;
   /** Add dictated text to the end of the draft on screen. */
@@ -204,6 +206,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   useLayoutEffect(() => onDraftsChange?.(hasDrafts), [hasDrafts, onDraftsChange]);
   useImperativeHandle(ref, () => ({
     focus: () => area.current?.focus(),
+    hasDraftFor: (target: string) =>
+      draftOf(drafts, target) !== "" || draftOf(drafts, null) !== "" || attachments.length > 0 || (target === sessionId && localDraft.hasDrafts),
     hasDrafts: () => hasDrafts,
     setText: (t: string, targetSessionId?: string) => {
       const target = targetSessionId ?? draftKey;
