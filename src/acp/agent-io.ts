@@ -354,6 +354,8 @@ export function createAcpAgentIo(
         // carried is superseded here and again by the result update.
         status: "pending",
         rawInput: tryParseJson(input),
+        // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
+        ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
         ...(ioOptions.permissionReasons === true
           ? { _meta: { keryx: { reasons: acpPermissionReasons(meta), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
           : {}),

@@ -136,6 +136,11 @@ export interface InteractiveTool {
    * project the registry does not hold, flow 541); synchronous, with no side effect.
    */
   refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
+  /**
+   * One line, in keryx's words, saying what a `write`-risk call acts on, shown on its approval (`ApprovalMeta.summary`):
+   * the assistant's `project_request_answer` names the request it answers. Synchronous, with no side effect.
+   */
+  approvalSummary?: (input: Record<string, unknown>) => string | undefined;
 }
 
 /** Read-file output cap so a tool result stays modest. */

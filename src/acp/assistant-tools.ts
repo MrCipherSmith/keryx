@@ -117,6 +117,8 @@ export interface AcpAssistantToolsInput {
   readonly projectRequests?: {
     readonly check: (requestId: string, input: AnswerInput) => { readonly ok: true } | { readonly ok: false; readonly reason: string };
     readonly answer: (requestId: string, input: AnswerInput) => AnswerResult;
+    /** One line naming the request (project and what it asks), for the approval card; undefined when unknown. */
+    readonly summary?: (requestId: string) => string | undefined;
   };
   /**
    * The client returns the project session's reply as a later turn (`assistant-project-replies.ts`): a send's result
@@ -446,6 +448,15 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput): InteractiveTool
       risk: "write",
     },
     refuseBeforeApproval: check,
+    approvalSummary: (input) => {
+      const parsed = parseAnswerInput(input);
+      if (!parsed.ok) return undefined;
+      const about = deps.projectRequests?.summary?.(parsed.value.requestId);
+      if (about === undefined) return undefined;
+      const { verb, text } = parsed.value.answer;
+      const what = verb === "answer" ? `Answer "${display(text ?? "")}" to` : verb === "allow" ? "Allow" : "Deny";
+      return `${what} ${about}`;
+    },
     invoke: async (input) => {
       const refused = check(input);
       if (refused !== undefined) return refused;

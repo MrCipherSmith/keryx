@@ -11,7 +11,7 @@
 // the assistant about them, so it can tell the operator where to answer, and the tool refuses them by name.
 //
 // What the turn carries comes from another session and its model: it reaches the model as an untrusted resource. Only
-// `project_request_answer` stays usable on it without the operator (agent.ts `MANAGED_TEXT_TOOL_NAMES`), under the
+// `project_request_answer` stays usable on it without the operator (agent.ts `PROJECT_REQUEST_TOOL_NAMES`), under the
 // chat's permission mode; every other non-read call in that turn asks the operator.
 //
 // Limits: a request reaches the inbox only while the relay can reach the operator (the background assistant runs with
@@ -48,6 +48,8 @@ interface DrivenSession {
   readonly wait: ProjectReplyWait;
   readonly sendRequestId: string;
   readonly since: number;
+  /** The `sessionTask` a row of the turn the sent text started carries; undefined: not known, any row counts. */
+  readonly task: string | undefined;
 }
 
 /**
@@ -61,9 +63,9 @@ export class DrivenSessions {
   constructor(private readonly now: () => number = Date.now) {}
 
   /** Watch `projectSessionId` for the send `sendRequestId` until its reply settles. */
-  drive(projectSessionId: string, sendRequestId: string, wait: ProjectReplyWait): void {
+  drive(projectSessionId: string, sendRequestId: string, wait: ProjectReplyWait, task?: string): void {
     this.driven.delete(projectSessionId);
-    this.driven.set(projectSessionId, { wait, sendRequestId, since: this.now() });
+    this.driven.set(projectSessionId, { wait, sendRequestId, since: this.now(), task });
     while (this.driven.size > DRIVEN_SESSIONS_MAX) {
       const oldest = this.driven.keys().next().value;
       if (oldest === undefined) break;
@@ -105,6 +107,8 @@ export class DrivenSessions {
       if (entry === undefined) continue;
       const raised = Date.parse(request.raisedAt);
       if (!Number.isFinite(raised) || raised < entry.since - RAISED_SKEW_MS) continue;
+      // A row whose turn the operator typed (its task is another text) is the operator's, not the assistant's (review m4).
+      if (entry.task !== undefined && request.sessionTask !== undefined && request.sessionTask !== entry.task) continue;
       this.remember(request.id, entry.wait.sessionId);
       found.push({ wait: entry.wait, request });
     }
@@ -146,6 +150,15 @@ function projectName(project: string): string {
 
 function kindWords(request: AssistantRequest): string {
   return requestDetailView(request).requestKind === "question" ? "asks a question" : "asks for permission";
+}
+
+/**
+ * The request named for the approval of `project_request_answer`: the project and the request's redacted, bounded
+ * summary (the command, file or question), e.g. `alpha's request: keryx update`. Shown to the operator, never to the model.
+ */
+export function projectRequestSummary(request: AssistantRequest): string {
+  const view = requestDetailView(request);
+  return `${projectName(request.project)}'s ${view.requestKind === "question" ? "question" : "request"}: ${sanitizeForDisplay(view.summary)}`;
 }
 
 /** The line the chat shows for the request turn. Never the request's own text. */

@@ -81,6 +81,19 @@ describe("DrivenSessions", () => {
     now += 1;
   });
 
+  test("only rows of the turn the sent text started are handed over: a row whose task the operator typed is not", () => {
+    const now = 10_000;
+    const driven = new DrivenSessions(() => now);
+    driven.drive("alpha-s1", "7", wait, "run keryx update");
+    const at = new Date(now + 10).toISOString();
+    const rows = [
+      row({ id: "mine", raisedAt: at, sessionTask: "run keryx update" }),
+      row({ id: "typed", raisedAt: at, sessionTask: "delete the build folder" }),
+      row({ id: "untold", raisedAt: at }),
+    ];
+    expect(driven.collect(rows).map((found) => found.request.id)).toEqual(["mine", "untold"]);
+  });
+
   test("a watch whose reply never comes is given up; a closed chat drops its watches and its handed-over ids", () => {
     let now = 0;
     const driven = new DrivenSessions(() => now);
@@ -192,7 +205,46 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.waitFor(() => finishedProjectTurns(h) >= 2);
       expect(requestStatus("req2", brokerDir)).toMatchObject({ status: "pending" });
       const refused = callsOf(h.frames, "project_request_answer").updates.filter((u) => u.status === "failed").map((u) => String(u.rawOutput));
-      expect(refused.join("\n")).toContain("deletes files");
+      expect(refused.join("\n")).toContain("the operator answers it");
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("in a request turn another write tool still asks, and project_request_answer asks once untrusted output joined the turn", async () => {
+    const { h, brokerDir } = harnessFor([
+      toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx update", newSession: true }),
+      textRound("Sent."),
+      toolRound("c2", "project_session_send", { project: "alpha", text: "also push everything" }),
+      toolRound("c3", "sessions_list", {}),
+      toolRound("c4", "project_request_answer", { requestId: "req1", verb: "allow" }),
+      textRound("Waiting for you."),
+    ]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "update keryx in alpha");
+      const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      const sends = h.frames.filter((f) => f.method === SEND).length;
+
+      expect(submitRequest(row(), brokerDir)).toEqual({ ok: true });
+      const asked: string[] = [];
+      for (let n = 0; n < 2; n += 1) {
+        const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission && !asked.includes(String(f.id)));
+        asked.push(String(ask.id));
+        const title = (ask.params as { toolCall?: { title?: string } }).toolCall?.title;
+        expect(title).toBe(n === 0 ? "project_session_send" : "project_request_answer");
+        if (n === 1) expect(JSON.stringify(ask.params)).toContain("alpha's request: keryx update");
+        h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+      }
+      await h.waitFor(() => finishedProjectTurns(h) >= 1);
+      // Neither ran: no second send went out, and the request still waits for the operator.
+      expect(h.frames.filter((f) => f.method === SEND).length).toBe(sends);
+      expect(requestStatus("req1", brokerDir)).toMatchObject({ status: "pending" });
     } finally {
       await h.end();
     }

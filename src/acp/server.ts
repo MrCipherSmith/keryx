@@ -21,8 +21,9 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { answerRequest, checkAnswer } from "../assistant/request-answer";
-import { DRIVEN_POLL_MS, DrivenSessions, projectRequestNotice, readPendingRows } from "./assistant-project-requests";
-import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { readRequest } from "../assistant/store";
+import { DRIVEN_POLL_MS, DrivenSessions, projectRequestNotice, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -1203,6 +1204,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
     const { project, newSession } = request;
+    // What a request raised in the turn this text starts carries as its task: only those are handed to this chat.
+    const sentTask = sessionTaskField(request.text).sessionTask;
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
@@ -1218,7 +1221,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // A queued text is not watched: what the session raises before it is sent belongs to the turn it waits behind.
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind === "result" && typeof projectSessionId === "string" && answer?.["queued"] !== true && projectReplies.awaits(requestId)) {
-        drivenSessions.drive(projectSessionId, requestId, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
+        drivenSessions.drive(projectSessionId, requestId, { sessionId, project, ...(topic !== undefined ? { topic } : {}) }, sentTask);
         watchDriven();
       }
     };
@@ -1282,6 +1285,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         return checked.ok ? { ok: true } : checked;
       },
       answer: (requestId, input) => mine(requestId) ?? answerRequest(requestId, input, "assistant", deps),
+      summary: (requestId) => {
+        if (mine(requestId) !== undefined) return undefined;
+        const read = readRequest(requestId, brokerDir);
+        return read.ok ? projectRequestSummary(read.request) : undefined;
+      },
     };
   };
 
@@ -1529,6 +1537,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       emitSessionSyncSignal({ type: "session-finalized", handle: held.handle, surface: "desktop", interactive: true });
     }
     registry.release(sessionId);
+    // The chat no longer runs here: the project sessions it drove are not watched for it, and the requests handed to it
+    // can no longer be answered by it (review m3).
+    drivenSessions.dropAssistantSession(sessionId);
     lastUsed.delete(sessionId);
     for (const [dir, owner] of planDirSessions) {
       if (owner === sessionId) planDirSessions.delete(dir);

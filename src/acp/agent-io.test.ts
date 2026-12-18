@@ -485,8 +485,10 @@ describe("createAcpAgentIo — project_session_send is not a command", () => {
   test("its kind is `other`, listed as a deliberate exception, and the approval asked for it says so", async () => {
     expect(toolKindFor("project_session_send")).toBe("other");
     expect(ACP_TOOL_KIND_OTHER_EXCEPTIONS.has("project_session_send")).toBe(true);
-    // The only exception: every other roster tool keeps a kind of its own.
-    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send"]);
+    // The only exceptions, both the assistant's: every other roster tool keeps a kind of its own. `project_request_answer`
+    // answers a project session's request; it reads, edits and runs nothing itself (owner decision 2026-12-18).
+    expect([...ACP_TOOL_KIND_OTHER_EXCEPTIONS]).toEqual(["project_session_send", "project_request_answer"]);
+    expect(toolKindFor("project_request_answer")).toBe("other");
     const asked: AcpPermissionRequest[] = [];
     const io = createAcpAgentIo("s1", () => undefined, async (request) => {
       asked.push(request);
@@ -495,5 +497,17 @@ describe("createAcpAgentIo — project_session_send is not a command", () => {
     await io.requestApproval?.("project_session_send", '{"project":"/work/alpha","text":"run the tests"}');
     expect(asked[0]?.toolCall.kind).toBe("other");
     expect(asked[0]?.toolCall.title).toBe("project_session_send");
+  });
+
+  test("project_request_answer's approval is `other` too, and shows keryx's summary of the request it answers", async () => {
+    const asked: AcpPermissionRequest[] = [];
+    const io = createAcpAgentIo("s1", () => undefined, async (request) => {
+      asked.push(request);
+      return { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } };
+    });
+    await io.requestApproval?.("project_request_answer", '{"requestId":"r1","verb":"allow"}', { fingerprint: "f1", destructive: false, summary: "Allow alpha: keryx update" });
+    expect(asked[0]?.toolCall.kind).toBe("other");
+    expect(asked[0]?.toolCall.title).toBe("project_request_answer");
+    expect(JSON.stringify(asked[0]?.toolCall)).toContain("Allow alpha: keryx update");
   });
 });

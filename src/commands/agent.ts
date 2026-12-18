@@ -165,19 +165,28 @@ const DURABLE_READ_TOOL_NAMES = new Set(["workspace_create", "workspace_propose"
  */
 export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_send", "child_stop", "child_wait", "child_list"]);
 /**
- * The tools a turn holding only managed text (a managed child's message, or a request a project session the assistant
- * drove raised) may still call without the operator: the child channel's, and the assistant chat's
- * `project_request_answer`, whose own rule keeps every dangerous request for the operator (src/assistant/request-answer.ts).
+ * The tool a turn holding only a driven project session's request (the assistant chat's request turn,
+ * `assistant-project-requests.ts`) may still call without the operator: `project_request_answer`, whose own rule keeps
+ * every dangerous request for the operator (src/assistant/request-answer.ts). Scoped per source: it is not lifted by a
+ * child's message, and the child channel's tools are not lifted by a project request.
  */
-export const MANAGED_TEXT_TOOL_NAMES: ReadonlySet<string> = new Set([...CHILD_CHANNEL_TOOL_NAMES, "project_request_answer"]);
+export const PROJECT_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_request_answer"]);
+
+/** Whose managed text holds a call back: what the model and the operator are told. */
+export type UntrustedSource = "external" | "child-message" | "project-request";
 
 /**
  * What the model reads when a call was held back by untrusted content in the turn. The text names the source: a
  * web page or tool output, or, when that is all the turn holds, a message of one of the session's managed children
  * (keryx-external-child-channel §6.1).
  */
-export function untrustedDenialText(source: "external" | "child-message", unattended = false): string {
-  const what = source === "child-message" ? "a managed child's message" : "external web content";
+export function untrustedDenialText(source: UntrustedSource, unattended = false): string {
+  const what =
+    source === "child-message"
+      ? "a managed child's message"
+      : source === "project-request"
+        ? "a project session's request"
+        : "external web content";
   return unattended
     ? `tool blocked: ${what} cannot authorize further tool calls in this turn`
     : `tool blocked: ${what} cannot authorize this call, and the user did not authorize it either`;
@@ -314,6 +323,11 @@ export interface ApprovalMeta {
    * an approver titles its dialog with it; absent, a card is `schedule_create`'s and keeps its own wording.
    */
   cardTitle?: string;
+  /**
+   * What the call acts on, in keryx's words rather than the model's input (`InteractiveTool.approvalSummary`): the
+   * assistant's `project_request_answer` names the project session's request it answers. An approver shows it.
+   */
+  summary?: string;
   /**
    * Flow 306 (W6 T9): a `PreToolUse` lifecycle hook tightened this call's own
    * risk-gate decision to `ask` (a mode that would otherwise have resolved
@@ -1047,7 +1061,7 @@ export interface RunAgentTurnOptions {
   /**
    * With `untrustedPrompt`: whose text the untrusted part is. `managed-session`: only what a project session this
    * session drove raised (the assistant chat's request turn, `assistant-project-requests.ts`). It is kept apart like a
-   * managed child's message: the tools in {@link MANAGED_TEXT_TOOL_NAMES} stay usable on it under the permission mode,
+   * managed child's message: the tools in {@link PROJECT_REQUEST_TOOL_NAMES} stay usable on it under the permission mode,
    * every other non-read call still asks. Absent: external content, which gates every non-read call.
    */
   untrustedPromptSource?: "managed-session";
@@ -3777,6 +3791,10 @@ async function runAgentTurnCore(
   let untrustedFromOtherSources =
     options.origin === "agent-message" || options.origin === "terminal-results" || (options.untrustedPrompt === true && !managedSessionPrompt) || externalReportAtTurnStart;
   let untrustedContentSeen = untrustedFromOtherSources || childMessageAtTurnStart || managedSessionPrompt;
+  // Which managed text the turn holds, kept apart: each lifts only its own tools (a child's message the channel's, a
+  // project session's request `project_request_answer`). Both in one turn lift neither.
+  let childTextSeen = childMessageAtTurnStart;
+  const projectRequestSeen = managedSessionPrompt;
   // keryx-external-child-channel D-27: `untrustedContentSeen` is the latch every non-read call obeys.
   // `untrustedFromOtherSources` is the same latch without what this session's own managed children said (their
   // messages and `child_wait`'s result). While only children's text is in the turn, the channel's own tools
@@ -5058,13 +5076,15 @@ async function runAgentTurnCore(
       // result exists, and a spawned child cannot be un-spawned by a later refusal.
       const isPureReadTool = risk === "read" && !DURABLE_READ_TOOL_NAMES.has(call.name);
       // D-27: the channel's own tools are not held back by what this session's children said, only by other sources.
-      const childChannelCallOnChildText = MANAGED_TEXT_TOOL_NAMES.has(call.name) && !untrustedFromOtherSources;
+      const childChannelCallOnChildText =
+        !untrustedFromOtherSources &&
+        ((CHILD_CHANNEL_TOOL_NAMES.has(call.name) && !projectRequestSeen) || (PROJECT_REQUEST_TOOL_NAMES.has(call.name) && !childTextSeen));
       const untrustedOrigin =
         !isPureReadTool && untrustedContentSeen && !childChannelCallOnChildText && !isFloorExemptMcpCall(call, io.mcpFloorExempt);
       // No human can answer in unattended mode; neither auto nor a risk gate
       // may lift this floor. Interactive calls combine both asks in executeCall.
       // What the latch holds: only what this session's managed children said, or anything else as well.
-      const untrustedSource = untrustedFromOtherSources ? "external" : "child-message";
+      const untrustedSource: UntrustedSource = untrustedFromOtherSources ? "external" : childTextSeen ? "child-message" : "project-request";
       if (untrustedOrigin && deps.unattended === true) {
         const result: InteractiveToolResult = {
           output: untrustedDenialText(untrustedSource, true),
@@ -5072,8 +5092,8 @@ async function runAgentTurnCore(
         };
         io.onUnattendedDenial?.(
           call.name,
-          untrustedSource === "child-message"
-            ? "a managed child's message in this turn cannot authorize the call"
+          untrustedSource !== "external"
+            ? `${untrustedSource === "child-message" ? "a managed child's message" : "a project session's request"} in this turn cannot authorize the call`
             : "untrusted external content in this turn cannot authorize the call",
         );
         io.onToolResult?.(call.name, result);
@@ -5270,6 +5290,7 @@ async function runAgentTurnCore(
         untrustedContentSeen = true;
         // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
         if (call.name !== "child_wait") untrustedFromOtherSources = true;
+        else childTextSeen = true;
       }
       if (options.slateSession !== undefined && options.slateSession.opened === true) {
         // SLATE-2a per-tool-call Anchors tracking (AC4): "tool call
@@ -6350,7 +6371,7 @@ async function executeCallUnbounded(
   // keryx-external-child-channel §2.6: the child channel's publish floor (`AgentDeps.publishFloor`).
   publishFloor?: AgentDeps["publishFloor"],
   // What `untrustedOrigin` stands for, so the denial names it: a managed child's message when that is all the turn holds.
-  untrustedSource: "external" | "child-message" = "external",
+  untrustedSource: UntrustedSource = "external",
 ): Promise<InteractiveToolResult> {
   const mark = (name: string): void => {
     if (stage !== undefined) stage.current = name;
@@ -6802,6 +6823,7 @@ async function executeCallUnbounded(
       onAutoApproved?.(call.name, call.input, { destructive, credentials });
     } else {
       const fingerprint = toolCallHash(call.name, call.input);
+      const summary = tool.approvalSummary?.(input);
       const response =
         requestApproval === undefined
           ? false
@@ -6809,6 +6831,7 @@ async function executeCallUnbounded(
               fingerprint,
               risk,
               destructive,
+              ...(summary !== undefined && summary.length > 0 ? { summary } : {}),
               ...(credentials ? { credentials } : {}),
               ...(card !== undefined ? { alwaysAsk: true, card, ...(cardTitle !== undefined ? { cardTitle } : {}) } : {}),
               ...(gated.hookAsked ? { hookAsk: true } : {}),
