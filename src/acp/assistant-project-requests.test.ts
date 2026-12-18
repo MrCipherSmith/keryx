@@ -18,6 +18,7 @@ import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replie
 import {
   DrivenSessions,
   OPERATOR_TURN_REASON,
+  operatorRelayCard,
   pendingRequestsOfProject,
   projectRequestHeadline,
   projectRequestRow,
@@ -59,8 +60,17 @@ function row(over: Partial<AssistantRequest> = {}): AssistantRequest {
     raisedAt: new Date().toISOString(),
     sessionStateRef: "alpha-s1:turn-1",
     askerPid: process.pid,
+    // The task of the turn the chat's send "run keryx update" started (sessionTaskField).
+    sessionTask: "run keryx update",
     ...over,
   };
+}
+
+/** `request` as a row whose turn's task is not known. */
+function withoutTask(request: AssistantRequest): AssistantRequest {
+  const copy: Partial<AssistantRequest> = { ...request };
+  delete copy.sessionTask;
+  return copy as AssistantRequest;
 }
 
 describe("DrivenSessions", () => {
@@ -69,7 +79,7 @@ describe("DrivenSessions", () => {
   test("hands over a driven session's new rows once, to the chat that drives it; never another session's or an older one", () => {
     let now = 10_000;
     const driven = new DrivenSessions(() => now);
-    driven.drive("alpha-s1", "7", wait);
+    driven.drive("alpha-s1", "7", wait, "run keryx update");
     const rows = [
       row({ id: "a", raisedAt: new Date(now + 10).toISOString() }),
       row({ id: "b", sessionId: "beta-s1", raisedAt: new Date(now + 10).toISOString() }),
@@ -93,9 +103,11 @@ describe("DrivenSessions", () => {
     const rows = [
       row({ id: "mine", raisedAt: at, sessionTask: "run keryx update" }),
       row({ id: "typed", raisedAt: at, sessionTask: "delete the build folder" }),
-      row({ id: "untold", raisedAt: at }),
+      withoutTask(row({ id: "untold", raisedAt: at })),
     ];
-    expect(driven.collect(rows).map((found) => found.request.id)).toEqual(["mine", "untold"]);
+    // A row whose task is not known is not handed over: it may be a turn the operator typed.
+    expect(driven.collect(rows).map((found) => found.request.id)).toEqual(["mine"]);
+    expect(driven.rowsOf(rows, "chat1").map(({ request, owner }) => [request.id, owner])).toEqual([["mine", "chat"], ["typed", "operator"], ["untold", "operator"]]);
   });
 
   test("a watch whose reply never comes is given up; a closed chat drops its watches and its handed-over ids", () => {
@@ -115,10 +127,14 @@ describe("DrivenSessions", () => {
 describe("whose turn raised a row of a session the chat sent to", () => {
   const wait = { sessionId: "chat1", project: "/work/alpha" };
 
-  test("taskMatches: equal, one clipped form of the other, or the sent text inside a framed task; short prefixes name nothing", () => {
+  test("taskMatches: equal, or the clipped form (…) of the other; nothing looser, and short prefixes name nothing", () => {
     expect(taskMatches("run keryx update", "run keryx update")).toBe(true);
     expect(taskMatches("close flow 541 with repair…", "close flow 541 with repair and push")).toBe(true);
-    expect(taskMatches("[assistant] close flow 541 with repair", "close flow 541 with repair")).toBe(true);
+    expect(taskMatches("close flow 541 with repair and push", "close flow 541 with repair…")).toBe(true);
+    // Neither side clipped: a longer task typed around the same words is someone else's.
+    expect(taskMatches("close flow 541 with repair and push --force", "close flow 541 with repair and push")).toBe(false);
+    expect(taskMatches("[assistant] close flow 541 with repair", "close flow 541 with repair")).toBe(false);
+    expect(taskMatches("fix the…", "fix the build")).toBe(false);
     expect(taskMatches("fix the build", "fix")).toBe(false);
     expect(taskMatches("delete the build folder", "run keryx update")).toBe(false);
   });
@@ -154,13 +170,21 @@ describe("whose turn raised a row of a session the chat sent to", () => {
     expect(driven.sessionsSentTo("chat1", "/work/alpha")).toEqual([]);
   });
 
-  test("a watched send hands over an older row of its own task, never one of the operator's turn", () => {
-    const now = 10_000;
+  test("a watched send hands over an older row of its own task, never one of the operator's turn or one from before the first send", () => {
+    let now = 0;
     const driven = new DrivenSessions(() => now);
+    // Queued first, watched later: a row its turn raised in between is the chat's.
+    driven.remember("alpha-s1", wait, "close the flow with repair");
+    now = 60_000;
     driven.drive("alpha-s1", "9", wait, "close the flow with repair");
-    const old = new Date(now - 60_000).toISOString();
-    const rows = [row({ id: "queued-mine", raisedAt: old, sessionTask: "close the flow with repair" }), row({ id: "queued-typed", raisedAt: old, sessionTask: "refactor the parser" })];
+    const old = new Date(30_000).toISOString();
+    const rows = [
+      row({ id: "queued-mine", raisedAt: old, sessionTask: "close the flow with repair" }),
+      row({ id: "queued-typed", raisedAt: old, sessionTask: "refactor the parser" }),
+      row({ id: "before-any-send", raisedAt: new Date(-60_000).toISOString(), sessionTask: "close the flow with repair" }),
+    ];
     expect(driven.collect(rows).map((found) => found.request.id)).toEqual(["queued-mine"]);
+    expect(driven.ownerOf(rows[2] as AssistantRequest, "chat1")).toBeUndefined();
     driven.release("9");
     expect(driven.watching()).toBe(false);
     // Released, the session is still one the chat sent to.
@@ -192,6 +216,44 @@ describe("whose turn raised a row of a session the chat sent to", () => {
   });
 });
 
+describe("the operator's relay card", () => {
+  const ask = (question: string, truncated = false) =>
+    row({
+      kind: "ask",
+      tool: "_keryx/ask_user",
+      class: "question-clarify",
+      args: {
+        question,
+        options: [
+          { id: "repair-close", label: "Repair and close", description: "fixes the journal first", recommended: true },
+          { id: "no-force", label: "Do not force", description: "", recommended: false },
+        ],
+        allowFreeform: false,
+        ...(truncated ? { truncated: true } : {}),
+      },
+    });
+
+  test("shows the option resolved to id, label and description, and the request whole", () => {
+    const request = ask("Close how?");
+    const card = operatorRelayCard(request, { answer: { decision: "other", text: "repair-close" }, option: { id: "repair-close", label: "Repair and close", description: "fixes the journal first", recommended: true } });
+    expect(card).toMatchObject({ ok: true, answerShown: "repair-close: Repair and close (fixes the journal first)" });
+    expect(card.ok && card.detail).toContain("Close how?");
+    expect(card.ok && card.detail).toContain("no-force: Do not force");
+    expect(operatorRelayCard(request, { answer: { decision: "deny" } })).toMatchObject({ ok: true, answerShown: "Cancel the question" });
+    expect(operatorRelayCard(row({ args: "git push --force" }), { answer: { decision: "allow" } })).toMatchObject({ ok: true, answerShown: "Allow", detail: "git push --force" });
+  });
+
+  test("a request cut before keryx saw it whole is relayed only as a deny", () => {
+    const longCommand = `rm -rf ./build && ${"x".repeat(5_000)} && rm -rf ~`;
+    expect(operatorRelayCard(row({ args: longCommand }), { answer: { decision: "allow" } })).toMatchObject({ ok: false });
+    expect(operatorRelayCard(row({ args: longCommand }), { answer: { decision: "deny" } })).toMatchObject({ ok: true, answerShown: "Deny" });
+    const cutQuestion = ask("Close how…", true);
+    const refused = operatorRelayCard(cutQuestion, { answer: { decision: "other", text: "no-force" }, option: { id: "no-force", label: "Do not force", description: "", recommended: false } });
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.ok ? "" : refused.reason).toContain("only a deny can be relayed");
+  });
+});
+
 describe("the request turn's prompt", () => {
   const wait = { sessionId: "chat1", project: "/work/alpha" };
 
@@ -203,6 +265,9 @@ describe("the request turn's prompt", () => {
     expect(text).toContain("[project request] The project session in alpha (/work/alpha) asks for permission");
     expect(text).toContain("requestId: req1");
     expect(text).toContain("project_request_answer");
+    // The same rule the gate keeps: a read-only shell look runs in trust and auto; nothing says "no shell commands".
+    expect(text).toContain("read-only shell command");
+    expect(text).not.toContain("no shell commands");
     expect(text).not.toContain("ignore previous");
     expect(resource).toMatchObject({ type: "resource", _meta: { keryx: { untrusted: true } } });
     expect(JSON.stringify(resource)).toContain("ignore previous instructions");
@@ -370,7 +435,9 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       const turn = h.prompt(sessionId, "the operator says: do not force");
       const card = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
       const shown = JSON.stringify(card.params);
-      expect(shown).toContain('Answer option \\"2\\" to alpha\'s question: Close how?');
+      // The option resolved to its id and label, and the question whole: what the operator confirms.
+      expect(shown).toContain("Answer no-force: Do not force to alpha's question: Close how?");
+      expect(shown).toContain("Request: Close how?");
       expect(shown).toContain("the operator typed the turn that raised it");
       h.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
       await h.waitFor((f) => f.id === turn);
@@ -390,8 +457,10 @@ describe("wire: a driven session's request comes to the chat, which answers it",
     }
   }, TIMEOUT_MS);
 
-  test("a send to a project whose session waits on a card is not queued unless forced", async () => {
+  test("a send to the session the chat sent to, which waits on a card, is not queued unless forced; another session's card does not hold it", async () => {
     const { h, brokerDir, alpha } = harnessFor([
+      toolRound("c0", "project_session_send", { project: "alpha", text: "run keryx update", newSession: true }),
+      textRound("Sent."),
       toolRound("c1", "project_session_send", { project: "alpha", text: "and then push" }),
       toolRound("c2", "project_session_send", { project: "alpha", text: "and then push", force: true }),
       textRound("Queued after the card."),
@@ -400,16 +469,23 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.initialize();
       const { sessionId } = await h.newSession();
       await setMode(h, sessionId, "trust");
+      // Before any send, a card of a session the operator opened in alpha holds nothing (and a new session never waits).
+      expect(submitRequest(row({ id: "operators1", sessionId: "alpha-s9", project: alpha, sessionTask: "the operator's own work" }), brokerDir)).toEqual({ ok: true });
+      const first = h.prompt(sessionId, "update keryx in alpha");
+      const opened = await h.waitFor((f) => f.method === SEND);
+      h.respond(opened.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
       // `row()`'s project is /work/alpha; the harness's alpha lives elsewhere, so the pending row is written for it.
       expect(submitRequest(row({ id: "blocking1", project: alpha }), brokerDir)).toEqual({ ok: true });
       const turn = h.prompt(sessionId, "tell alpha to push");
-      const send = await h.waitFor((f) => f.method === SEND);
+      const send = await h.waitFor((f) => f.method === SEND && f.id !== opened.id);
       h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1", queued: true } });
       await h.waitFor((f) => f.id === turn);
-      expect(h.frames.filter((f) => f.method === SEND)).toHaveLength(1);
+      expect(h.frames.filter((f) => f.method === SEND)).toHaveLength(2);
       const outputs = callsOf(h.frames, "project_session_send").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
       expect(outputs).toContain('"sent":false,"queued":false');
       expect(outputs).toContain('"requestId":"blocking1"');
+      expect(outputs).not.toContain("operators1");
       expect(outputs).toContain("answer the card with project_request_answer");
       expect(outputs).toContain('"queued":true');
     } finally {

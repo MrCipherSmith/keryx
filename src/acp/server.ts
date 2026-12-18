@@ -22,7 +22,7 @@ import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
-import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
 import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
@@ -1384,12 +1384,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Every check of the answer itself (pending, still waited for, the verb and option fit) comes first.
       const asOperator = checkAnswer(requestId, input, "operator-via-chat", deps);
       if (!asOperator.ok) return asOperator;
-      if (owner === "chat") {
-        const asAssistant = checkAnswer(requestId, input, "assistant", deps);
-        if (asAssistant.ok) return { ok: true, by: "assistant" };
-        return { ok: true, by: "operator-via-chat", why: asAssistant.reason };
-      }
-      return { ok: true, by: "operator-via-chat", why: OPERATOR_TURN_REASON };
+      const asAssistant = owner === "chat" ? checkAnswer(requestId, input, "assistant", deps) : undefined;
+      if (asAssistant?.ok === true) return { ok: true, by: "assistant" };
+      // The operator's card shows the request whole and the answer resolved; a request cut before it reached keryx is
+      // not confirmed here except as a deny (the Telegram card refuses Allow on it too).
+      const card = operatorRelayCard(read.request, asOperator);
+      if (!card.ok) return card;
+      const why = asAssistant !== undefined && !asAssistant.ok ? asAssistant.reason : OPERATOR_TURN_REASON;
+      return { ok: true, by: "operator-via-chat", why, answerShown: card.answerShown, detail: card.detail };
     };
     return {
       route,
@@ -1405,7 +1407,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         return projectRequestSummary(read.request);
       },
       list: () => drivenSessions.rowsOf(readPendingRows(brokerDir), sessionId).map(({ request, owner }) => projectRequestRow(request, owner, brokerDir)),
-      pendingForProject: (project) => pendingRequestsOfProject(readPendingRows(brokerDir), project),
+      // Only the session a send would go to holds it: the one of that project this chat sent to last (Desktop sends to the
+      // session it shows, which is that one unless the operator switched). A card of any other session (one the operator
+      // opened, say) does not hold the send; with no session sent to yet, nothing is known to hold it.
+      pendingForProject: (project) => {
+        const target = drivenSessions.sessionsSentTo(sessionId, project).at(-1);
+        if (target === undefined) return [];
+        return pendingRequestsOfProject(readPendingRows(brokerDir), project).filter((pending) => pending.sessionId === target);
+      },
     };
   };
 

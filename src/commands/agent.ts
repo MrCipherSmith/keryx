@@ -173,10 +173,11 @@ export const CHILD_CHANNEL_TOOL_NAMES: ReadonlySet<string> = new Set(["child_sen
  */
 export const PROJECT_REQUEST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_request_answer", "project_requests_list"]);
 /**
- * The read tool whose (untrusted) result is the driven project sessions' requests themselves: it latches the same
- * source as a request turn (`project-request`), so `project_request_answer` stays usable after it, as in a request turn.
+ * The tools whose (untrusted) results carry the driven project sessions' requests themselves (the list; an answer's
+ * option label or refusal naming the options): they latch the same source as a request turn (`project-request`), so
+ * `project_request_answer` stays usable after them, as in a request turn.
  */
-export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_requests_list"]);
+export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["project_requests_list", "project_request_answer"]);
 /**
  * The assistant chat's request turn may also run a read-only shell command without the operator (owner decision
  * 2026-12-18), judged fail-closed by `shellReadOnly` (src/assistant/shell-answerable.ts): a lookup such as `git status`
@@ -5314,7 +5315,8 @@ async function runAgentTurnCore(
       if (untrusted) {
         untrustedContentSeen = true;
         // D-27: `child_wait` returns the children's envelopes; any other tool's untrusted output lifts nothing.
-        // `project_requests_list` returns the driven project sessions' own requests: the same source as a request turn.
+        // `project_requests_list` and `project_request_answer` return the driven project sessions' own request text: the
+        // same source as a request turn.
         if (call.name === "child_wait") childTextSeen = true;
         else if (PROJECT_REQUEST_LIST_TOOL_NAMES.has(call.name)) projectRequestSeen = true;
         else untrustedFromOtherSources = true;

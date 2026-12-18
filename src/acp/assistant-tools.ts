@@ -168,7 +168,15 @@ export interface AcpAssistantToolsInput {
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
 export type ProjectRequestRoute =
   | { readonly ok: true; readonly by: "assistant" }
-  | { readonly ok: true; readonly by: "operator-via-chat"; readonly why: string }
+  | {
+      readonly ok: true;
+      readonly by: "operator-via-chat";
+      readonly why: string;
+      /** The answer as the operator confirms it: `Allow`, `Deny`, `<id>: <label> (<description>)`, or the own words quoted. */
+      readonly answerShown: string;
+      /** The request's full text (redacted, hidden characters marked, bounded): what the operator answers. */
+      readonly detail: string;
+    }
   | { readonly ok: false; readonly reason: string };
 
 /** A pending request of a project session, as `project_session_send` names the one a send would wait behind. */
@@ -189,7 +197,10 @@ export interface ProjectRequestsPort {
   readonly summary?: (requestId: string) => string | undefined;
   /** The pending rows of the sessions this chat sent to. */
   readonly list?: () => readonly ProjectRequestRow[];
-  /** The pending requests (any session, the assistant chat's own left out) of the project at `project`'s folder. */
+  /**
+   * The pending requests of the session of the project at `project`'s folder that a send (not a new session) would go
+   * to; none when that session is not known. A new-session send is never held.
+   */
   readonly pendingForProject?: (project: string) => readonly PendingProjectRequest[];
 }
 
@@ -542,7 +553,8 @@ function blockedResult(entry: AssistantProject, pending: readonly PendingProject
       sent: false,
       queued: false,
       project: entry.path,
-      pendingRequests: pending.map((row) => ({ requestId: row.requestId, sessionId: display(row.sessionId), kind: row.kind, summary: display(row.summary) })),
+      // By id and kind only: a request's summary is the session's own text (project_requests_list shows it, marked untrusted).
+      pendingRequests: pending.map((row) => ({ requestId: row.requestId, sessionId: display(row.sessionId), kind: row.kind })),
       note:
         `the session in ${display(entry.path)} is waiting on a ${pending.some((row) => row.kind === "question") ? "question" : "permission"} card, so a text sent now ` +
         "would only wait in its queue; answer the card with project_request_answer (project_requests_list shows it), or send again " +
@@ -601,6 +613,14 @@ function parseAnswerInput(input: Record<string, unknown>): Parsed<{ requestId: s
   return { ok: true, value: { requestId: requestId.trim(), answer } };
 }
 
+/**
+ * A refusal or result that carries a project session's own text (an option label, a request summary): untrusted, so a
+ * model reads it as data (agent.ts latches it as the project-request source, which keeps this tool usable).
+ */
+function fromRequest(output: string, isError: boolean): InteractiveToolResult {
+  return { output, isError, untrusted: true };
+}
+
 const NO_PROJECT_REQUESTS = "project_request_answer refused: this chat sent no work to a project session whose requests it could answer; nothing was answered";
 
 /** The answer in words, for the card and the approval line. */
@@ -608,6 +628,19 @@ function answerWords(answer: AnswerInput): string {
   if (answer.verb === "allow") return "Allow";
   if (answer.verb === "deny") return "Deny";
   return answer.option !== undefined ? `option "${display(answer.option)}"` : `"${display(answer.text ?? "")}"`;
+}
+
+/** The longest answer and request text a confirmation card shows (the request view is bounded the same way). */
+const ANSWER_SHOWN_MAX = 1_000;
+const DETAIL_SHOWN_MAX = 4_000;
+
+/** Text for a confirmation card: control characters stripped, line breaks kept, bounded with a visible cut. */
+function cardText(text: string, max: number): string {
+  const clean = text
+    .split("\n")
+    .map((line) => sanitizeForDisplay(line))
+    .join("\n");
+  return clean.length <= max ? clean : `${clean.slice(0, max - 1)}…`;
 }
 
 /** A confirmation card's key: the request and the exact answer the operator is shown. */
@@ -624,7 +657,7 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput): InteractiveTool
     const parsed = parseAnswerInput(input);
     if (!parsed.ok) return { ok: false, result: failure(parsed.error) };
     const route = requests.route(parsed.value.requestId, parsed.value.answer);
-    if (!route.ok) return { ok: false, result: failure(`project_request_answer refused: ${display(route.reason)}; nothing was answered`) };
+    if (!route.ok) return { ok: false, result: fromRequest(`project_request_answer refused: ${display(route.reason)}; nothing was answered`, true) };
     return { ok: true, requestId: parsed.value.requestId, answer: parsed.value.answer, route };
   };
   const about = (requestId: string): string => deps.projectRequests?.summary?.(requestId) ?? `request ${requestId}`;
@@ -669,13 +702,17 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput): InteractiveTool
       if (routed.route.by === "assistant") return { error: "this request needs no confirmation; nothing was answered" };
       const token = randomBytes(12).toString("hex");
       issued.set(token, answerKey(routed.requestId, routed.answer));
-      const title = `${routed.answer.verb === "answer" ? `Answer ${answerWords(routed.answer)} to` : answerWords(routed.answer)} ${about(routed.requestId)}?`;
+      const { answerShown, detail, why } = routed.route;
+      const shownAnswer = cardText(answerShown, ANSWER_SHOWN_MAX);
+      const title = `${routed.answer.verb === "answer" ? `Answer ${shownAnswer} to` : shownAnswer} ${about(routed.requestId)}?`;
       return {
         title,
         token,
         card: [
           title,
-          `Why it needs you: ${display(routed.route.why)}.`,
+          `Answer: ${shownAnswer}`,
+          `Request: ${cardText(detail, DETAIL_SHOWN_MAX)}`,
+          `Why it needs you: ${display(why)}.`,
           "The assistant relays this answer for you; it is recorded as your answer.",
         ],
       };
@@ -702,22 +739,20 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput): InteractiveTool
         const token = ctx?.confirmationToken;
         const shown = token === undefined ? undefined : issued.get(token);
         if (token !== undefined) issued.delete(token);
-        if (shown === undefined || shown !== answerKey(requestId, answer) || ctx?.confirmationVia === "auto") {
+        const via = ctx?.confirmationVia;
+        if (shown === undefined || shown !== answerKey(requestId, answer) || (via !== "local" && via !== "remote")) {
           return failure("project_request_answer refused: this answer needs the operator's confirmation on its card, and it was not confirmed; nothing was answered");
         }
       }
       const result = requests.answer(requestId, answer, route.by);
-      if (!result.ok) return failure(`project_request_answer refused: ${display(result.reason)}; nothing was answered`);
+      if (!result.ok) return fromRequest(`project_request_answer refused: ${display(result.reason)}; nothing was answered`, true);
       const answered =
         result.option !== undefined
           ? { answered: "option", option: { id: display(result.option.id), label: display(result.option.label) } }
           : result.answer.decision === "other"
             ? { answered: "text", text: display(result.answer.text) }
             : { answered: result.answer.decision };
-      return {
-        output: JSON.stringify({ ok: true, requestId, ...answered, decidedBy: route.by === "assistant" ? "assistant" : "operator" }),
-        isError: false,
-      };
+      return fromRequest(JSON.stringify({ ok: true, requestId, ...answered, decidedBy: route.by === "assistant" ? "assistant" : "operator" }), false);
     },
   };
 }

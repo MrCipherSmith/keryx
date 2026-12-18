@@ -27,7 +27,10 @@
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { listPending } from "../assistant/broker";
-import { assistantMayAnswer, requestDetailView } from "../assistant/request-answer";
+import { assistantMayAnswer, requestCut, requestDetailView } from "../assistant/request-answer";
+import type { AskRowOption } from "../assistant/escalation";
+import { redactSensitiveText } from "../security/redact";
+import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import type { ProjectReplyWait } from "./assistant-project-replies";
@@ -63,8 +66,8 @@ interface SentSession {
   readonly assistantSessionId: string;
   readonly project: string;
   readonly tasks: Set<string>;
-  /** Some send's task was not known: a row without a matching task cannot be told from the chat's own. */
-  readonly anyTask: boolean;
+  /** When this chat first sent to the session: a row raised before it is none of the chat's. */
+  readonly firstAt: number;
   readonly at: number;
 }
 
@@ -72,17 +75,17 @@ interface SentSession {
 export type RequestOwner = "chat" | "operator";
 
 /**
- * Whether a row's `sessionTask` is the one a send's text gives (`sessionTaskField`): equal, or one a clipped form of the
- * other (`…`), or the sent text inside a task Desktop framed around it.
+ * Whether a row's `sessionTask` is the one a send's text gives (`sessionTaskField`): equal, or the clipped form (`…`) of
+ * the other. Nothing looser: a turn the operator typed around the same words is theirs, not the chat's.
  */
 export function taskMatches(rowTask: string, sentTask: string): boolean {
   if (rowTask === sentTask) return true;
-  const bare = (text: string): string => (text.endsWith("…") ? text.slice(0, -1).trimEnd() : text);
-  const row = bare(rowTask);
-  const sent = bare(sentTask);
-  if (row.length === 0 || sent.length === 0) return false;
-  if (row.startsWith(sent) || sent.startsWith(row)) return Math.min(row.length, sent.length) >= TASK_MATCH_MIN;
-  return sent.length >= TASK_MATCH_MIN && row.includes(sent);
+  const clippedPrefix = (clipped: string, whole: string): boolean => {
+    if (!clipped.endsWith("…")) return false;
+    const head = clipped.slice(0, -1).trimEnd();
+    return head.length >= TASK_MATCH_MIN && whole.startsWith(head);
+  };
+  return clippedPrefix(rowTask, sentTask) || clippedPrefix(sentTask, rowTask);
 }
 
 /** The shortest common text two tasks must share to count as one (a short prefix such as "fix" names nothing). */
@@ -130,7 +133,7 @@ export class DrivenSessions {
     const tasks = new Set(mine?.tasks ?? []);
     if (task !== undefined) tasks.add(task);
     this.sent.delete(projectSessionId);
-    this.sent.set(projectSessionId, { assistantSessionId: wait.sessionId, project: wait.project, tasks, anyTask: (mine?.anyTask ?? false) || task === undefined, at: this.now() });
+    this.sent.set(projectSessionId, { assistantSessionId: wait.sessionId, project: wait.project, tasks, firstAt: mine?.firstAt ?? this.now(), at: this.now() });
     while (this.sent.size > SENT_SESSIONS_MAX) {
       const oldest = this.sent.keys().next().value;
       if (oldest === undefined) break;
@@ -166,7 +169,8 @@ export class DrivenSessions {
 
   /**
    * Whose turn raised `request`, for assistant session `assistantSessionId`: `chat` (a turn one of its sends started,
-   * or a row already handed to it), `operator` (another turn of a session it sent to), undefined (not a session it sent to).
+   * or a row already handed to it), `operator` (another turn of a session it sent to, or a row whose task is not known),
+   * undefined (not a session it sent to, or a row raised before its first send there).
    */
   ownerOf(request: AssistantRequest, assistantSessionId: string): RequestOwner | undefined {
     this.expire();
@@ -174,7 +178,10 @@ export class DrivenSessions {
     if (this.delivered.get(request.id) === assistantSessionId) return "chat";
     const known = this.sent.get(request.sessionId);
     if (known === undefined || known.assistantSessionId !== assistantSessionId) return undefined;
-    if (request.sessionTask === undefined || known.anyTask) return "chat";
+    const raised = Date.parse(request.raisedAt);
+    if (!Number.isFinite(raised) || raised < known.firstAt - RAISED_SKEW_MS) return undefined;
+    // Fail closed: a row whose task is not known, or matches none of the chat's sends, is the operator's.
+    if (request.sessionTask === undefined) return "operator";
     for (const task of known.tasks) if (taskMatches(request.sessionTask, task)) return "chat";
     return "operator";
   }
@@ -291,8 +298,10 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
       ", or verb `deny` to cancel the question"
     : "call project_request_answer with this requestId and verb `allow` (once) or `deny`";
   const decide =
-    "Decide from what is attached and the task you gave; do not investigate further (no shell commands, no other tools " +
-    "beyond project_requests_list). When the attached options do not settle it, ask the operator in one short message instead.";
+    "Decide from what is attached and the task you gave. A quick read-only look is fine (project_requests_list, or a " +
+    "read-only shell command such as `git status` or `git log -1`, which runs without the operator in trust and auto mode); " +
+    "anything else asks the operator first, so do not investigate further. When that does not settle it, ask the operator " +
+    "in one short message instead.";
   const framing =
     `[project request] The project session in ${projectName(wait.project)} (${sanitizeForDisplay(wait.project)}) ${kindWords(request)}` +
     ` while it works on what you sent it with project_session_send. requestId: ${request.id}. ` +
@@ -396,4 +405,31 @@ export function pendingRequestsOfProject(rows: readonly AssistantRequest[], proj
       const view = requestDetailView(request);
       return { requestId: request.id, sessionId: request.sessionId, kind: view.requestKind, summary: view.summary };
     });
+}
+
+/**
+ * What the operator confirms when the assistant chat relays their answer (`project_request_answer`, operator-via-chat):
+ * the answer resolved (`Allow`, `Deny`, `Cancel the question`, `<id>: <label> (<description>)`, or the own words) and the
+ * request's full text, both redacted with hidden characters marked. A request cut before it reached keryx is refused
+ * except for a deny: the operator would confirm text they were never shown (the Telegram card refuses Allow on it too).
+ */
+export function operatorRelayCard(
+  request: AssistantRequest,
+  checked: { answer: AssistantAnswer; option?: AskRowOption },
+): { ok: true; answerShown: string; detail: string } | { ok: false; reason: string } {
+  const view = requestDetailView(request);
+  const cut = requestCut(request);
+  if (cut !== undefined && checked.answer.decision !== "deny") {
+    return { ok: false, reason: `${cut}; only a deny can be relayed for it here, so the operator answers it in Keryx Desktop or Telegram` };
+  }
+  const shownOption = checked.option === undefined ? undefined : view.options?.find((option) => option.id === redactSensitiveText(checked.option?.id ?? ""));
+  let answerShown: string;
+  if (checked.answer.decision === "allow") answerShown = "Allow";
+  else if (checked.answer.decision === "deny") answerShown = view.requestKind === "question" ? "Cancel the question" : "Deny";
+  else if (checked.option !== undefined) {
+    const label = shownOption?.label ?? redactSensitiveText(checked.option.label);
+    const description = shownOption?.description ?? "";
+    answerShown = `${shownOption?.id ?? redactSensitiveText(checked.option.id)}: ${label}${description.length > 0 ? ` (${description})` : ""}`;
+  } else answerShown = `"${redactSensitiveText(checked.answer.decision === "other" ? checked.answer.text : "")}" (own answer)`;
+  return { ok: true, answerShown, detail: view.detail };
 }

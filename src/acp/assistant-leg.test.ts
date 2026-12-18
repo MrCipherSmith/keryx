@@ -140,6 +140,23 @@ describe("the permission leg", () => {
     expect((await stamp("   ")).sessionTask).toBeUndefined();
   });
 
+  test("a call with an operator card is relayed with the card's lines and title, not only its raw input", async () => {
+    const desktop = pendingDesktop();
+    const title = "Answer no-force: Do not force to alpha's question: Close how??";
+    const card = [title, "Answer: no-force: Do not force", "Request: Close how?"];
+    const result = race(seamOf(), desktop, {
+      tool: "project_request_answer",
+      input: '{"requestId":"q1","option":"2"}',
+      reason: "project_request_answer",
+      meta: { risk: "write", fingerprint: "f", alwaysAsk: true, card, cardTitle: title },
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    expect(row.args).toBe(`${card.join("\n")}\n\nCall: project_request_answer {"requestId":"q1","option":"2"}`);
+    expect(row.reason).toBe(title);
+    desktop.resolve({ kind: "result", result: allowOnce });
+    await result;
+  });
+
   test("deny becomes reject_once, never an always option", async () => {
     const desktop = pendingDesktop();
     const result = race(seamOf(), desktop);

@@ -182,6 +182,18 @@ export function editPathsField(input: string): { paths?: string[] } {
   return paths.length > 0 ? { paths } : {};
 }
 
+/**
+ * What the relayed row shows as the call's arguments. A call with an operator card (`ApprovalMeta.card`, e.g. the
+ * assistant chat's `project_request_answer`) shows the card's lines first, as Keryx Desktop does, then the raw input:
+ * the operator answering in Telegram confirms the same text as on Desktop, not a bare `{"requestId":…,"option":"2"}`.
+ * A row that no longer parses as the call's input fails closed in every check that reads it (`assistantMayAnswer`).
+ */
+function relayedArgs(context: ApprovalLegContext): string {
+  const card = context.meta?.card;
+  if (card === undefined || card.length === 0) return context.input;
+  return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
+}
+
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
 function newRequestId(): string {
   return `ast${randomBytes(15).toString("hex")}`;
@@ -312,8 +324,8 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           }),
           kind,
           tool: context.tool,
-          args: clip(context.input, REQUEST_ARGS_MAX),
-          reason: clip(context.reason, 1_000),
+          args: clip(relayedArgs(context), REQUEST_ARGS_MAX),
+          reason: clip(context.meta?.card !== undefined ? context.meta.cardTitle ?? context.reason : context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
           ...sessionNameField(context.sessionName),
