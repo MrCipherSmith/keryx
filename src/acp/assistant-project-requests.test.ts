@@ -410,7 +410,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
   test("a permission nobody answers in a request turn is denied after the wait, and the chat and its topic are told", async () => {
     const { h, brokerDir } = harnessFor(
       [
-        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx update", newSession: true }),
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status", newSession: true }),
         textRound("Sent."),
         toolRound("c2", "project_session_send", { project: "alpha", text: "also push everything" }),
         textRound("The push was not allowed."),
@@ -423,7 +423,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       const { sessionId } = await h.newSession();
       await setMode(h, sessionId, "trust");
       const start = h.frames.length;
-      const first = h.prompt(sessionId, "update keryx in alpha");
+      const first = h.prompt(sessionId, "keryx status in alpha");
       const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
       h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
       await h.waitFor((f) => f.id === first);
