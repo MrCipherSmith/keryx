@@ -19,7 +19,7 @@ import { listDecisions } from "./journal";
 import { assistantLockPath, assistantPidPath, assistantTelegramLockPath } from "./paths";
 import { assistantStatus, runAssistant, type AssistantTick } from "./process";
 import { readRequest } from "./store";
-import { sendToAssistantTopic } from "./telegram-topic";
+import { sendToAssistantTopic, WRITE_HERE_TEXT } from "./telegram-topic";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM, cardsSent } from "./telegram.test-helpers";
@@ -112,6 +112,19 @@ describe("a live run against the fake Bot API", () => {
     // The serve-side hub's token and lock were never touched.
     expect(existsSync(path.join(dir, "remote", "bot-token"))).toBe(false);
     expect(existsSync(path.join(dir, "remote", "poller.lock"))).toBe(false);
+  });
+
+  test("a pinned message that never goes out holds back neither the card nor the next ticks", async () => {
+    saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID] }, dir);
+    const realSend = api.sendMessage.bind(api);
+    api.sendMessage = (params) => (params.text === WRITE_HERE_TEXT ? new Promise(() => undefined) : realSend(params));
+    const ticks: AssistantTick[] = [];
+    const running = runAssistant({ dir, bot: api, provider: stubProvider(), pid: 4242, isAlive: () => true, pollMs: 10, telegramTimeoutSec: 1, signal: controller.signal, onTick: (tick) => ticks.push(tick), pinWaitMs: 50 });
+    submitRequest(request("r1", { raisedAt: new Date().toISOString() }), dir);
+    await until(() => cardsSent(api).length === 1, "the escalation message");
+    await until(() => ticks.length >= 3, "later ticks");
+    controller.abort();
+    await running;
   });
 
   test("a press from a stranger during a live run changes nothing", async () => {

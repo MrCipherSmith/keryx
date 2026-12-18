@@ -23,7 +23,7 @@ import { createChatBridge } from "./assistant-chat-bridge";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -968,7 +968,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
       const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir) });
       if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
-      startFollowUp(wait.sessionId);
+      followUpArrived(wait.sessionId);
     }
   };
   const watchDriven = (): void => {
@@ -1014,14 +1014,30 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * After a turn or a command freed the session: a held follow-up starts once the grace has passed, if the session is
    * still free then. A queued operator message that took the slot meanwhile goes first; its own end defers again.
    */
-  const deferFollowUp = (sessionId: string): void => {
-    if (!projectReplies.holds(sessionId)) return;
-    if (followUpGraceMs <= 0) {
+  /** When each session was last freed by a turn or a command: a follow-up arriving within the grace waits it out. */
+  const freedAt = new Map<string, number>();
+  const startFollowUpAfter = (sessionId: string, ms: number): void => {
+    if (ms <= 0) {
       startFollowUp(sessionId);
       return;
     }
-    const timer = setTimeout(() => startFollowUp(sessionId), followUpGraceMs);
+    const timer = setTimeout(() => startFollowUp(sessionId), ms);
     timer.unref?.();
+  };
+  const deferFollowUp = (sessionId: string): void => {
+    freedAt.set(sessionId, Date.now());
+    if (!projectReplies.holds(sessionId)) return;
+    startFollowUpAfter(sessionId, followUpGraceMs);
+  };
+  /**
+   * A follow-up that arrives on its own (a project's reply, a driven session's request): it starts now, unless the
+   * session was freed less than the grace ago — then it waits out the rest, so the app's queued message goes first.
+   */
+  const followUpArrived = (sessionId: string): void => {
+    const freed = freedAt.get(sessionId);
+    const left = freed === undefined ? 0 : followUpGraceMs - (Date.now() - freed);
+    if (left <= 0) freedAt.delete(sessionId);
+    startFollowUpAfter(sessionId, left);
   };
 
   /**
@@ -1045,7 +1061,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     const dropped = projectReplies.hold(followUp);
     if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project replies waiting; the oldest was dropped`);
-    startFollowUp(followUp.wait.sessionId);
+    followUpArrived(followUp.wait.sessionId);
   }
 
   /** Delegate-result notes that arrived while the session's turn was running; they join the history when it ends. */
@@ -1858,7 +1874,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
   const askPermissionFor = (sessionId: string, turn: AcpActiveTurn): AcpPermissionAsker => {
-    const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>): Promise<AcpRequestPermissionResponse | undefined> => {
+    /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
+    const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
       // (above) puts a genuine process spawn — `firePreToolUseHook`'s built-in
       // command hooks — between `io.onToolCall`'s `tool_call` announcement and
@@ -1906,7 +1923,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
-              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; turn.permissionRequestIds.add(id); });
+              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); });
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
               if (outcome.kind === "error" && telegramPrompt === undefined) {
                 clientAnswersPermissions = false;
@@ -1940,6 +1957,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         params,
         (id) => {
           requestId = id;
+          own.requestId = id;
           turn.permissionRequestIds.add(id);
         },
       );
@@ -1987,21 +2005,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       try {
         const wait = turn.permissionWait;
         if (wait === undefined) return await askClient(ask, hub);
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const expired = new Promise<"expired">((resolve) => {
-          timer = setTimeout(() => resolve("expired"), wait.ms);
+        // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
+        return await raceWithPermissionWait({
+          ms: wait.ms,
+          ask: (own) => askClient(ask, hub, own),
+          closeOwn: (id) => {
+            if (clientRequests.cancel(id, "the permission wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+          },
+          timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
         });
-        const asked = askClient(ask, hub);
-        const first = await Promise.race([asked, expired]);
-        clearTimeout(timer);
-        if (first !== "expired") return first;
-        // Nobody answered in time: the open asks are closed (the app's card too) and the call is denied.
-        for (const id of [...turn.permissionRequestIds]) {
-          if (clientRequests.cancel(id, "the permission wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
-        }
-        void asked.catch(() => undefined);
-        wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call");
-        return undefined;
       } finally {
         hub?.close();
       }
@@ -3746,7 +3758,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       turn.permissionWait = {
         ms,
         timedOut: (tool) => {
-          const note = `Permission for ${tool} was not answered within ${Math.max(1, Math.round(ms / 60_000))} min, so it was denied. A project session's request cannot keep the chat waiting longer.`;
+          const note = `Permission for ${tool} was not answered within ${permissionWaitText(ms)}, so it was denied. A project session's request cannot keep the chat waiting longer.`;
           sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
           options.logError(`acp: session ${sessionId}: ${note}`);
           chatTurn?.note(`⏱ ${note}`);

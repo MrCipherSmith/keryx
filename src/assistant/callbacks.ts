@@ -70,6 +70,8 @@ import {
   sessionClosure,
   writeEscalation,
   type CloseOutcome,
+  type CopyEdit,
+  type EscalationCopy,
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
@@ -92,6 +94,11 @@ const ANSWER_TEXT_MAX = 2_000;
 export const MAX_CLOSE_ATTEMPTS = 5;
 /** Wait after the first transient failure of that edit; it doubles with each further failure. */
 export const CLOSE_RETRY_BASE_MS = 5_000;
+
+/** A copy edit worth trying again: a network, server or rate-limit failure. "Not modified" and other refusals are final. */
+function copyEditRetryable(error: unknown): boolean {
+  return !isNotModified(error) && !(isBotApiError(error) && error.kind === "rejected");
+}
 
 /**
  * The Telegram settings as config.json holds them NOW, or undefined when they are missing or the file
@@ -230,21 +237,87 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
    * `failed`: network, server or rate limit, which a later attempt may get through. The resolution is what matters.
    */
   const editClosed = async (record: EscalationRecord, label: string, closing: string): Promise<"edited" | "unchanged" | "refused" | "failed"> => {
+    const edit = { text: finalText(record, label, closing), parseMode: "HTML" as const };
+    const owed: EscalationCopy[] = [];
     try {
       // The card in the machine topic and its copy in the session's topic end the same way.
-      await editCardMessages(deps.bot, record, { text: finalText(record, label, closing), parseMode: "HTML" }, () => event("copy-edit-failed", record.requestId));
+      await editCardMessages(deps.bot, record, edit, (error, copy) => {
+        event("copy-edit-failed", record.requestId);
+        if (copyEditRetryable(error)) owed.push(copy);
+      });
       return "edited";
     } catch (error) {
       if (isNotModified(error)) return "unchanged";
       event("edit-failed", record.requestId);
       return isBotApiError(error) && error.kind === "rejected" ? "refused" : "failed";
+    } finally {
+      // A copy whose edit failed transiently keeps its buttons: the sweep edits it again.
+      if (owed.length > 0) owesCopyEdit(record.requestId, { ...edit, copies: owed, attempts: 0 });
+    }
+  };
+
+  /**
+   * Copies of closed cards whose closing edit failed transiently, by request id: the sweep retries them. Persisted on
+   * the record (`copyEdit`) too, so a restart picks them up; this map is what this process goes by.
+   */
+  const copyEdits = new Map<string, CopyEdit>();
+  /** When a copy edit that failed again may be tried next. In memory: a restart retries at once. */
+  const copyRetryAt = new Map<string, number>();
+
+  /** Write `record` with the copy edit it owes now (this process's view), never a stale one it was read with. */
+  const writeWithCopyEdit = (record: EscalationRecord): void => {
+    const owed = copyEdits.get(record.requestId);
+    const { copyEdit: _stale, ...rest } = record;
+    writeEscalation(owed === undefined ? rest : { ...rest, copyEdit: owed }, deps.dir);
+  };
+
+  /** Remember (and persist) the copies `requestId`'s card still owes its closing edit. Empty: forget it. */
+  const owesCopyEdit = (requestId: string, owed: CopyEdit | undefined): void => {
+    if (owed === undefined || owed.copies.length === 0) copyEdits.delete(requestId);
+    else copyEdits.set(requestId, owed);
+    const current = readEscalation(requestId, deps.dir);
+    if (current === undefined) return;
+    try {
+      writeWithCopyEdit(current);
+    } catch {
+      // The map still holds it for this process; a restart may not retry it.
+      event("record-failed", requestId);
+    }
+  };
+
+  /** A record read from disk may carry a copy edit an earlier process left owed: this process takes it over. */
+  const adoptCopyEdit = (record: EscalationRecord | undefined): void => {
+    if (record?.copyEdit !== undefined && !copyEdits.has(record.requestId)) copyEdits.set(record.requestId, record.copyEdit);
+  };
+
+  /** Try once more every copy edit that is due; give up on a copy after `MAX_CLOSE_ATTEMPTS` failed retries. */
+  const retryCopyEdits = async (): Promise<void> => {
+    for (const [id, owed] of [...copyEdits]) {
+      if ((copyRetryAt.get(id) ?? 0) > now()) continue;
+      const still: EscalationCopy[] = [];
+      for (const copy of owed.copies) {
+        try {
+          await deps.bot.editMessageText({ chatId: copy.chatId, messageId: copy.messageId, text: owed.text, ...(owed.parseMode === undefined ? {} : { parseMode: owed.parseMode }) });
+        } catch (error) {
+          if (copyEditRetryable(error)) still.push(copy);
+        }
+      }
+      const attempts = owed.attempts + 1;
+      if (still.length > 0 && attempts >= MAX_CLOSE_ATTEMPTS) event("copy-edit-gave-up", id);
+      if (still.length === 0 || attempts >= MAX_CLOSE_ATTEMPTS) {
+        copyRetryAt.delete(id);
+        owesCopyEdit(id, undefined);
+        continue;
+      }
+      copyRetryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
+      owesCopyEdit(id, { ...owed, copies: still, attempts });
     }
   };
 
   /** Mark the closing edit of `record` settled, so neither this process nor a restarted one edits it again. */
   const markClosed = (record: EscalationRecord, outcome: CloseOutcome): void => {
     try {
-      writeEscalation({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome }, deps.dir);
+      writeWithCopyEdit({ ...record, closedAt: new Date(now()).toISOString(), closeOutcome: outcome });
     } catch {
       // Unmarked, the next sweep edits once more: the same state ("not modified" settles it) or the same refusal.
       event("record-failed", record.requestId);
@@ -284,6 +357,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       if (!openRows.has(id)) {
         // First sight of this id in this process: a record already marked closed needs nothing.
         const first = readEscalation(id, deps.dir);
+        adoptCopyEdit(first);
         if (first === undefined || first.closedAt !== undefined) {
           settledChecked.add(id);
           unsettled.delete(id);
@@ -300,6 +374,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       }
       if (status.status === "pending") continue;
       const record = readEscalation(id, deps.dir);
+      adoptCopyEdit(record);
       // An operator answer, an expiry and a failed record each edited the message when they closed the row.
       if (record === undefined || record.closedAt !== undefined || !closedElsewhere(status.status, status.resolution?.reason)) {
         settledChecked.add(id);
@@ -315,7 +390,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         if (attempts < MAX_CLOSE_ATTEMPTS) {
           retryAt.set(id, now() + CLOSE_RETRY_BASE_MS * 2 ** (attempts - 1));
           try {
-            writeEscalation({ ...record, closeAttempts: attempts }, deps.dir);
+            writeWithCopyEdit({ ...record, closeAttempts: attempts });
           } catch {
             // The count stays in `closeAttempts` through the backoff; a restart may then try once more than the cap.
             event("record-failed", id);
@@ -799,6 +874,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           if (!stillPending.has(id)) recordedDeadlines.delete(id);
         }
         report.settledInChat = await closeSettledBySession(stillPending);
+        // Copies whose closing edit failed: their buttons are taken away on a later pass.
+        await retryCopyEdits();
       } catch {
         event("sweep-failed", "");
       }

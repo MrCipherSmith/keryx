@@ -16,7 +16,7 @@ import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { assistantOptedIn, createAssistantSeam, raceWithAssistant, stateRefOf } from "./assistant-leg";
+import { assistantOptedIn, createAssistantSeam, permissionWaitText, raceWithAssistant, raceWithPermissionWait, stateRefOf } from "./assistant-leg";
 import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
@@ -560,5 +560,93 @@ describe("stateRefOf", () => {
     expect(stateRefOf("s", a)).toBe(stateRefOf("s", a));
     expect(stateRefOf("s", a)).not.toBe(stateRefOf("s", b));
     expect(stateRefOf("s", undefined)).toBe("s:idle");
+  });
+});
+
+describe("permissionWaitText", () => {
+  test("a wait under a minute is said in seconds, not rounded up to a minute", () => {
+    expect(permissionWaitText(150)).toBe("1 s");
+    expect(permissionWaitText(30_000)).toBe("30 s");
+    expect(permissionWaitText(59_000)).toBe("59 s");
+    expect(permissionWaitText(60_000)).toBe("1 min");
+    expect(permissionWaitText(300_000)).toBe("5 min");
+  });
+});
+
+describe("raceWithPermissionWait", () => {
+  function recordingTimers() {
+    const log: string[] = [];
+    let fire: (() => void) | undefined;
+    const timers = {
+      set: (f: () => void, ms: number) => {
+        fire = f;
+        log.push(`set ${ms}`);
+        return 7;
+      },
+      clear: (handle: number) => {
+        log.push(`clear ${handle}`);
+      },
+    };
+    return { log, timers, expire: () => fire?.() };
+  }
+
+  test("on expiry only this ask's own request is closed, never another open request of the turn", async () => {
+    // The turn has another open request (an ask_user, a project send): it is not this ask's to close.
+    const openRequests = new Set(["other-ask", "own-ask"]);
+    const closed: string[] = [];
+    const { timers, expire, log } = recordingTimers();
+    let timedOut = 0;
+    const result = raceWithPermissionWait({
+      ms: 300_000,
+      ask: (own) => {
+        own.requestId = "own-ask";
+        return new Promise<string>(() => undefined);
+      },
+      closeOwn: (id) => {
+        closed.push(id);
+        openRequests.delete(id);
+      },
+      timedOut: () => { timedOut += 1; },
+      timers,
+    });
+    expire();
+    expect(await result).toBeUndefined();
+    expect(closed).toEqual(["own-ask"]);
+    expect([...openRequests]).toEqual(["other-ask"]);
+    expect(timedOut).toBe(1);
+    expect(log).toEqual(["set 300000", "clear 7"]);
+  });
+
+  test("an answer in time clears the timer and closes nothing", async () => {
+    const { timers, log } = recordingTimers();
+    const closed: string[] = [];
+    const result = await raceWithPermissionWait({ ms: 1000, ask: async () => "allowed", closeOwn: (id) => closed.push(id), timedOut: () => undefined, timers });
+    expect(result).toBe("allowed");
+    expect(closed).toEqual([]);
+    expect(log).toEqual(["set 1000", "clear 7"]);
+  });
+
+  test("an ask that throws still clears the timer", async () => {
+    const { timers, log } = recordingTimers();
+    const result = raceWithPermissionWait({ ms: 1000, ask: async () => { throw new Error("client gone"); }, closeOwn: () => undefined, timedOut: () => undefined, timers });
+    await expect(result).rejects.toThrow("client gone");
+    expect(log).toEqual(["set 1000", "clear 7"]);
+  });
+
+  test("the real timer does not keep the process alive", async () => {
+    const realSet = globalThis.setTimeout;
+    let unrefed = false;
+    globalThis.setTimeout = ((fire: () => void, ms?: number) => {
+      const handle = realSet(fire, ms);
+      const unref = handle.unref.bind(handle);
+      handle.unref = () => { unrefed = true; return unref(); };
+      return handle;
+    }) as typeof setTimeout;
+    try {
+      expect(await raceWithPermissionWait({ ms: 60_000, ask: async () => "ok", closeOwn: () => undefined, timedOut: () => undefined })).toBe("ok");
+    } finally {
+      globalThis.setTimeout = realSet;
+    }
+    expect(unrefed).toBe(true);
   });
 });
