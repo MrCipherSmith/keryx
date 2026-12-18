@@ -12,6 +12,14 @@ export interface PendingView {
   tool: string;
   raisedAt: string;
   status: string;
+  /** The fields below are absent from a keryx older than the answerable pending list: the card is then display-only. */
+  sessionName?: string;
+  requestKind?: "permission" | "question";
+  summary?: string;
+  detail?: string;
+  verbs?: ("allow" | "deny" | "answer")[];
+  options?: { id: string; label: string; description: string; recommended: boolean }[];
+  allowFreeform?: boolean;
 }
 export interface AssistantSessionView {
   sessionId: string;
@@ -40,6 +48,8 @@ export interface AssistantStatusView {
 }
 
 export const assistantStatus = () => invoke<AssistantStatusView>("assistant_status");
+/** `keryx assistant pending --json`: the cheap list the status panel polls faster than the full status. */
+export const assistantPending = () => invoke<PendingView[]>("assistant_pending");
 
 /** `keryx assistant history --json`: the relayed requests, newest first. */
 export interface AssistantHistoryEntry {
@@ -207,7 +217,9 @@ export type AssistantSettingsAction =
   | { type: "telegramSetTopic"; name: string; expectedTopic: string }
   | { type: "rightsShow" }
   /** `rights set`, with `--expected-revision` when `expectedRevision` is given. */
-  | { type: "rightsSet"; rights: string; expectedRevision?: number };
+  | { type: "rightsSet"; rights: string; expectedRevision?: number }
+  /** `answer <requestId> <decision>`; `text` (an option id or free text) goes on stdin and only with `answer`. */
+  | { type: "answer"; requestId: string; decision: "allow" | "deny" | "answer"; text?: string };
 
 /** What the CLI did. `stdout` and `stderr` never carry the bot token. */
 export interface AssistantCliOutput {
@@ -272,6 +284,10 @@ export type AssistantRightsView =
       rights: { default: string; classes: Record<string, string>; projects: Record<string, Record<string, string>>; revision?: number };
     }
   | { schemaVersion: 1; outcome: "writable" | "invalid" | "unreadable"; path: string; detail: string };
+
+/** Answers a pending request; a refusal ("already answered", ...) rejects with the CLI's own message. */
+export const assistantAnswer = (requestId: string, decision: "allow" | "deny" | "answer", text?: string) =>
+  assistantSettings(text === undefined ? { type: "answer", requestId, decision } : { type: "answer", requestId, decision, text });
 
 export const assistantStart = () => assistantSettings({ type: "start" });
 export const assistantStop = () => assistantSettings({ type: "stop" });

@@ -8,7 +8,7 @@
 //   settings_get / settings_set / settings_add_recent / version_check(found)
 //   app_update_check (always null: dev mode runs no Keryx.app) / app_update_run (refused)
 //   flows_list(cwd) / flows_get(cwd, dir) / flows_action(cwd, dir, action) / flows_watch(cwd)
-//   assistant_status / assistant_history / assistant_settings(action)
+//   assistant_status / assistant_pending / assistant_history / assistant_settings(action)
 //   assistant_acp_start / assistant_acp_send(message) / assistant_acp_stop
 //   assistant_send_to_project(project, text, newSession, requestId) / assistant_take_delivery / assistant_delivery_wanted(id)
 //   assistant_delivery_result(id, ...) / assistant_project_reply(id, sessionId, status, text?, reason?)
@@ -1086,6 +1086,8 @@ async function handle(ws: ServerWebSocket<Conn>, cmd: string, args: Json): Promi
     }
     case "assistant_status":
       return assistantRead("status");
+    case "assistant_pending":
+      return assistantRead("pending");
     case "assistant_history":
       return assistantRead("history");
     case "assistant_settings":

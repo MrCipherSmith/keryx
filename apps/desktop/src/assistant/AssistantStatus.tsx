@@ -2,11 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../components/Button";
 import { Badge, Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
-import { absoluteTime, errMessage, relativeTime } from "../lib/format";
-import { assistantStatus, type AssistantStatusView, type AssistantTelegramView } from "../platform/assistant";
+import { errMessage } from "../lib/format";
+import {
+  assistantAnswer, assistantPending, assistantStatus,
+  type AssistantStatusView, type AssistantTelegramView, type PendingView,
+} from "../platform/assistant";
 import { AssistantHistory, type AssistantHistoryProps } from "./AssistantHistory";
+import { PendingRequestCard } from "./PendingRequestCard";
+import { PendingRequestDialog } from "./PendingRequestDialog";
+import { sessionLabelOf, type PendingDecision } from "./pendingRequest";
 
 const POLL_MS = 5000;
+/** The cheap pending list is read faster than the full status, so a waiting request shows (and clears) within seconds. */
+const PENDING_POLL_MS = 1500;
 
 function telegramLine(telegram: AssistantTelegramView): { label: string; error?: { kind: string; host: string } } {
   if (telegram === "not-configured") return { label: "Not configured" };
@@ -20,6 +28,11 @@ export interface AssistantStatusProps {
   /** Reads the status; the platform call unless a test or host gives its own. */
   load?: () => Promise<AssistantStatusView>;
   pollMs?: number;
+  /** Reads the pending requests; the platform call unless a test or host gives its own. */
+  loadPending?: () => Promise<PendingView[]>;
+  pendingPollMs?: number;
+  /** Answers one pending request; the platform call unless a test or host gives its own. */
+  answer?: (requestId: string, decision: PendingDecision, text?: string) => Promise<unknown>;
   /** The view is on screen. A retained, hidden view does not poll; showing it again reads once. */
   visible?: boolean;
   /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
@@ -34,8 +47,21 @@ export interface AssistantStatusProps {
  * relayed ones. Read on open, every
  * `pollMs` while the window is visible, and on Refresh. Process control and settings live in Settings → Assistant.
  */
-export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visible = true, onOpenSettings, loadHistory }: AssistantStatusProps) {
+export function AssistantStatus({
+  load = assistantStatus, pollMs = POLL_MS, loadPending = assistantPending, pendingPollMs = PENDING_POLL_MS, answer = assistantAnswer,
+  visible = true, onOpenSettings, loadHistory,
+}: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
+  const [pending, setPending] = useState<PendingView[]>([]);
+  const [answering, setAnswering] = useState<ReadonlySet<string>>(new Set());
+  const [refusals, setRefusals] = useState<Record<string, string>>({});
+  /** The request whose dialog is open, with the last row seen: the dialog outlives the row leaving the list. */
+  const [open, setOpen] = useState<PendingView | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const pendingVersion = useRef(0);
+  const pendingInFlight = useRef(false);
+  /** Counts the pending lists applied; a status read that began before one must not replace it with an older list. */
+  const pendingApplied = useRef(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [busy, setBusy] = useState(true);
   const alive = useRef(true);
@@ -45,12 +71,14 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
 
   const refresh = useCallback(async () => {
     const mine = ++version.current;
+    const appliedAtStart = pendingApplied.current;
     inFlight.current = true;
     setBusy(true);
     try {
       const next = await load();
       if (!alive.current || mine !== version.current) return;
       setStatus(next);
+      if (pendingApplied.current === appliedAtStart) setPending(next.pending);
       setFailed(null);
     } catch (error) {
       if (!alive.current || mine !== version.current) return;
@@ -80,6 +108,54 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
     };
   }, [refresh, pollMs]);
 
+  const refreshPending = useCallback(async () => {
+    const mine = ++pendingVersion.current;
+    pendingInFlight.current = true;
+    try {
+      const next = await loadPending();
+      if (!alive.current || mine !== pendingVersion.current) return;
+      pendingApplied.current += 1;
+      setPending(next);
+    } catch {
+      // The full status read reports a failing assistant; a missed fast read only waits for the next one.
+    } finally {
+      if (mine === pendingVersion.current) pendingInFlight.current = false;
+    }
+  }, [loadPending]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (pendingInFlight.current || !shown.current || document.visibilityState !== "visible") return;
+      void refreshPending();
+    }, pendingPollMs);
+    return () => window.clearInterval(timer);
+  }, [refreshPending, pendingPollMs]);
+
+  const send = useCallback(async (p: PendingView, decision: PendingDecision, text?: string) => {
+    setAnswering((set) => new Set(set).add(p.id));
+    setRefusals(({ [p.id]: _gone, ...rest }) => rest);
+    try {
+      await answer(p.id, decision, text);
+      if (!alive.current) return;
+      setOpen((current) => (current?.id === p.id ? null : current));
+      opener.current?.focus();
+    } catch (error) {
+      if (alive.current) setRefusals((all) => ({ ...all, [p.id]: errMessage(error) || "The answer was not recorded." }));
+    } finally {
+      if (alive.current) setAnswering((set) => { const next = new Set(set); next.delete(p.id); return next; });
+      void refreshPending();
+    }
+  }, [answer, refreshPending]);
+
+  const openRequest = (p: PendingView, el: HTMLElement) => {
+    opener.current = el;
+    setOpen(p);
+  };
+  const closeRequest = () => {
+    setOpen(null);
+    opener.current?.focus();
+  };
+
   useEffect(() => {
     const was = shown.current;
     shown.current = visible;
@@ -87,7 +163,7 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
   }, [visible, refresh]);
 
   const telegram = status ? telegramLine(status.telegram) : null;
-  const sessionLabel = (sessionId: string) => status?.sessions.find((s) => s.sessionId === sessionId)?.name || sessionId;
+  const live = open ? pending.find((p) => p.id === open.id) : undefined;
   return (
     <aside className="assistant-side" aria-label="Assistant status">
       <div className="assistant-side-head">
@@ -150,20 +226,20 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
             </section>
             <section className="settings-group" aria-labelledby="assistant-pending">
               <h3 id="assistant-pending">Pending requests</h3>
-              {status.pending.length === 0 ? (
+              {pending.length === 0 ? (
                 <p className="settings-row-help">Nothing is waiting for an answer.</p>
               ) : (
-                <ul className="settings-account-list" aria-label="Pending requests">
-                  {status.pending.map((p) => (
-                    <li key={p.id} className="settings-row">
-                      <div className="settings-row-text">
-                        <div className="settings-row-title">{p.class} · {p.kind} · {p.tool}</div>
-                        <div className="settings-row-help">
-                          {p.id} · {sessionLabel(p.sessionId)} · {p.project} · <time dateTime={p.raisedAt} title={absoluteTime(p.raisedAt)}>{relativeTime(p.raisedAt)}</time>
-                        </div>
-                      </div>
-                      <Badge tone="info">{p.status}</Badge>
-                    </li>
+                <ul className="assistant-pending-list" aria-label="Pending requests">
+                  {pending.map((p) => (
+                    <PendingRequestCard
+                      key={p.id}
+                      request={p}
+                      session={sessionLabelOf(p, status)}
+                      busy={answering.has(p.id)}
+                      error={open?.id === p.id ? undefined : refusals[p.id]}
+                      onOpen={(el) => openRequest(p, el)}
+                      onAnswer={(decision) => void send(p, decision)}
+                    />
                   ))}
                 </ul>
               )}
@@ -172,6 +248,17 @@ export function AssistantStatus({ load = assistantStatus, pollMs = POLL_MS, visi
           </>
         ) : null}
       </div>
+      {open ? (
+        <PendingRequestDialog
+          request={live ?? open}
+          session={sessionLabelOf(live ?? open, status)}
+          busy={answering.has(open.id)}
+          gone={!live}
+          error={refusals[open.id]}
+          onAnswer={(decision, text) => void send(live ?? open, decision, text)}
+          onClose={closeRequest}
+        />
+      ) : null}
     </aside>
   );
 }
