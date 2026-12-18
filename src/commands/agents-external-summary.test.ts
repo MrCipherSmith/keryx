@@ -3,7 +3,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ExternalChildOutcome } from "../harness/external/runtime";
 import type { ExternalWriteRunRecord } from "../harness/external/write-run";
-import { SUMMARY_FILES_CAP, SUMMARY_TEXT_CAP, renderRunSummary } from "./agents-external";
+import { SUMMARY_FILES_CAP, SUMMARY_TEXT_CAP, renderRunSummary, structuredAnswer } from "./agents-external";
 
 function outcome(patch: Partial<ExternalChildOutcome> = {}): ExternalChildOutcome {
   return { status: "Completed", output: "The answer is 42.", isError: false, ...patch };
@@ -44,5 +44,18 @@ describe("renderRunSummary", () => {
 
   test("empty output is stated, not left blank", () => {
     expect(renderRunSummary(outcome({ output: "  " }))).toContain("(no output)");
+  });
+
+  test("an answer in the subagent-result shape is reduced to its summary, questions and errors", () => {
+    const answer = JSON.stringify({ contract_version: "1.0.0", status: "DONE", summary: "Three lines.", questions: [{ id: "q", question: "Which app?", why: "x" }], errors: [], metrics: { retries: 0 } });
+    const lines = renderRunSummary(outcome({ output: "```json\n" + answer + "\n```" }), { fullResultPath: "/r.json" });
+    expect(lines).toEqual(["status: Completed", "agent status: DONE", "summary:", "Three lines.", "questions:", "- Which app?", "full result (JSON): /r.json"]);
+    expect(lines.join("\n")).not.toContain("contract_version");
+  });
+
+  test("JSON without a string summary, or broken JSON, stays a plain answer", () => {
+    expect(structuredAnswer('{"a":1}')).toBeUndefined();
+    expect(structuredAnswer("{not json")).toBeUndefined();
+    expect(structuredAnswer("plain")).toBeUndefined();
   });
 });

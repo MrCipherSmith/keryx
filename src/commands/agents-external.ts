@@ -891,6 +891,11 @@ export function renderRunSummary(
   extra: { readonly run?: ExternalWriteRunRecord; readonly fullResultPath?: string } = {},
 ): string[] {
   const lines = [`status: ${outcome.status}`];
+  const structured = outcome.status === "Completed" ? structuredAnswer(outcome.output) : undefined;
+  if (structured !== undefined) {
+    lines.push(...structured);
+    return withFiles(lines, extra);
+  }
   const answer = terminalSafeBlock(outcome.output).text.trim();
   const clipped =
     answer.length > SUMMARY_TEXT_CAP ? `${answer.slice(0, SUMMARY_TEXT_CAP)}\n[... ${answer.length - SUMMARY_TEXT_CAP} more characters in the full result]` : answer;
@@ -899,6 +904,14 @@ export function renderRunSummary(
     const partial = terminalSafeBlock(outcome.partial).text.trim();
     lines.push("partial output:", partial.length > 1000 ? `${partial.slice(0, 1000)}[...]` : partial);
   }
+  return withFiles(lines, extra);
+}
+
+/** Appends the changed files and the saved path to a summary. */
+function withFiles(
+  lines: string[],
+  extra: { readonly run?: ExternalWriteRunRecord; readonly fullResultPath?: string },
+): string[] {
   const files = extra.run?.files ?? [];
   if (files.length > 0) {
     lines.push(`changed files (${files.length}, never applied; review: keryx agents external review ${extra.run?.runId ?? "<run-id>"}):`);
@@ -906,6 +919,44 @@ export function renderRunSummary(
     if (files.length > SUMMARY_FILES_CAP) lines.push(`- ... ${files.length - SUMMARY_FILES_CAP} more`);
   }
   if (extra.fullResultPath !== undefined) lines.push(`full result (JSON): ${extra.fullResultPath}`);
+  return lines;
+}
+
+function clip(text: string): string {
+  return text.length > SUMMARY_TEXT_CAP ? `${text.slice(0, SUMMARY_TEXT_CAP)}\n[... ${text.length - SUMMARY_TEXT_CAP} more characters in the full result]` : text;
+}
+
+/**
+ * An agent that answers in the subagent-result shape (a JSON object with a string `summary`, bare or in a
+ * code fence) is reduced to its own status, summary, questions and errors; any other answer is undefined.
+ */
+export function structuredAnswer(output: string): string[] | undefined {
+  const text = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  if (!text.startsWith("{")) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const result = value as Record<string, unknown>;
+  if (typeof result["summary"] !== "string") return undefined;
+  const lines: string[] = [];
+  if (typeof result["status"] === "string") lines.push(`agent status: ${plain(result["status"])}`);
+  const summary = terminalSafeBlock(result["summary"]).text.trim();
+  lines.push("summary:", summary.length > 0 ? clip(summary) : "(no output)");
+  const list = (key: string, field: string, label: string): void => {
+    const items = Array.isArray(result[key]) ? (result[key] as unknown[]) : [];
+    const texts = items
+      .map((item) => (typeof item === "object" && item !== null ? (item as Record<string, unknown>)[field] : undefined))
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0);
+    if (texts.length === 0) return;
+    lines.push(`${label}:`);
+    for (const t of texts.slice(0, 10)) lines.push(`- ${terminalSafeBlock(t).text.trim().slice(0, 500)}`);
+  };
+  list("questions", "question", "questions");
+  list("errors", "message", "errors");
   return lines;
 }
 
