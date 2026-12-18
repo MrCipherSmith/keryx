@@ -333,7 +333,13 @@ describe("the `other` answer", () => {
   });
 
   test("a reply that names no option, on a question that takes no own answer, is refused and records nothing", async () => {
-    const strict = { ...ASK_ROW, args: { ...(ASK_ROW.args as object), allowFreeform: false } };
+    // Seven options: too many for option buttons, so Other answer takes an option id or label.
+    const options = [
+      { id: "a", label: "Concise", description: "", recommended: true },
+      { id: "b", label: "Detailed", description: "", recommended: false },
+      ...Array.from({ length: 5 }, (_, index) => ({ id: `x${index}`, label: `X${index}`, description: "", recommended: false })),
+    ];
+    const strict = { ...ASK_ROW, class: "unknown" as const, args: { question: "Which format?", options, allowFreeform: false } };
     const { messageId, threadId } = await post(api, dir, "r1", strict);
     const h = handler();
     await h.handle([press(api, "other", "r1", { messageId })]);
@@ -429,5 +435,74 @@ describe("the assistant's own poller lock", () => {
     expect(acquireTelegramLock({ dir, pid: 111, isAlive: () => true }).ok).toBe(true);
     const taken = acquireTelegramLock({ dir, pid: 222, isAlive: (pid) => pid !== 111 });
     expect(taken.ok).toBe(true);
+  });
+});
+
+describe("an option button", () => {
+  test("answers the option it names, closes the message and journals the operator", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    const offered = (api.message(messageId)?.inlineKeyboard ?? []).flat().map((button) => button.text);
+    expect(offered).toEqual(["★ Concise", "Detailed", "❌ Cancel question", "✏️ Other answer"]);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 1 })]);
+    expect(requestStatus("r1", dir)).toMatchObject({
+      status: "answered",
+      resolution: { answer: { decision: "other", text: "b" }, decidedBy: "operator", reason: "telegram" },
+    });
+    expect(noticeTexts()).toEqual(["Answered: Detailed"]);
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+    expect(api.message(messageId)?.text).toContain("answered by you: b: Detailed");
+    expect(operatorAnswers()).toMatchObject([{ answer: { decision: "other", text: "b" }, via: "telegram" }]);
+  });
+
+  test("works on a floor-class question too", async () => {
+    const { messageId } = await post(api, dir, "r1", { ...ASK_ROW, class: "destructive" }, stubProvider({ kind: "escalate", reason: "floor-class" }));
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 0 })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "other", text: "a" }, decidedBy: "operator" } });
+  });
+
+  test("an index the message did not offer, or whose option id changed, is refused and writes nothing", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 4 })]);
+    const record = readEscalation("r1", dir);
+    if (record === undefined) throw new Error("no record");
+    writeEscalation({ ...record, options: ["a", "zz"] }, dir);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 1 })]);
+    expect(noticeTexts()).toEqual(["That option is not offered for this request.", "That option is not offered for this request."]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(operatorAnswers()).toHaveLength(0);
+  });
+
+  test("a record without option buttons refuses an option press", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    const record = readEscalation("r1", dir);
+    if (record === undefined) throw new Error("no record");
+    const { options: _dropped, ...older } = record;
+    writeEscalation({ ...older, verbs: ["deny", "other"] }, dir);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 0 })]);
+    expect(noticeTexts()).toEqual(["That answer is not offered for this request."]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+  });
+
+  test("first answer wins: an option pressed after a Desktop answer changes nothing and is told so", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    resolveRequest("r1", { status: "answered", answer: { decision: "other", text: "a" }, decidedBy: "operator", reason: "desktop" }, dir);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 1 })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ resolution: { answer: { decision: "other", text: "a" }, reason: "desktop" } });
+    expect(noticeTexts()).toEqual(["Already answered in Keryx Desktop."]);
+  });
+
+  test("a stranger's option press is refused", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    await handler().handle([press(api, "opt", "r1", { messageId, index: 0, fromId: STRANGER_ID })]);
+    expect(noticeTexts()).toEqual(["Not allowed."]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+  });
+
+  test("a row the operator confirmed in the assistant chat closes its message on the sweep", async () => {
+    const { messageId } = await post(api, dir, "r1", ASK_ROW);
+    resolveRequest("r1", { status: "answered", answer: { decision: "other", text: "b" }, decidedBy: "operator", reason: "assistant-chat-confirmed" }, dir);
+    await handler().sweep();
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+    expect(api.message(messageId)?.text).toContain("confirmed in the assistant chat");
   });
 });

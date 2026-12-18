@@ -91,13 +91,15 @@ export interface PressOptions {
   chatId?: number;
   messageId?: number;
   threadId?: number;
+  /** For `opt`: the option button's index. */
+  index?: number;
 }
 
 /** A button press, queued on the fake and returned so a test can hand it to the handler directly. */
 export function press(api: FakeBotApi, verb: CallbackVerb, requestId: string, options: PressOptions = {}): BotUpdate {
   return api.pushCallback({
     fromId: options.fromId ?? OWNER_ID,
-    data: callbackData(verb, requestId),
+    data: callbackData(verb, requestId, options.index),
     ...(options.chatId === undefined ? {} : { chatId: options.chatId }),
     ...(options.messageId === undefined ? {} : { messageId: options.messageId }),
     ...(options.threadId === undefined ? {} : { threadId: options.threadId }),

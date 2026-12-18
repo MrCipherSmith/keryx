@@ -19,10 +19,14 @@
 // carries `truncated: true`), and for a request holding bidi, zero-width, format or control characters:
 // those are shown as `⟦U+XXXX⟧` everywhere in the message, and a line break inside an option is shown as
 // `⏎`, so option text cannot fake an option line. A permission offers Allow and Deny (an own text means nothing to a permission). A
-// question offers Deny (the session's cancel), Other (an option id or label, or an own answer when the
-// question allows one), and Allow only when exactly one option is recommended and the question is not
-// a floor class, so Allow always selects an option the message names. The offered verbs are kept with
-// the record, and callbacks.ts refuses any other verb before anything is written.
+// question lists every option whole (id, label, recommended mark, a short description; only the question text itself
+// may be cut) and offers one button per option (`opt`, at most six, ★ on the recommended one) for every class, floor
+// classes included: pressing a named option is the operator's explicit choice (owner decision 2026-12-18). The option
+// buttons are withheld when an option was cut by the session leg, holds hidden characters or has an id too long to
+// show; then Other takes an option id or label. Besides the options a question offers "Cancel question" (Deny, the
+// session's cancel) and Other only when it takes an own answer. Allow (the single recommended option) stays only for a
+// question without option buttons. The offered verbs and option ids are kept with the record, and callbacks.ts refuses
+// any other verb, and an option whose id changed, before anything is written.
 //
 // The whole phase is suggest-only. Nothing here writes an allow or a deny: the provider's outcome is
 // read for its suggestion and its reason, and an `answer` arm (A2) is ignored. What reaches the session
@@ -69,24 +73,33 @@ import { topicProject } from "./project-topics";
 import { sendToAssistantTopic } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
-import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
 
-export type CallbackVerb = "allow" | "deny" | "other";
+/**
+ * `opt` is one option of a question, pressed by name: its callback carries the option's index
+ * (`ast:opt:<index>:<requestId>`), and the record keeps the option ids the buttons offered, so a press answers the
+ * option the button showed or nothing.
+ */
+export type CallbackVerb = "allow" | "deny" | "other" | "opt";
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
+/** The most option buttons a question card offers; a question with more gets none (Other answer takes an id). */
+export const OPTION_BUTTONS_MAX = 6;
 
-export function callbackData(verb: CallbackVerb, requestId: string): string {
-  const data = `${CALLBACK_PREFIX}:${verb}:${requestId}`;
+export function callbackData(verb: CallbackVerb, requestId: string, index?: number): string {
+  if ((verb === "opt") !== (index !== undefined)) throw new Error("an option button needs its index, and only an option button has one");
+  if (index !== undefined && (!Number.isSafeInteger(index) || index < 0 || index >= OPTION_BUTTONS_MAX)) throw new Error("option index out of range");
+  const data = index === undefined ? `${CALLBACK_PREFIX}:${verb}:${requestId}` : `${CALLBACK_PREFIX}:opt:${index}:${requestId}`;
   if (Buffer.byteLength(data, "utf8") > CALLBACK_DATA_MAX_BYTES) throw new Error("callback data is longer than 64 bytes");
   return data;
 }
 
-const CALLBACK_PATTERN = /^ast:(allow|deny|other):([A-Za-z0-9_-]{1,40})$/;
-const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other"];
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt"];
 
 // ---------------------------------------------------------------------------------------------
 // What each request kind can use. Shared by the message (escalation.ts), the press (callbacks.ts) and
@@ -187,7 +200,10 @@ export function askAllowTarget(request: AssistantRequest): AllowTarget {
 /** The verbs a request kind can use at all, before anything about the message is known. */
 export function kindVerbs(request: AssistantRequest): CallbackVerb[] {
   if (!isAskRow(request)) return requestHasHiddenChars(request) ? ["deny"] : ["allow", "deny"];
-  return askAllowTarget(request).ok ? ["allow", "deny", "other"] : ["deny", "other"];
+  // A named option is the operator's explicit choice: offered for every class, floor classes included (owner decision
+  // 2026-12-18), whenever the options can be shown whole.
+  const opt: CallbackVerb[] = optionButtonsWithheld(request) === undefined ? ["opt"] : [];
+  return askAllowTarget(request).ok ? ["allow", "deny", "other", ...opt] : ["deny", "other", ...opt];
 }
 
 export type AskTextMatch = { kind: "option"; id: string } | { kind: "own"; text: string } | { kind: "refused" };
@@ -203,11 +219,43 @@ export function matchAskText(args: AskRowArgs, raw: string): AskTextMatch {
   return { kind: "refused" };
 }
 
-export function parseCallbackData(data: string | undefined): { verb: CallbackVerb; requestId: string } | undefined {
+export interface ParsedCallback {
+  verb: CallbackVerb;
+  requestId: string;
+  /** The option's index (0-based), for `opt` only. */
+  index?: number;
+}
+
+export function parseCallbackData(data: string | undefined): ParsedCallback | undefined {
   if (data === undefined || Buffer.byteLength(data, "utf8") > CALLBACK_DATA_MAX_BYTES) return undefined;
   const match = CALLBACK_PATTERN.exec(data);
-  return match === null ? undefined : { verb: match[1] as CallbackVerb, requestId: match[2] as string };
+  if (match === null) return undefined;
+  const requestId = match[3] as string;
+  if (match[2] !== undefined) return { verb: "opt", requestId, index: Number(match[2]) };
+  return { verb: match[1] as CallbackVerb, requestId };
 }
+
+/** Why a question's options cannot be offered as buttons, or undefined when they can. */
+export function optionButtonsWithheld(request: AssistantRequest): string | undefined {
+  const args = askArgsOf(request);
+  if (args === undefined) return "the question cannot be read";
+  if (args.options.length === 0) return "the question has no options";
+  if (args.options.length > OPTION_BUTTONS_MAX) return `the question has more than ${OPTION_BUTTONS_MAX} options`;
+  if (requestHasHiddenChars(request)) return "the question holds hidden or direction-changing characters";
+  if (args.options.some((option) => option.id.length > OPTION_ID_SHOWN_MAX)) return "an option id is too long to show";
+  // The session leg cuts a label at 200 and a description at 500 characters (assistant-leg.ts): such a cut hides part
+  // of an option. A cut of the question alone leaves every option whole.
+  if (args.truncated && args.options.some((option) => option.label.length >= LEG_LABEL_MAX || option.description.length >= LEG_DESCRIPTION_MAX)) {
+    return "an option was cut before it reached the assistant";
+  }
+  return undefined;
+}
+
+/** What the session leg cuts an option's label and description to (src/acp/assistant-leg.ts `askLeg`). */
+const LEG_LABEL_MAX = 200;
+const LEG_DESCRIPTION_MAX = 500;
+/** The longest option id a card shows whole; a longer one withholds the option buttons. */
+const OPTION_ID_SHOWN_MAX = 80;
 
 // ---------------------------------------------------------------------------------------------
 // The record kept beside the row.
@@ -229,6 +277,11 @@ export interface EscalationRecord {
   suggestion?: { verdict: string; reason: string };
   /** The buttons the message offered. A press of any other verb is refused. Absent: the kind's verbs without Allow. */
   verbs?: CallbackVerb[];
+  /**
+   * The option ids the option buttons offered, by button index. A press of `opt:<i>` answers `options[i]` only when the
+   * row's option `i` still has that id. Absent: no option button was offered.
+   */
+  options?: string[];
   /**
    * The row's deadline in ms when the message was posted: the one its session stamped when it asked, or the one
    * config.json held at the post when shorter or when the row carries none (review r2 F-020). A press is judged by
@@ -255,10 +308,20 @@ export const CLOSE_OUTCOMES = ["edited", "unchanged", "refused", "gave-up"] as c
 export type CloseOutcome = (typeof CLOSE_OUTCOMES)[number];
 
 /** The verbs a posted message offers: what was recorded, never more than the kind can use. Fails closed on Allow. */
-export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs">): CallbackVerb[] {
+export function offeredVerbs(request: AssistantRequest, record: Pick<EscalationRecord, "verbs" | "options">): CallbackVerb[] {
   const kind = kindVerbs(request);
-  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow");
-  return kind.filter((verb) => recorded.includes(verb));
+  const recorded = record.verbs ?? kind.filter((verb) => verb !== "allow" && verb !== "opt");
+  return kind.filter((verb) => recorded.includes(verb) && (verb !== "opt" || (record.options !== undefined && record.options.length > 0)));
+}
+
+/**
+ * The option a press of `opt:<index>` answers: the row's option at `index`, when the posted buttons offered exactly that
+ * id there. Undefined otherwise (the row's options changed, or no such button was offered).
+ */
+export function pressedOption(request: AssistantRequest, record: Pick<EscalationRecord, "options">, index: number): AskRowOption | undefined {
+  const offered = record.options?.[index];
+  const option = askArgsOf(request)?.options[index];
+  return offered !== undefined && option !== undefined && option.id === offered ? option : undefined;
 }
 
 function escalationFile(requestId: string, dir?: string): string {
@@ -280,6 +343,7 @@ export function readEscalation(requestId: string, dir?: string): EscalationRecor
     if (typeof value.sentAt !== "string" || typeof value.text !== "string" || typeof value.reason !== "string") return undefined;
     if (value.headline !== undefined && typeof value.headline !== "string") return undefined;
     if (value.verbs !== undefined && (!Array.isArray(value.verbs) || !value.verbs.every((verb) => (CALLBACK_VERBS as readonly unknown[]).includes(verb)))) return undefined;
+    if (value.options !== undefined && (!Array.isArray(value.options) || value.options.length > OPTION_BUTTONS_MAX || !value.options.every((id) => typeof id === "string"))) return undefined;
     if (value.closedAt !== undefined && typeof value.closedAt !== "string") return undefined;
     if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) return undefined;
     if (value.closeOutcome !== undefined && !(CLOSE_OUTCOMES as readonly unknown[]).includes(value.closeOutcome)) return undefined;
@@ -329,6 +393,9 @@ export function sessionClosure(status: ResolvedStatus, resolution: AssistantReso
   }
   if (status === "answered" && resolution?.reason === ANSWERED_IN_DESKTOP_REASON) {
     return { label: "Answered", closing: `${answerWords(resolution)} by you in Keryx Desktop`, notice: "Already answered in Keryx Desktop." };
+  }
+  if (status === "answered" && resolution?.reason === ANSWERED_CONFIRMED_IN_CHAT_REASON) {
+    return { label: "Answered", closing: `${answerWords(resolution)} by you, confirmed in the assistant chat`, notice: "Already answered in the assistant chat." };
   }
   if (status === "answered" && resolution?.reason === ANSWERED_BY_ASSISTANT_REASON) {
     return { label: "Answered", closing: `${answerWords(resolution)} by the assistant`, notice: "Already answered by the assistant." };
@@ -441,18 +508,70 @@ export interface RenderedEscalation {
   inlineKeyboard: InlineKeyboard;
   /** The verbs the buttons offer; kept with the record so a press of any other verb is refused. */
   verbs: CallbackVerb[];
+  /** The option ids the option buttons offer, by button index; empty when none is offered. Kept with the record. */
+  options: string[];
   /** False when the full request was cut, here or by the session leg before the row was written: then no Allow button is offered. */
   fullyShown: boolean;
   /** True when the request held hidden characters (shown as `⟦U+XXXX⟧`): then no Allow button is offered. */
   hiddenChars: boolean;
 }
 
-const BUTTON_TEXT: Record<CallbackVerb, string> = { allow: "✅ Allow", deny: "❌ Deny", other: "✏️ Other answer" };
+const BUTTON_TEXT: Record<Exclude<CallbackVerb, "opt">, string> = { allow: "✅ Allow", deny: "❌ Deny", other: "✏️ Other answer" };
+const CANCEL_QUESTION_TEXT = "❌ Cancel question";
 const BUTTON_STYLE: Partial<Record<CallbackVerb, InlineButtonStyle>> = { allow: "success", deny: "danger" };
 /** Telegram's copy_text limit, in characters. */
 const COPY_MAX = 256;
 /** Longest "Working on" text the card shows, in characters. */
 const TASK_MAX = 300;
+/** Longest option label on a button, in characters. */
+const OPTION_BUTTON_LABEL_MAX = 40;
+/** Longest option description in a question card's option list; a longer one is cut (the label and id never are). */
+const OPTION_DESCRIPTION_SHOWN_MAX = 100;
+/** Past this many characters the option list drops its descriptions, so ids and labels always fit whole. */
+const OPTION_LIST_MAX = 1_800;
+/** The question body and its option list together; the body is cut to what the list leaves, never below QUESTION_MIN. */
+const ASK_BODY_MAX = 2_400;
+const QUESTION_MIN = 200;
+
+interface AskBody {
+  blocks: string[];
+  /** The question text was cut here (only the question: the option list is always whole). */
+  questionCut: boolean;
+  /** Some option description was cut or left out of the list. */
+  descriptionsCut: boolean;
+}
+
+/** A question card's body: the question (cut to what the option list leaves) and the full option list. Pure. */
+function renderAskBody(args: AskRowArgs, shownText: (text: string) => string): AskBody {
+  const listOf = (descriptionMax: number): { text: string; cut: boolean } => {
+    let cut = false;
+    const lines = args.options.map((option, index) => {
+      const description = flattenLines(option.description.trim());
+      let shownDescription = "";
+      if (description.length > 0) {
+        if (descriptionMax <= 0) cut = true;
+        else if (description.length > descriptionMax) {
+          cut = true;
+          shownDescription = ` - ${clipSafe(description, descriptionMax - 1)}…`;
+        } else shownDescription = ` - ${description}`;
+      }
+      return `${index + 1}. ${flattenLines(option.id)}: ${flattenLines(option.label)}${option.recommended ? " ★ recommended" : ""}${shownDescription}`;
+    });
+    return { text: shownText([...lines, "", `Own answer allowed: ${args.allowFreeform ? "yes" : "no"}`].join("\n")), cut };
+  };
+  let list = listOf(OPTION_DESCRIPTION_SHOWN_MAX);
+  if (list.text.length > OPTION_LIST_MAX) list = listOf(0);
+  const question = shownText(args.question);
+  const questionMax = Math.max(QUESTION_MIN, ASK_BODY_MAX - list.text.length);
+  const questionCut = question.length > questionMax;
+  const shownQuestion = questionCut ? `${clipSafe(question, questionMax - 1)}…` : question;
+  const blocks = [
+    `<pre>${escapeHtml(shownQuestion.length === 0 ? "(no question text)" : shownQuestion)}</pre>`,
+    "Options:",
+    `<pre>${escapeHtml(list.text)}</pre>`,
+  ];
+  return { blocks, questionCut, descriptionsCut: list.cut };
+}
 
 /** The message text (Telegram HTML), the buttons and the verbs they offer. Pure. */
 export function renderEscalation(request: AssistantRequest, view: EscalationView): RenderedEscalation {
@@ -462,19 +581,32 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
   const hiddenChars = hasHiddenChars(raw);
   const shownText = (text: string): string => markHidden(redactSensitiveText(text));
   const full = shownText(raw);
+  const askArgs = askArgsOf(request);
   // A row the session leg cut is not shown in full however short it is now (logic F-001, SEC-R2-001).
-  const cutBySession = askArgsOf(request)?.truncated === true;
-  const fitsHere = full.length <= DETAIL_MAX;
+  const cutBySession = askArgs?.truncated === true;
+  const askBody = askArgs === undefined ? undefined : renderAskBody(askArgs, shownText);
+  // A question always shows its whole option list; only its own text may be cut. Anything else is cut as one block.
+  const fitsHere = askBody === undefined ? full.length <= DETAIL_MAX : !askBody.questionCut && !askBody.descriptionsCut;
   const fullyShown = fitsHere && !cutBySession;
   const ask = isAskRow(request);
-  // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here.
-  const verbs = kindVerbs(request).filter((verb) => verb !== "allow" || (fullyShown && !hiddenChars));
+  // Option buttons: one per option, for any class, when every option is shown whole (`optionButtonsWithheld`).
+  const optionIds = kindVerbs(request).includes("opt") && askArgs !== undefined ? askArgs.options.map((option) => option.id) : [];
+  // kindVerbs already drops Allow for a cut question and for hidden characters; the length is checked here. With option
+  // buttons a question needs no Allow: the recommended option has its own (★) button.
+  const verbs = kindVerbs(request).filter((verb) => {
+    if (verb === "allow") return fullyShown && !hiddenChars && optionIds.length === 0;
+    if (verb === "opt") return optionIds.length > 0;
+    // A question's Other answer is an own answer; without option buttons it also takes an option id or label.
+    if (verb === "other" && ask) return askArgs?.allowFreeform === true || optionIds.length === 0;
+    return true;
+  });
   const block = (text: string, language?: string): string =>
     language === undefined ? `<pre>${escapeHtml(text)}</pre>` : `<pre><code class="language-${language}">${escapeHtml(text)}</code></pre>`;
   const { main, rest } = fullRequest(request);
   const isShell = request.tool === "shell_exec" && !ask;
   const blocks: string[] = [];
-  if (!fitsHere) blocks.push(block(`${clipSafe(full, DETAIL_MAX)}…`));
+  if (askBody !== undefined) blocks.push(...askBody.blocks);
+  else if (!fitsHere) blocks.push(block(`${clipSafe(full, DETAIL_MAX)}…`));
   else if (full.length === 0) blocks.push(block(request.tool));
   else {
     if (main.length > 0) blocks.push(block(shownText(main), isShell ? "bash" : undefined));
@@ -496,36 +628,52 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
         : [`<b>Suggested answer</b>: ${escapeHtml(`${oneLine(view.suggestion.verdict, 20)}. ${oneLine(view.suggestion.reason, REASON_MAX)}`)}`]),
     ].join("\n")}</blockquote>`,
   ];
-  if (!fitsHere) {
+  if (askBody !== undefined) {
+    if (askBody.questionCut) lines.push(`<b>Not shown in full</b>: ${escapeHtml("the question text is longer than this message can show; every option is listed whole.")}`);
+    else if (askBody.descriptionsCut) lines.push(`<b>Not shown in full</b>: ${escapeHtml("option descriptions are shortened here; every option id and label is listed whole.")}`);
+    if (cutBySession) lines.push(`<b>Cut by the session</b>: ${escapeHtml("the session cut the question before it reached the assistant.")}`);
+  } else if (!fitsHere) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
   } else if (cutBySession) {
     lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here; answer at the session to allow it.")}`);
   }
   if (hiddenChars) {
-    lines.push(`<b>Hidden characters</b>: ${escapeHtml("the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so Allow is not offered here.")}`);
+    lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : "Allow is not"} offered here.`)}`);
   }
   if (ask) {
-    const target = askAllowTarget(request);
-    if (target.ok && verbs.includes("allow")) {
-      lines.push(`<b>Allow selects</b>: ${escapeHtml(oneLine(`${target.option.id}: ${target.option.label}`, FIELD_MAX))}`);
+    if (optionIds.length > 0) {
+      lines.push(`<b>Answer</b>: ${escapeHtml("press an option (★ is the recommended one).")} <b>Cancel question</b>: ${escapeHtml("dismisses it.")}`);
     } else {
-      lines.push(`<b>Allow</b>: ${escapeHtml(target.ok ? "not offered, the question is not shown in full." : `not offered, ${target.reason}.`)}`);
+      const withheld = optionButtonsWithheld(request);
+      const target = askAllowTarget(request);
+      if (target.ok && verbs.includes("allow")) {
+        lines.push(`<b>Allow selects</b>: ${escapeHtml(oneLine(`${target.option.id}: ${target.option.label}`, FIELD_MAX))}`);
+      }
+      lines.push(`<b>Option buttons</b>: ${escapeHtml(`not offered, ${withheld ?? "the options cannot be shown"}.`)} <b>Cancel question</b>: ${escapeHtml("dismisses it.")}`);
     }
-    lines.push(`<b>Deny</b>: ${escapeHtml("dismisses the question.")} <b>Other answer</b>: ${escapeHtml("reply with an option id or label, or your own answer if the question takes one.")}`);
+    if (verbs.includes("other")) {
+      lines.push(`<b>Other answer</b>: ${escapeHtml(optionIds.length > 0 ? "reply with your own answer." : "reply with an option id or label, or your own answer if the question takes one.")}`);
+    }
   }
   lines.push(`<i>${escapeHtml(`${effectiveClass(request)} · ${oneLine(request.project, FIELD_MAX)}`)}</i>`);
-  const row = (list: CallbackVerb[]) => list.map((verb) => ({
-      text: BUTTON_TEXT[verb],
-      callback_data: callbackData(verb, request.id),
-      ...(BUTTON_STYLE[verb] === undefined ? {} : { style: BUTTON_STYLE[verb] }),
-    }));
-  const firstRow = row(verbs.filter((verb) => verb !== "other"));
-  const inlineKeyboard: InlineKeyboard = [
-    ...(firstRow.length === 0 ? [] : [firstRow]),
-    ...(verbs.includes("other") ? [row(["other"])] : []),
-    ...(copyable ? [[copyTextButton("📋 Copy", shownCommand)]] : []),
-  ];
-  return { text: lines.join("\n"), inlineKeyboard, verbs, fullyShown, hiddenChars };
+  const button = (verb: Exclude<CallbackVerb, "opt">) => ({
+    text: verb === "deny" && ask ? CANCEL_QUESTION_TEXT : BUTTON_TEXT[verb],
+    callback_data: callbackData(verb, request.id),
+    ...(BUTTON_STYLE[verb] === undefined ? {} : { style: BUTTON_STYLE[verb] }),
+  });
+  const optionRows = (askArgs?.options ?? [])
+    .filter((_, index) => index < optionIds.length)
+    .map((option, index) => [{ text: `${option.recommended ? "★ " : ""}${oneLine(option.label, OPTION_BUTTON_LABEL_MAX)}`, callback_data: callbackData("opt", request.id, index) }]);
+  const plain = verbs.filter((verb): verb is Exclude<CallbackVerb, "opt"> => verb !== "opt");
+  const firstRow = plain.filter((verb) => verb !== "other").map(button);
+  const inlineKeyboard: InlineKeyboard = ask
+    ? [...optionRows, ...(plain.length === 0 ? [] : [plain.map(button)])]
+    : [
+        ...(firstRow.length === 0 ? [] : [firstRow]),
+        ...(verbs.includes("other") ? [[button("other")]] : []),
+        ...(copyable ? [[copyTextButton("📋 Copy", shownCommand)]] : []),
+      ];
+  return { text: lines.join("\n"), inlineKeyboard, verbs, options: optionIds, fullyShown, hiddenChars };
 }
 
 /**
@@ -734,6 +882,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
           rightsVersion: base.rightsVersion,
           ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }),
           verbs: rendered.verbs,
+          ...(rendered.options.length > 0 ? { options: rendered.options } : {}),
           ...(Number.isSafeInteger(deadlineMs) && deadlineMs > 0 ? { deadlineMs } : {}),
         },
         deps.dir,

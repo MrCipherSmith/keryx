@@ -74,6 +74,11 @@ export const SETTLED_BY_SESSION_REASON = "settled-by-session";
  */
 export const ANSWERED_IN_DESKTOP_REASON = "desktop";
 export const ANSWERED_BY_ASSISTANT_REASON = "assistant-chat";
+/**
+ * The `reason` of an operator answer the assistant chat relayed and the operator confirmed on the chat's approval card
+ * (`project_request_answer` on a request the assistant may not answer itself): `decidedBy: "operator"`.
+ */
+export const ANSWERED_CONFIRMED_IN_CHAT_REASON = "assistant-chat-confirmed";
 /** The most of a permission request's arguments a row carries; a row at this length was cut (src/acp/assistant-leg.ts). */
 export const REQUEST_ARGS_MAX = 16_000;
 

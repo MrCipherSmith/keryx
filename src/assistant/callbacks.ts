@@ -3,7 +3,9 @@
 // This is the ONLY place that turns Telegram input into an answer for a session, and the only place
 // that writes `decidedBy: "operator"`. A press or a reply is acted on when ALL of these hold:
 //
-//   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`);
+//   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`, or `ast:opt:<index>:<requestId>`
+//     for one option of a question, which answers that option only while the row's option at that index still has the
+//     id the posted button offered);
 //   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one. The
 //     allowlist and the chat are read from config.json on EVERY press and reply (`readLiveTelegram`),
 //     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
@@ -60,6 +62,7 @@ import {
   matchAskText,
   offeredVerbs,
   parseCallbackData,
+  pressedOption,
   readEscalation,
   requestSummary,
   sessionClosure,
@@ -77,7 +80,7 @@ import { projectOfThread, topicProject } from "./project-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -165,7 +168,7 @@ function closedBySession(reason: string | undefined): boolean {
  */
 function closedElsewhere(status: string, reason: string | undefined): boolean {
   if (status === "dropped") return closedBySession(reason);
-  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON);
+  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON || reason === ANSWERED_CONFIRMED_IN_CHAT_REASON);
 }
 
 function clip(text: string, max: number): string {
@@ -362,6 +365,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     record: EscalationRecord,
     answer: AssistantAnswer,
     press: { fromId: number; chatId: number },
+    option?: { id: string; label: string },
   ): Promise<"recorded" | "already" | "failed"> => {
     const resolved = resolveRequest(request.id, { status: "answered", answer, decidedBy: "operator", reason: "telegram" }, deps.dir);
     if (!resolved.ok) {
@@ -387,7 +391,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     const target = answer.decision === "allow" && isAskRow(request) ? askAllowTarget(request) : undefined;
     const closing =
       answer.decision === "other"
-        ? `answered by you: ${clip(answer.text, 300)}`
+        ? `answered by you: ${clip(option === undefined ? answer.text : `${option.id}: ${option.label}`, 300)}`
         : answer.decision === "allow"
           ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
           : isAskRow(request) ? "dismissed by you" : "denied by you";
@@ -442,6 +446,19 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (!offeredVerbs(read.request, record).includes(parsed.verb)) {
       event("verb-refused", `${parsed.requestId}: ${parsed.verb}`);
       await notice(query.id, "That answer is not offered for this request.");
+      return;
+    }
+
+    if (parsed.verb === "opt") {
+      // The button names one option: it answers that option only while the row still has that id at that place.
+      const option = parsed.index === undefined ? undefined : pressedOption(read.request, record, parsed.index);
+      if (option === undefined) {
+        event("option-refused", `${parsed.requestId}: ${parsed.index ?? "?"}`);
+        await notice(query.id, "That option is not offered for this request.");
+        return;
+      }
+      const outcome = await commitAnswer(read.request, record, { decision: "other", text: option.id }, { fromId: query.from.id, chatId: chatId as number }, option);
+      await notice(query.id, outcome === "recorded" ? `Answered: ${clip(option.label, 120)}` : outcome === "already" ? "Already answered." : "Could not record the answer.");
       return;
     }
 
