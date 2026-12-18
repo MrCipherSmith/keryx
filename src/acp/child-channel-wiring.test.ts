@@ -200,6 +200,23 @@ describe("D-27 the channel's own tools after a child message", () => {
     expect(ran).toEqual([]);
   });
 
+  test("a project-request turn reads without the operator: project_requests_list and a read-only shell run unasked; any other shell asks", async () => {
+    const managed = { untrustedPrompt: true, untrustedPromptSource: "managed-session" as const };
+    const { provider } = scriptedProvider([
+      call("c1", "project_requests_list"),
+      call("c2", "shell_exec", { command: "git status" }),
+      call("c3", "shell_exec", { command: "rm -rf build" }),
+      call("c4", "project_request_answer", { requestId: "r1", option: "1" }),
+      text("done"),
+    ]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("project_requests_list", "read", ran, true), recordingTool("shell_exec", "shell", ran), recordingTool("project_request_answer", "write", ran)];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools, childInbox: inbox([]) }), [], "", managed);
+    expect(asked).toEqual(["shell_exec"]);
+    expect(ran).toEqual(["project_requests_list", "shell_exec", "project_request_answer"]);
+  });
+
   test("ask mode is unchanged: after a child message, child_send asks; spawn_subagent is not one of the channel's tools", async () => {
     const { provider } = scriptedProvider([call("c1", "child_send", answer), text("done")]);
     const ran: string[] = [];

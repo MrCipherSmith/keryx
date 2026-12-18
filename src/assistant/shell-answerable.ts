@@ -499,3 +499,53 @@ function answerableAt(command: string, context: ShellContext, depth: number): Sh
 export function shellAnswerable(command: string, context: ShellContext = {}): ShellVerdict {
   return answerableAt(command, context, 0);
 }
+
+// ---- read-only -----------------------------------------------------------------------------------------------------
+
+/** git verbs that only read the repository (no fetch, pull, add or commit). */
+const READ_ONLY_GIT: ReadonlySet<string> = new Set(["status", "diff", "log", "show", "rev-parse", "ls-files", "blame", "grep", "shortlog", "describe", "branch"]);
+
+/** keryx subcommands, and their verbs, that only read (no build, index, run or analyze). */
+const READ_ONLY_KERYX: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
+  ["status", null],
+  ["version", null],
+  ["help", null],
+  ["gdgraph", new Set(["context", "query", "status", "affected", "impact"])],
+  ["wiki", new Set(["status", "show", "search", "list"])],
+  ["health", new Set(["status", "show", "report"])],
+  ["ctx", new Set(["rg", "read", "diff"])],
+  ["flow", new Set(["status", "show", "list"])],
+  ["test", new Set(["context"])],
+]);
+
+function readOnlyHead(head: string, args: readonly string[]): boolean {
+  // `mkdir` and `touch` are on the readers' list of ordinary project work, but they write.
+  if (head === "mkdir" || head === "touch") return false;
+  if (READERS.has(head) || head === "uniq" || head === "find") return true;
+  if (head === "git") return args[0] !== undefined && READ_ONLY_GIT.has(args[0]);
+  if (head === "keryx") {
+    const command = args[0];
+    if (command === undefined || !READ_ONLY_KERYX.has(command)) return false;
+    const verbs = READ_ONLY_KERYX.get(command);
+    return verbs === null || verbs === undefined || (args[1] !== undefined && verbs.has(args[1]));
+  }
+  return false;
+}
+
+/**
+ * Whether `command` only reads (owner decision 2026-12-18: the assistant chat's request turn may run it without the
+ * operator). Fail-closed and stricter than `shellAnswerable`, which it applies first with no project context (so no
+ * package script, install, remote fetch or `cd`): every simple command must also be a reader (cat, ls, rg, find, …),
+ * a read-only git verb, or a read-only keryx command. Builds, tests, installs, fetches and commits are not read-only.
+ */
+export function shellReadOnly(command: string): ShellVerdict {
+  const verdict = shellAnswerable(command, {});
+  if (!verdict.ok) return verdict;
+  for (const segment of splitSegments(command)) {
+    const head = plainHead(segment);
+    if (head === undefined || !readOnlyHead(head, segment.words.slice(1))) {
+      return refuse(`\`${segment.words.slice(0, 2).join(" ")}\` is not a read-only command`);
+    }
+  }
+  return { ok: true };
+}

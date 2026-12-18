@@ -120,6 +120,12 @@ export interface InteractiveTool {
       }
     | { readonly error: string }
   >;
+  /**
+   * Whether THIS call needs the `confirmation` card. Absent: every call does. False: the call goes through the ordinary
+   * gate of its risk and mode (the assistant's `project_request_answer` on a request it may answer itself; a request it
+   * may not answer always takes the card). Synchronous, with no side effect.
+   */
+  confirmationApplies?: (input: Record<string, unknown>) => boolean;
   /** Flow 295 (F8): called with the confirmation's token when the operator declined, so the tool drops its draft. */
   confirmationDeclined?: (token: string) => void;
   /**
