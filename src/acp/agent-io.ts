@@ -118,6 +118,8 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
   sessions_list: "read",
   // Sends text to another project's session: no ACP kind says that, and `execute` would show it as a shell command.
   project_session_send: "other",
+  // Answers a request of a project session the assistant drives: no ACP kind says that either.
+  project_request_answer: "other",
 };
 
 /**
@@ -128,8 +130,11 @@ const TOOL_KIND_BY_NAME: Readonly<Record<string, AcpToolKind>> = {
  *                           ledger follow-up review-ui-ux-w1:fu1). It runs no
  *                           command, so `execute` (a terminal, "run a command")
  *                           misnamed the approval; Keryx Desktop words it by name.
+ *   `project_request_answer` answers a permission or question of a project session
+ *                           the assistant chat drives (owner decision 2026-12-18): it
+ *                           reads, edits and runs nothing itself.
  */
-export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send"]);
+export const ACP_TOOL_KIND_OTHER_EXCEPTIONS: ReadonlySet<string> = new Set<string>(["project_session_send", "project_request_answer"]);
 
 /**
  * The ACP `kind` for a tool by name, for a `tool_call`/`tool_call_update`.
@@ -349,6 +354,8 @@ export function createAcpAgentIo(
         // carried is superseded here and again by the result update.
         status: "pending",
         rawInput: tryParseJson(input),
+        // What the call acts on, in keryx's words (`ApprovalMeta.summary`): shown on the card above the raw input.
+        ...(meta?.summary !== undefined ? { content: [{ type: "content", content: { type: "text", text: meta.summary } }] } : {}),
         ...(ioOptions.permissionReasons === true
           ? { _meta: { keryx: { reasons: acpPermissionReasons(meta), ...(meta?.card !== undefined ? { card: acpOperatorCard(meta.card, meta.cardTitle) } : {}) } } }
           : {}),

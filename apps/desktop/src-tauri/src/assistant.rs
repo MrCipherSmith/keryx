@@ -3,6 +3,7 @@
 //!
 //! - `assistant_status`: the read-only `status --json` reader the Assistant view polls. No input, no
 //!   credentials, and its errors carry no process output.
+//! - `assistant_pending`: the same reader for `pending --json`, the cheap list the status panel polls.
 //! - `assistant_history`: the same reader for `history --json`, the requests relayed and how each ended.
 //! - `assistant_settings` (flow 541, T10, AC12): the Settings → Assistant tab's verbs: `start`, `stop`,
 //!   `config set|set-chat-model|show`, `telegram set-token|set-chat|set-users|set-topic` and `rights show|set`. Desktop builds
@@ -57,6 +58,11 @@ pub async fn assistant_status() -> Result<Value, String> {
 }
 
 #[tauri::command]
+pub async fn assistant_pending() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| run("pending")).await.map_err(|_| "The assistant pending reader failed.".to_string())?
+}
+
+#[tauri::command]
 pub async fn assistant_history() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| run("history")).await.map_err(|_| "The assistant history reader failed.".to_string())?
 }
@@ -103,6 +109,15 @@ pub enum SettingsAction {
         rights: String,
         #[serde(default)]
         expected_revision: Option<u64>,
+    },
+    /// `answer <request id> <allow|deny|answer>`: the owner answers a pending request from the status panel. The answer
+    /// text (an option id or free text) is piped on stdin, only with `answer`; keryx refuses an answered or unoffered one.
+    #[serde(rename_all = "camelCase")]
+    Answer {
+        request_id: String,
+        decision: String,
+        #[serde(default)]
+        text: Option<String>,
     },
 }
 
@@ -165,6 +180,17 @@ const MAX_RIGHTS: usize = 256 * 1024;
 const MAX_SETTINGS_OUTPUT: usize = 4 * MAX_RIGHTS;
 // Checked when compiling: a read limit below the write limit is the defect of review F-178.
 const _: () = assert!(MAX_SETTINGS_OUTPUT >= MAX_RIGHTS);
+/// The longest answer text, in bytes (dev/assistantSettingsLimits.ts `MAX_ANSWER_BYTES` mirrors it).
+const MAX_ANSWER: usize = 4000;
+/// Set to `desktop` for `keryx assistant answer`: without it (or a terminal) the CLI refuses to answer as the operator.
+/// A marker, not a secret; keryx's permission floor is what keeps an agent from running that command unasked.
+pub(crate) const ANSWER_FROM_ENV: &str = "KERYX_ASSISTANT_ANSWER_FROM";
+
+/// A request id as keryx issues it: 1 to 40 of letters, digits, `_` and `-`, not starting with `-` (so never a flag).
+fn request_id(value: &str) -> Result<String, String> {
+    let ok = !value.is_empty() && value.len() <= 40 && !value.starts_with('-') && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if ok { Ok(value.to_string()) } else { Err("The request id is not valid.".into()) }
+}
 
 /// A word that becomes one positional argument: not empty, no control characters, and never a
 /// flag (the CLI reads a word starting with `--` as one; a negative number like a chat id is fine).
@@ -281,6 +307,27 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
                 c.args.push(format!("--expected-revision={revision}"));
             }
             c
+        }
+        SettingsAction::Answer { request_id: id, decision, text } => {
+            let id = request_id(id)?;
+            if !matches!(decision.as_str(), "allow" | "deny" | "answer") {
+                return Err("The decision must be allow, deny or answer.".into());
+            }
+            let stdin = if decision == "answer" {
+                let text = text.as_deref().ok_or("The answer text is missing.")?;
+                if text.trim().is_empty() {
+                    return Err("The answer text is empty.".into());
+                }
+                if text.len() > MAX_ANSWER {
+                    return Err(format!("The answer is longer than {MAX_ANSWER} bytes."));
+                }
+                Some(text.as_bytes().to_vec())
+            } else if text.is_some() {
+                return Err("Only an answer carries text.".into());
+            } else {
+                None
+            };
+            CliCall { stdin, ..call(&["assistant", "answer", &id, decision]) }
         }
     })
 }
@@ -404,10 +451,15 @@ pub(crate) fn run_cli(program: &Path, call: &CliCall, env: &HashMap<String, Stri
 #[tauri::command]
 pub async fn assistant_settings(app: AppHandle, action: SettingsAction) -> Result<CliOutput, String> {
     let call = settings_call(&action)?;
+    let answers = matches!(action, SettingsAction::Answer { .. });
     tauri::async_runtime::spawn_blocking(move || {
         let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
         let program = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
-        let env = app.state::<crate::bridge::AppState>().environment().clone();
+        let mut env = app.state::<crate::bridge::AppState>().environment().clone();
+        if answers {
+            // `keryx assistant answer` runs only at a terminal or with this marker (src/commands/assistant.ts).
+            env.insert(ANSWER_FROM_ENV.into(), "desktop".into());
+        }
         run_cli(&program, &call, &env)
     })
     .await
@@ -472,6 +524,36 @@ mod tests {
         assert!(refused(serde_json::json!({"type": "telegramSetToken", "token": "  "})).contains("empty"));
         assert!(refused(serde_json::json!({"type": "rightsSet", "rights": ""})).contains("empty"));
         assert!(serde_json::from_value::<SettingsAction>(serde_json::json!({"type": "revoke"})).is_err(), "only the table's verbs");
+    }
+
+    #[test]
+    fn assistant_settings_answer_builds_argv_and_puts_the_text_on_stdin() {
+        let allow = settings_call(&action(serde_json::json!({"type": "answer", "requestId": "req_1-a", "decision": "allow"}))).unwrap();
+        assert_eq!(allow.args, ["assistant", "answer", "req_1-a", "allow"]);
+        assert!(allow.stdin.is_none());
+        let deny = settings_call(&action(serde_json::json!({"type": "answer", "requestId": "r2", "decision": "deny"}))).unwrap();
+        assert_eq!(deny.args, ["assistant", "answer", "r2", "deny"]);
+        let text = "use --force; line 2\nline 3";
+        let answer = settings_call(&action(serde_json::json!({"type": "answer", "requestId": "r3", "decision": "answer", "text": text}))).unwrap();
+        assert_eq!(answer.args, ["assistant", "answer", "r3", "answer"]);
+        assert!(answer.args.iter().all(|a| !a.contains("force")), "the text is never in argv");
+        assert_eq!(answer.stdin.as_deref(), Some(text.as_bytes()));
+    }
+
+    #[test]
+    fn assistant_settings_answer_refusals_before_running() {
+        let refused = |json| settings_call(&action(json)).unwrap_err();
+        for id in ["", "--x", "a b", "a;b", &"x".repeat(41)] {
+            assert!(refused(serde_json::json!({"type": "answer", "requestId": id, "decision": "allow"})).contains("request id"), "{id}");
+        }
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "approve"})).contains("decision"));
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "answer"})).contains("missing"));
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "answer", "text": "  "})).contains("empty"));
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "answer", "text": "x".repeat(4001)})).contains("longer"));
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "allow", "text": "x"})).contains("Only an answer"));
+        assert!(refused(serde_json::json!({"type": "answer", "requestId": "r", "decision": "deny", "text": ""})).contains("Only an answer"));
+        let at_limit = settings_call(&action(serde_json::json!({"type": "answer", "requestId": "r", "decision": "answer", "text": "x".repeat(4000)}))).unwrap();
+        assert_eq!(at_limit.stdin.map(|s| s.len()), Some(4000));
     }
 
     /// Owner decision on review r2 F-014/F-032: a lone `chat.provider` or `chat.model` write is refused before anything

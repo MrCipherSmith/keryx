@@ -14,6 +14,9 @@ export const MAX_SETTINGS_OUTPUT_BYTES = 4 * MAX_RIGHTS_BYTES;
 
 const utf8 = new TextEncoder();
 
+/** The longest answer text, in UTF-8 bytes (src-tauri/src/assistant.rs `MAX_ANSWER`). */
+export const MAX_ANSWER_BYTES = 4000;
+
 /** The largest text one `send_to_project` carries, in UTF-8 bytes (src-tauri/src/assistant_chat.rs `MAX_SEND_TEXT_BYTES`). */
 export const MAX_SEND_TEXT_BYTES = 256 * 1024;
 
@@ -212,6 +215,22 @@ export function assistantSettingsCall(action: Record<string, unknown>): Settings
       }
       const revisionFlag = typeof expected === "number" ? [`--expected-revision=${expected}`] : [];
       return { argv: ["assistant", "rights", "set", ...revisionFlag], stdin: rights };
+    }
+    case "answer": {
+      // As the host's `request_id`: 1 to 40 of letters, digits, `_` and `-`, not starting with `-`, so never a flag.
+      if (typeof action.requestId !== "string" || !/^[A-Za-z0-9_][A-Za-z0-9_-]{0,39}$/.test(action.requestId)) throw new Error("The request id is not valid.");
+      const decision = action.decision;
+      if (decision !== "allow" && decision !== "deny" && decision !== "answer") throw new Error("The decision must be allow, deny or answer.");
+      const text = action.text ?? undefined;
+      const argv = ["assistant", "answer", action.requestId, decision];
+      if (decision !== "answer") {
+        if (text !== undefined) throw new Error("Only an answer carries text.");
+        return { argv };
+      }
+      if (typeof text !== "string") throw new Error("The answer text is missing.");
+      if (!text.trim()) throw new Error("The answer text is empty.");
+      if (utf8.encode(text).length > MAX_ANSWER_BYTES) throw new Error(`The answer is longer than ${MAX_ANSWER_BYTES} bytes.`);
+      return { argv, stdin: text };
     }
     default:
       throw new Error(`Assistant action not allowed: ${String(action.type)}`);

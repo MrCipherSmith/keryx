@@ -41,15 +41,16 @@ import path from "node:path";
 import { queueProjectOpened } from "../assistant/chat-mailbox";
 import { randomBytes } from "node:crypto";
 import type { ApprovalMeta } from "../commands/agent";
-import { askViaAssistant } from "../assistant/answer-provider";
+import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant, type AskViaAssistantResult } from "../assistant/answer-provider";
 import { resolveRequest } from "../assistant/broker";
 import { classifyRequest } from "../assistant/classifier";
 import { askAllowTarget, askArgsOf, matchAskText } from "../assistant/escalation";
 import { loadAssistantConfig } from "../assistant/config";
 import { journalDropped } from "../assistant/journal";
+import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
-import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
 import type { AcpProfile } from "./profile";
@@ -164,10 +165,21 @@ const SESSION_TASK_MAX = 280;
  * The turn's prompt as a short "working on" line: redacted, whitespace collapsed, clipped with an ellipsis.
  * Left out when nothing is left. Display only; it never reaches the model proposal.
  */
-function sessionTaskField(task: string | undefined): { sessionTask?: string } {
+/** The `sessionTask` a row raised in a turn started by `task` carries (exported: the assistant chat matches it). */
+export function sessionTaskField(task: string | undefined): { sessionTask?: string } {
   const text = redactSensitiveText(task ?? "").replace(/\s+/g, " ").trim();
   if (text.length === 0) return {};
   return { sessionTask: text.length > SESSION_TASK_MAX ? `${text.slice(0, SESSION_TASK_MAX - 1).trimEnd()}…` : text };
+}
+
+/**
+ * The paths an edit call names (`apply_patch`'s diff targets, or a `path`, `file_path` or `paths` argument), so the
+ * classifier can tell an edit inside the project (`project-write`) from one it cannot place (`unknown`). A call whose
+ * input names none gives none.
+ */
+export function editPathsField(input: string): { paths?: string[] } {
+  const paths = editTargets(input);
+  return paths.length > 0 ? { paths } : {};
 }
 
 /** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
@@ -262,6 +274,24 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     else signal.addEventListener("abort", close, { once: true });
   };
 
+  /**
+   * Relay `request` and wait for its answer. An answer the assistant chat gave that this session refuses
+   * (`assistant-may-not-answer`) closed the row, so the request is raised again under a new id: the operator's card and
+   * Telegram buttons come back live instead of the row staying shown as answered (review m1). The new row is
+   * `operatorOnly`, so the assistant cannot answer it again and it stays the operator's until they do. A refused
+   * answer on an `operatorOnly` row can only be a hand-written resolution file; that is raised again at most twice.
+   */
+  const relay = async (request: AssistantRequest, signal: AbortSignal): Promise<AskViaAssistantResult> => {
+    let row = request;
+    for (let raised = 0; ; raised += 1) {
+      const pending = askViaAssistant(row, { ...base, signal });
+      closeWhenSettledElsewhere(row, signal);
+      const result = await pending;
+      if (result.kind !== "fall-back-to-human" || result.reason !== ASSISTANT_MAY_NOT_ANSWER || signal.aborted || raised >= 2) return result;
+      row = { ...request, id: newRequestId(), raisedAt: new Date().toISOString(), operatorOnly: true };
+    }
+  };
+
   return {
     approvalLeg(context) {
       return (signal, claim) => {
@@ -277,11 +307,12 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
             project: context.project,
             ...(context.meta === undefined ? {} : { meta: context.meta }),
             ...(context.tool === "shell_exec" ? { command: context.input } : {}),
+            ...(kind === "edit" ? editPathsField(context.input) : {}),
             ...askerField,
           }),
           kind,
           tool: context.tool,
-          args: clip(context.input, 16_000),
+          args: clip(context.input, REQUEST_ARGS_MAX),
           reason: clip(context.reason, 1_000),
           raisedAt: new Date().toISOString(),
           sessionStateRef: context.stateRef,
@@ -289,12 +320,11 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           ...sessionTaskField(context.sessionTask),
           ...askerField,
         };
-        void askViaAssistant(request, { ...base, signal }).then((result) => {
+        void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
           const decision = result.answer.decision;
           if (decision === "allow" || decision === "deny") claim({ decision });
         }).catch(() => undefined);
-        closeWhenSettledElsewhere(request, signal);
       };
     },
 
@@ -336,6 +366,8 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
             options,
             allowFreeform: ask.allowFreeform === true,
             ...(truncated ? { truncated: true } : {}),
+            // Read by request-answer.ts: a question raised after untrusted content is never the assistant's to answer.
+            ...(ask.untrustedContent === true ? { untrustedContent: true } : {}),
           },
           reason: clip(ask.question, 1_000),
           raisedAt: new Date().toISOString(),
@@ -344,9 +376,7 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           ...sessionTaskField(context.sessionTask),
           ...askerField,
         };
-        const pending = askViaAssistant(request, { ...base, signal });
-        closeWhenSettledElsewhere(request, signal);
-        const result = await pending;
+        const result = await relay(request, signal);
         if (result.kind !== "answered" || signal.aborted) return undefined;
         const answer = result.answer;
         if (answer.decision === "deny") return ASK_USER_CANCEL;

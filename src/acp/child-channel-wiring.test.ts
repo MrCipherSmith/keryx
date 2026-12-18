@@ -180,6 +180,26 @@ describe("D-27 the channel's own tools after a child message", () => {
     expect(ran).toEqual(["web_fetch"]);
   });
 
+  test("a child message drained mid-turn takes project_request_answer's exemption in a project-request turn", async () => {
+    const request = { request_id: "r1", decision: "allow" };
+    const managed = { untrustedPrompt: true, untrustedPromptSource: "managed-session" as const };
+    // Control: without a child message the project request turn answers unasked.
+    {
+      const { provider } = scriptedProvider([call("c1", "alpha"), call("c2", "project_request_answer", request), text("done")]);
+      const ran: string[] = [];
+      const asked: string[] = [];
+      await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools: [readTool, recordingTool("project_request_answer", "write", ran)], childInbox: inbox([]) }), [], "", managed);
+      expect(asked).toEqual([]);
+      expect(ran).toEqual(["project_request_answer"]);
+    }
+    const { provider } = scriptedProvider([call("c1", "alpha"), call("c2", "project_request_answer", request), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools: [readTool, recordingTool("project_request_answer", "write", ran)], childInbox: inbox([MESSAGE]) }), [], "", managed);
+    expect(asked).toEqual(["project_request_answer"]);
+    expect(ran).toEqual([]);
+  });
+
   test("ask mode is unchanged: after a child message, child_send asks; spawn_subagent is not one of the channel's tools", async () => {
     const { provider } = scriptedProvider([call("c1", "child_send", answer), text("done")]);
     const ran: string[] = [];

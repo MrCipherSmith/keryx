@@ -25,6 +25,8 @@ export interface DeliveryHost {
   state: DeliveryState;
   fatal: unknown;
   newSession(): Promise<string | null>;
+  /** Sets a held session's mode exactly (useAcpSession's `setSessionMode`). */
+  setSessionMode?(sessionId: string, modeId: string): Promise<boolean>;
   canStartTurn(sessionId: string): boolean;
   sendPrompt(text: string, target?: string): boolean;
   queuePrompt(text: string, sessionId: string): boolean;
@@ -46,6 +48,7 @@ export function deliverySurface(host: () => DeliveryHost, wanted: (id: number) =
   return {
     shownSessionId: () => host().state.sessionId,
     newSession: () => host().newSession(),
+    setSessionMode: async (sessionId, modeId) => (await host().setSessionMode?.(sessionId, modeId)) ?? false,
     canStartTurn: (sessionId) => host().canStartTurn(sessionId),
     sendPrompt: (text, sessionId) => host().sendPrompt(text, sessionId),
     queuePrompt: (text, sessionId) => host().queuePrompt(text, sessionId),

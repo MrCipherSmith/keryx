@@ -40,8 +40,8 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
     // A question left open in a view that is hidden would hold the Esc stack and overlayOpen() with nothing on screen.
     if (!visible) setConfirming(false);
   }, [visible, status.kind, attach]);
-  // A project switch brings forward another webview whose Assistant view is already selected: `visible` does not
-  // change there, the window only gets focus, so the chat is taken back on that.
+  // The window getting focus (coming back to the app while the Assistant view is selected) takes the chat back.
+  // A project switch does not rely on it: the host tells the switched-to webview to leave the Assistant view.
   useEffect(() => {
     if (!visible || status.kind !== "detached") return;
     const takeBack = () => attach();

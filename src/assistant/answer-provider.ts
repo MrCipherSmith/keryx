@@ -30,6 +30,7 @@ import { buildProposalPrompt } from "./input-minimisation";
 import { proposeWithModel, type ProposeDeps, type ProposeInput, type ProposeResult } from "./model-tier";
 import { decide, parseProposal, type AssistantSuggestion } from "./rights-policy";
 import { loadRights, type LoadRightsResult } from "./rights";
+import { assistantAnswerFits, assistantMayAnswer } from "./request-answer";
 import { dropIfStale } from "./stale";
 import { isAssistantChatRequest, isFloorClass, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantTier, type RequestClass } from "./types";
 
@@ -194,10 +195,13 @@ export interface AskViaAssistantDeps {
 
 export type AskViaAssistantResult =
   | { kind: "not-opted-in" }
-  | { kind: "answered"; answer: AssistantAnswer; decidedBy: "operator" }
+  | { kind: "answered"; answer: AssistantAnswer; decidedBy: "operator" | "assistant" }
   | { kind: "fall-back-to-human"; reason: string };
 
 export const DEFAULT_POLL_MS = 500;
+
+/** The fall-back reason when the assistant answered a request this session does not let it answer. */
+export const ASSISTANT_MAY_NOT_ANSWER = "assistant-may-not-answer";
 
 /**
  * A request the inbox refused never reaches the operator, so it leaves a journal line saying why. The line
@@ -249,8 +253,16 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
     if (resolution.status !== "answered" || resolution.answer === undefined) {
       return { kind: "fall-back-to-human", reason: resolution.status };
     }
-    // This phase: only a verified operator answer settles anything. An answer the assistant itself
-    // wrote (A2) is not accepted by this arm until A2 changes this line on purpose.
+    // An operator answer (a Telegram press, Keryx Desktop) settles it. An answer the assistant chat wrote for a
+    // project session it drove (request-answer.ts) settles it only when this session, judging the request it raised
+    // itself, agrees the assistant may answer it: a dangerous request falls back to the human legs whatever was written.
+    if (resolution.decidedBy === "assistant") {
+      // A request cut before the assistant saw it whole may only be denied (`denyOnly`).
+      if (!assistantAnswerFits(assistantMayAnswer(request, undefined, deps.dir), resolution.answer).ok) {
+        return { kind: "fall-back-to-human", reason: ASSISTANT_MAY_NOT_ANSWER };
+      }
+      return { kind: "answered", answer: resolution.answer, decidedBy: "assistant" };
+    }
     if (resolution.decidedBy !== "operator") return { kind: "fall-back-to-human", reason: "unattributed-answer" };
     return { kind: "answered", answer: resolution.answer, decidedBy: "operator" };
   } catch {

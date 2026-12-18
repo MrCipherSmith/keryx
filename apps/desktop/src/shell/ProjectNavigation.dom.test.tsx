@@ -168,6 +168,12 @@ test("Assistant is a global rail destination: it opens outside the project menu 
   expect(host.querySelector("main nav")?.getAttribute("aria-label")).toBe("Project views for alpha");
 });
 
+test("a project switch leaves the Assistant view for Sessions and keeps every other view", async () => {
+  const { leaveAssistant } = await import("./AppShell");
+  expect(leaveAssistant("assistant")).toBe("session");
+  for (const view of ["session", "flows", "reviews", "metaproject", "settings"] as const) expect(leaveAssistant(view)).toBe(view);
+});
+
 test("F-005: the rail's Assistant item says an approval waits or a turn runs while the chat is not on screen", async () => {
   const { railAttention } = await import("../assistant/useAssistantAttention");
   const noop = () => {};

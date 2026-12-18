@@ -1646,7 +1646,7 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
 }
 
 /**
- * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}) and `keryx hub machine pair|allow|configure|unpair` are decisions only the operator takes
+ * Flow 456: `keryx learn accept|promote|graduate`, `keryx agents external apply`, the operator-only `keryx review` forms ({@link isOperatorReviewForm}), `keryx hub machine pair|allow|configure|unpair` and `keryx assistant answer` (it answers another session's pending request as the operator, PR #1633 review M1) are decisions only the operator takes
  * (their CLI needs a terminal; inside keryx shell the operator answers a card instead). A `shell_exec` of one of them always
  * asks, in every permission mode, and no answer is remembered. Parsed words like {@link touchesReviewPublish}, so a split or
  * escaped spelling and a verb the shell assembles (`learn $V`, `keryx $H machine pair`) are seen too. Pure.
@@ -1672,6 +1672,11 @@ export function touchesOperatorDecision(raw: string): boolean {
       const machine = lower.indexOf("machine", hub + 1);
       const rest = args.slice(machine + 1);
       if (machine >= 0 && (lower.slice(machine + 1).some((w) => HUB_MACHINE_OPERATOR_VERBS.has(w)) || (rest[0] !== undefined && wordIsOpaque(rest[0])))) return true;
+    }
+    const assistant = lower.indexOf("assistant");
+    if (assistant >= 0) {
+      const rest = args.slice(assistant + 1);
+      if (lower.slice(assistant + 1).includes("answer") || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;
     }
     const external = lower.indexOf("external");
     if (external >= 0) {

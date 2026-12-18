@@ -239,9 +239,10 @@ export interface NormalizedMessage {
   /**
    * Display provenance of a user message the operator did not type in this session. Store-only. `telegram`: an
    * authenticated Telegram operator message. `assistant`: a text the operator's assistant chat sent to this session
-   * through Keryx Desktop (flow 542, review r1 F-024); it never names the session.
+   * through Keryx Desktop (flow 542, review r1 F-024); it never names the session. `project`: keryx's prompt that hands
+   * the assistant chat a project session's reply; a replay shows one line naming the project, not the prompt.
    */
-  source?: "telegram" | "assistant";
+  source?: "telegram" | "assistant" | "project";
   /**
    * Trust provenance of the content (trusted policy vs. project/model output).
    *

@@ -686,7 +686,7 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       content: m.content,
       ts: m.ts ?? checkpointTs,
       kind: "message",
-      ...(m.role === "user" && (m.source === "telegram" || m.source === "assistant") ? { source: m.source } : {}),
+      ...(m.role === "user" && (m.source === "telegram" || m.source === "assistant" || m.source === "project") ? { source: m.source } : {}),
       ...(m.provenance !== undefined ? { provenance: m.provenance } : {}),
       ...(m.injected === true ? { injected: true as const } : {}),
       ...(m.toolCalls !== undefined && m.toolCalls.length > 0 ? { toolCalls: m.toolCalls } : {}),
@@ -820,7 +820,7 @@ function readJsonl(file: string): NormalizedMessage[] {
       out.push({
         role: o.role,
         content: o.content,
-        ...(o.role === "user" && (o.source === "telegram" || o.source === "assistant") ? { source: o.source } : {}),
+        ...(o.role === "user" && (o.source === "telegram" || o.source === "assistant" || o.source === "project") ? { source: o.source } : {}),
         ...(o.provenance === "trusted" ||
         o.provenance === "project" ||
         o.provenance === "model" ||

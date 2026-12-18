@@ -20,7 +20,10 @@ import { RemoteClient } from "../remote/client";
 import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
-import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { answerRequest, checkAnswer } from "../assistant/request-answer";
+import { readRequest } from "../assistant/store";
+import { DRIVEN_POLL_MS, DrivenSessions, projectRequestNotice, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { announceProjectOpened, assistantSeamOptionsFor, createAssistantSeam, raceWithAssistant, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -187,6 +190,7 @@ import {
   clientReturnsProjectReplies,
   parseProjectReply,
   projectFollowUpHeadline,
+  projectFollowUpReplayHeadline,
   projectFollowUpPrompt,
   ProjectReplyWaits,
   type ProjectFollowUp,
@@ -934,6 +938,31 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * replies that wait for their assistant session to be free. A reply starts a turn of origin `project-reply`.
    */
   const projectReplies = new ProjectReplyWaits();
+  /**
+   * Assistant profile (`assistant-project-requests.ts`): the project sessions working on a text this server's assistant
+   * sessions sent, and the inbox requests already handed over. Read every `DRIVEN_POLL_MS` while anything is watched.
+   */
+  const drivenSessions = new DrivenSessions();
+  const brokerDir = options.assistant?.dir;
+  let drivenPoll: ReturnType<typeof setInterval> | undefined;
+  /** Hand every new request of a driven session to its assistant session, as a follow-up turn. */
+  const pollDriven = (): void => {
+    if (stopping || !drivenSessions.watching()) {
+      if (drivenPoll !== undefined) clearInterval(drivenPoll);
+      drivenPoll = undefined;
+      return;
+    }
+    for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
+      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir) });
+      if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
+      startFollowUp(wait.sessionId);
+    }
+  };
+  const watchDriven = (): void => {
+    if (drivenPoll !== undefined) return;
+    drivenPoll = setInterval(pollDriven, DRIVEN_POLL_MS);
+    drivenPoll.unref?.();
+  };
   let followUpRetry: ReturnType<typeof setTimeout> | undefined;
   /**
    * Start the oldest reply held for `sessionId` when the session is free. A running turn starts it when it ends; a
@@ -943,6 +972,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (stopping || !projectReplies.holds(sessionId)) return;
     const state = registry.get(sessionId);
     if (state === undefined || !registry.canPersist(sessionId)) {
+      drivenSessions.dropAssistantSession(sessionId);
       const dropped = projectReplies.dropSession(sessionId);
       if (dropped > 0) options.logError(`acp: session ${sessionId}: ${dropped} project repl${dropped === 1 ? "y" : "ies"} dropped: the session is not held here`);
       return;
@@ -977,6 +1007,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: ${reply.invalid}`);
       return;
     }
+    // A request the session raised just before its turn ended is handed over before the reply, then the watch ends.
+    if (drivenPoll !== undefined) pollDriven();
+    drivenSessions.release(reply.requestId);
     const followUp = projectReplies.settle(reply);
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
@@ -1171,6 +1204,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     // Only what the note needs: the listener lives as long as the withdrawn entry, and must not hold the sent text.
     const { project, newSession } = request;
+    // What a request raised in the turn this text starts carries as its task: only those are handed to this chat.
+    const sentTask = sessionTaskField(request.text).sessionTask;
     // A client that returns the project session's reply: keryx waits on it from the moment the request has an id, so
     // a reply cannot overtake the answer. Forgotten again when the send came to nothing.
     const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
@@ -1178,7 +1213,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const settleWait = (outcome: AcpClientRequestOutcome): void => {
       if (requestId === undefined || !repliesFollow) return;
       const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : undefined;
-      if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) projectReplies.forget(requestId);
+      if (outcome.kind === "error" || (outcome.kind === "result" && answer?.["opened"] !== true)) {
+        projectReplies.forget(requestId);
+        return;
+      }
+      // The session took the text now: its requests until the reply come to this chat (`assistant-project-requests.ts`).
+      // A queued text is not watched: what the session raises before it is sent belongs to the turn it waits behind.
+      const projectSessionId = answer?.["sessionId"];
+      if (outcome.kind === "result" && typeof projectSessionId === "string" && answer?.["queued"] !== true && projectReplies.awaits(requestId)) {
+        drivenSessions.drive(projectSessionId, requestId, { sessionId, project, ...(topic !== undefined ? { topic } : {}) }, sentTask);
+        watchDriven();
+      }
     };
     const reportLate: LateAnswerListener = (late) => {
       settleWait(late);
@@ -1189,7 +1234,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const withdraw = (): void => {
       if (requestId !== undefined) clientRequests.withdraw(requestId, "the send to the project was withdrawn", reportLate);
     };
-    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request }, (id) => {
+    // The chat's permission mode travels with the send: Keryx Desktop starts a new session in it (owner decision 2026-12-18).
+    const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantSendToProject, { sessionId, ...request, mode: modeOf(sessionId) }, (id) => {
       requestId = id;
       turn?.permissionRequestIds.add(id);
       if (repliesFollow) projectReplies.expect(id, { sessionId, project, ...(topic !== undefined ? { topic } : {}) });
@@ -1221,10 +1267,31 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ? {
           sendToProject: sendToProjectFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
-          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
+          ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true, projectRequests: projectRequestsFor(sessionId) } : {}),
         }
       : {}),
   });
+
+  /** `project_request_answer` for one assistant session: only a request handed to this session is answered. */
+  const projectRequestsFor = (sessionId: string): NonNullable<AcpAssistantToolsInput["projectRequests"]> => {
+    const mine = (requestId: string): { ok: false; reason: string } | undefined =>
+      drivenSessions.handedTo(requestId, sessionId) ? undefined : { ok: false, reason: `${requestId} is not a request of a project session this chat drives` };
+    const deps = brokerDir === undefined ? {} : { dir: brokerDir };
+    return {
+      check: (requestId, input) => {
+        const refused = mine(requestId);
+        if (refused !== undefined) return refused;
+        const checked = checkAnswer(requestId, input, "assistant", deps);
+        return checked.ok ? { ok: true } : checked;
+      },
+      answer: (requestId, input) => mine(requestId) ?? answerRequest(requestId, input, "assistant", deps),
+      summary: (requestId) => {
+        if (mine(requestId) !== undefined) return undefined;
+        const read = readRequest(requestId, brokerDir);
+        return read.ok ? projectRequestSummary(read.request) : undefined;
+      },
+    };
+  };
 
   async function recoveryMeta(state: AcpSessionState): Promise<Pick<AcpLoadSessionResponse, "_meta">> {
     if (!shellProfile || !clientAnswersAskUser(state.clientCapabilities)) return {};
@@ -1470,6 +1537,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       emitSessionSyncSignal({ type: "session-finalized", handle: held.handle, surface: "desktop", interactive: true });
     }
     registry.release(sessionId);
+    // The chat no longer runs here: the project sessions it drove are not watched for it, and the requests handed to it
+    // can no longer be answered by it (review m3).
+    drivenSessions.dropAssistantSession(sessionId);
     lastUsed.delete(sessionId);
     for (const [dir, owner] of planDirSessions) {
       if (owner === sessionId) planDirSessions.delete(dir);
@@ -3706,8 +3776,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(terminalResults !== undefined ? { origin: "terminal-results" as const } : {}),
         ...(wake !== undefined ? { origin: wake.origin } : {}),
         ...(rendered.untrusted ? { untrustedPrompt: true, operatorText: rendered.trustedText } : {}),
+        // A driven project session's request: only `project_request_answer` stays usable on it (agent.ts).
+        ...(rendered.untrusted && projectReply?.request !== undefined ? { untrustedPromptSource: "managed-session" as const } : {}),
         ...(telegram === undefined ? {} : { source: "telegram", automaticReview: false }),
         ...(fromAssistant ? { source: "assistant" as const } : {}),
+        ...(projectReply !== undefined ? { source: "project" as const } : {}),
         ...(slate !== undefined ? { slateSession: slate.ref, ...(goalTurn ? { skipCloseTrigger: true } : {}) } : {}),
         // The shell profile's plan tools write `plan.json` into the session dir on every turn, slate or not: the turn
         // reads it from there too, so the model sees the plan and the stale-plan note. The editor profile offers no
@@ -4142,7 +4215,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
           continue;
         }
-          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(message.content),
+        // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
+        const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : message.content;
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(shown),
             _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
         continue;
       }

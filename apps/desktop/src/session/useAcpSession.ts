@@ -1290,6 +1290,30 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     [dispatch],
   );
 
+  /**
+   * Set a held session's permission mode to exactly `modeId`, for a session Desktop just opened for the assistant chat
+   * (it starts in the chat's mode: owner decision 2026-12-18). Resolves false when it could not be set; the session
+   * then keeps its default mode and a notice says why.
+   */
+  const setSessionMode = useCallback(
+    async (sessionId: string, modeId: string): Promise<boolean> => {
+      const l = live.current;
+      const client = l.client;
+      if (!client || !l.reg.held.has(sessionId)) return false;
+      try {
+        await client.request("session/set_mode", { sessionId, modeId });
+        if (l.client === client) {
+          dispatch({ t: "updates", updates: [{ sessionId, at: Date.now(), update: { sessionUpdate: "current_mode_update", currentModeId: modeId } }] });
+        }
+        return true;
+      } catch (e) {
+        if (l.client === client) dispatch({ t: "notice", sessionId, level: "error", text: `Could not change mode: ${errMessage(e)}` });
+        return false;
+      }
+    },
+    [dispatch],
+  );
+
   const setModel = useCallback(
     async (configId: string, value: string) => {
       const l = live.current;
@@ -1750,6 +1774,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
     pendingSubjects,
     setMode,
     raiseMode,
+    setSessionMode,
     setModel,
     restart,
     continueAnyway,

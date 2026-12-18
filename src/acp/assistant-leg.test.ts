@@ -1,6 +1,7 @@
 // The assistant leg of the ACP races (flow 540, task T6, A1.1). Without opt-in the race is the one that
 // was there before; with it, the operator's answer through the assistant is one more way to settle it.
 
+import { assistantMayAnswer } from "../assistant/request-answer";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -147,14 +148,54 @@ describe("the permission leg", () => {
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
   });
 
-  test("an answer the assistant wrote itself is not accepted in this phase", async () => {
+  test("the assistant chat's answer settles a request it may answer (a read inside the project)", async () => {
     const desktop = pendingDesktop();
     const result = race(seamOf(), desktop);
     const row = await waitFor(() => listPending(dir)[0]);
-    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant" }, dir);
-    await Bun.sleep(50);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
+    expect(await result).toEqual(allowOnce);
+    expect(desktop.cancelled()).toBe(1);
+  });
+
+  test("an answer the assistant wrote for a dangerous request is not accepted: the human legs decide", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "rm -rf build", reason: "clean" });
+    const row = await waitFor(() => listPending(dir)[0]);
+    // keryx's classifier keeps `rm -rf build` routine; the assistant's own rule keeps every deletion for the operator.
+    expect(row.class).toBe("project-shell");
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
+    // The refused answer closed that row, so the session raises the request again: the operator's buttons come back.
+    const again = await waitFor(() => listPending(dir).find((pending) => pending.id !== row.id));
+    expect(again).toMatchObject({ sessionId: row.sessionId, tool: "shell_exec", args: "rm -rf build", class: "project-shell" });
     desktop.resolve({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
     expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  });
+
+  test("the operator answers the request raised again after the session refused the assistant's answer", async () => {
+    const desktop = pendingDesktop();
+    const result = race(seamOf(), desktop, { tool: "shell_exec", input: "git push origin main", reason: "publish" });
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
+    const again = await waitFor(() => listPending(dir).find((pending) => pending.id !== row.id));
+    // The row raised again is the operator's only: the assistant chat cannot answer it a second time.
+    expect(again.operatorOnly).toBe(true);
+    expect(assistantMayAnswer(again, undefined, dir)).toMatchObject({ ok: false, reason: expect.stringContaining("only the operator") });
+    resolveRequest(again.id, { status: "answered", answer: { decision: "deny" }, decidedBy: "operator" }, dir);
+    expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+    expect(desktop.cancelled()).toBe(1);
+  });
+
+  test("an edit names its paths, so an edit inside the project is project-write and one outside stays unknown", async () => {
+    for (const [file, cls] of [["src/a.ts", "project-write"], ["/etc/hosts", "unknown"]] as const) {
+      const desktop = pendingDesktop();
+      const patch = `--- a/${file.replace(/^\//, "")}\n+++ b/${file.replace(/^\//, "")}\n@@ -1 +1 @@\n-a\n+b\n`;
+      const result = race(seamOf(), desktop, { tool: "apply_patch", input: JSON.stringify(file.startsWith("/") ? { path: file } : { patch }) });
+      const row = await waitFor(() => listPending(dir)[0]);
+      expect(row.class).toBe(cls);
+      desktop.resolve({ kind: "result", result: allowOnce });
+      await result;
+      for (const left of listPending(dir)) resolveRequest(left.id, { status: "dropped", reason: "test" }, dir);
+    }
   });
 
   test("an own-text answer is not a permission answer", async () => {
