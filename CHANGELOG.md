@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
+
 ## [0.6.9] - 2026-12-19
 
 The CLI release of the 0.6.8 changes (0.6.8 was tagged but never published: its release run failed on a test whose worker could exit before it was killed). Keryx Desktop 0.4.8 already carries them.
