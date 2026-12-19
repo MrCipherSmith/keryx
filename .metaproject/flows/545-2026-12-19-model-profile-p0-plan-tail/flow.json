@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "545",
+  "slug": "model-profile-p0-plan-tail",
+  "title": "Model profile P0: move the execution plan out of the system prompt",
+  "status": "in-progress",
+  "createdAt": "2026-12-19T18:48:15.359Z",
+  "updatedAt": "2026-12-19T18:49:30.484Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:71d4fcb7e8a1a60d40e499e63b80b51628a4e6a29e2d5b29675363a9cd84731e",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T18:49:30.484Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-19T18:48:15.359Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-19T18:49:25.730Z",
+      "event": "frozen",
+      "detail": "8 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-19T18:49:26.046Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-19T18:49:30.176Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-19T18:49:30.484Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent-plan-notes.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent-plan-notes.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/request-note.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent.test.ts src/commands/agent-plan-staleness.test.ts src/acp/plan-staleness.test.ts"
+    },
+    "AC8": {
+      "kind": "judged"
+    }
+  }
+}
