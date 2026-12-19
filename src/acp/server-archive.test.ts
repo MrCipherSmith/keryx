@@ -96,6 +96,25 @@ test("ACP host: the archive keeps the turn that triggered an overflow compaction
   }
 });
 
+test("ACP host: a compaction says how many messages it removed", async () => {
+  const h = harness({ providerId: "test", modelId: "test-model", provider: scriptedProvider([5]) });
+  try {
+    const sessionId = await startSession(h);
+    for (const text of ["q1", "q2", "q3", "q4", "q5-triggers-overflow"]) {
+      await prompt(h, sessionId, text);
+    }
+
+    const notices = h.frames
+      .map((f) => f.params?.["update"] as { content?: { text?: string }; _meta?: { keryx?: { system?: boolean } } } | undefined)
+      .filter((u) => u?._meta?.keryx?.system === true)
+      .map((u) => u?.content?.text ?? "")
+      .filter((text) => /compacted \d+ messages/.test(text));
+    expect(notices).toEqual([expect.stringMatching(/^\[context\] compacted [1-9]\d* messages\n$/)]);
+  } finally {
+    await h.end();
+  }
+});
+
 test("ACP host: archive.jsonl keeps every turn when nothing shrinks", async () => {
   const h = harness({ providerId: "test", modelId: "test-model", provider: scriptedProvider([]) });
   try {

@@ -4144,8 +4144,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         }) > 0) syncAcpArchive(archive, state.history);
       }
       io.onHistoryChange = () => syncAcpArchive(archive, state.history);
-      deps.onContextCompaction = () => {
+      deps.onContextCompaction = (r) => {
         archive.next = state.history.length;
+        if (r.kind !== "prune") io.onSystem?.(`[context] compacted ${r.removed} messages\n`);
       };
       if (shellProfile) {
         // `/rewind`: a snapshot of the files before each mutating call, and the turn's place in the archive.

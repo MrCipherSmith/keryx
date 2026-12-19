@@ -69,17 +69,23 @@ export function resolveSessionCapability(
   return value;
 }
 
+type WindowLimits = { contextWindow?: number; contextSource?: unknown };
+
 /**
- * A live `/status` limits snapshot with its window replaced by the one the agent
- * loop uses (absent when unknown). `contextSource` stays only while it still
- * describes the figure shown.
+ * A live `/status` limits snapshot showing `contextWindow` (absent when unknown) instead of
+ * its own. `contextSource` stays only while it still describes the figure shown. A host with a
+ * running agent loop passes the loop's window: the snapshot's probe is a separate request.
  */
-export function withSessionContextWindow<L extends { contextWindow?: number; contextSource?: unknown }>(
-  limits: L,
-  input: Omit<SessionCapabilityInput, "liveWindow">,
-): L {
-  const { contextWindow } = resolveSessionCapability(limits, { ...input, liveWindow: limits.contextWindow });
+export function withContextWindow<L extends WindowLimits>(limits: L, contextWindow: number | undefined): L {
   if (contextWindow === limits.contextWindow) return limits;
   const { contextWindow: _window, contextSource: _source, ...rest } = limits;
   return (contextWindow === undefined ? rest : { ...rest, contextWindow }) as L;
+}
+
+/** {@link withContextWindow} for a host with no agent loop: the window resolved from this snapshot's probe. */
+export function withSessionContextWindow<L extends WindowLimits>(
+  limits: L,
+  input: Omit<SessionCapabilityInput, "liveWindow">,
+): L {
+  return withContextWindow(limits, resolveSessionCapability(limits, { ...input, liveWindow: limits.contextWindow }).contextWindow);
 }

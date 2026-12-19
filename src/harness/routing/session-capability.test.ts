@@ -7,7 +7,7 @@ import path from "node:path";
 import { agentContextWindow } from "../../commands/agent";
 import { loadModelCapabilityProfile } from "./model-capability-resolve";
 import { modelProfilesFilePath, setModelProfileField } from "./model-profile";
-import { resolveSessionCapability, withSessionContextWindow } from "./session-capability";
+import { resolveSessionCapability, withContextWindow, withSessionContextWindow } from "./session-capability";
 
 let dir: string;
 beforeEach(async () => {
@@ -82,6 +82,13 @@ test("/status limits keep a live figure that stands, gain a curated one, and dro
 
   const curated: { contextWindow?: number } = withSessionContextWindow({}, { providerId: "anthropic", modelId: "claude-haiku-4-5", dir });
   expect(curated).toEqual({ contextWindow: 200_000 });
+});
+
+test("/status with a running loop shows the loop's window, dropping the probe's source", () => {
+  const limits = { contextWindow: 64_000, contextSource: "live-models", rateLimit: { reset: "1s" } };
+  expect(withContextWindow(limits, 32_000)).toEqual({ contextWindow: 32_000, rateLimit: { reset: "1s" } } as typeof limits);
+  expect(withContextWindow(limits, undefined)).toEqual({ rateLimit: { reset: "1s" } } as unknown as typeof limits);
+  expect(withContextWindow(limits, 64_000)).toBe(limits);
 });
 
 test("deps without a model keep the live figure, an unknown live probe included", () => {

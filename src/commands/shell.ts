@@ -167,7 +167,7 @@ import {
   isSessionInfoCommand,
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
-import { withSessionContextWindow } from "../harness/routing/session-capability";
+import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
@@ -234,6 +234,7 @@ import {
   resolveMaxAutoWake,
   resolveReasoningEffort,
   agentCompactAt,
+  agentContextWindow,
   runAgentTurn,
   scrubControlNonceFromHistory,
 } from "./agent";
@@ -3202,12 +3203,13 @@ export async function runAgentRepl(
               version: packageJson.version,
               usage: lastUsage,
               estimateTokens: estimateContextTokens(history),
-              limits: withSessionContextWindow(
+              // The probe is for the rate limit and balance; the window is the loop's own.
+              limits: withContextWindow(
                 await loadSessionLimits({
                   provider: deps.providerId,
                   model: deps.modelId,
                 }),
-                { providerId: deps.providerId, modelId: deps.modelId, dir: deps.modelProfileDir },
+                agentContextWindow(deps),
               ),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
