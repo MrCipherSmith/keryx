@@ -605,6 +605,11 @@ rebuild the code graph in a project after you confirm a card naming the exact
 command. Each project session it drives gets a topic of its own in Telegram,
 and a question card there has one button per option.
 
+Since Desktop 0.4.8 a question or approval the assistant settled elsewhere
+closes its card in the chat, a failed send can be edited and sent again, the
+reply draft survives New chat, and Run on a code block switches to the
+terminal tab it opened.
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves
