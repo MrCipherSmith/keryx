@@ -7,9 +7,10 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { addProviderAccount } from "../../lib/provider-accounts";
-import type { CapabilityFieldPath, ModelCapabilityProfile, PartialCapabilities, StoredCapabilities } from "./model-capability";
+import type { CapabilityFieldPath, CapabilityValues, ModelCapabilityProfile, PartialCapabilities, StoredCapabilities } from "./model-capability";
 import type { CuratedCapabilityRow } from "./model-capability-curated";
 import {
+  effectiveReasoningEffort,
   loadModelCapabilityProfile,
   matchCapabilityRows,
   resolveModelCapability,
@@ -304,6 +305,29 @@ describe("gateway models", () => {
     expectGatewayOwnedFieldsUnknown(profile);
   });
 
+  test("the gateway's own row beats the vendor family for the same field", () => {
+    const own = row("x-ai/*", { "reasoning.wire": { kind: "field", path: "reasoning.effort" } }, { provider: "openrouter" });
+    const vendor = row("grok-*", { "reasoning.wire": { kind: "field", path: "reasoning_effort" } }, { provider: "grok" });
+    expect(openrouter("x-ai/grok-4.7", { rows: [vendor, own] }).reasoning.wire).toEqual({
+      value: { kind: "field", path: "reasoning.effort" },
+      source: "curated",
+      pattern: "openrouter/x-ai/*",
+    });
+  });
+
+  test("a vendor's models outside its family inherit nothing", () => {
+    for (const modelId of ["google/gemma-3-27b-it", "openai/gpt-oss-120b", "openai/gpt-4o", "openai/gpt-4o-mini"]) {
+      const profile = openrouter(modelId);
+      for (const dotted of [...REASONING, "quirks"] as const) expect({ modelId, dotted, field: fieldAt(profile, dotted) }).toEqual({ modelId, dotted, field: UNKNOWN });
+    }
+  });
+
+  test("a vendor's family models still inherit", () => {
+    for (const modelId of ["google/gemini-2.5-pro", "openai/o3-mini", "openai/gpt-5.6", "anthropic/claude-opus-4.8"]) {
+      expect(openrouter(modelId).reasoning.levels.source).toBe("curated");
+    }
+  });
+
   test("with the shipped rows x-ai has no reasoning fact to inherit", () => {
     const profile = openrouter("x-ai/grok-4.7");
     for (const dotted of REASONING) expect(fieldAt(profile, dotted)).toEqual(UNKNOWN);
@@ -419,6 +443,10 @@ describe("rewriteGateReadRatio", () => {
     expect(rewriteGateReadRatio(profile)).toBe(0.7);
   });
 
+  test("a live reported readRatio wins over a curated gate ratio", () => {
+    expect(rewriteGateReadRatio(openai({ reported: { "cache.readRatio": 0.35 } }))).toBe(0.35);
+  });
+
   test("the billing ratio is used when there is no gate ratio", () => {
     const profile = resolveModelCapability({ providerId: "acme", modelId: "alpha", rows: [row("*", { "cache.readRatio": 0.6 })] });
     expect(profile.cache.rewriteReadRatio).toEqual(UNKNOWN);
@@ -451,16 +479,20 @@ describe("persistence", () => {
     expect(load(dir).cache.readRatio).toEqual({ value: 0.2, source: "operator" });
   });
 
-  test("context.window and price.* land in the existing columns", async () => {
+  test("an operator window or price lands in the column, a measured or reported one in capabilities", async () => {
     const dir = await tempDir();
     await set(dir, { path: "context.window", value: 123_000 });
     await set(dir, { path: "price.input", value: 0, source: "measured" });
     await set(dir, { path: "price.output", value: 7, source: "reported" });
     const stored = (await onDisk(dir))[KEY]!;
     expect(stored.contextLength).toEqual({ value: 123_000, source: "operator" });
-    expect(stored.priceInputPerMillion).toEqual({ value: 0, source: "measured" });
-    expect(stored.priceOutputPerMillion).toEqual({ value: 7, source: "reported" });
-    expect(stored.capabilities).toBeUndefined();
+    // The columns keep what they held, so a keryx without the map reads the profile unchanged.
+    expect(stored.priceInputPerMillion.source).toBe("curated");
+    expect(stored.priceOutputPerMillion.source).toBe("curated");
+    expect(stored.capabilities).toEqual({
+      "price.input": { value: 0, source: "measured", at: AT },
+      "price.output": { value: 7, source: "reported", at: AT },
+    });
     const profile = load(dir);
     expect(profile.context.window).toEqual({ value: 123_000, source: "operator" });
     expect(profile.price.input).toEqual({ value: 0, source: "measured" });
@@ -487,6 +519,13 @@ describe("persistence", () => {
     await set(dir, { path: "context.window", value: 900, source: "reported" });
     expect(load(dir).cache.readRatio).toEqual({ value: 0.2, source: "measured" });
     expect(load(dir).context.window).toEqual({ value: 100, source: "measured" });
+  });
+
+  test("a second operator correction of a column field replaces the first", async () => {
+    const dir = await tempDir();
+    await set(dir, { path: "context.window", value: 100 });
+    await set(dir, { path: "context.window", value: 200 });
+    expect(load(dir).context.window).toEqual({ value: 200, source: "operator" });
   });
 
   test("an equal or higher rank replaces the stored value", async () => {
@@ -536,14 +575,17 @@ describe("persistence", () => {
     await set(dir, { path: "cache.readRatio", value: 0.2 });
     await set(dir, { path: "reasoning.defaultEffort", value: "low", source: "measured" });
     const capabilities = loadStoredModelProfiles(dir)[KEY]!.capabilities!;
+    expect(Object.keys(capabilities).sort()).toEqual(["cache.readRatio", "price.input", "reasoning.defaultEffort"]);
 
     await refreshModelProfiles(PROVIDER, [MODEL], { [MODEL]: { contextLength: 5, priceInputPerMillion: 5, priceOutputPerMillion: 5 } }, { dir });
 
     const refreshed = loadStoredModelProfiles(dir)[KEY]!;
     expect(refreshed.contextLength).toEqual({ value: 100_000, source: "operator" });
-    expect(refreshed.priceInputPerMillion).toEqual({ value: 1, source: "measured" });
+    expect(refreshed.priceInputPerMillion).toEqual({ value: 5, source: "reported" });
     expect(refreshed.priceOutputPerMillion).toEqual({ value: 5, source: "reported" });
     expect(refreshed.capabilities).toEqual(capabilities);
+    // The measurement still outranks the number the refresh wrote.
+    expect(load(dir).price.input).toEqual({ value: 1, source: "measured" });
 
     // A model that dropped out of the live list keeps them too.
     await refreshModelProfiles(PROVIDER, ["some-other-model"], {}, { dir });
@@ -589,12 +631,48 @@ describe("persistence", () => {
     expect(profile.context.window).toEqual(UNKNOWN);
   });
 
-  test("an unreadable store means curated and unknown only", async () => {
+  test("a malformed store means curated and unknown only", async () => {
     const dir = await tempDir();
     await writeFile(modelProfilesFilePath(dir), "{not json");
     expect(load(dir).context.window).toEqual({ value: 200_000, source: "curated" });
     expect(load(dir).cache.readRatio).toEqual({ value: 0.1, source: "curated", pattern: "anthropic/*" });
     expect(Object.keys(loadModelProfiles(dir))).toContain(KEY);
+  });
+
+  const validByPath: { readonly [K in CapabilityFieldPath]: readonly [valid: CapabilityValues[K], invalid: unknown] } = {
+    api: ["gemini", "soap"],
+    "context.window": [1, 0],
+    "context.maxOutput": [1, -1],
+    "context.compactAt": [0.5, 1.5],
+    "reasoning.levels": [["low"], ["turbo"]],
+    "reasoning.defaultEffort": ["low", "turbo"],
+    "reasoning.clamp": [{ minimal: "low" }, { minimal: "turbo" }],
+    "reasoning.wire": [{ kind: "adaptive" }, { kind: "magic" }],
+    "reasoning.replay": ["split", "both"],
+    "cache.mode": ["key", "always"],
+    "cache.keyTransport": [{ headers: ["session-id"] }, { headers: "session-id" }],
+    "cache.readRatio": [0.5, 0],
+    "cache.writeRatio": [2, -1],
+    "cache.rewriteReadRatio": [1, 2],
+    "price.input": [0, -1],
+    "price.output": [3, "3"],
+    quirks: [{ temperature: false }, { temperature: "no" }],
+  };
+
+  test("every stored field accepts its valid value and drops its invalid one on read", async () => {
+    const dir = await tempDir();
+    for (const [dotted, [valid, invalid]] of Object.entries(validByPath)) {
+      const read = async (value: unknown): Promise<unknown> => {
+        const capabilities = { [dotted]: { value, source: "measured", at: AT } };
+        await writeFile(
+          modelProfilesFilePath(dir),
+          JSON.stringify({ [KEY]: { ...storedProfile({ providerId: PROVIDER, modelId: MODEL }), capabilities } }),
+        );
+        return loadStoredModelProfiles(dir)[KEY]?.capabilities;
+      };
+      expect({ dotted, kept: await read(valid) }).toEqual({ dotted, kept: { [dotted]: { value: valid, source: "measured", at: AT } } as StoredCapabilities });
+      expect({ dotted, kept: await read(invalid) }).toEqual({ dotted, kept: undefined });
+    }
   });
 
   test("the loader passes through session, reported and globalEffort", async () => {
@@ -631,4 +709,77 @@ describe("persistence", () => {
     expect(profile.api).toEqual({ value: "responses", source: "curated", pattern: "openai/*" });
     expect(profile.context.window).toEqual({ value: 400_000, source: "curated" });
   });
+});
+
+// ---------------------------------------------------------------------------
+// effectiveReasoningEffort and layered quirks
+// ---------------------------------------------------------------------------
+
+const EFFORTS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+
+describe("effectiveReasoningEffort", () => {
+  const profileFor = (providerId: string, modelId: string, extra: Partial<ResolveCapabilityInput> = {}): ModelCapabilityProfile =>
+    resolveModelCapability({ providerId, modelId, ...extra });
+
+  test("for the curated families it is the clamp table, then the level itself", () => {
+    const families = [
+      ["anthropic", "claude-sonnet-5"],
+      ["anthropic", "claude-opus-4-6"],
+      ["gemini", "gemini-2.5-pro"],
+      ["gemini", "gemini-3-pro"],
+      ["openai", "gpt-5.6"],
+    ] as const;
+    for (const [providerId, modelId] of families) {
+      const profile = profileFor(providerId, modelId);
+      const clamp = profile.reasoning.clamp.value === "unknown" ? {} : profile.reasoning.clamp.value;
+      for (const level of EFFORTS.filter((effort) => effort !== "off")) {
+        expect({ modelId, level, sent: effectiveReasoningEffort(profile, level) }).toEqual({ modelId, level, sent: clamp[level] ?? level });
+      }
+    }
+  });
+
+  test("an override that widens levels beats the curated clamp", () => {
+    const stored = storedProfile({ capabilities: { "reasoning.levels": { value: ["low", "medium", "high", "xhigh"], source: "operator", at: AT } } });
+    expect(effectiveReasoningEffort(profileFor("openai", "gpt-5.6", { stored }), "xhigh")).toBe("xhigh");
+  });
+
+  test("an override that narrows levels never yields a level outside them", () => {
+    const stored = storedProfile({ capabilities: { "reasoning.levels": { value: ["medium", "low"], source: "operator", at: AT } } });
+    const profile = profileFor("openai", "gpt-5.6", { stored });
+    expect(EFFORTS.map((level) => effectiveReasoningEffort(profile, level))).toEqual(["off", "low", "low", "medium", "medium", "medium", "medium"]);
+  });
+
+  test("unknown or empty levels give no effort to send, and off stays off", () => {
+    const unknown = profileFor("nobody", "nothing");
+    const empty = profileFor("nobody", "nothing", { session: { "reasoning.levels": [] } });
+    for (const profile of [unknown, empty]) {
+      expect(effectiveReasoningEffort(profile, "high")).toBeUndefined();
+      expect(effectiveReasoningEffort(profile, "off")).toBe("off");
+    }
+  });
+});
+
+test("quirks merge key by key, and the highest contributing layer names the source", () => {
+  const stored = storedProfile({ capabilities: { quirks: { value: { temperature: false }, source: "operator", at: AT } } });
+  const profile = resolveModelCapability({
+    providerId: "acme",
+    modelId: "alpha",
+    stored,
+    rows: [
+      row("alpha", { quirks: { maxTokensField: "max_completion_tokens", temperature: true } }),
+      row("*", { quirks: { maxTokensField: "max_tokens", rejectsUnknownFields: true } }),
+    ],
+  });
+  expect(profile.quirks).toEqual({
+    value: { maxTokensField: "max_completion_tokens", temperature: false, rejectsUnknownFields: true },
+    source: "operator",
+  });
+});
+
+test("provider ids are matched in their exact case, except where the mirrored code lowercases them", () => {
+  for (const providerId of ["Anthropic", "OpenAI"]) {
+    const profile = resolveModelCapability({ providerId, modelId: "claude-sonnet-5" });
+    expect({ providerId, api: profile.api, read: profile.cache.readRatio }).toEqual({ providerId, api: UNKNOWN, read: UNKNOWN });
+    expect(profile.cache.rewriteReadRatio.source).toBe("curated");
+  }
 });

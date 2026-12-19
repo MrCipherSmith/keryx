@@ -11,8 +11,10 @@ import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import type { PartialCapabilities } from "./model-capability";
 
 export interface CuratedCapabilityRow {
-  /** Glob over the provider type (`*` = any run of characters). */
+  /** Glob over the provider type (`*` = any run of characters). Case-sensitive unless `providerAnyCase`. */
   readonly provider: string;
+  /** Set where the mirrored code lowercases the provider id before testing it. */
+  readonly providerAnyCase?: boolean;
   /** Glob over the model id. A glob without `*` is an exact id and beats every pattern. */
   readonly model: string;
   /** Narrows `model` where the mirrored code tests the id with a regex a glob cannot express. */
@@ -153,6 +155,7 @@ const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
   ] as const
 ).map(([provider, ratio]) => ({
   provider,
+  providerAnyCase: true,
   model: "*",
   values: { "cache.rewriteReadRatio": ratio },
   mirrors: "rewrite-gate.ts cachedPriceRatio",
@@ -216,6 +219,8 @@ export const GATEWAY_PROVIDERS: ReadonlySet<string> = new Set(["openrouter"]);
 export interface GatewayVendorFamily {
   /** The family's provider type, matched against curated rows. */
   readonly provider: string;
+  /** The vendor's ids that belong to the family; its other models (open-weight, older) inherit nothing. */
+  readonly models?: RegExp;
   /** The vendor's own API host, so host-matched rows apply to the family too. */
   readonly host?: string;
   /** Rewrites a gateway spelling of an id to the vendor's own. */
@@ -226,13 +231,15 @@ export interface GatewayVendorFamily {
 export const GATEWAY_VENDOR_FAMILIES: Readonly<Record<string, GatewayVendorFamily>> = {
   anthropic: {
     provider: "anthropic",
+    models: /^claude-/i,
     // Gateways write `claude-sonnet-4.5`; Anthropic's own id, which the family regexes test, is `claude-sonnet-4-5`.
     modelId: (id) => id.replace(/(\d)\.(\d)/g, "$1-$2"),
   },
   deepseek: { provider: "deepseek", host: "api.deepseek.com" },
-  google: { provider: "gemini" },
+  google: { provider: "gemini", models: /^gemini-/i },
   minimax: { provider: "minimax", host: "api.minimax.io" },
-  openai: { provider: "openai" },
+  // `openai-provider.ts` notes that only o-series and gpt-5* accept `reasoning`; `gpt-oss` and gpt-4* are not the family.
+  openai: { provider: "openai", models: /^(o\d|gpt-5)/i },
   "x-ai": { provider: "grok" },
   "z-ai": { provider: "zai" },
 };

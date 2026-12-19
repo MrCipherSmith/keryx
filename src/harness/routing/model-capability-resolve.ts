@@ -12,14 +12,15 @@
 import type { ReasoningEffortLevel } from "../../commands/agent";
 import { providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
-import type {
-  CapabilityField,
-  CapabilityFieldPath,
-  CapabilityValues,
-  ModelCapabilityProfile,
-  PartialCapabilities,
-  ResolvedSource,
-  StoredCapabilityFieldPath,
+import {
+  CAPABILITY_EFFORT_LEVELS,
+  type CapabilityField,
+  type CapabilityFieldPath,
+  type CapabilityValues,
+  type ModelCapabilityProfile,
+  type ModelQuirks,
+  type PartialCapabilities,
+  type ResolvedSource,
 } from "./model-capability";
 import {
   CURATED_CAPABILITY_ROWS,
@@ -50,12 +51,12 @@ export interface ResolveCapabilityInput {
 
 // --- Pattern matching ---------------------------------------------------------
 
-function globRegExp(glob: string): RegExp {
+function globRegExp(glob: string, flags: string): RegExp {
   const source = glob
     .split("*")
     .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
     .join(".*");
-  return new RegExp(`^${source}$`, "i");
+  return new RegExp(`^${source}$`, flags);
 }
 
 interface MatchTarget {
@@ -66,7 +67,10 @@ interface MatchTarget {
 
 function rowMatches(row: CuratedCapabilityRow, target: MatchTarget): boolean {
   if (row.host !== undefined && row.host !== target.host) return false;
-  if (!globRegExp(row.provider).test(target.provider) || !globRegExp(row.model).test(target.model)) return false;
+  // Model ids match in any case, as the adapters' own family regexes do. Provider
+  // ids are compared exactly by `makeProvider` and the cost estimate.
+  if (!globRegExp(row.provider, row.providerAnyCase === true ? "i" : "").test(target.provider)) return false;
+  if (!globRegExp(row.model, "i").test(target.model)) return false;
   return row.modelTest === undefined || row.modelTest.test(target.model);
 }
 
@@ -125,6 +129,7 @@ function gatewayFamilyTarget(providerType: string, modelId: string): MatchTarget
   if (!Object.hasOwn(GATEWAY_VENDOR_FAMILIES, vendor)) return undefined;
   const family = GATEWAY_VENDOR_FAMILIES[vendor]!;
   const bare = modelId.slice(slash + 1);
+  if (family.models !== undefined && !family.models.test(bare)) return undefined;
   return { provider: family.provider, model: family.modelId?.(bare) ?? bare, host: family.host };
 }
 
@@ -151,18 +156,16 @@ function columnOf(stored: ModelProfile | undefined, path: CapabilityFieldPath): 
   return undefined;
 }
 
-/** The stored value of `path` if it came from `source`. */
+/** The stored value of `path` if it came from `source`: its `capabilities` entry, else its column. */
 function storedFrom<K extends CapabilityFieldPath>(
   stored: ModelProfile | undefined,
   path: K,
   source: "operator" | "measured" | "reported" | "curated",
 ): Resolved<CapabilityValues[K]> | undefined {
+  const entry = stored?.capabilities?.[path];
+  if (entry !== undefined && entry.source === source) return { value: entry.value as CapabilityValues[K], source };
   const column = columnOf(stored, path);
-  if (column !== undefined) {
-    return column.value !== "unknown" && column.source === source ? { value: column.value as CapabilityValues[K], source } : undefined;
-  }
-  const entry = stored?.capabilities?.[path as StoredCapabilityFieldPath];
-  return entry !== undefined && entry.source === source ? { value: entry.value as CapabilityValues[K], source } : undefined;
+  return column !== undefined && column.value !== "unknown" && column.source === source ? { value: column.value as CapabilityValues[K], source } : undefined;
 }
 
 export function resolveModelCapability(input: ResolveCapabilityInput): ModelCapabilityProfile {
@@ -171,31 +174,38 @@ export function resolveModelCapability(input: ResolveCapabilityInput): ModelCapa
   const own = matchCapabilityRows({ provider: providerType, model: input.modelId, host: hostOf(input.baseUrl) }, rows);
   const familyTarget = gatewayFamilyTarget(providerType, input.modelId);
   const family = familyTarget === undefined ? [] : matchCapabilityRows(familyTarget, rows);
-  // The universal `*/*` row is in both lists; a second copy changes nothing.
-  const fromRows = <K extends CapabilityFieldPath>(path: K): Resolved<CapabilityValues[K]> | undefined => {
-    const candidates = isInheritedPath(path) ? [...own, ...family] : own;
-    for (const row of candidates) {
+  // Every value any layer holds for `path`, highest first. The universal `*/*`
+  // row is in both row lists; a second copy changes nothing.
+  const layered = <K extends CapabilityFieldPath>(path: K): Resolved<CapabilityValues[K]>[] => {
+    const session = input.session?.[path] as CapabilityValues[K] | undefined;
+    const live = input.reported?.[path] as CapabilityValues[K] | undefined;
+    const found: (Resolved<CapabilityValues[K]> | undefined)[] = [
+      session === undefined ? undefined : { value: session, source: "session" },
+      storedFrom(input.stored, path, "operator"),
+      storedFrom(input.stored, path, "measured"),
+      live === undefined ? undefined : { value: live, source: "reported" },
+      storedFrom(input.stored, path, "reported"),
+      storedFrom(input.stored, path, "curated"),
+    ];
+    for (const row of isInheritedPath(path) ? [...own, ...family] : own) {
       const value = row.values[path] as CapabilityValues[K] | undefined;
-      if (value !== undefined) return { value, source: "curated", pattern: patternOf(row) };
+      if (value !== undefined) found.push({ value, source: "curated", pattern: patternOf(row) });
     }
-    return undefined;
+    if (path === "reasoning.defaultEffort" && input.globalEffort !== undefined) {
+      found.push({ value: input.globalEffort as CapabilityValues[K], source: "operator" });
+    }
+    return found.filter((entry) => entry !== undefined);
   };
 
-  const field = <K extends CapabilityFieldPath>(path: K): CapabilityField<CapabilityValues[K]> => {
-    const session = input.session?.[path] as CapabilityValues[K] | undefined;
-    if (session !== undefined) return { value: session, source: "session" };
-    const live = input.reported?.[path] as CapabilityValues[K] | undefined;
-    return (
-      storedFrom(input.stored, path, "operator") ??
-      storedFrom(input.stored, path, "measured") ??
-      (live !== undefined ? { value: live, source: "reported" as const } : undefined) ??
-      storedFrom(input.stored, path, "reported") ??
-      storedFrom(input.stored, path, "curated") ??
-      fromRows(path) ??
-      (path === "reasoning.defaultEffort" && input.globalEffort !== undefined
-        ? { value: input.globalEffort as CapabilityValues[K], source: "operator" as const }
-        : unknownField)
-    );
+  const field = <K extends CapabilityFieldPath>(path: K): CapabilityField<CapabilityValues[K]> => layered(path)[0] ?? unknownField;
+
+  // Quirks are independent flags, so a higher layer overrides only the keys it
+  // sets; the source is the highest layer that contributed.
+  const quirks = (): CapabilityField<ModelQuirks> => {
+    const found = layered("quirks");
+    const top = found[0];
+    if (top === undefined) return unknownField;
+    return { ...top, value: found.reduceRight<ModelQuirks>((merged, entry) => ({ ...merged, ...entry.value }), {}) };
   };
 
   return {
@@ -222,8 +232,29 @@ export function resolveModelCapability(input: ResolveCapabilityInput): ModelCapa
       rewriteReadRatio: field("cache.rewriteReadRatio"),
     },
     price: { input: field("price.input"), output: field("price.output") },
-    quirks: field("quirks"),
+    quirks: quirks(),
   };
+}
+
+/**
+ * The level to send for a requested one. `levels` and `clamp` resolve on their
+ * own, so a higher layer can widen or narrow `levels` while a curated `clamp`
+ * stays; `levels` wins. A consumer must use this, never `clamp` alone:
+ * the request if accepted, else its clamp target if accepted, else the nearest
+ * accepted level below it, else the lowest. `undefined` when the levels are
+ * unknown or empty (no effort control) — send what is sent today.
+ */
+export function effectiveReasoningEffort(profile: ModelCapabilityProfile, requested: ReasoningEffortLevel): ReasoningEffortLevel | undefined {
+  if (requested === "off") return "off";
+  const { levels, clamp } = profile.reasoning;
+  if (levels.value === "unknown" || levels.value.length === 0) return undefined;
+  const accepted = levels.value;
+  if (accepted.includes(requested)) return requested;
+  const clamped = clamp.value === "unknown" ? undefined : clamp.value[requested];
+  if (clamped !== undefined && accepted.includes(clamped)) return clamped;
+  const rank = (level: ReasoningEffortLevel): number => CAPABILITY_EFFORT_LEVELS.indexOf(level);
+  const ordered = [...accepted].sort((a, b) => rank(a) - rank(b));
+  return ordered.filter((level) => rank(level) < rank(requested)).at(-1) ?? ordered[0];
 }
 
 /**
@@ -241,24 +272,24 @@ export function rewriteGateReadRatio(profile: ModelCapabilityProfile): number | 
 export interface LoadCapabilityOptions {
   /** Config dir seam (tests); default = the real one. */
   readonly dir?: string;
+  /**
+   * The URL the provider is actually called at. Default: the built-in registry's,
+   * which misses an env override, an account's saved endpoint and a custom
+   * provider; a consumer that constructs the adapter passes its own.
+   */
   readonly baseUrl?: string;
   readonly reported?: PartialCapabilities;
   readonly session?: PartialCapabilities;
   readonly globalEffort?: ReasoningEffortLevel;
 }
 
-/** {@link resolveModelCapability} over the stored profiles. An unreadable store means curated and unknown only. */
+/** {@link resolveModelCapability} over the stored profiles. A malformed store reads as empty, leaving curated and unknown. */
 export function loadModelCapabilityProfile(providerId: string, modelId: string, options: LoadCapabilityOptions = {}): ModelCapabilityProfile {
   const { dir, baseUrl, ...layers } = options;
   const providerType = providerTypeOf(providerId, dir);
   const registryBaseUrl = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerType)?.baseUrl;
   const resolvedBaseUrl = baseUrl ?? registryBaseUrl;
-  let stored: ModelProfile | undefined;
-  try {
-    stored = loadModelProfiles(dir)[profileKey(providerId, modelId)];
-  } catch {
-    stored = undefined;
-  }
+  const stored: ModelProfile | undefined = loadModelProfiles(dir)[profileKey(providerId, modelId)];
   return resolveModelCapability({
     providerId,
     modelId,

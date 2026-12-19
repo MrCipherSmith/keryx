@@ -83,11 +83,6 @@ export type CapabilityFieldPath = keyof CapabilityValues;
 
 export type PartialCapabilities = { readonly [K in CapabilityFieldPath]?: CapabilityValues[K] };
 
-/** Fields that live in {@link ModelProfile}'s own columns, not in its `capabilities` map. */
-export type ProfileColumnFieldPath = "context.window" | "price.input" | "price.output";
-
-export type StoredCapabilityFieldPath = Exclude<CapabilityFieldPath, ProfileColumnFieldPath>;
-
 /** The sources a stored capability value can have; only these persist. */
 export type StoredCapabilitySource = "operator" | "measured" | "reported";
 
@@ -98,7 +93,13 @@ export interface StoredCapability<T> {
   readonly at: string;
 }
 
-export type StoredCapabilities = { readonly [K in StoredCapabilityFieldPath]?: StoredCapability<CapabilityValues[K]> };
+/**
+ * `ModelProfile.capabilities`. `context.window` and `price.*` appear here only as
+ * `measured` or `reported`: an operator's figure goes in the profile's own
+ * column. A keryx that predates this map drops the map and keeps the profile,
+ * where an unknown column source would make it drop the whole entry.
+ */
+export type StoredCapabilities = { readonly [K in CapabilityFieldPath]?: StoredCapability<CapabilityValues[K]> };
 
 /** A resolved value's source: a profile source, or `session` for this session's own override. */
 export type ResolvedSource = ProfileSource | "session";
@@ -199,8 +200,13 @@ function isQuirks(value: unknown): boolean {
   return rejectsUnknownFields === undefined || typeof rejectsUnknownFields === "boolean";
 }
 
-const VALIDATORS: Readonly<Record<StoredCapabilityFieldPath, (value: unknown) => boolean>> = {
+const isPrice = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+const VALIDATORS: Readonly<Record<CapabilityFieldPath, (value: unknown) => boolean>> = {
   api: (v) => typeof v === "string" && MODEL_APIS.has(v),
+  "context.window": isPositive,
+  "price.input": isPrice,
+  "price.output": isPrice,
   "context.maxOutput": isPositive,
   "context.compactAt": isShare,
   "reasoning.levels": (v) => Array.isArray(v) && v.every(isEffortLevel),
@@ -216,22 +222,26 @@ const VALIDATORS: Readonly<Record<StoredCapabilityFieldPath, (value: unknown) =>
   quirks: isQuirks,
 };
 
-export function isStoredCapabilityFieldPath(path: string): path is StoredCapabilityFieldPath {
+export function isCapabilityFieldPath(path: string): path is CapabilityFieldPath {
   return Object.hasOwn(VALIDATORS, path);
 }
 
 /** True when `value` is well-formed for `path`. */
-export function isValidCapabilityValue(path: StoredCapabilityFieldPath, value: unknown): boolean {
+export function isValidCapabilityValue(path: CapabilityFieldPath, value: unknown): boolean {
   return VALIDATORS[path](value);
 }
+
+const COLUMN_PATHS: ReadonlySet<string> = new Set<CapabilityFieldPath>(["context.window", "price.input", "price.output"]);
 
 /** The well-formed entries of a stored `capabilities` map, or `undefined` when none survive. Never throws. */
 export function sanitizeStoredCapabilities(value: unknown): StoredCapabilities | undefined {
   if (!isRecord(value)) return undefined;
   const out: Record<string, StoredCapability<unknown>> = {};
   for (const [path, entry] of Object.entries(value)) {
-    if (!isStoredCapabilityFieldPath(path) || !isRecord(entry)) continue;
+    if (!isCapabilityFieldPath(path) || !isRecord(entry)) continue;
     if (typeof entry.source !== "string" || !STORED_SOURCES.has(entry.source)) continue;
+    // An operator's window or price is the profile's column; a map entry would shadow it.
+    if (entry.source === "operator" && COLUMN_PATHS.has(path)) continue;
     if (typeof entry.at !== "string" || !isValidCapabilityValue(path, entry.value)) continue;
     out[path] = { value: entry.value, source: entry.source as StoredCapabilitySource, at: entry.at };
   }
