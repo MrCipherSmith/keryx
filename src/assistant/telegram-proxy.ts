@@ -205,14 +205,21 @@ export interface ResponseLike {
  * Classify a response that arrived but is not what Telegram sends. Telegram answers JSON; an HTML body
  * where JSON was expected, or a 407 / 403 / 502 from the path, is a proxy or filter, not Telegram.
  * Returns undefined for an ordinary Telegram answer.
+ *
+ * Telegram's own front end answers an outage (500, 502, 503, 504) with an HTML page too. With no proxy
+ * configured that is Telegram being down, not a proxy refusing: it is `other` then (review S-13). A 407
+ * names a proxy whatever is configured.
  */
-export function classifyResponse(response: ResponseLike, host: string): ConnectionClassification | undefined {
+export function classifyResponse(response: ResponseLike, host: string, options: { proxy?: string | undefined } = {}): ConnectionClassification | undefined {
   const type = (response.contentType ?? "").toLowerCase();
   const isJson = type.includes("json");
   const blocked = `The proxy or content filter refused ${host}. To fix it, ${ASK_IT_ALLOW(host)}.`;
   if (response.status === 407) return build("proxy-blocked", host, blocked);
   if (response.status === 401 && isJson) {
     return build("token-invalid", host, `Telegram at ${host} rejected the bot token (401). Re-enter the token from BotFather with the assistant's Telegram setup.`);
+  }
+  if (!isJson && response.status >= 500 && options.proxy === undefined) {
+    return build("other", host, `${host} answered HTTP ${response.status}: Telegram's servers are failing for now. Nothing to fix here; it is tried again.`);
   }
   if (type.includes("html")) return build("proxy-blocked", host, blocked);
   if ((response.status === 403 || response.status === 502) && !isJson) return build("proxy-blocked", host, blocked);
@@ -265,7 +272,7 @@ export function createAssistantFetch(env: ProxyEnv, deps: AssistantFetchDeps = {
       if (init?.signal?.aborted !== true) deps.onFailure?.(classifyConnectionError(error, host, { proxy: transport.proxy }));
       throw error;
     }
-    const failure = classifyResponse({ status: response.status, contentType: response.headers.get("content-type") }, host);
+    const failure = classifyResponse({ status: response.status, contentType: response.headers.get("content-type") }, host, { proxy: transport.proxy });
     if (failure !== undefined) deps.onFailure?.(failure);
     else deps.onSuccess?.();
     return response;

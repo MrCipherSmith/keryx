@@ -42,6 +42,7 @@ import { dropOrphaned, isOrphaned } from "./stale";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
 import {
+  assistantProcessIsAlive,
   assistantRelayAvailable,
   parsePid,
   processIsAlive,
@@ -59,6 +60,8 @@ import { selfEntryArgs } from "../lib/self-invocation";
 export { assistantRelayAvailable, processIsAlive };
 
 export const DEFAULT_POLL_MS = 1_000;
+/** How long a Telegram loop that met a 409 (another consumer of the token) waits before it tries to poll again. */
+export const CONFLICT_RETRY_MS = 60_000;
 /** A lock file with no readable pid younger than this is somebody mid-write, not a corpse. */
 const EMPTY_LOCK_GRACE_MS = 5_000;
 
@@ -185,6 +188,8 @@ export interface RunAssistantOptions {
   voice?: VoiceDeps;
   /** How long a tick waits for the pinned "write here" message before going on without it. Default `PIN_WAIT_MS`. */
   pinWaitMs?: number;
+  /** How long the Telegram loop stays stopped after a 409 before it polls again. Default `CONFLICT_RETRY_MS`. */
+  conflictRetryMs?: number;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -204,8 +209,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   if (!config.ok) return { ok: false, reason: "invalid-config", detail: config.reason };
 
   const pid = options.pid ?? process.pid;
+  // Session pids are judged by liveness; a lock holder must also still be an assistant process (pid reuse, S-05).
   const isAlive = options.isAlive ?? processIsAlive;
-  const lock = acquireLock(options.dir, pid, isAlive);
+  const holderAlive = options.isAlive ?? assistantProcessIsAlive;
+  const lock = acquireLock(options.dir, pid, holderAlive);
   if (!lock.ok) {
     return lock.holderPid > 0 ? { ok: false, reason: "already-running", pid: lock.holderPid } : { ok: false, reason: "lock-failed" };
   }
@@ -249,6 +256,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         deadlineMs: liveDeadlineMs,
         pid,
         isAlive,
+        lockIsAlive: holderAlive,
         ...(options.dir === undefined ? {} : { dir: options.dir }),
         ...(options.telegramTimeoutSec === undefined ? {} : { timeoutSec: options.telegramTimeoutSec }),
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
@@ -281,7 +289,22 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     const turnStatus = createTurnStatusPublisher();
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
+    /** Since when the Telegram loop has been stopped by a 409; it is started again after `CONFLICT_RETRY_MS`. */
+    let conflictSince: number | undefined;
     while (!aborted()) {
+      if (telegram !== undefined && telegram.started.poller.status().state === "conflict") {
+        conflictSince ??= Date.now();
+        if (Date.now() - conflictSince >= (options.conflictRetryMs ?? CONFLICT_RETRY_MS)) {
+          // The other consumer may have gone: release the poller lock and connect afresh below.
+          conflictSince = undefined;
+          const ended = telegram;
+          telegram = undefined;
+          await ended.started.stop();
+          options.onTelegramEvent?.("conflict-retry", "");
+        }
+      } else {
+        conflictSince = undefined;
+      }
       if (telegram === undefined) {
         try {
           connectTelegram();
@@ -327,6 +350,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
                   ...(options.dir === undefined ? {} : { dir: options.dir }),
                   ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
                 });
+          // A card closed elsewhere before the sweep ever saw it pending still has its buttons taken away.
+          if (escalation !== undefined) telegram.started.handler.watch(escalation.sent);
           if (current !== undefined) {
             // After the cards: the pinned message is a convenience and must never hold a card back. A tick waits for it
             // a little (so it does not race the sends below for creating the topic) and then goes on without it.
@@ -429,7 +454,7 @@ export interface AssistantStatus {
 
 /** Read-only snapshot: is it running, which sessions it sees, from which sources, and what is pending. */
 export async function assistantStatus(options: AssistantStatusOptions = {}): Promise<AssistantStatus> {
-  const pid = runningPid(options.dir, options.isAlive ?? processIsAlive);
+  const pid = runningPid(options.dir, options.isAlive ?? assistantProcessIsAlive);
   const feed = await listLiveSessions({ ...(options.dir === undefined ? {} : { dir: options.dir }), ...options.feed });
   const status: AssistantStatus = {
     running: pid !== null,
@@ -473,7 +498,7 @@ export type StartAssistantResult =
 
 /** Start the assistant as a detached child. Refuses when one is already running for this directory. */
 export async function startAssistant(options: StartAssistantOptions = {}): Promise<StartAssistantResult> {
-  const isAlive = options.isAlive ?? processIsAlive;
+  const isAlive = options.isAlive ?? assistantProcessIsAlive;
   const existing = runningPid(options.dir, isAlive);
   if (existing !== null) return { ok: false, reason: "already-running", pid: existing };
 
@@ -514,9 +539,13 @@ export type StopAssistantResult =
   | { ok: true; stopped: boolean; pid: number | null }
   | { ok: false; reason: "timeout" | "signal-failed"; pid: number };
 
-/** Signal the running assistant with SIGTERM and wait for it to exit. Never escalates to SIGKILL. */
+/**
+ * Signal the running assistant with SIGTERM and wait for it to exit. Never escalates to SIGKILL. The pid file's process
+ * is signalled only while its command line is still the assistant's: a pid the OS gave to another program after a
+ * crash is a stale file, removed, never signalled (S-05).
+ */
 export async function stopAssistant(options: StopAssistantOptions = {}): Promise<StopAssistantResult> {
-  const isAlive = options.isAlive ?? processIsAlive;
+  const isAlive = options.isAlive ?? assistantProcessIsAlive;
   const pid = runningPid(options.dir, isAlive);
   if (pid === null) {
     // A crashed process leaves its files behind; remove the ones that name a dead pid.

@@ -37,8 +37,13 @@
 // resolution is created exactly once, so neither can carry a value that appears later, and an extra
 // file name is ignored by every existing reader (it is not a request id).
 //
-// A send that fails records the row `undelivered` and drops it from the assistant's hands: the session
-// is told at once, falls back to its own human legs, and no allow and no deny exists for the request.
+// A send Telegram refuses (`rejected`, a 4xx) records the row `undelivered` and drops it from the assistant's
+// hands: the session is told at once, falls back to its own human legs, and no allow and no deny exists for the
+// request. A send that fails on the network, a 5xx or a 429 says nothing about the request: the row stays
+// `pending` and is tried again on a later tick, after Telegram's `retry_after` or a doubling backoff, at most
+// `MAX_SEND_ATTEMPTS` times and within `SEND_RETRY_WINDOW_MS` of the first failure; only then is it `undelivered`.
+// The count, the next try and the suggestion already made are kept in `inbox/<id>.send.json`, so a restart
+// neither resets the cap nor asks the model again.
 // A request already past its deadline is not posted at all (its session stopped waiting): it is
 // recorded `dropped`. The model is given only the row's remaining time (less a margin for the send),
 // and the deadline is checked again after it answers, so a slow model never posts a dead request.
@@ -55,7 +60,7 @@
 // `assistant-chat` and no suggested answer, and it sits in the floor (`self-request`), so it is never
 // answered by the assistant.
 
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml } from "../remote/format-html";
@@ -433,6 +438,85 @@ export function listEscalatedIds(dir?: string): string[] {
     .filter(isRequestId);
 }
 
+/** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
+function closedBySession(reason: string | undefined): boolean {
+  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
+}
+
+/**
+ * A row closed somewhere other than the Telegram topic whose message still shows its buttons: dropped by its session,
+ * or answered in Keryx Desktop or by the assistant chat (src/assistant/request-answer.ts).
+ */
+export function closedElsewhere(status: string, reason: string | undefined): boolean {
+  if (status === "dropped") return closedBySession(reason);
+  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON || reason === ANSWERED_CONFIRMED_IN_CHAT_REASON);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Send retries: a transient failure of the post keeps the row pending (see the header).
+
+/** Transient send failures, in all and across restarts, before the row is recorded `undelivered`. */
+export const MAX_SEND_ATTEMPTS = 5;
+/** The longest a row is retried after its first failed send, whatever the count. */
+export const SEND_RETRY_WINDOW_MS = 10 * 60_000;
+/** Wait after the first transient failure; it doubles with each further failure. */
+export const SEND_RETRY_BASE_MS = 5_000;
+
+/** A post that failed transiently: when it may be tried again, and what was already decided for it. */
+export interface SendRetryState {
+  attempts: number;
+  firstFailedAt: number;
+  nextAt: number;
+  reason: string;
+  model: string | null;
+  suggestion?: { verdict: "allow" | "deny" | "unsure"; reason: string };
+}
+
+function sendStateFile(requestId: string, dir?: string): string {
+  return path.join(assistantInboxDir(dir), `${requestId}.send.json`);
+}
+
+/** The retry state of `requestId`'s post, or undefined when no send failed (or the file cannot be used). */
+export function readSendRetry(requestId: string, dir?: string): SendRetryState | undefined {
+  const read = readConfigFile(sendStateFile(requestId, dir));
+  if (!read.ok) return undefined;
+  try {
+    const value: unknown = JSON.parse(read.text);
+    if (!isRecord(value)) return undefined;
+    const { attempts, firstFailedAt, nextAt, reason, model, suggestion } = value;
+    if (typeof attempts !== "number" || !Number.isSafeInteger(attempts) || attempts < 1) return undefined;
+    if (typeof firstFailedAt !== "number" || typeof nextAt !== "number" || typeof reason !== "string") return undefined;
+    if (model !== null && typeof model !== "string") return undefined;
+    const kept =
+      isRecord(suggestion) && (suggestion.verdict === "allow" || suggestion.verdict === "deny" || suggestion.verdict === "unsure") && typeof suggestion.reason === "string"
+        ? { suggestion: { verdict: suggestion.verdict as "allow" | "deny" | "unsure", reason: suggestion.reason } }
+        : {};
+    return { attempts, firstFailedAt, nextAt, reason, model, ...kept };
+  } catch {
+    return undefined;
+  }
+}
+
+function writeSendRetry(requestId: string, state: SendRetryState, dir?: string): void {
+  ensureAssistantDir(dir, INBOX_DIRNAME);
+  writeOwnerOnlyFileAtomic(sendStateFile(requestId, dir), `${JSON.stringify(state)}\n`);
+}
+
+function clearSendRetry(requestId: string, dir?: string): void {
+  try {
+    unlinkSync(sendStateFile(requestId, dir));
+  } catch {
+    // None was kept.
+  }
+}
+
+/** When a send that failed transiently for the `attempts`-th time may be tried again. */
+function sendRetryAt(error: unknown, attempts: number, now: number): number {
+  const backoff = SEND_RETRY_BASE_MS * 2 ** (attempts - 1);
+  const asked = isBotApiError(error) && error.kind === "rate-limited" ? Math.max(1, error.retryAfterSec ?? 1) * 1000 : 0;
+  return now + Math.min(Math.max(backoff, asked), SEND_RETRY_WINDOW_MS);
+}
+
 /** How a posted message reads once the session closed its row, and what a later press is told. */
 export interface SessionClosure {
   label: string;
@@ -800,6 +884,8 @@ export interface EscalationReport {
   sent: string[];
   /** Request ids whose send failed and were recorded `undelivered`. */
   failed: string[];
+  /** Request ids whose send failed transiently: still pending, tried again on a later call. */
+  retrying: string[];
   /** Request ids past their deadline before the post (also after the model answered), recorded `dropped` without a post. */
   expired: string[];
   /** Rows that already had a post. */
@@ -854,7 +940,7 @@ function describeError(error: unknown): string {
 
 /** Post every pending row that has not been posted. Sequential, oldest first; never throws for one row. */
 export async function escalatePending(deps: EscalationDeps): Promise<EscalationReport> {
-  const report: EscalationReport = { sent: [], failed: [], expired: [], alreadyPosted: 0 };
+  const report: EscalationReport = { sent: [], failed: [], expired: [], retrying: [], alreadyPosted: 0 };
   const now = deps.now ?? Date.now;
   const rightsVersion = deps.rightsVersion ?? (() => currentRightsVersion(deps.dir));
   const event = deps.onEvent ?? (() => undefined);
@@ -886,6 +972,7 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     const endsAt = Date.parse(row.raisedAt) + deadlineMs;
     /** A deadline that passed before the post closes the row `dropped` (see the header for the status choice). */
     const expire = (note: string): void => {
+      clearSendRetry(row.id, deps.dir);
       const closed = resolveRequest(row.id, { status: "dropped", reason: "deadline-passed-before-send" }, deps.dir);
       if (closed.ok) {
         journal(row.id, () => journalDropped({ ...base, note }, deps.dir));
@@ -897,11 +984,21 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       continue;
     }
 
+    // A post that failed transiently waits for its next try, and keeps the suggestion it was made with.
+    const retry = readSendRetry(row.id, deps.dir);
+    if (retry !== undefined && retry.nextAt > now()) {
+      report.retrying.push(row.id);
+      continue;
+    }
+
     // The model gets only the time the session still waits, less the send margin. A row of the assistant's
     // own chat is relayed without the provider: no model call, no suggestion (R22).
-    const outcome: AnswerOutcome = isAssistantChatRequest(row)
-      ? { kind: "escalate", reason: ASSISTANT_CHAT_REASON }
-      : await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
+    const outcome: AnswerOutcome =
+      retry !== undefined
+        ? { kind: "escalate", reason: retry.reason, ...(retry.model === null ? {} : { model: retry.model }), ...(retry.suggestion === undefined ? {} : { suggestion: retry.suggestion }) }
+        : isAssistantChatRequest(row)
+          ? { kind: "escalate", reason: ASSISTANT_CHAT_REASON }
+          : await considerWithin(deps.provider, row, endsAt - now() - SEND_MARGIN_MS, deps.dir);
     if (deps.isStopped?.() === true) break;
     // The session may have settled the request elsewhere while the model was thinking.
     const status = requestStatus(row.id, deps.dir);
@@ -930,14 +1027,34 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
       sent = posted.main;
       if (posted.copy !== undefined) copies = [{ chatId: deps.telegram.chatId, threadId: posted.copy.threadId, messageId: posted.copy.messageId }];
     } catch (error) {
+      event("send-failed", `${row.id}: ${describeError(error)}`);
+      // A refusal is final; a network, server or rate-limit failure is tried again, up to the cap.
+      const attempts = (retry?.attempts ?? 0) + 1;
+      const firstFailedAt = retry?.firstFailedAt ?? now();
+      const transient = !(isBotApiError(error) && error.kind === "rejected");
+      if (transient && attempts < MAX_SEND_ATTEMPTS && now() - firstFailedAt < SEND_RETRY_WINDOW_MS) {
+        try {
+          writeSendRetry(
+            row.id,
+            { attempts, firstFailedAt, nextAt: sendRetryAt(error, attempts, now()), reason, model, ...(suggestion === undefined ? {} : { suggestion: { verdict: suggestion.verdict, reason: suggestion.reason } }) },
+            deps.dir,
+          );
+          report.retrying.push(row.id);
+          continue;
+        } catch {
+          // Without a kept count the cap could not hold: the row is handed back now.
+          event("record-failed", row.id);
+        }
+      }
+      clearSendRetry(row.id, deps.dir);
       const closed = resolveRequest(row.id, { status: "undelivered", reason: `send-failed: ${describeError(error)}` }, deps.dir);
       if (closed.ok) {
-        journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: `send failed (${describeError(error)})` }, deps.dir));
+        journal(row.id, () => journalUndelivered({ ...base, ruleMatched: reason, model, note: `send failed (${describeError(error)}${attempts > 1 ? `, after ${attempts} attempts` : ""})` }, deps.dir));
         report.failed.push(row.id);
       }
-      event("send-failed", `${row.id}: ${describeError(error)}`);
       continue;
     }
+    clearSendRetry(row.id, deps.dir);
 
     try {
       writeEscalation(
@@ -981,11 +1098,12 @@ export async function escalatePending(deps: EscalationDeps): Promise<EscalationR
     journal(row.id, () => journalEscalation({ ...base, ruleMatched: reason, model }, deps.dir));
     report.sent.push(row.id);
 
-    // The session may have settled the request while the message was on its way: the sweep only watches rows
-    // it saw pending, so this message is closed here.
+    // The session may have settled the request while the message was on its way (dropped by it, or answered in
+    // Keryx Desktop or the assistant chat): this message is closed here. A row closed after this check is the sweep's,
+    // which the caller tells about every id posted (`CallbackHandler.watch`).
     const after = requestStatus(row.id, deps.dir);
     const posted = readEscalation(row.id, deps.dir);
-    if (posted !== undefined && after.ok && after.status === "dropped") {
+    if (posted !== undefined && after.ok && after.status !== "pending" && (after.status === "dropped" || closedElsewhere(after.status, after.resolution?.reason))) {
       const closure = sessionClosure(after.status, after.resolution);
       try {
         await editCardMessages(deps.bot, posted, { text: finalText(posted, closure.label, closure.closing), parseMode: "HTML" });

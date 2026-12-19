@@ -57,6 +57,7 @@ import { loadAssistantConfig } from "./config";
 import {
   askAllowTarget,
   askArgsOf,
+  closedElsewhere,
   editCardMessages,
   finalText,
   isAskRow,
@@ -78,6 +79,7 @@ import {
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
+import { openHandledUpdates } from "./handled-updates";
 import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from "./telegram-config";
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
 import { projectOfThread } from "./project-topics";
@@ -86,7 +88,7 @@ import { ServiceTopics } from "../remote/service-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantAnswer, type AssistantRequest } from "./types";
+import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
 const ANSWER_TEXT_MAX = 2_000;
@@ -149,6 +151,11 @@ export interface CallbackHandler {
   handle(updates: BotUpdate[]): Promise<void>;
   /** Close the rows whose deadline passed with no answer, or whose session is gone. Never throws. */
   sweep(): Promise<SweepReport>;
+  /**
+   * Rows just posted (`EscalationReport.sent`): the sweep watches them from now on, so a row closed elsewhere before
+   * the sweep ever saw it pending still has its buttons taken away.
+   */
+  watch(requestIds: readonly string[]): void;
 }
 
 const OTHER_PROMPT = "Reply here with your answer to:";
@@ -170,20 +177,6 @@ const MAX_TRANSCRIPTIONS = 2;
 interface AwaitingOther {
   requestId: string;
   expiresAt: number;
-}
-
-/** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
-function closedBySession(reason: string | undefined): boolean {
-  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
-}
-
-/**
- * A row closed somewhere other than this topic whose message still shows its buttons: dropped by its session, or
- * answered in Keryx Desktop or by the assistant chat (src/assistant/request-answer.ts).
- */
-function closedElsewhere(status: string, reason: string | undefined): boolean {
-  if (status === "dropped") return closedBySession(reason);
-  return status === "answered" && (reason === ANSWERED_IN_DESKTOP_REASON || reason === ANSWERED_BY_ASSISTANT_REASON || reason === ANSWERED_CONFIRMED_IN_CHAT_REASON);
 }
 
 function clip(text: string, max: number): string {
@@ -769,20 +762,26 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     // Only a message in the topic the prompt went to counts as the reply.
     const key = awaitingKey(fromId, message.message_thread_id);
     const waiting = awaiting.get(key);
+    const toChat = (): Promise<void> => handleChatMessage(message, fromId, text === undefined || text.length === 0 ? undefined : text);
     if (waiting === undefined) {
-      await handleChatMessage(message, fromId, text === undefined || text.length === 0 ? undefined : text);
+      await toChat();
       return;
     }
-    // A voice note is not an answer to an "Other answer" prompt: it is left alone, and the prompt keeps waiting.
-    if (text === undefined || text.length === 0) return;
+    // A voice note is not an answer to an "Other answer" prompt: it goes to the chat like any other, and the prompt
+    // keeps waiting for text.
+    if (text === undefined || text.length === 0) {
+      await toChat();
+      return;
+    }
     const telegram = currentTelegram();
     if (telegram === undefined || !isAllowedPress(telegram, fromId, message.chat.id)) return;
-    if (waiting.expiresAt <= now()) {
+    // A prompt that ran out, or whose card record is gone, waits for nothing: the text is an ordinary message.
+    const record = waiting.expiresAt <= now() ? undefined : readEscalation(waiting.requestId, deps.dir);
+    if (record === undefined) {
       awaiting.delete(key);
+      await toChat();
       return;
     }
-    const record = readEscalation(waiting.requestId, deps.dir);
-    if (record === undefined) return;
     awaiting.delete(key);
     if (text === "/cancel") return;
 
@@ -820,16 +819,36 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     await commitAnswer(read.request, record, { decision: "other", text: answerText }, { fromId, chatId: message.chat.id });
   };
 
+  /** Updates already handled, across restarts: Telegram serves a batch again until the next call confirms it. */
+  const handled = openHandledUpdates(deps.dir, now);
+
   return {
     async handle(updates) {
       for (const update of updates) {
+        try {
+          if (handled.has(update.update_id)) {
+            event("update-repeat", String(update.update_id));
+            continue;
+          }
+        } catch {
+          // An unreadable record: the update is handled; a press is idempotent and a message is checked again below.
+        }
         try {
           if (update.callback_query !== undefined) await handleCallback(update.callback_query);
           else if (update.message !== undefined) await handleMessage(update.message);
         } catch {
           event("update-failed", String(update.update_id));
         }
+        try {
+          handled.add(update.update_id);
+        } catch {
+          event("handled-update-write-failed", String(update.update_id));
+        }
       }
+    },
+
+    watch(requestIds) {
+      for (const id of requestIds) if (!settledChecked.has(id)) unsettled?.add(id);
     },
 
     async sweep() {
@@ -892,6 +911,8 @@ export interface TelegramPollerOptions extends CallbackDeps {
   timeoutSec?: number;
   pid?: number;
   isAlive?: (pid: number) => boolean;
+  /** Whether the pid holding the poller lock is a live assistant process. Default: `isAlive` when given, else that check. */
+  lockIsAlive?: (pid: number) => boolean;
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   backoffMs?: number[];
   onStatus?: (status: PollerStatus) => void;
@@ -907,10 +928,11 @@ export type StartedTelegramPoller =
  * Telegram ends the loop (another consumer owns the token) and shows as `conflict` in the status.
  */
 export function startTelegramPoller(options: TelegramPollerOptions): StartedTelegramPoller {
+  const lockIsAlive = options.lockIsAlive ?? options.isAlive;
   const lock = acquireTelegramLock({
     ...(options.dir === undefined ? {} : { dir: options.dir }),
     ...(options.pid === undefined ? {} : { pid: options.pid }),
-    ...(options.isAlive === undefined ? {} : { isAlive: options.isAlive }),
+    ...(lockIsAlive === undefined ? {} : { isAlive: lockIsAlive }),
   });
   if (!lock.ok) return { ok: false, reason: lock.reason };
   const handler = createCallbackHandler(options);

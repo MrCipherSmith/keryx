@@ -8,6 +8,7 @@ import path from "node:path";
 import { createChatBridge } from "../acp/assistant-chat-bridge";
 import { createAssistantSeam } from "../acp/assistant-leg";
 import { FakeBotApi } from "../remote/fake-bot-api";
+import { BotApiError } from "../remote/types";
 import { OWNER_ID, until } from "../remote/remote.test-helpers";
 import { askViaAssistant } from "./answer-provider";
 import { listPending, requestStatus, submitRequest } from "./broker";
@@ -56,6 +57,33 @@ function start(ticks: AssistantTick[]) {
     onTick: (tick) => ticks.push(tick),
   });
 }
+
+describe("a 409 from Telegram (S-06)", () => {
+  test("stops polling, then the loop polls again after the conflict wait", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "live assistant" }, dir)).toEqual({ ok: true });
+    api.failNext("getUpdates", new BotApiError("conflict", "getUpdates: 409 Conflict", { status: 409 }));
+    const ticks: AssistantTick[] = [];
+    const events: string[] = [];
+    const running = runAssistant({
+      dir,
+      bot: api,
+      provider: stubProvider(),
+      pid: 4242,
+      isAlive: () => true,
+      pollMs: 10,
+      telegramTimeoutSec: 1,
+      conflictRetryMs: 50,
+      signal: controller.signal,
+      onTick: (tick) => ticks.push(tick),
+      onTelegramEvent: (kind) => events.push(kind),
+    });
+    await until(() => ticks.some((tick) => tick.telegram?.state === "conflict"), "the conflict to show");
+    await until(() => events.includes("conflict-retry"), "the loop to try again");
+    await until(() => api.callCount("getUpdates") >= 2 && ticks.at(-1)?.telegram?.state === "active", "polling to resume");
+    controller.abort();
+    expect(await running).toMatchObject({ ok: true });
+  });
+});
 
 describe("a live run against the fake Bot API", () => {
   test("posts one escalation, handles a duplicate press, and returns the operator's answer to the session", async () => {

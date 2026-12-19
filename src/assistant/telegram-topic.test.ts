@@ -63,6 +63,27 @@ describe("ensureAssistantTopic", () => {
   });
 });
 
+describe("topic creation in flight (S-10)", () => {
+  test("callers that find no topic at the same time share one creation", async () => {
+    const ids = await Promise.all([ensureAssistantTopic(api, dir, TELEGRAM), ensureAssistantTopic(api, dir, TELEGRAM), sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "hi" })]);
+    expect(api.callCount("createForumTopic")).toBe(1);
+    expect(new Set([ids[0], ids[1], ids[2].threadId]).size).toBe(1);
+  });
+
+  test("a session topic is created once for concurrent callers", async () => {
+    const session = { sessionId: "s1", project: "/work/app", title: "refactor" };
+    const ids = await Promise.all([ensureSessionTopic(api, dir, TELEGRAM.chatId, session), ensureSessionTopic(api, dir, TELEGRAM.chatId, session)]);
+    expect(api.callCount("createForumTopic")).toBe(1);
+    expect(ids[0]).toBe(ids[1]);
+  });
+
+  test("a failed creation is not remembered: the next caller tries again", async () => {
+    api.failNext("createForumTopic", new BotApiError("network", "createForumTopic: request failed"));
+    await expect(ensureAssistantTopic(api, dir, TELEGRAM)).rejects.toThrow();
+    expect(await ensureAssistantTopic(api, dir, TELEGRAM)).toBeGreaterThan(0);
+  });
+});
+
 describe("sendToAssistantTopic", () => {
   test("probes the topic before it sends", async () => {
     const sent = await sendToAssistantTopic(context(), { text: "one" });

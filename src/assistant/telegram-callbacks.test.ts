@@ -11,15 +11,16 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { FAKE_CHAT_ID, OWNER_ID, STRANGER_ID } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
-import { createCallbackHandler, readLiveTelegram } from "./callbacks";
-import { escalatePending, readEscalation, writeEscalation } from "./escalation";
+import { createCallbackHandler, DEFAULT_OTHER_WAIT_MS, readLiveTelegram } from "./callbacks";
+import { listIncoming, writeChatListener } from "./chat-mailbox";
+import { escalatePending, MAX_SEND_ATTEMPTS, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantConfigPath, assistantInboxDir } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { isAllowedPress } from "./telegram-config";
 import { DEADLINE_MS, makeDir, post, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
-import type { AssistantRequest } from "./types";
+import { ANSWERED_IN_DESKTOP_REASON, type AssistantRequest } from "./types";
 
 /** An `_keryx/ask_user` row as the session leg writes it, taking an own answer. */
 const ASK_ROW: Partial<AssistantRequest> = {
@@ -99,7 +100,8 @@ describe("a press that must change nothing", () => {
     await h.handle([update]);
     await h.handle([again]);
 
-    expect(noticeTexts()).toEqual(["Allowed.", "Already answered.", "Already answered."]);
+    // The same update served again is dropped by its id; a second press of the button finds the row answered.
+    expect(noticeTexts()).toEqual(["Allowed.", "Already answered."]);
     expect(operatorAnswers()).toHaveLength(1);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "allow" } } });
     // The message was closed once; nothing else was sent.
@@ -149,6 +151,37 @@ describe("a press that must change nothing", () => {
     expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
     expect(api.message(messageId)?.text).toContain("↩️ <b>Answered in the app</b>");
     expect(operatorAnswers()).toHaveLength(0);
+  });
+
+  test("a row answered in Keryx Desktop while its card was on the way loses its buttons at once", async () => {
+    submitRequest(request("r1"), dir);
+    // The answer lands while the message is being sent.
+    const racing = new Proxy(api, {
+      get: (target, key) =>
+        key === "sendMessage"
+          ? async (params: Parameters<FakeBotApi["sendMessage"]>[0]) => {
+              const sent = await target.sendMessage(params);
+              resolveRequest("r1", { status: "answered", answer: { decision: "allow" }, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON }, dir);
+              return sent;
+            }
+          : Reflect.get(target, key),
+    });
+    const report = await escalatePending({ bot: racing, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: DEADLINE_MS, now: () => clock });
+    expect(report.sent).toEqual(["r1"]);
+    const record = readEscalation("r1", dir);
+    expect(record?.closedAt).toBeDefined();
+    expect(api.message(record?.messageId ?? -1)?.inlineKeyboard).toBeUndefined();
+  });
+
+  test("a row posted and answered elsewhere before any sweep saw it pending is closed by the sweep it was handed to", async () => {
+    const h = handler();
+    // The sweep has already listed the inbox once: a later card is known to it only through `watch`.
+    await h.sweep();
+    const { messageId } = await post(api, dir);
+    resolveRequest("r1", { status: "answered", answer: { decision: "deny" }, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON }, dir);
+    h.watch(["r1"]);
+    expect((await h.sweep()).settledInChat).toEqual(["r1"]);
+    expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
   });
 
   test("a user who is not on the allowlist changes nothing", async () => {
@@ -207,10 +240,13 @@ describe("the single allow-check", () => {
 });
 
 describe("a send failure or a timeout", () => {
-  test("a failed send records the row `undelivered`: no allow, no deny, the humans keep it", async () => {
+  const escalate = (provider = stubProvider(), deadlineMs = DEADLINE_MS) =>
+    escalatePending({ bot: api, telegram: TELEGRAM, provider, dir, deadlineMs, now: () => clock });
+
+  test("a send Telegram refuses records the row `undelivered`: no allow, no deny, the humans keep it", async () => {
     submitRequest(request("r1"), dir);
-    api.failNext("sendMessage", new BotApiError("server", "sendMessage: 502 Bad Gateway", { status: 502 }));
-    const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: DEADLINE_MS, now: () => clock });
+    api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request: chat not found", { status: 400 }));
+    const report = await escalate();
 
     expect(report.failed).toEqual(["r1"]);
     expect(report.sent).toEqual([]);
@@ -228,12 +264,73 @@ describe("a send failure or a timeout", () => {
     expect(operatorAnswers()).toHaveLength(0);
   });
 
-  test("a topic that cannot be created also records `undelivered`", async () => {
+  test("a 5xx keeps the row pending and posts it on a later call, asking the model once", async () => {
+    submitRequest(request("r1"), dir);
+    const asked: string[] = [];
+    api.failNext("sendMessage", new BotApiError("server", "sendMessage: 502 Bad Gateway", { status: 502 }));
+    const first = await escalate(stubProvider(undefined, asked));
+    expect(first).toMatchObject({ failed: [], sent: [], retrying: ["r1"] });
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+
+    // Before the backoff is over nothing is tried.
+    clock += 1_000;
+    expect(await escalate(stubProvider(undefined, asked))).toMatchObject({ sent: [], retrying: ["r1"] });
+    expect(api.callCount("sendMessage")).toBe(1);
+
+    clock += SEND_RETRY_BASE_MS;
+    const second = await escalate(stubProvider(undefined, asked));
+    expect(second).toMatchObject({ sent: ["r1"], failed: [], retrying: [] });
+    expect(asked).toEqual(["r1"]);
+    expect(api.sent.at(-1)?.text).toContain("reads one file in the project");
+    expect(readdirSync(assistantInboxDir(dir)).filter((name) => name.endsWith(".send.json"))).toEqual([]);
+    expect(listDecisions(dir)).toMatchObject([{ outcome: "escalated" }]);
+  });
+
+  test("a 429 waits as long as Telegram asks", async () => {
+    submitRequest(request("r1"), dir);
+    api.rateLimitNext("sendMessage", 40);
+    expect(await escalate()).toMatchObject({ retrying: ["r1"] });
+    clock += 30_000;
+    expect(await escalate()).toMatchObject({ sent: [], retrying: ["r1"] });
+    clock += 10_000;
+    expect(await escalate()).toMatchObject({ sent: ["r1"] });
+  });
+
+  test("transient failures up to the cap, then `undelivered`, and the count survives a restart", async () => {
+    // A long deadline, so only the attempt cap ends the retries. Each call is a fresh one: the count is on disk.
+    submitRequest(request("r1"), dir);
+    for (let attempt = 1; attempt < MAX_SEND_ATTEMPTS; attempt += 1) {
+      api.failNext("sendMessage", new BotApiError("network", "sendMessage: request failed"));
+      expect(await escalate(stubProvider(), 3_600_000)).toMatchObject({ retrying: ["r1"], failed: [] });
+      expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+      clock += SEND_RETRY_BASE_MS * 2 ** attempt;
+    }
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: request failed"));
+    const last = await escalate(stubProvider(), 3_600_000);
+    expect(last).toMatchObject({ failed: ["r1"], retrying: [] });
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "undelivered" });
+    expect(listDecisions(dir)).toMatchObject([{ outcome: "undelivered", decidedBy: "assistant" }]);
+    expect(api.callCount("sendMessage")).toBe(MAX_SEND_ATTEMPTS);
+  });
+
+  test("a topic that cannot be created is retried too, not given up at once", async () => {
     submitRequest(request("r1"), dir);
     api.failNext("createForumTopic", new BotApiError("network", "createForumTopic: request failed"));
-    const report = await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: DEADLINE_MS, now: () => clock });
-    expect(report.failed).toEqual(["r1"]);
-    expect(requestStatus("r1", dir)).toMatchObject({ status: "undelivered" });
+    const report = await escalate();
+    expect(report).toMatchObject({ failed: [], retrying: ["r1"] });
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    clock += SEND_RETRY_BASE_MS;
+    expect(await escalate()).toMatchObject({ sent: ["r1"] });
+  });
+
+  test("a row still retrying when its deadline passes is dropped, not posted", async () => {
+    submitRequest(request("r1"), dir);
+    api.failNext("sendMessage", new BotApiError("server", "sendMessage: 503", { status: 503 }));
+    expect(await escalate()).toMatchObject({ retrying: ["r1"] });
+    clock = T0 + DEADLINE_MS + 1;
+    expect(await escalate()).toMatchObject({ expired: ["r1"], sent: [] });
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "dropped", resolution: { reason: "deadline-passed-before-send" } });
+    expect(readdirSync(assistantInboxDir(dir)).filter((name) => name.endsWith(".send.json"))).toEqual([]);
   });
 
   test("a request nobody answered by its deadline is `dropped`, never allowed or denied", async () => {
@@ -320,6 +417,32 @@ describe("the `other` answer", () => {
     // Only the first text counts.
     await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "and another", threadId })]);
     expect(operatorAnswers()).toHaveLength(1);
+  });
+
+  test("a prompt that ran out, or whose card record is gone, lets the next text through to the chat (S-12)", async () => {
+    const { messageId, threadId } = await post(api, dir, "r1", ASK_ROW);
+    writeChatListener(dir, process.pid);
+    const h = handler();
+    await h.handle([press(api, "other", "r1", { messageId })]);
+    rmSync(path.join(assistantInboxDir(dir), "r1.escalation.json"));
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "what is pending?", threadId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(listIncoming(dir, clock).map((entry) => entry.text)).toEqual(["what is pending?"]);
+
+    // The stale wait is gone: the next text is an ordinary message as well.
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "and now?", threadId })]);
+    expect(listIncoming(dir, clock).map((entry) => entry.text)).toEqual(["what is pending?", "and now?"]);
+  });
+
+  test("a prompt past its wait hands the text to the chat instead of dropping it", async () => {
+    const { messageId, threadId } = await post(api, dir, "r1", ASK_ROW);
+    writeChatListener(dir, process.pid);
+    const h = handler();
+    await h.handle([press(api, "other", "r1", { messageId })]);
+    clock += DEFAULT_OTHER_WAIT_MS + 1;
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "status please", threadId })]);
+    expect(operatorAnswers()).toHaveLength(0);
+    expect(listIncoming(dir, clock).map((entry) => entry.text)).toEqual(["status please"]);
   });
 
   test("/cancel stops the wait and the request stays pending", async () => {

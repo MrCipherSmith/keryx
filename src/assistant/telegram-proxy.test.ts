@@ -119,7 +119,15 @@ describe("classifyResponse", () => {
     expect(classifyResponse({ status: 407 }, "api.telegram.org")?.kind).toBe("proxy-blocked");
     expect(classifyResponse({ status: 200, contentType: "text/html; charset=utf-8" }, "api.telegram.org")?.kind).toBe("proxy-blocked");
     expect(classifyResponse({ status: 403, contentType: "text/plain" }, "api.telegram.org")?.kind).toBe("proxy-blocked");
-    expect(classifyResponse({ status: 502, contentType: null }, "api.telegram.org")?.kind).toBe("proxy-blocked");
+    expect(classifyResponse({ status: 502, contentType: null }, "api.telegram.org", { proxy: "http://proxy.corp:3128" })?.kind).toBe("proxy-blocked");
+    expect(classifyResponse({ status: 503, contentType: "text/html" }, "api.telegram.org", { proxy: "http://proxy.corp:3128" })?.kind).toBe("proxy-blocked");
+  });
+
+  test("Telegram's own HTML 5xx with no proxy configured is an outage, not a proxy (S-13)", () => {
+    expect(classifyResponse({ status: 502, contentType: "text/html" }, "api.telegram.org")?.kind).toBe("other");
+    expect(classifyResponse({ status: 504, contentType: null }, "api.telegram.org")?.kind).toBe("other");
+    expect(classifyResponse({ status: 407, contentType: "text/html" }, "api.telegram.org")?.kind).toBe("proxy-blocked");
+    expect(classifyResponse({ status: 502, contentType: "application/json" }, "api.telegram.org")).toBeUndefined();
   });
 
   test("Telegram JSON 401 is token-invalid; ordinary JSON answers are not failures", () => {

@@ -6,6 +6,7 @@
 // pid file and that state file, so it lives here and not in `process.ts`, whose runner pulls in the lock
 // files, the poller and the escalation step a session has no use for.
 
+import { spawnSync } from "node:child_process";
 import { unlinkSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantPidPath, assistantTelegramStatePath } from "./paths";
@@ -23,6 +24,36 @@ export function processIsAlive(pid: number): boolean {
     // EPERM means the process exists and belongs to somebody else.
     return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
   }
+}
+
+/** The command line `ps` shows for `pid`: undefined when `ps` cannot be run here, "" when no such process exists. */
+export function processCommandLine(pid: number): string | undefined {
+  if (process.platform === "win32") return undefined;
+  try {
+    const ps = spawnSync("ps", ["-o", "command=", "-p", String(pid)], { encoding: "utf8", timeout: 2_000 });
+    if (ps.error !== undefined) return undefined;
+    // ps exits 1 when the pid names no process.
+    return ps.status === 0 ? ps.stdout.trim() : "";
+  } catch {
+    return undefined;
+  }
+}
+
+/** A command line that runs the assistant: keryx (or bun running it) with the `assistant run` verb, as `startAssistant` spawns it. */
+export function isAssistantCommand(command: string): boolean {
+  return /keryx|bun/i.test(command) && /(^|\s)assistant\s+run(\s|$)/.test(command);
+}
+
+/**
+ * Whether the pid a pid or lock file names is an assistant process that still runs (review S-05). A pid alone is not
+ * enough: after a crash the OS may give the same pid to an unrelated process, which `stop` would then signal and a
+ * new start would wait on forever. So the process's command line must be the assistant's. Where `ps` cannot be run
+ * (Windows) liveness is all there is to go by.
+ */
+export function assistantProcessIsAlive(pid: number, commandLine: (pid: number) => string | undefined = processCommandLine): boolean {
+  if (!processIsAlive(pid)) return false;
+  const command = commandLine(pid);
+  return command === undefined || isAssistantCommand(command);
 }
 
 export function parsePid(text: string): number {
