@@ -1,7 +1,7 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
 - **Status:** Accepted for the first slice (2026-12-19); behind `KERYX_REQUEST_REGISTRY=1`
-- **Scope:** `src/requests/**`, `src/acp/server.ts` (`askClientOnce`, `closeClientRequest`),
+- **Scope:** `src/assistant/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`, `closeClientRequest`),
   `apps/desktop/src/assistant/useAssistantChat.ts`
 - **Relates to:** assistant v2 PRD P2 (AV-2.1–2.6), retrospective L3, PR #1644 (`closeClientRequest`)
 
