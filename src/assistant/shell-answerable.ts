@@ -22,6 +22,7 @@
 //
 // Pure: the project's scripts and git remotes come in through `ShellContext`.
 
+import { staysInProject } from "./project-path";
 import {
   isDestructiveCommand,
   isPublishCommand,
@@ -581,8 +582,10 @@ function readOnlyHead(head: string, args: readonly string[]): boolean {
  * package script, install, remote fetch or `cd`): every simple command must also be a reader (cat, ls, rg, find, …),
  * a read-only git verb, or a read-only keryx command. Builds, tests, installs, fetches and commits are not read-only.
  */
-export function shellReadOnly(command: string): ShellVerdict {
-  const verdict = shellAnswerable(command, {});
+export function shellReadOnly(command: string, root?: string): ShellVerdict {
+  // With the folder the command runs in, every path operand is also placed on disk, so a link cannot carry a read
+  // out of that folder; without it the check stays lexical.
+  const verdict = shellAnswerable(command, root === undefined ? {} : { pathInside: (relative) => staysInProject(root, relative) });
   if (!verdict.ok) return verdict;
   for (const segment of splitSegments(command)) {
     const head = plainHead(segment);

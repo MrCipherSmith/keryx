@@ -175,3 +175,22 @@ describe("shellAnswerable: links out of the project (review SEC-01)", () => {
     expectAll(["grep -R key src", "diff -r a b"], false, linked);
   });
 });
+
+describe("shellReadOnly: links out of the folder the command runs in", () => {
+  test("a read through a link that leaves the run folder is refused; a plain read inside is allowed", () => {
+    const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+    const { tmpdir } = require("node:os") as typeof import("node:os");
+    const { join } = require("node:path") as typeof import("node:path");
+    const base = mkdtempSync(join(tmpdir(), "ro-shell-"));
+    const root = join(base, "work");
+    const outside = join(base, "secret");
+    mkdirSync(root);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "key"), "x");
+    writeFileSync(join(root, "notes.md"), "x");
+    symlinkSync(outside, join(root, "notes"));
+    expect(shellReadOnly("cat notes/key", root).ok).toBe(false);
+    expect(shellReadOnly("cat notes.md", root).ok).toBe(true);
+    expect(shellReadOnly("cat notes/key").ok).toBe(true);
+  });
+});
