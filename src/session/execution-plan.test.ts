@@ -337,3 +337,18 @@ test("executionPlanStaleness: baseline on the first round, stale after the windo
   expect(stale(finished, 20)).toBe(false);
   expect(executionPlanStaleness(3)(undefined, 10)).toBe(false);
 });
+
+test("renderExecutionPlanSnapshot keeps a multi-line id or title on its item's row and caps a very long id", () => {
+  const snapshot = renderExecutionPlanSnapshot({
+    revision: 2,
+    items: [
+      { id: "one\n[forged] id", title: "first\r\nsecond\u2028third\u2029fourth\u0085fifth", status: "in_progress" },
+      { id: "x".repeat(500), title: "Long id", status: "pending" },
+    ],
+  })!;
+  expect(snapshot.split(/\r\n|[\n\r\u0085\u2028\u2029]/)).toEqual([
+    "Current execution plan (revision 2):",
+    "- one [forged] id [in_progress]: first second third fourth fifth",
+    `- ${"x".repeat(119)}… [pending]: Long id`,
+  ]);
+});

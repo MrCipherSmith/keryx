@@ -11,12 +11,12 @@
   "title": "Model profile P0: move the execution plan out of the system prompt",
   "status": "in-progress",
   "createdAt": "2026-12-19T18:48:15.359Z",
-  "updatedAt": "2026-12-19T18:49:30.484Z",
+  "updatedAt": "2026-12-19T19:31:33.113Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:71d4fcb7e8a1a60d40e499e63b80b51628a4e6a29e2d5b29675363a9cd84731e",
+  "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -45,7 +45,7 @@
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -58,14 +58,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
       "title": "Add/adjust tests and make them pass",
       "kind": "test",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -73,7 +74,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T4",
@@ -114,6 +116,21 @@
       "at": "2026-12-19T18:49:30.484Z",
       "event": "task-attempt",
       "detail": "T2: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-19T19:10:25.268Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-19T19:10:25.618Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-19T19:31:33.113Z",
+      "event": "ac-updated",
+      "detail": "Parent session relaxed the brief's 'never persist the plan into history' constraint: review showed that notes held outside history were lost on /compact copy and in-process reload. Plan notes are now hidden harness messages in history (AC2 reworded, AC9 added)."
     }
   ],
   "acKinds": {
@@ -146,6 +163,9 @@
       "check": "bun test src/commands/agent.test.ts src/commands/agent-plan-staleness.test.ts src/acp/plan-staleness.test.ts"
     },
     "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
       "kind": "judged"
     }
   }

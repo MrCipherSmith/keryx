@@ -2,16 +2,28 @@
 
 ## Approach
 
-Append-only, request-only plan notes (`src/session/plan-notes.ts`), held in memory per history array
-and anchored to the message that was last when the note was first sent:
+Append-only plan notes stored in history (`src/session/plan-notes.ts`).
 
-- a note is added at the tail only when the newest note that survives in the history differs from the
-  current snapshot (new revision, stale note, or the carrying message was pruned or compacted away);
-- once added, it is re-sent at the same place, so earlier messages stay byte-identical;
-- history is never changed and nothing is persisted;
-- anchor is a user message: the note is merged into a copy of it; any other anchor: a separate user
-  message flagged `requestNote`, which the Anthropic and Gemini adapters fold into the preceding
-  user turn.
+- before a request, and after every rewrite of the history (prune, compaction), the plan is appended
+  when the newest plan note in history does not show it: a new revision, or the note was cut away;
+- a stale plan also gets the catch-up reminder, at most once per turn;
+- a note is a harness message (`planNote`, `provenance: "harness"`, `injected: true`): not shown by
+  transcript replay, not counted as an operator turn, not uploaded to the Team Hub;
+- the stored `content` has no control marker. The marker is added when a request is built, so it never
+  reaches disk and the marker scrub of a session switch leaves notes unchanged;
+- in a request, a note after a user message is merged into a copy of it; any other note is a separate
+  user message flagged `requestNote`, which the Anthropic and Gemini adapters fold into the preceding
+  user turn;
+- a native runtime session now keeps one control marker for its lifetime.
+
+## Decision: stored notes, not notes held beside the history
+
+The first version remembered notes in memory per history array. Review showed that a `/compact` with
+nothing to compact and an in-process `/resume` both dropped them. Matching reloaded messages by
+timestamp and content was considered and rejected: saving redacts content, a session switch scrubs the
+marker out of it, and a message without `ts` gains one on save, so a match is not guaranteed. A stored
+message needs no matching. The brief's "never persist into history" constraint was relaxed by the
+parent session for this.
 
 ## Rejected
 
@@ -21,8 +33,9 @@ context.md.
 
 ## Known limits
 
-The notes live in memory. After a process restart an earlier note is not re-sent; the current plan is
-appended at the tail again.
+- A session restored from the Team Hub has no plan notes; the current plan is appended again.
+- After a process restart the control marker is new, so the system instruction and the sent form of
+  the notes change. That predates this change.
 
 ## State x event matrix
 

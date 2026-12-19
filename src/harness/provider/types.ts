@@ -271,9 +271,15 @@ export interface NormalizedMessage {
    */
   injected?: true;
   /**
-   * Request-only: `true` on a message produced while a request is being built (today, a plan
-   * note, see `src/session/plan-notes.ts`). It is never stored in history. An adapter whose
-   * wire format wants alternating turns merges it into the preceding user-role turn.
+   * Harness-made: the execution plan, or the reminder that it is stale, as the model was shown it
+   * (`src/session/plan-notes.ts`). Stored like `injected`; never shown in a transcript and never
+   * uploaded. `content` holds no control marker: the request adds it.
+   */
+  planNote?: "plan" | "reminder";
+  /**
+   * Request-only: `true` on the wire form of a plan note that does not follow a user message. It
+   * is never stored in history. An adapter whose wire format wants alternating turns merges it
+   * into the preceding user-role turn.
    */
   requestNote?: true;
   /**

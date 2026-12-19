@@ -7,7 +7,7 @@ import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools"
 import type { ShadowGitRequest } from "../rewind/shadow";
 import type { BackgroundProcessHandle } from "../harness/tool/builtin/background-job-registry";
 import { randomUUID } from "node:crypto";
-import { buildAgentSystemInstruction, runAgentTurn, toolCallHash, type AgentDeps, type AgentIO, type RunAgentTurnOptions, type RunAgentTurnResult } from "../commands/agent";
+import { buildAgentSystemInstruction, generateControlNonce, runAgentTurn, toolCallHash, type AgentDeps, type AgentIO, type RunAgentTurnOptions, type RunAgentTurnResult } from "../commands/agent";
 import { NativeClassifierError, type NativeClassifierContext, type NativeRoutingClassifier } from "./native-classifier";
 import { applyRuntimeSwitchToSlate } from "./runtime-switch";
 import { runGoalCommand } from "../commands/goal-command";
@@ -88,6 +88,8 @@ export interface NativeRuntimeOptions {
 export interface NativeOwnedProcessEvent { phase: "intent" | "started" | "failed"; intentId: string; pid?: number }
 export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   const jobOwners = new AsyncLocalStorage<JobOwner>();
+  // One marker per session: the history outlives a turn, and so do the harness notes a request carries with it.
+  const controlNonce = generateControlNonce();
   const uncertainStops = new Map<string, { pid: number; owner: JobOwner | undefined }>();
   let nativeSessionIdentity: string | undefined;
   const ownedReads = createOwnedReadCapture();
@@ -396,7 +398,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
       const liveTools = tools.filter((tool) => inspectionMode !== "hub-remote" || !tool.definition.name.startsWith("flow_"));
       const deps: AgentDeps = { ...options.deps, cwd: options.cwd, provider: observedProvider, ...selected,
         ...(onContextCompaction === undefined ? {} : { onContextCompaction }),
-        tools: liveTools, reasoningEffort: snapshot.config.reasoningEffort === "none" ? "off" : snapshot.config.reasoningEffort, idSeq: randomUUID, jobRegistry: jobs,
+        tools: liveTools, controlNonce, reasoningEffort: snapshot.config.reasoningEffort === "none" ? "off" : snapshot.config.reasoningEffort, idSeq: randomUUID, jobRegistry: jobs,
         sweepBackgroundJobs: async () => { const owner = jobOwners.getStore(); if (owner !== undefined) await Promise.all(jobs.list().filter(job => job.status === "running" && job.owner?.kind === owner.kind && job.owner.identity === owner.identity).map(job => jobs.kill(job.jobId))); },
         systemInstruction: buildAgentSystemInstruction(`Project root: ${options.cwd}${inspectionMode === "hub-remote" ? "\nCanonical project context and Flows are read only through hub_context, hub_flows and hub_flow. Local legacy Flow tools are unavailable in this session." : ""}`, { ...selected, toolNames: interactiveAgentToolNames(liveTools), linkedProjects: await loadLinkedProjectsPromptBlock(options.cwd, { spawnable: false }) }),
       };

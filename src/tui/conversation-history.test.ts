@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import type { NormalizedMessage } from "../harness/provider/types";
+import { duePlanNotes } from "../session/plan-notes";
 import { conversationHistory, conversationHistoryText, resumedConversation } from "./conversation-history";
 import { frameSubmittedLine } from "./hc-message";
 
@@ -42,4 +43,15 @@ test("archived agent messages keep their sender and display the original body", 
   expect(resumedConversation(history)).toEqual(entries);
   expect(conversationHistory(history)).toEqual([{ label: "You", text: framed }, ...entries]);
   expect(conversationHistoryText(history)).toContain("◂ t7 review ❯: Review complete");
+});
+
+test("a plan note and its reminder are not shown, in the resumed turn or in the whole history", () => {
+  const history: NormalizedMessage[] = [{ role: "user", content: "Question" }];
+  history.push(...duePlanNotes(history, "Current execution plan (revision 1):\n- a [pending]: A", "catch up", "t"));
+  history.push({ role: "assistant", content: "Answer" });
+  history.push(...duePlanNotes(history, "Current execution plan (revision 2):\n- a [completed]: A", undefined, "t"));
+  const shown = [{ label: "You", text: "Question" }, { label: "Assistant", text: "Answer" }];
+  expect(resumedConversation(history)).toEqual(shown);
+  expect(conversationHistory(history)).toEqual(shown);
+  expect(conversationHistoryText(history)).toBe("You: Question\n\nAssistant: Answer\n");
 });

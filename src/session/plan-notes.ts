@@ -1,115 +1,88 @@
-// Append-only, request-only notes that carry the execution plan to the model.
+// Append-only plan notes: how the execution plan reaches the model.
 //
 // The plan used to ride in the system instruction, so every plan revision rewrote the first byte
-// of the prompt and lost the provider's prefix cache. A plan note is added to the request at the
-// tail instead, and it stays where it was first sent: taking it away later would be an edit of an
-// earlier message, which breaks Anthropic's preserved-thinking prefix check and OpenAI's in-loop
-// reasoning.
+// of the prompt and lost the provider's prefix cache. A plan note is added at the tail of the
+// history instead, once per change, and stays there: taking it out of later requests would be an
+// edit of an earlier message, which breaks Anthropic's preserved-thinking prefix check and
+// OpenAI's in-loop reasoning. Being an ordinary message, it survives a copy of the history, a
+// save and reload, a rewind and a compaction with nothing extra to keep in step.
 //
-// `history` is never touched. The ledger below remembers, per history array, which message each
-// note follows, and every request is projected from the two. The ledger lives in memory only: a
-// note whose anchor message leaves the history (prune, compaction, a reload) goes with it, and the
-// current plan is then noted again at the tail.
+// A note is a harness message: `provenance: "harness"`, `injected: true`, `planNote` set. It is not
+// shown in a transcript and not uploaded to the Team Hub. Its `content` holds no control marker:
+// the marker is added when a request is built, so it never reaches disk and a session switch that
+// scrubs the marker leaves the note as it was.
 
 import type { NormalizedMessage } from "../harness/provider/types";
 
-/** The plan as it should be noted now: `snapshot` is compared, `text` is sent. */
-export interface PendingPlanNote {
-  snapshot: string;
-  text: string;
+function note(kind: "plan" | "reminder", content: string, ts: string): NormalizedMessage {
+  return { role: "user", content, provenance: "harness", injected: true, planNote: kind, ts };
 }
 
-interface PlanNoteEntry extends PendingPlanNote {
-  /** Cached so repeated builds return the same objects: the usage anchor checks message identity. */
-  projected: readonly NormalizedMessage[];
-}
-
-type Ledger = WeakMap<NormalizedMessage, PlanNoteEntry>;
-
-const ledgers = new WeakMap<readonly NormalizedMessage[], Ledger>();
-
-/** A user anchor carries the note itself; anything else is followed by a note message. */
-function entryFor(anchor: NormalizedMessage, note: PendingPlanNote): PlanNoteEntry {
-  const projected: readonly NormalizedMessage[] =
-    anchor.role === "user"
-      ? [{ ...anchor, content: `${anchor.content}\n\n${note.text}` }]
-      : [
-          anchor,
-          {
-            role: "user",
-            content: note.text,
-            provenance: "harness",
-            requestNote: true,
-            ...(anchor.ts !== undefined ? { ts: anchor.ts } : {}),
-          },
-        ];
-  return { ...note, projected };
-}
-
-/** The note that stands latest in `messages`, or `undefined` when none of them carries one. */
-function newestNote(ledger: Ledger | undefined, messages: readonly NormalizedMessage[]): PlanNoteEntry | undefined {
-  if (ledger === undefined) return undefined;
-  for (let i = messages.length - 1; i >= 0; i -= 1) {
-    const entry = ledger.get(messages[i]!);
-    if (entry !== undefined) return entry;
-  }
-  return undefined;
+/** True when `history` holds a plan note, so the model has been shown a plan. */
+export function hasPlanNote(history: readonly NormalizedMessage[]): boolean {
+  return history.some((message) => message.planNote !== undefined);
 }
 
 /**
- * `messages` (the history itself, or a candidate cut of it) with every note recorded for `history`
- * applied. A `pending` note whose plan differs from the newest one present is applied to the tail
- * too, without being recorded, so a size estimate counts it. Returns `messages` itself when there
- * is nothing to apply.
+ * The messages `history` still lacks: the plan when the newest plan note does not show `snapshot`,
+ * and `reminder` when the caller says it is due. Empty without a plan; earlier notes then stay.
  */
-export function projectPlanNotes(
+export function duePlanNotes(
   history: readonly NormalizedMessage[],
-  messages: readonly NormalizedMessage[] = history,
-  pending?: PendingPlanNote,
-): readonly NormalizedMessage[] {
-  const ledger = ledgers.get(history);
-  const tail = messages[messages.length - 1];
-  const unrecorded =
-    pending !== undefined && tail !== undefined && newestNote(ledger, messages)?.snapshot !== pending.snapshot
-      ? entryFor(tail, pending)
-      : undefined;
+  snapshot: string | undefined,
+  reminder: string | undefined,
+  ts: string,
+): NormalizedMessage[] {
+  if (snapshot === undefined) return [];
+  let standing: string | undefined;
+  for (let i = history.length - 1; i >= 0 && standing === undefined; i -= 1) {
+    const message = history[i]!;
+    if (message.planNote === "plan") standing = message.content;
+  }
+  return [
+    ...(standing === snapshot ? [] : [note("plan", snapshot, ts)]),
+    ...(reminder === undefined ? [] : [note("reminder", reminder, ts)]),
+  ];
+}
+
+/** Cached so repeated builds return the same objects: the usage anchor checks message identity. */
+const sentForms = new WeakMap<NormalizedMessage, { base: NormalizedMessage | undefined; text: string; sent: NormalizedMessage }>();
+
+/** A note as it is sent: merged into a preceding user message, else a user message of its own. */
+function sentForm(message: NormalizedMessage, base: NormalizedMessage | undefined, text: string): NormalizedMessage {
+  const cached = sentForms.get(message);
+  if (cached !== undefined && cached.base === base && cached.text === text) return cached.sent;
+  const sent: NormalizedMessage =
+    base !== undefined
+      ? { ...base, content: `${base.content}\n\n${text}` }
+      : {
+          role: "user",
+          content: text,
+          provenance: "harness",
+          requestNote: true,
+          ...(message.ts !== undefined ? { ts: message.ts } : {}),
+        };
+  sentForms.set(message, { base, text, sent });
+  return sent;
+}
+
+/**
+ * `messages` as a request carries them, each plan note wrapped by `wrap` (the control marker).
+ * Returns `messages` itself when it holds no note.
+ */
+export function withPlanNotes<Messages extends readonly NormalizedMessage[]>(
+  messages: Messages,
+  wrap: (body: string) => string,
+): Messages | NormalizedMessage[] {
+  if (!hasPlanNote(messages)) return messages;
   const out: NormalizedMessage[] = [];
-  let noted = false;
-  for (const [index, message] of messages.entries()) {
-    const entry = unrecorded !== undefined && index === messages.length - 1 ? unrecorded : ledger?.get(message);
-    if (entry === undefined) {
+  for (const message of messages) {
+    if (message.planNote === undefined) {
       out.push(message);
       continue;
     }
-    noted = true;
-    out.push(...entry.projected);
+    const base = out[out.length - 1]?.role === "user" ? out.pop() : undefined;
+    out.push(sentForm(message, base, wrap(message.content)));
   }
-  return noted ? out : messages;
-}
-
-/**
- * Records `pending` on the last message of `history`, unless the newest note still in the history
- * already shows that plan. Without a plan nothing is recorded and the notes already sent stay.
- */
-export function recordPlanNote(history: readonly NormalizedMessage[], pending: PendingPlanNote | undefined): void {
-  const tail = history[history.length - 1];
-  if (pending === undefined || tail === undefined) return;
-  let ledger = ledgers.get(history);
-  if (newestNote(ledger, history)?.snapshot === pending.snapshot) return;
-  if (ledger === undefined) {
-    ledger = new WeakMap();
-    ledgers.set(history, ledger);
-  }
-  ledger.set(tail, entryFor(tail, pending));
-}
-
-/** True when a note still stands in `history`, so the model has been shown a plan. */
-export function hasPlanNote(history: readonly NormalizedMessage[]): boolean {
-  return newestNote(ledgers.get(history), history) !== undefined;
-}
-
-/** `history` as a request carries it. The SAME array when no note applies. */
-export function withPlanNotes(history: NormalizedMessage[]): NormalizedMessage[] {
-  const projected = projectPlanNotes(history);
-  return projected === history ? history : [...projected];
+  return out;
 }

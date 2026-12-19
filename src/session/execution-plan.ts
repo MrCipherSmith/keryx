@@ -245,9 +245,8 @@ export function hasActionableExecutionPlanItems(plan: ExecutionPlan | undefined)
 export const EXECUTION_PLAN_STALE_ROUNDS = 6;
 
 /**
- * Appended to the plan snapshot once the plan is stale. The text is fixed, not a running count: a changed snapshot is
- * sent to the model again as a new plan note (`./plan-notes.ts`), so a line that changed every round would add one
- * note per round.
+ * Sent once per turn when the plan is stale, with the plan or on its own (`./plan-notes.ts`). The text is fixed, not a
+ * running count.
  */
 export const EXECUTION_PLAN_STALE_NOTE =
   `This plan has not changed in the last ${EXECUTION_PLAN_STALE_ROUNDS} model rounds while the work went on, and the operator ` +
@@ -299,6 +298,12 @@ const SNAPSHOT_STATUS_RANK: Record<ExecutionPlanStatus, number> = {
   skipped: 4,
 };
 
+/** Model-authored text in the snapshot stays on its own row, capped: the snapshot is sent under the harness marker. */
+function snapshotField(text: string): string {
+  const one = text.replace(/[\s\u0085]+/g, " ");
+  return one.length > 120 ? `${one.slice(0, 119)}…` : one;
+}
+
 export function renderExecutionPlanSnapshot(plan: ExecutionPlan | undefined, maxItems = 7): string | undefined {
   if (plan === undefined || plan.items.length === 0) return undefined;
   const finished = plan.items.filter((item) => item.status === "completed" || item.status === "skipped");
@@ -310,10 +315,7 @@ export function renderExecutionPlanSnapshot(plan: ExecutionPlan | undefined, max
 
   const cap = Math.max(0, maxItems);
   const shown = active.slice(0, cap);
-  const rows = shown.map((item) => {
-    const title = item.title.length > 120 ? `${item.title.slice(0, 119)}…` : item.title;
-    return `- ${item.id} [${item.status}]: ${title}`;
-  });
+  const rows = shown.map((item) => `- ${snapshotField(item.id)} [${item.status}]: ${snapshotField(item.title)}`);
   if (active.length > shown.length) rows.push(`- … ${active.length - shown.length} more item(s)`);
   if (finished.length > 0) rows.push(`- ${finished.length} completed/skipped item(s) (folded)`);
   return `Current execution plan (revision ${plan.revision}):\n${rows.join("\n")}`;

@@ -109,7 +109,7 @@ import {
   type PruneResult,
 } from "../session/prune";
 import { restoredHistoryForProvider } from "../session/restored-history";
-import { hasPlanNote, projectPlanNotes, recordPlanNote, withPlanNotes, type PendingPlanNote } from "../session/plan-notes";
+import { duePlanNotes, hasPlanNote, withPlanNotes } from "../session/plan-notes";
 import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
@@ -2655,8 +2655,13 @@ export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getC
  * (review HUB-D3-002). `history`, which the host persists, keeps both as they were stored.
  * The turn's plan notes (`../session/plan-notes.ts`) are part of the request only, too.
  */
-function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedMessage[]): NormalizedMessage[] {
-  const sent = restoredHistoryForProvider(withPlanNotes(history), { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+function planNoteWrap(deps: Pick<AgentDeps, "controlNonce">): (body: string) => string {
+  const nonce = deps.controlNonce ?? generateControlNonce();
+  return (body) => wrapHarnessNudge(body, nonce);
+}
+
+function requestMessages(deps: Pick<AgentDeps, "provider" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
   return sent === history ? [...history] : sent;
 }
 
@@ -3256,7 +3261,8 @@ interface RoundRewriteInput {
   maxRounds: number;
   systemInstruction: string;
   toolDefs: Parameters<typeof estimateRequestTokens>[2];
-  planNote: PendingPlanNote | undefined;
+  /** The history as the request would carry it, plan notes included. */
+  sentWith: (messages: readonly NormalizedMessage[]) => NormalizedMessage[];
   controlNonce: string;
   now: () => string;
   system: (text: string) => void;
@@ -3288,7 +3294,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     maxRounds: input.maxRounds,
   });
   const forced = needsCompaction(
-    estimateRequestTokens(projectPlanNotes(history, history, input.planNote), input.systemInstruction, input.toolDefs),
+    estimateRequestTokens(input.sentWith(history), input.systemInstruction, input.toolDefs),
     agentContextWindow(deps),
   );
   const logDecision = (d: RewriteDecision): void => {
@@ -3426,7 +3432,8 @@ async function pruneThenCompact(
     // Flow 387 review r1 F-010: the anchored prefix just shrank, same as in the round loop.
     usageAnchors.delete(history);
   }
-  const estimate = estimateRequestTokens(projectPlanNotes(history), systemInstruction, toolDefs);
+  const wrap = planNoteWrap(deps);
+  const estimate = estimateRequestTokens(withPlanNotes(history, wrap), systemInstruction, toolDefs);
   if (!needsCompaction(estimate, agentContextWindow(deps))) {
     return;
   }
@@ -3434,7 +3441,7 @@ async function pruneThenCompact(
   const compacted = compactWithFallback(history, {
     keepLastUserTurns: 3,
     fits: (ctx) =>
-      !needsCompaction(estimateRequestTokens(projectPlanNotes(history, ctx), systemInstruction, toolDefs), agentContextWindow(deps)),
+      !needsCompaction(estimateRequestTokens(withPlanNotes(ctx, wrap), systemInstruction, toolDefs), agentContextWindow(deps)),
   });
   if (!compacted.noop) {
     history.splice(0, history.length, ...compacted.context);
@@ -3739,6 +3746,37 @@ async function runAgentTurnCore(
   // A plan the model published and then stopped moving is what the operator saw frozen at "0/16" for a whole review:
   // after a few unchanged rounds the snapshot asks the model to catch it up.
   const planStale = executionPlanStaleness();
+  const wrapPlan = planNoteWrap(deps);
+  // The stale reminder goes into the history at most once a turn.
+  let planReminded = false;
+  // The stored plan and what the next request should say about it. An emptied plan is said out loud only where an
+  // earlier note still shows its items.
+  const readPlan = async (): Promise<{ plan: ExecutionPlan | undefined; snapshot: string | undefined }> => {
+    let plan: ExecutionPlan | undefined;
+    // Read whenever this session's dir is KNOWN — deliberately not gated on
+    // `opened`. The plan lives in its own `plan.json` now and must outlive a
+    // Slate close (`closeSlateOnFlowDone` archives `slate.json` the moment the
+    // Flow reports done), which is exactly when `opened` goes false — under the
+    // old gate that silently stopped feeding the plan back to both the model and
+    // the sidebar at the worst possible moment. A DETACHED ref still reads
+    // nothing: `slateSessionDir` is the lease-loss-aware accessor (flow 271
+    // R3-1), so a displaced shell never picks up the new holder's plan. A host
+    // with no slate ref names the dir through `planDir`, with its own lease check.
+    const planDir = options.slateSession !== undefined ? slateSessionDir(options.slateSession) : options.planDir?.();
+    if (planDir !== undefined) {
+      try {
+        plan = await getExecutionPlan(planDir);
+      } catch (cause) {
+        io.onSystem?.(`execution plan read failed (ignored): ${cause instanceof Error ? cause.message : String(cause)}\n`);
+      }
+    }
+    const snapshot =
+      renderExecutionPlanSnapshot(plan) ??
+      (plan?.items.length === 0 && hasPlanNote(history)
+        ? `Current execution plan (revision ${plan.revision}): no items, the plan was cleared.`
+        : undefined);
+    return { plan, snapshot };
+  };
   const gateSession = reviewGateSession(history);
   const invocationBudget = { invoked: 0, maxCalls: maxToolCalls, blocked: false, reached: false };
   const hasInvocationCapacity = (): boolean => {
@@ -3947,6 +3985,7 @@ async function runAgentTurnCore(
       signal,
       pruneSessionDir(io, deps, options),
       buildPromptCacheKey(options, history),
+      (await readPlan()).snapshot,
     );
     if (outcome.aborted === true) {
       system(TURN_INTERRUPTED_LINE);
@@ -4107,36 +4146,15 @@ async function runAgentTurnCore(
       return { finishReason: "budget" };
     }
     roundState.round += 1;
-    let currentPlan: ExecutionPlan | undefined;
-    // Read whenever this session's dir is KNOWN — deliberately not gated on
-    // `opened`. The plan lives in its own `plan.json` now and must outlive a
-    // Slate close (`closeSlateOnFlowDone` archives `slate.json` the moment the
-    // Flow reports done), which is exactly when `opened` goes false — under the
-    // old gate that silently stopped feeding the plan back to both the model and
-    // the sidebar at the worst possible moment. A DETACHED ref still reads
-    // nothing: `slateSessionDir` is the lease-loss-aware accessor (flow 271
-    // R3-1), so a displaced shell never picks up the new holder's plan. A host
-    // with no slate ref names the dir through `planDir`, with its own lease check.
-    const planDir = options.slateSession !== undefined ? slateSessionDir(options.slateSession) : options.planDir?.();
-    if (planDir !== undefined) {
-      try {
-        currentPlan = await getExecutionPlan(planDir);
-      } catch (cause) {
-        io.onSystem?.(`execution plan read failed (ignored): ${cause instanceof Error ? cause.message : String(cause)}\n`);
-      }
-    }
-    // An emptied plan is said out loud only where an earlier note still shows its items.
-    const snapshot =
-      renderExecutionPlanSnapshot(currentPlan) ??
-      (currentPlan?.items.length === 0 && hasPlanNote(history)
-        ? `Current execution plan (revision ${currentPlan.revision}): no items, the plan was cleared.`
-        : undefined);
-    const planSnapshot =
-      snapshot !== undefined && planStale(currentPlan, roundState.round) ? `${snapshot}\n${EXECUTION_PLAN_STALE_NOTE}` : snapshot;
-    // The plan goes to the model as a note at the tail of the request, never in the system
+    const { plan: currentPlan, snapshot } = await readPlan();
+    // The plan reaches the model as a message appended to the history, never through the system
     // instruction: every revision there would lose the prompt cache (`../session/plan-notes.ts`).
-    const planNote: PendingPlanNote | undefined =
-      planSnapshot === undefined ? undefined : { snapshot: planSnapshot, text: wrapHarnessNudge(planSnapshot, controlNonce) };
+    const reminder: string | undefined =
+      snapshot !== undefined && planStale(currentPlan, roundState.round) && !planReminded ? EXECUTION_PLAN_STALE_NOTE : undefined;
+    const planDue = (messages: readonly NormalizedMessage[]): NormalizedMessage[] =>
+      snapshot === undefined ? [] : duePlanNotes(messages, snapshot, reminder, now());
+    const sentWith = (messages: readonly NormalizedMessage[]): NormalizedMessage[] =>
+      withPlanNotes([...messages, ...planDue(messages)], wrapPlan);
     // Flow 267: compact BEFORE building the request, not after — once the
     // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a
     // shrunk `history` in place so this round's own request cannot 400 on
@@ -4168,7 +4186,7 @@ async function runAgentTurnCore(
       maxRounds: roundState.maxRounds,
       systemInstruction: deps.systemInstruction,
       toolDefs,
-      planNote,
+      sentWith,
       controlNonce,
       now,
       system,
@@ -4182,7 +4200,7 @@ async function runAgentTurnCore(
         `\n[prune] Shrank ${pruneResult.pruned} old tool results (${pruneResult.collapsed} exchanges collapsed, ${pruneResult.reasoningStripped} old reasoning replays dropped, ~${pruneResult.savedTokens} tokens) in the request.\n`,
       );
     }
-    const projected = projectPlanNotes(history, history, planNote);
+    const projected = sentWith(history);
     const preRequestEstimate =
       pruneResult.pruned + pruneResult.reasoningStripped > 0
         ? estimateRequestTokens(projected, deps.systemInstruction, toolDefs)
@@ -4195,7 +4213,7 @@ async function runAgentTurnCore(
         keepLastUserTurns: 3,
         fits: (ctx) =>
           !needsCompaction(
-            estimateRequestTokens(projectPlanNotes(history, ctx, planNote), deps.systemInstruction, toolDefs),
+            estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs),
             agentContextWindow(deps),
           ),
       });
@@ -4212,11 +4230,12 @@ async function runAgentTurnCore(
         });
       }
     }
-    // Recorded only now, after every rewrite of the history, so the note never follows a message that is gone.
-    recordPlanNote(history, planNote);
+    // Appended only now, after every rewrite of the history, so the plan is not cut away with what was compacted.
+    history.push(...planDue(history));
+    planReminded ||= reminder !== undefined;
     // Flow 387 T7: describe the request exactly as sent (after any compaction
     // splice above) so a usage_update can be anchored to it.
-    const requestSnapshot = snapshotRequest(projectPlanNotes(history), deps.systemInstruction, toolDefs);
+    const requestSnapshot = snapshotRequest(withPlanNotes(history, wrapPlan), deps.systemInstruction, toolDefs);
     const baseRequest: Omit<NormalizedRequest, "signal"> = {
       providerId: deps.providerId,
       modelId: deps.modelId,
@@ -4557,7 +4576,7 @@ async function runAgentTurnCore(
       if (pendingOverflowError !== undefined) {
         if (assistantMessage === undefined && calls.length === 0) {
           const overflowEstimate = estimateRequestTokens(
-            projectPlanNotes(history, history, planNote),
+            sentWith(history),
             deps.systemInstruction,
             toolDefs,
           );
@@ -4581,7 +4600,7 @@ async function runAgentTurnCore(
             keepLastUserTurns: 3,
             fits: (ctx) =>
               overflowTarget !== undefined &&
-              estimateRequestTokens(projectPlanNotes(history, ctx, planNote), deps.systemInstruction, toolDefs) <= overflowTarget,
+              estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs) <= overflowTarget,
           });
           if (compacted.noop && overflowPrune.pruned + overflowPrune.reasoningStripped > 0) {
             overflowRetried = true;
@@ -5526,6 +5545,7 @@ async function runAgentTurnCore(
         signal,
         pruneSessionDir(io, deps, options),
         buildPromptCacheKey(options, history),
+        (await readPlan()).snapshot,
       );
         if (wrapUp.aborted) {
           system(TURN_INTERRUPTED_LINE);
@@ -5787,6 +5807,7 @@ async function finishWithBudgetSummary(
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
+  planSnapshot?: string,
 ): Promise<{ aborted: boolean }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
@@ -5834,6 +5855,7 @@ async function finishWithBudgetSummary(
   // list — matching what actually goes over the wire here.
   // Flow 387 T11: prune first, then compact only if still over the threshold.
   await pruneThenCompact(io, deps, history, deps.systemInstruction, [], sessionDir);
+  history.push(...duePlanNotes(history, planSnapshot, undefined, now()));
   const baseRequest: Omit<NormalizedRequest, "signal"> = {
     providerId: deps.providerId,
     modelId: deps.modelId,
@@ -5904,6 +5926,7 @@ async function finishWithSubmitResult(
   sessionDir?: string,
   // Flow 387 review r1 F-009: same prompt-cache key as the round loop.
   cacheKey: PromptCacheFields = {},
+  planSnapshot?: string,
 ): Promise<{ submitted?: SubmittedResult; error?: string; aborted?: true }> {
   const system = (text: string): void => {
     if (io.onSystem !== undefined) {
@@ -5932,6 +5955,7 @@ async function finishWithSubmitResult(
   const tools = [SUBMIT_RESULT_TOOL_DEFINITION];
   // Flow 387 T11: prune first, then compact only if still over the threshold.
   await pruneThenCompact(io, deps, history, deps.systemInstruction, tools, sessionDir);
+  history.push(...duePlanNotes(history, planSnapshot, undefined, now()));
   const baseRequest: Omit<NormalizedRequest, "signal"> = {
     providerId: deps.providerId,
     modelId: deps.modelId,
