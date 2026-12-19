@@ -11,12 +11,12 @@
   "title": "Model capability profile P2: consumers read the resolved profile",
   "status": "in-progress",
   "createdAt": "2026-12-19T20:15:16.935Z",
-  "updatedAt": "2026-12-19T20:16:19.048Z",
+  "updatedAt": "2026-12-19T20:57:03.930Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:f1236f4f0c8d73f22fc44fd74f2d59b1c593143066c97037822d6cd8ccf3c69e",
+  "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -93,35 +93,112 @@
       "id": "T5",
       "title": "Cost estimate reads the resolved profile",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:16:38.862Z",
+            "outcome": "started",
+            "detail": "546-T5"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Context window, compaction, prune, rewrite gate and /status read the resolved profile",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:16:39.216Z",
+            "outcome": "started",
+            "detail": "546-T6"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:41:15.381Z",
+            "outcome": "started",
+            "detail": "546-T7"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Claude 5.5 seed: 1M window, input price and cache read ratio",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:45:45.526Z",
+            "outcome": "started",
+            "detail": "546-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Review fixes: /status uses the loop's window; ACP says when it compacts",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T20:49:59.294Z",
+            "outcome": "started",
+            "detail": "546-T9"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T10",
+      "title": "Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows",
+      "kind": "implement",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -129,7 +206,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -175,6 +253,91 @@
     {
       "at": "2026-12-19T20:16:19.048Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-19T20:16:38.863Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 546-T5"
+    },
+    {
+      "at": "2026-12-19T20:16:39.216Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 546-T6"
+    },
+    {
+      "at": "2026-12-19T20:20:02.011Z",
+      "event": "task-done",
+      "detail": "T5: Cost estimate reads the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:41:15.001Z",
+      "event": "task-done",
+      "detail": "T6: Context window, compaction, prune, rewrite gate and /status read the resolved profile"
+    },
+    {
+      "at": "2026-12-19T20:41:15.381Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 546-T7"
+    },
+    {
+      "at": "2026-12-19T20:42:21.608Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; no OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (Coordinating session's correction: the Claude 5.5 seed windows and input prices are wrong and P2 makes them decide compaction (confirmed on platform.claude.com model pages))"
+    },
+    {
+      "at": "2026-12-19T20:42:21.956Z",
+      "event": "task-added",
+      "detail": "T8: Claude 5.5 seed: 1M window, input price and cache read ratio"
+    },
+    {
+      "at": "2026-12-19T20:42:42.289Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (Coordinating session approved updating the output prices, listed on the same official model pages)"
+    },
+    {
+      "at": "2026-12-19T20:45:45.206Z",
+      "event": "task-done",
+      "detail": "T7: Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity"
+    },
+    {
+      "at": "2026-12-19T20:45:45.526Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 546-T8"
+    },
+    {
+      "at": "2026-12-19T20:49:58.957Z",
+      "event": "task-added",
+      "detail": "T9: Review fixes: /status uses the loop's window; ACP says when it compacts"
+    },
+    {
+      "at": "2026-12-19T20:49:59.294Z",
+      "event": "task-attempt",
+      "detail": "T9: started (attempt 1) — 546-T9"
+    },
+    {
+      "at": "2026-12-19T20:50:55.693Z",
+      "event": "task-added",
+      "detail": "T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows"
+    },
+    {
+      "at": "2026-12-19T20:50:59.593Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" -> \"Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio; claude-sonnet-5 ($2/$10) and claude-opus-4-8 ($5/$25) resolve to a 1M window; claude-haiku-4-5 keeps a 200k window at $1/$5; none of the four 1M Claude models compacts at 170k; no OpenAI or Gemini value changes. [verify: exec `bun test src/harness/routing`]\" (coordinating session approved on 2026-12-20 correcting the sonnet-5, opus-4-8 and haiku-4-5 seed rows, verified on their model pages)"
+    },
+    {
+      "at": "2026-12-19T20:52:23.922Z",
+      "event": "task-done",
+      "detail": "T8: Claude 5.5 seed: 1M window, input price and cache read ratio"
+    },
+    {
+      "at": "2026-12-19T20:53:31.623Z",
+      "event": "task-done",
+      "detail": "T9: Review fixes: /status uses the loop's window; ACP says when it compacts"
+    },
+    {
+      "at": "2026-12-19T20:57:03.930Z",
+      "event": "task-done",
+      "detail": "T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows"
     }
   ],
   "acKinds": {
