@@ -5,6 +5,14 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.9] - 2026-12-19
+
+The CLI release of the 0.6.8 changes (0.6.8 was tagged but never published: its release run failed on a test whose worker could exit before it was killed). Keryx Desktop 0.4.8 already carries them.
+
+### Fixed
+
+- Tests: the worker the resume-handoff test kills with SIGKILL is kept alive until the signal lands.
+
 ## [0.6.8] - 2026-12-19
 
 **Keryx Desktop 0.4.8** bundles Keryx CLI 0.6.8. The assistant is hardened for daily use: a security floor for what it may read and answer, bounded waits, a Telegram daemon that survives repeats and outages, and recovery in the Desktop chat.
