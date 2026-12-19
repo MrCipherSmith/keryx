@@ -12,7 +12,7 @@
 
 import { randomUUID } from "node:crypto";
 import { appendOwnerOnlyLine, isDefiniteAbsence, readTurnFile } from "../lib/config-dir";
-import { assistantRequestsJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "../assistant/paths";
+import { assistantRequestsJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { redactSensitiveText } from "../security/service";
 
 export type RequestState = "open" | "answered" | "withdrawn" | "expired";

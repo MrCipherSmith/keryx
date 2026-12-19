@@ -6,8 +6,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { assistantRequestsJournalPath } from "../assistant/paths";
-import { fileRequestStore, memoryRequestStore, refusalMessage, RequestRegistry, type RequestEvent } from "./registry";
+import { assistantRequestsJournalPath } from "./paths";
+import { fileRequestStore, memoryRequestStore, refusalMessage, RequestRegistry, type RequestEvent } from "./request-registry";
 
 const cleanup: string[] = [];
 afterEach(() => {

@@ -12,7 +12,7 @@ import { ASK_USER_CANCEL, type AskUserRequest } from "../harness/tool/builtin/as
 import { askUserAnswerFromResult } from "./ask-user";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
 import { KERYX_REQUEST_UPDATE, type AcpSessionUpdate } from "./protocol";
-import { fileRequestStore, RequestRegistry, type RequestStore, type SettleActor, type SettledState } from "../requests/registry";
+import { fileRequestStore, RequestRegistry, type RequestStore, type SettleActor, type SettledState } from "../assistant/request-registry";
 
 /** The flag that turns the registry on (ADR-0001, migration). Only the exact value `1` counts. */
 export const REQUEST_REGISTRY_ENV = "KERYX_REQUEST_REGISTRY";

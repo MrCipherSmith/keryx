@@ -13,7 +13,7 @@ import path from "node:path";
 import { assistantRequestsJournalPath } from "../assistant/paths";
 import type { SessionFeedDeps } from "../assistant/session-feed";
 import { registerProject } from "../lib/project-registry";
-import { fileRequestStore, memoryRequestStore, RequestRegistry } from "../requests/registry";
+import { fileRequestStore, memoryRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replies";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
