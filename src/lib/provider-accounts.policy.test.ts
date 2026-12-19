@@ -34,7 +34,7 @@ import { defaultModelFor, hasCredential } from "../harness/provider/single-turn"
 import { loadModelProfiles, profileKey, refreshModelProfiles, setModelProfileField } from "../harness/routing/model-profile";
 import { replaceRoutingLayer, setRoutingCategory } from "../harness/routing/settings";
 import { makeDeskReviewProvider, resolveDeskReviewModel } from "../commands/review-desk-provider";
-import { estimateTaskCostUsd, estimateTurnCostUsd } from "../harness/routing/turn-cost";
+import { estimateTaskCostUsd, estimateTurnCostUsd, readTurnCostProfile } from "../harness/routing/turn-cost";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import {
@@ -54,7 +54,7 @@ import {
   GITHUB_COPILOT_REQUEST_HEADERS,
 } from "./oauth/catalog";
 import { saveOAuthGrant } from "./oauth/grants";
-import { addProviderAccount, providerTypeOf } from "./provider-accounts";
+import { addProviderAccount } from "./provider-accounts";
 import { saveCustomCompatProvider } from "./provider-config";
 import { loadShellConfig, saveApiKey, saveProviderBaseUrl } from "./shell-config";
 
@@ -186,20 +186,15 @@ describe("credentials per account", () => {
     const codex = addProviderAccount("openai-codex", {}, dir);
     expect(providerReportsUsage(claude, dir)).toBe(true);
     expect(providerReportsUsage(grok, dir)).toBe(true);
-    const profile = loadModelProfiles(dir)[profileKey("openai", "gpt-5.6")];
-    // The pure estimate takes the TYPE; the caller resolves it in its own config dir.
-    expect(estimateTaskCostUsd(profile, providerTypeOf(codex, dir), 1_000_000, 0, 1_000_000))
-      .toBe(estimateTaskCostUsd(profile, "openai-codex", 1_000_000, 0, 1_000_000));
-    // The cache discount is real, so an id priced as itself (a full-price estimate) is told apart.
-    expect(estimateTaskCostUsd(profile, "openai-codex", 1_000_000, 0, 1_000_000))
-      .toBeLessThan(estimateTaskCostUsd(profile, codex, 1_000_000, 0, 1_000_000)!);
-    // The turn footer's estimate threads `userConfigDir` the same way.
+    // The resolver follows the account's TYPE, in the config dir it was handed.
     await setModelProfileField(codex, "gpt-5.6", { field: "priceInputPerMillion", value: 5 }, dir);
     await setModelProfileField(codex, "gpt-5.6", { field: "priceOutputPerMillion", value: 10 }, dir);
+    // 1M cached input tokens at $5 and the Codex read ratio of 0.5.
+    expect(estimateTaskCostUsd(readTurnCostProfile(codex, "gpt-5.6", dir), 1_000_000, 0, 1_000_000)).toBe(2.5);
+    // The turn footer's estimate threads `userConfigDir` the same way.
     const turn = { providerId: codex, modelId: "gpt-5.6", inputTokens: 1_000_000, outputTokens: 0, cacheReadTokens: 1_000_000, userConfigDir: dir };
     const discounted = estimateTurnCostUsd(turn);
-    expect(discounted).toBeDefined();
-    expect(discounted!).toBeLessThan(5);
+    expect(discounted).toBe(2.5);
   });
 
   test("the picker's live model fetch sends the account's own key", async () => {
