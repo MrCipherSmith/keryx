@@ -17,7 +17,7 @@ partitions, which run on every PR) pick them up too.
 | `telegram-question` | 1 – a question in Telegram is answered in Telegram and in the chat |
 | `project-question` | 2 – a project session's question with options: one button per option, a press continues the session |
 | `desktop-answer` | 3 – answered in Desktop: the Telegram card says so and loses its buttons |
-| `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram (one open bug, `test.todo`) |
+| `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram |
 | `provider-error` | 8 – the real provider error reaches Telegram and the chat; the next turn works |
 
 Not yet: 5 (relay an owner answer), 6 (start a session on a chosen model), 7 (`keryx_query`), and a real project

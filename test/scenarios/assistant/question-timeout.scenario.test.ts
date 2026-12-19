@@ -50,12 +50,11 @@ test("an unanswered question of a project-reply turn is declined and withdrawn f
   await until(() => (api.message(cardId)?.inlineKeyboard ?? []).length === 0, "the Telegram buttons to go");
 }, 20_000);
 
-// PRODUCT BUG found by this scenario (P1 slice 1; not fixed here): the withdrawn card does not say "closed"; it says
-// "↩️ Answered in the app · … settled in the session (answered there or cancelled)", although nobody answered. The
-// owner reads that as "I (or Desktop) already answered this" and does not know the question was dropped.
-// `outcomeOf` (src/assistant/escalation.ts) maps a row the session closed itself to "Answered in the app" whether it
-// was answered there or cancelled. Runs with `bun test --todo`.
-test.todo("the Telegram card of a timed-out question does not claim it was answered", async () => {
+// Found by this scenario in P1 slice 1: the withdrawn card used to say "↩️ Answered in the app", although nobody
+// answered. A card that ended with no answer now closes as "closed-unanswered" (src/acp/assistant-leg.ts).
+test("the Telegram card of a timed-out question does not claim it was answered", async () => {
   const { cardId } = await questionTimesOut();
+  await until(() => (world!.api.message(cardId)?.inlineKeyboard ?? []).length === 0, "the Telegram card to close");
+  expect(world!.telegramTextOf(cardId)).toContain("without an answer");
   expect(world!.telegramTextOf(cardId)).not.toContain("Answered");
 }, 20_000);

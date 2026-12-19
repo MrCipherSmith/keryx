@@ -9,7 +9,7 @@ import { markHidden } from "./escalation";
 import { listDecisions, type DecisionView } from "./journal";
 import { projectName, readableArgs } from "./naming";
 import { readRequest, readResolution } from "./store";
-import { ANSWERED_IN_CHAT_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution } from "./types";
+import { ANSWERED_IN_CHAT_REASON, CLOSED_UNANSWERED_REASON, isAssistantChatRequest, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution } from "./types";
 
 export const HISTORY_LIMIT = 40;
 /** The Desktop reads at most 64 KiB of the verb's output; older entries are left out past this. */
@@ -67,6 +67,7 @@ function endingOf(decision: DecisionView, request: AssistantRequest | undefined,
   if (decision.outcome === "undelivered") return { outcome: "undelivered", ...UNANSWERED };
   const reason = resolution?.reason;
   if (reason === ANSWERED_IN_CHAT_REASON) return { outcome: "settled", answeredBy: null, via: "assistant chat", answerText: null };
+  if (reason === CLOSED_UNANSWERED_REASON) return { outcome: "closed", ...UNANSWERED };
   if (reason === SETTLED_BY_SESSION_REASON) return { outcome: "settled", answeredBy: null, via: "session", answerText: null };
   if (reason?.startsWith("deadline") === true) return { outcome: "expired", ...UNANSWERED };
   if (resolution === undefined && decision.outcome === "escalated" && request !== undefined) return { outcome: "waiting", ...UNANSWERED };

@@ -8,7 +8,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { listPending, requestStatus } from "../assistant/broker";
-import { ANSWERED_IN_CHAT_REASON, SETTLED_BY_SESSION_REASON } from "../assistant/types";
+import { ANSWERED_IN_CHAT_REASON, CLOSED_UNANSWERED_REASON } from "../assistant/types";
 import { removeFixtureFiles, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
 
 const ASK = {
@@ -66,8 +66,8 @@ async function askAndAnswerDesktop(result: unknown): Promise<string> {
 }
 
 describe("the ask_user call site hands the assistant leg Desktop's real outcome", () => {
-  test("a Desktop decline closes the assistant's row as settled by the session, not as answered in the chat", async () => {
-    expect(await askAndAnswerDesktop({ outcome: "cancelled" })).toBe(SETTLED_BY_SESSION_REASON);
+  test("a Desktop decline closes the assistant's row as closed without an answer, not as answered anywhere", async () => {
+    expect(await askAndAnswerDesktop({ outcome: "cancelled" })).toBe(CLOSED_UNANSWERED_REASON);
   }, TIMEOUT_MS);
 
   test("a Desktop answer closes the assistant's row as answered in the chat", async () => {
