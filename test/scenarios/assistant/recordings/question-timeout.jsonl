@@ -1,0 +1,4 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\":\"alpha\",\"text\":\"run the tests\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Sent."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"q1","toolName":"ask_user"},{"kind":"tool_call_end","toolCallId":"q1","input":"{\"question\":\"Push the fix to main?\",\"options\":[{\"id\":\"yes\",\"label\":\"Yes\"},{\"id\":\"no\",\"label\":\"No\"}]}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"No answer came."},{"kind":"model_end"}]

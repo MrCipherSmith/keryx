@@ -55,6 +55,7 @@
     "test:client": "bun run test:client:terminal && bun run test:client:streaming && bun run test:client:cancel-resume && bun run test:client:runtime",
     "check:quarantine": "bun scripts/quarantine.ts check",
     "test:quarantine": "bun scripts/quarantine.ts run",
+    "scenarios:assistant": "bun test --timeout 20000 test/scenarios/assistant/",
     "check:static": "bun run lint && bun run typecheck && bun run typecheck:scripts && bun run check:quarantine",
     "check": "bun run check:static && bun test",
     "check:core": "bun run check:static && bun run test:core",
