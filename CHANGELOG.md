@@ -15,8 +15,14 @@ All notable changes to `keryx` are documented here. The format follows
 - Request registry, slice 2 (still behind `KERYX_REQUEST_REGISTRY=1`): every profile's `_keryx/ask_user` and `session/request_permission` (a project session's questions and approvals, the chat's own approvals, `/delegate` and external-run approvals) are registry records; each close (answered in Desktop, Telegram, the Hub or the assistant; the wait running out; the turn cancelled; a child stopped) is one transition, Desktop's project view drops the card on `_keryx/request`, and a late answer is refused.
 - Request registry, slice 3 (still behind `KERYX_REQUEST_REGISTRY=1`): a question or approval relayed to the assistant's Telegram topic is linked to the session's own record, which records where the broker's answer was given (Telegram, Desktop, the assistant chat); the Telegram card closes in the record's words ("Answered in Keryx Desktop", "Closed without an answer", "Expired"), a late press is refused naming the state and place, a wait that runs out is recorded `expired`, and a Desktop answer to the vetted format question that came too late to be used is recorded `withdrawn`, not `answered`.
 
+### Changed
+
+- The context window, compaction point, history-rewrite ratio and turn-cost estimate come from the resolved model capability profile. A model whose window the profile knows is now compacted at 85% of it, also in ACP, trigger, scheduled and subagent runs; an ACP client is told how many messages were compacted. A model with an unknown window behaves as before.
+- Model facts: added grok-4.7, DeepSeek `deepseek-flash` / `deepseek-v4-pro` and Z.AI glm-5.3. Corrected Claude: `claude-sonnet-5`, `claude-opus-4-8`, `claude-sonnet-5-5` and `claude-opus-5-5` have a 1M window (was 200k), and the Claude prices are current. A stored profile column copied from the built-in table now follows the table.
+
 ### Fixed
 
+- `/status` shows the context window the running agent session uses, and the remote topic's `/status` shows it too.
 - The Telegram card of an assistant question that ended with no answer (declined, timed out) now says "closed in Keryx Desktop without an answer" instead of claiming it was answered in the app.
 - Assistant chat: a project session's question handed to the chat is no longer asked again with the chat's own `ask_user`. The hand-over text says the operator already sees it, and an `ask_user` repeating it opens no second card and tells the model the question is already in front of the operator.
 - Desktop: the Assistant Status panel reads again as soon as the chat beside it hears something (a message, a turn starting or ending), not only on its poll; a project session's reply in the assistant chat no longer offers Edit.
