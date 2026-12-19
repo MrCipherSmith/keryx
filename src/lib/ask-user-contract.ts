@@ -49,3 +49,9 @@ export type AskUserFn = (request: AskUserRequest) => Promise<AskUserAnswer>;
 
 /** A host answers this when the user saw the question and dismissed it. */
 export const ASK_USER_CANCEL = "__cancel__";
+
+/**
+ * A host answers `ASK_USER_ALREADY_SHOWN` followed by a message when the question repeats one the operator already sees
+ * (a project session's question handed to the assistant chat): no second card opens, and the model is told the message.
+ */
+export const ASK_USER_ALREADY_SHOWN = "__already_shown__:";

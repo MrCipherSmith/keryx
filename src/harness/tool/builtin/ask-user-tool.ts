@@ -7,7 +7,7 @@
 
 import type { InteractiveTool } from "./interactive-tools";
 
-import { ASK_USER_CANCEL, type AskUserFn, type AskUserOption, type AskUserPolicy, type AskUserRequest } from "../../../lib/ask-user-contract";
+import { ASK_USER_ALREADY_SHOWN, ASK_USER_CANCEL, type AskUserFn, type AskUserOption, type AskUserPolicy, type AskUserRequest } from "../../../lib/ask-user-contract";
 export { ASK_USER_CANCEL, type AskUserAnswer, type AskUserFn, type AskUserOption, type AskUserPolicy, type AskUserRequest } from "../../../lib/ask-user-contract";
 
 /**
@@ -205,6 +205,9 @@ export function createAskUserTool(ask: AskUserFn): InteractiveTool {
               "Decide with what you have and say which assumption you made, or stop and state what you need.",
             isError: true,
           };
+        }
+        if (chosen.startsWith(ASK_USER_ALREADY_SHOWN)) {
+          return { output: chosen.slice(ASK_USER_ALREADY_SHOWN.length), isError: false };
         }
         if (chosen === ASK_USER_CANCEL) {
           return { output: "User cancelled the question (Esc).", isError: true };
