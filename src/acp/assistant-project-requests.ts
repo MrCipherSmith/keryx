@@ -65,7 +65,8 @@ interface DrivenSession {
 interface SentSession {
   readonly assistantSessionId: string;
   readonly project: string;
-  readonly tasks: Set<string>;
+  /** The tasks of the chat's sends whose turns may still run, with when each was sent (pruned on release and after the TTL). */
+  readonly tasks: Map<string, number>;
   /** When this chat first sent to the session: a row raised before it is none of the chat's. */
   readonly firstAt: number;
   readonly at: number;
@@ -75,21 +76,40 @@ interface SentSession {
 export type RequestOwner = "chat" | "operator";
 
 /**
- * Whether a row's `sessionTask` is the one a send's text gives (`sessionTaskField`): equal, or the clipped form (`…`) of
- * the other. Nothing looser: a turn the operator typed around the same words is theirs, not the chat's.
+ * Whether a row's `sessionTask` is the one a send's text gives (`sessionTaskField`), closely enough to bind the row to
+ * the chat (review SEC-04): equal and at least `TASK_EXACT_MIN` long, or the row's task clipped (`…`, as
+ * `sessionTaskField` clips a long turn) with a head of at least `TASK_CLIPPED_MIN` that the sent task starts with.
+ * Nothing looser: a short task ("run the tests") is one the operator may type too, so its rows stay the operator's,
+ * and a turn the operator typed around the same words is theirs, not the chat's.
+ *
+ * The binding is by text because nothing else crosses the process line: the project session runs in Keryx Desktop's
+ * own process, and its answer to a send carries the session id and title, not the id of the turn the text started.
  */
 export function taskMatches(rowTask: string, sentTask: string): boolean {
-  if (rowTask === sentTask) return true;
-  const clippedPrefix = (clipped: string, whole: string): boolean => {
-    if (!clipped.endsWith("…")) return false;
-    const head = clipped.slice(0, -1).trimEnd();
-    return head.length >= TASK_MATCH_MIN && whole.startsWith(head);
-  };
-  return clippedPrefix(rowTask, sentTask) || clippedPrefix(sentTask, rowTask);
+  if (rowTask === sentTask) return sentTask.trim().length >= TASK_EXACT_MIN;
+  if (!rowTask.endsWith("…")) return false;
+  const head = rowTask.slice(0, -1).trimEnd();
+  return head.length >= TASK_CLIPPED_MIN && sentTask.startsWith(head);
 }
 
-/** The shortest common text two tasks must share to count as one (a short prefix such as "fix" names nothing). */
-const TASK_MATCH_MIN = 12;
+/** The shortest task whose exact match binds a row to the chat. */
+export const TASK_EXACT_MIN = 20;
+/** The shortest clipped head that binds a row to the chat. */
+export const TASK_CLIPPED_MIN = 40;
+
+/** One folder, however it is written: its real path when it exists, else its resolved form. */
+function sameFolder(a: string, b: string): boolean {
+  const forms = (folder: string): string[] => {
+    const resolved = path.resolve(folder);
+    try {
+      return [resolved, realpathSync(folder)];
+    } catch {
+      return [resolved];
+    }
+  };
+  const left = forms(a);
+  return forms(b).some((form) => left.includes(form));
+}
 /** The project sessions remembered as sent to; past this the oldest is forgotten. */
 export const SENT_SESSIONS_MAX = 64;
 
@@ -130,8 +150,8 @@ export class DrivenSessions {
   remember(projectSessionId: string, wait: Pick<ProjectReplyWait, "sessionId" | "project">, task?: string): void {
     const known = this.sent.get(projectSessionId);
     const mine = known !== undefined && known.assistantSessionId === wait.sessionId ? known : undefined;
-    const tasks = new Set(mine?.tasks ?? []);
-    if (task !== undefined) tasks.add(task);
+    const tasks = new Map(mine?.tasks ?? []);
+    if (task !== undefined) tasks.set(task, this.now());
     this.sent.delete(projectSessionId);
     this.sent.set(projectSessionId, { assistantSessionId: wait.sessionId, project: wait.project, tasks, firstAt: mine?.firstAt ?? this.now(), at: this.now() });
     while (this.sent.size > SENT_SESSIONS_MAX) {
@@ -141,11 +161,19 @@ export class DrivenSessions {
     }
   }
 
-  /** The send's turn ended (its reply came): stop watching for it; the session stays known as sent to. */
+  /**
+   * The send's turn ended (its reply came): stop watching for it, and forget its task (review SEC-04: a later turn the
+   * operator types with the same words is theirs). The session stays known as sent to, so its rows are still listed.
+   */
   release(sendRequestId: string): void {
     for (const [id, entry] of this.driven) {
+      if (!entry.sends.has(sendRequestId)) continue;
+      const task = entry.sends.get(sendRequestId);
       entry.sends.delete(sendRequestId);
       if (entry.sends.size === 0) this.driven.delete(id);
+      const stillSent = [...entry.sends.values()].includes(task);
+      const known = this.sent.get(id);
+      if (task !== undefined && !stillSent && known !== undefined && known.assistantSessionId === entry.wait.sessionId) known.tasks.delete(task);
     }
   }
 
@@ -164,7 +192,13 @@ export class DrivenSessions {
   private expire(): void {
     const cutoff = this.now() - DRIVEN_SESSION_TTL_MS;
     for (const [id, entry] of this.driven) if (entry.since < cutoff) this.driven.delete(id);
-    for (const [id, entry] of this.sent) if (entry.at < cutoff) this.sent.delete(id);
+    for (const [id, entry] of this.sent) {
+      if (entry.at < cutoff) {
+        this.sent.delete(id);
+        continue;
+      }
+      for (const [task, at] of entry.tasks) if (at < cutoff) entry.tasks.delete(task);
+    }
   }
 
   /**
@@ -178,11 +212,13 @@ export class DrivenSessions {
     if (this.delivered.get(request.id) === assistantSessionId) return "chat";
     const known = this.sent.get(request.sessionId);
     if (known === undefined || known.assistantSessionId !== assistantSessionId) return undefined;
+    // The row must come from the project the chat sent to: a session id alone could name another project's session.
+    if (!sameFolder(request.project, known.project)) return undefined;
     const raised = Date.parse(request.raisedAt);
     if (!Number.isFinite(raised) || raised < known.firstAt - RAISED_SKEW_MS) return undefined;
     // Fail closed: a row whose task is not known, or matches none of the chat's sends, is the operator's.
     if (request.sessionTask === undefined) return "operator";
-    for (const task of known.tasks) if (taskMatches(request.sessionTask, task)) return "chat";
+    for (const task of known.tasks.keys()) if (taskMatches(request.sessionTask, task)) return "chat";
     return "operator";
   }
 
