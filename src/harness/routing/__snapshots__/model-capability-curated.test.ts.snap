@@ -45,18 +45,18 @@ exports[`resolved profile per curated family (empty store) anthropic adaptive 1`
     },
     "window": {
       "source": "curated",
-      "value": 200000,
+      "value": 1000000,
     },
   },
   "modelId": "claude-opus-4-8",
   "price": {
     "input": {
       "source": "curated",
-      "value": 15,
+      "value": 5,
     },
     "output": {
       "source": "curated",
-      "value": 75,
+      "value": 25,
     },
   },
   "providerId": "anthropic",
@@ -155,11 +155,11 @@ exports[`resolved profile per curated family (empty store) anthropic budget 1`] 
   "price": {
     "input": {
       "source": "curated",
-      "value": 0.8,
+      "value": 1,
     },
     "output": {
       "source": "curated",
-      "value": 4,
+      "value": 5,
     },
   },
   "providerId": "anthropic",

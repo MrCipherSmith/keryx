@@ -318,9 +318,13 @@ describe("published Anthropic figures", () => {
     expect(rewriteGateReadRatio(profile)).toBe(0.05);
   });
 
-  test("claude-sonnet-5 keeps the family figures", () => {
-    const profile = load("claude-sonnet-5");
-    expect(figuresOf(profile)).toEqual({ input: 3, output: 15, readRatio: 0.1, writeRatio: 1.25, rewriteReadRatio: 0.1, window: 200_000 });
+  test.each([
+    ["claude-sonnet-5", 2, 10, 1_000_000],
+    ["claude-opus-4-8", 5, 25, 1_000_000],
+    ["claude-haiku-4-5", 1, 5, 200_000],
+  ] as const)("%s: its own price and window, the family cache ratios", (modelId, input, output, window) => {
+    const profile = load(modelId);
+    expect(figuresOf(profile)).toEqual({ input, output, readRatio: 0.1, writeRatio: 1.25, rewriteReadRatio: 0.1, window });
     expect(rewriteGateReadRatio(profile)).toBe(0.1);
   });
 

@@ -136,7 +136,7 @@ held up nor failed. `--no-notify` turns it off.
 ```
 keryx schedule add --review-pr https://github.com/owner/repo/pull/123 \
     --name pr-123 --every "every 4 hours" \
-    --provider anthropic --model claude-sonnet-5 --rates 3,15 --ceiling 5 \
+    --provider anthropic --model claude-sonnet-5 --rates 2,10 --ceiling 5 \
     [--budget-minutes 60] [--budget-tokens 2000000] [--stall-minutes 10] [--max-seconds 3600] [--yes]
 ```
 

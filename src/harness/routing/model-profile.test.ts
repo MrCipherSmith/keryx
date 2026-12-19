@@ -71,7 +71,7 @@ test("curatedSeedProfiles: exactly the three curated providers, each field sourc
   const sonnet = seed[profileKey("anthropic", "claude-sonnet-5")];
   expect(sonnet).toBeDefined();
   expect(sonnet!.strengthTier).toEqual({ value: "standard", source: "curated" });
-  expect(sonnet!.priceInputPerMillion).toEqual({ value: 3, source: "curated" });
+  expect(sonnet!.priceInputPerMillion).toEqual({ value: 2, source: "curated" });
   expect(sonnet!.available).toBe(true);
 });
 

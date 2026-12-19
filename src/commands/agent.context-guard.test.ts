@@ -263,7 +263,7 @@ test("a curated window arms compaction while there is no live figure", async () 
   expect(await turnWith(model, seeded)).toEqual({ compacted: true, window: 200_000 });
 });
 
-test.each(["claude-opus-5-5", "claude-sonnet-5-5"])("%s compacts against a 1M window, not 200K", async (modelId) => {
+test.each(["claude-opus-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-4-8"])("%s compacts against a 1M window, not 200K", async (modelId) => {
   // Five old turns, `chars` per message: about 2.5 * chars tokens in all.
   const history = (chars: number): NormalizedMessage[] =>
     [1, 2, 3, 4, 5].flatMap((n): NormalizedMessage[] => [

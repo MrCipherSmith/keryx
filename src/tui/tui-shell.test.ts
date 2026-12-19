@@ -942,7 +942,7 @@ test("recordTurnTaskCostBestEffort: a provider without a researched cache rate b
 });
 
 // flow 387 T16 — Anthropic cache reads ~0.1x and 5-minute writes ~1.25x of the
-// input rate; both are SUBSETS of inputTokens. curated "claude-sonnet-5": $3 in / $15 out.
+// input rate; both are SUBSETS of inputTokens. curated "claude-sonnet-5": $2 in / $10 out.
 test("recordTurnTaskCostBestEffort: Anthropic cache reads and writes are billed at their own multipliers", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-anthropic-"));
   try {
@@ -959,9 +959,9 @@ test("recordTurnTaskCostBestEffort: Anthropic cache reads and writes are billed 
     const store = readTaskCostStore(dir);
     const key = taskCostKey("anthropic", "claude-sonnet-5", "default");
     expect(store[key]).toHaveLength(1);
-    // 5 full @ $3/M + 1000 read @ $0.30/M + 200 write @ $3.75/M + 100 out @ $15/M
-    // = (15 + 300 + 750 + 1500) / 1e6 = $0.002565. Naive all-full-price would be 0.005115.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(0.002565, 9);
+    // 5 full @ $2/M + 1000 read @ $0.20/M + 200 write @ $2.50/M + 100 out @ $10/M
+    // = (10 + 200 + 500 + 1000) / 1e6 = $0.00171. Naive all-full-price would be 0.00341.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(0.00171, 9);
     expect(store[key]![0]!.inputTokens).toBe(1205);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -983,8 +983,8 @@ test("recordTurnTaskCostBestEffort: Anthropic cache counts beyond inputTokens ar
     });
     const store = readTaskCostStore(dir);
     const key = taskCostKey("anthropic", "claude-sonnet-5", "default");
-    // 900 read @ 0.30 + 100 write (clamped) @ 3.75 = 270 + 375 = 645 / 1e6.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(0.000645, 9);
+    // 900 read @ 0.20 + 100 write (clamped) @ 2.50 = 180 + 250 = 430 / 1e6.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(0.00043, 9);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
