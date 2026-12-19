@@ -7,9 +7,14 @@
 // and the request actually sent is measurably smaller (AC1). With
 // `contextWindow` omitted, the guard never fires (AC2).
 
-import { expect, test } from "bun:test";
-import { runAgentTurn } from "./agent";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { agentContextWindow, runAgentTurn } from "./agent";
 import type { AgentDeps, AgentIO } from "./agent";
+import { estimateRequestTokens } from "../harness/provider/context-guard";
+import { setModelCapabilityField, setModelProfileField } from "../harness/routing/model-profile";
 import type { NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderDescription } from "../harness/provider/types";
 
 // Same minimal scripted ProviderPort helper `agent.test.ts` uses: each
@@ -57,6 +62,15 @@ function scriptedProvider(scripts: Partial<NormalizedEvent>[][]): {
   };
 }
 
+// An empty config dir per test: the model profile store is never the real one.
+let profileDir: string;
+beforeEach(async () => {
+  profileDir = await mkdtemp(path.join(tmpdir(), "keryx-context-guard-"));
+});
+afterEach(async () => {
+  await rm(profileDir, { recursive: true, force: true });
+});
+
 let idCounter = 0;
 function fixedIdSeq(): () => string {
   idCounter = 0;
@@ -101,6 +115,7 @@ test("AC1/AC3: compacts history in place before the round's request once the est
     tools: [],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
+    modelProfileDir: profileDir,
     contextWindow: 200,
     onContextCompaction: (r) => {
       compactionCalls.push(r);
@@ -128,7 +143,7 @@ test("AC1/AC3: compacts history in place before the round's request once the est
   expect(requests[0]!.messages.some((m) => m.content === "new question")).toBe(true);
 });
 
-test("AC2: contextWindow undefined never compacts — request is byte-identical to the uncompacted history", async () => {
+test("AC2: a window unknown in every layer never compacts — the request is the uncompacted history", async () => {
   const { provider, requests } = scriptedProvider([
     [{ kind: "text_delta", text: "ok" }, { kind: "model_end" }],
   ]);
@@ -143,6 +158,7 @@ test("AC2: contextWindow undefined never compacts — request is byte-identical 
     tools: [],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
+    modelProfileDir: profileDir,
     // contextWindow intentionally omitted.
     onContextCompaction: (r) => compactionCalls.push(r),
   };
@@ -150,7 +166,9 @@ test("AC2: contextWindow undefined never compacts — request is byte-identical 
   await runAgentTurn(io, deps, history, "new question");
 
   expect(compactionCalls.length).toBe(0);
+  expect(agentContextWindow(deps)).toBeUndefined();
   expect(requests[0]!.messages.length).toBe(seeded.length + 1);
+  expect(requests[0]!.messages.slice(0, seeded.length)).toEqual(seeded);
   expect(requests[0]!.messages.some((m) => m.content.includes("[Compacted"))).toBe(false);
   expect(requests[0]!.messages[requests[0]!.messages.length - 1]?.content).toBe("new question");
 });
@@ -181,6 +199,7 @@ test("a tool-call round that inflates history past the threshold compacts before
     ],
     systemInstruction: "sys",
     idSeq: fixedIdSeq(),
+    modelProfileDir: profileDir,
     contextWindow: 300,
     onContextCompaction: (r) => compactionCalls.push(r),
   };
@@ -193,4 +212,68 @@ test("a tool-call round that inflates history past the threshold compacts before
   expect(JSON.stringify(requests[1]!.messages).length).toBeLessThan(
     JSON.stringify(requests[0]!.messages).length + bigInput.length,
   );
+});
+
+// --- Model capability profile: where the window and the compaction point come from
+
+/** One turn over `seeded` with `overrides` on the deps; whether the guard compacted, and the window it used. */
+async function turnWith(
+  overrides: Partial<AgentDeps>,
+  seeded: NormalizedMessage[] = [1, 2, 3, 4, 5].flatMap(bigTurn),
+): Promise<{ compacted: boolean; window: number | undefined }> {
+  const { provider } = scriptedProvider([[{ kind: "text_delta", text: "ok" }, { kind: "model_end" }]]);
+  let compacted = false;
+  const deps: AgentDeps = {
+    provider,
+    providerId: "scripted",
+    modelId: "m",
+    tools: [],
+    systemInstruction: "sys",
+    idSeq: fixedIdSeq(),
+    modelProfileDir: profileDir,
+    onContextCompaction: () => {
+      compacted = true;
+    },
+    ...overrides,
+  };
+  await runAgentTurn(collectingIo().io, deps, [...seeded], "new question");
+  return { compacted, window: agentContextWindow(deps) };
+}
+
+test("an operator window wins over a smaller live figure and over a larger one", async () => {
+  await setModelProfileField("scripted", "m", { field: "contextLength", value: 200 }, profileDir);
+  expect(await turnWith({ contextWindow: 1_000_000 })).toEqual({ compacted: true, window: 200 });
+
+  await setModelProfileField("scripted", "m", { field: "contextLength", value: 1_000_000 }, profileDir);
+  expect(await turnWith({ getContextWindow: () => 200 })).toEqual({ compacted: false, window: 1_000_000 });
+});
+
+test("a live figure wins over a curated window", async () => {
+  const model = { providerId: "anthropic", modelId: "claude-haiku-4-5" };
+  expect(await turnWith({ ...model, getContextWindow: () => 200 })).toEqual({ compacted: true, window: 200 });
+});
+
+test("a curated window arms compaction while there is no live figure", async () => {
+  // Past 85% of the curated 200K window: ~180K tokens of history.
+  const seeded = [1, 2, 3, 4, 5].flatMap((n): NormalizedMessage[] => [
+    { role: "user", content: `old question ${n} `.padEnd(72_000, "q"), provenance: "project" },
+    { role: "assistant", content: `old answer ${n} `.padEnd(72_000, "a"), provenance: "model" },
+  ]);
+  const model = { providerId: "anthropic", modelId: "claude-haiku-4-5", getContextWindow: () => undefined };
+  expect(await turnWith(model, seeded)).toEqual({ compacted: true, window: 200_000 });
+});
+
+test("an operator context.compactAt moves the compaction boundary both ways", async () => {
+  const seeded = [1, 2, 3, 4, 5].flatMap(bigTurn);
+  const tokens = estimateRequestTokens([...seeded, { content: "new question" }], "sys", []);
+  const halfFull = { contextWindow: tokens * 2 };
+  const nearlyFull = { contextWindow: Math.ceil(tokens / 0.9) };
+  expect((await turnWith(halfFull, seeded)).compacted).toBe(false);
+  expect((await turnWith(nearlyFull, seeded)).compacted).toBe(true);
+
+  await setModelCapabilityField("scripted", "m", { path: "context.compactAt", value: 0.4 }, profileDir);
+  expect((await turnWith(halfFull, seeded)).compacted).toBe(true);
+
+  await setModelCapabilityField("scripted", "m", { path: "context.compactAt", value: 1 }, profileDir);
+  expect((await turnWith(nearlyFull, seeded)).compacted).toBe(false);
 });

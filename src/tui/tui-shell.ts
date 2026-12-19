@@ -62,6 +62,7 @@ import type { AgentDeps, AgentIO } from "../commands/agent";
 import { beginRewindableTurn } from "../commands/rewindable-turn";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
+  agentCompactAt,
   agentContextWindow,
   describeReasoningEffortSource,
   describeRoundLimit,
@@ -376,6 +377,7 @@ import {
   testProviderConnection,
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
+import { withSessionContextWindow } from "../harness/routing/session-capability";
 import {
   describeCatalogStatus,
   formatCatalogAge,
@@ -7931,7 +7933,7 @@ export async function launchTuiAgentShell(opts: {
       });
       liveSession = persisted.handle;
       paintSessionHeader();
-      io.onSystem?.(`context 85% of window — compacted ${r.removed} messages\n`);
+      io.onSystem?.(`context ${Math.round(agentCompactAt(deps) * 100)}% of window — compacted ${r.removed} messages\n`);
     };
     // Flow 267: attach the callback above to the deps this session already
     // built (`onContextCompaction` needs `history`/`archive`/`liveSession`,
@@ -8755,7 +8757,7 @@ export async function launchTuiAgentShell(opts: {
           version: packageJson.version,
           usage: lastUsage,
           estimateTokens: estimateContextTokens(history),
-          limits,
+          limits: withSessionContextWindow(limits, { providerId: currentSel.provider, modelId: currentSel.model, dir: deps.modelProfileDir }),
           sessionText: history.map((message) => message.content).join("\n"),
           workspaces,
           flows,

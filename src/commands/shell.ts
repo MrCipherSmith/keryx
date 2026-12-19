@@ -167,6 +167,7 @@ import {
   isSessionInfoCommand,
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
+import { withSessionContextWindow } from "../harness/routing/session-capability";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
@@ -232,6 +233,7 @@ import {
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
   resolveReasoningEffort,
+  agentCompactAt,
   runAgentTurn,
   scrubControlNonceFromHistory,
 } from "./agent";
@@ -1147,11 +1149,14 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
               selection: { provider: providerName, model: modelName },
               version: packageJson.version,
               estimateTokens: estimateContextTokens(history),
-              limits: await loadSessionLimits({
-                provider: providerName,
-                model: modelName,
-                ...(baseUrl !== undefined ? { baseUrl } : {}),
-              }),
+              limits: withSessionContextWindow(
+                await loadSessionLimits({
+                  provider: providerName,
+                  model: modelName,
+                  ...(baseUrl !== undefined ? { baseUrl } : {}),
+                }),
+                { providerId: providerName, modelId: modelName },
+              ),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
               flows,
@@ -2487,7 +2492,7 @@ export async function runAgentRepl(
         model: deps.modelId,
       });
       live = persisted.handle;
-      agentIo.onSystem?.(`context 85% of window — compacted ${r.removed} messages\n`);
+      agentIo.onSystem?.(`context ${Math.round(agentCompactAt(deps) * 100)}% of window — compacted ${r.removed} messages\n`);
     },
   };
   // The session lease this REPL holds (specification §6), mirrored into the
@@ -3197,10 +3202,13 @@ export async function runAgentRepl(
               version: packageJson.version,
               usage: lastUsage,
               estimateTokens: estimateContextTokens(history),
-              limits: await loadSessionLimits({
-                provider: deps.providerId,
-                model: deps.modelId,
-              }),
+              limits: withSessionContextWindow(
+                await loadSessionLimits({
+                  provider: deps.providerId,
+                  model: deps.modelId,
+                }),
+                { providerId: deps.providerId, modelId: deps.modelId, dir: deps.modelProfileDir },
+              ),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
               flows,
@@ -4640,6 +4648,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           jobRegistry,
           ...(resetSubagentBudget !== undefined ? { resetSubagentBudget } : {}),
           getContextWindow: limits.getContextWindow,
+          ...(runtime.cacheDir !== undefined ? { modelProfileDir: runtime.cacheDir } : {}),
           ...(Object.keys(resolvedModelParams).length > 0 ? { modelParams: resolvedModelParams } : {}),
           ...((): { hooks: ShellHookContext } | Record<string, never> => {
             const h = getShellHooks();
@@ -5245,6 +5254,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // provider/model this whole readline session was started with — no
         // rebuild-on-switch path exists in this branch, unlike the TUI).
         ...(Object.keys(initialModelParams).length > 0 ? { modelParams: initialModelParams } : {}),
+        ...(runtime.cacheDir !== undefined ? { modelProfileDir: runtime.cacheDir } : {}),
         ...(shellHooks !== undefined ? { hooks: shellHooks } : {}),
       };
       // The instruction is built from the roster it describes, so it never

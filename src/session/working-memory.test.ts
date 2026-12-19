@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { estimateMessageTokens } from "../harness/provider/context-guard";
+import { resolveModelCapability } from "../harness/routing/model-capability-resolve";
 import { anchorsAnnouncement, foldAnchorsState } from "./anchors-announce";
 import {
   BOUNDED_KEEP_ROUNDS,
@@ -26,6 +27,9 @@ import {
 import { renderAnchorsBlock, type Slate } from "./slate";
 import { buildSlateFrame, isSlateFrameMessage, renderMemoryFrame, MEMORY_FRAME_HEADER } from "./slate-frame";
 import { atPlanBoundary, buildWorkingMemoryInstruction, lastNoteStep, leavingNotice, rewriteWorkingMemory, workingMemoryState } from "./working-memory";
+
+/** The curated-rows-only profile of a provider: no stored values, no live report. */
+const profileFor = (providerId: string) => resolveModelCapability({ providerId, modelId: "some-model" });
 
 const NONCE = "n0nce123";
 const scrub = (t: string): string => t.split(NONCE).join("[scrubbed]");
@@ -364,7 +368,7 @@ test("an applied rewrite hands back a pointer that names the count and how to fi
     slate: slate(),
     frame: { nonce: NONCE, scrub, ts: "t" },
     contextWindow: 128_000,
-    providerId: "openai-codex",
+    profile: profileFor("openai-codex"),
     remainingRounds: 30,
     atPlanBoundary: false,
     forced: true,
@@ -427,7 +431,20 @@ test("a forced rewrite (the window would overflow) is applied whatever it costs"
 test("a provider with no cache discount always rewrites when there is something to save", () => {
   const d = decideRewrite({ kind: "pack", savedTokens: 50, invalidatedTokens: 1_000_000, remainingRounds: 1, cachedRatio: 1 });
   expect(d.apply).toBe(true);
-  expect(cachedPriceRatio("anthropic")).toBeLessThan(cachedPriceRatio("some-compat-provider"));
+});
+
+test.each([
+  ["anthropic", 0.1],
+  ["openai", 0.25],
+  ["openai-codex", 0.25],
+  ["gemini", 0.25],
+  ["some-compat-provider", 0.5],
+])("the gate's cached-price ratio for %s is %d", (providerId, ratio) => {
+  expect(cachedPriceRatio(profileFor(providerId))).toBe(ratio);
+});
+
+test("a profile that could not be loaded gives the 0.5 fallback", () => {
+  expect(cachedPriceRatio(undefined)).toBe(0.5);
 });
 
 test("remaining rounds follow the plan, capped by the round budget", () => {
@@ -497,7 +514,7 @@ test("rewriteWorkingMemory applies a worthwhile batch as one rewrite and reports
     slate: slate({ notes: { n: { text: "note", ts: "t" } } }),
     frame: frameOpts,
     contextWindow: 128_000,
-    providerId: "openai-codex",
+    profile: profileFor("openai-codex"),
     remainingRounds: 12,
     atPlanBoundary: false,
     forced: false,
@@ -522,7 +539,7 @@ test("rewriteWorkingMemory skips a cheap batch under a steep cache discount and 
     slate: slate(),
     frame: frameOpts,
     contextWindow: 128_000,
-    providerId: "anthropic",
+    profile: profileFor("anthropic"),
     remainingRounds: 2,
     atPlanBoundary: false,
   };
@@ -548,7 +565,7 @@ test("rewriteWorkingMemory with a big saving applies on its own, and the next ba
     slate: slate({ notes: { n: { text: "note", ts: "t" } } }),
     frame: frameOpts,
     contextWindow: 128_000,
-    providerId: "openai-codex",
+    profile: profileFor("openai-codex"),
     remainingRounds: 12,
     atPlanBoundary: false,
     forced: false,

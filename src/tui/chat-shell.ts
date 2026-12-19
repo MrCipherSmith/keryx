@@ -38,6 +38,7 @@ import type { ShellDeps, ShellIO } from "../commands/shell-types";
 import type { DetectedProvider } from "../commands/select";
 import { commandsForMode, filterCommands, isHistoryCommand } from "../commands/agent-commands";
 import { loadSessionLimits } from "../commands/model-limits";
+import { withSessionContextWindow } from "../harness/routing/session-capability";
 import { saveShellConfig } from "../lib/shell-config";
 import { summarizeSubmittedLine } from "../lib/md-blocks";
 import { latestSession } from "../session";
@@ -589,7 +590,7 @@ export async function mountChatShell(
           selection,
           version: packageJson.version,
           estimateTokens: estimateContextTokens(seen),
-          limits,
+          limits: withSessionContextWindow(limits, { providerId: selection.provider, modelId: selection.model }),
           sessionText: seen.map((message) => message.content).join("\n"),
           workspaces,
           flows,

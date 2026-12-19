@@ -46,6 +46,7 @@ import {
 } from "../../src/session/rewrite-gate";
 import { renderAnchorsBlock, type Slate, type SlateAnchors, type SlateNote, type TrailEntry } from "../../src/session/slate";
 import { rewriteWorkingMemory } from "../../src/session/working-memory";
+import { resolveModelCapability } from "../../src/harness/routing/model-capability-resolve";
 
 /** Model and window of the real session (openai-codex/gpt-6.1-sol). */
 export const REPLAY_MODEL = "openai-codex/gpt-6.1-sol";
@@ -510,6 +511,8 @@ export async function replayBounded(session: SyntheticSession, sessionDir?: stri
     const thresholds = pruneThresholdsForWindow(window);
     const nonce = "replaynonce";
     const frame = { nonce, scrub: (t: string): string => t.split(nonce).join("[nonce]") };
+    // Curated rows only, so a replay does not depend on the machine's stored profiles.
+    const profile = resolveModelCapability({ providerId: "openai-codex", modelId: "gpt-5.6" });
     let roundIndex = 0;
 
     for (const step of session.steps) {
@@ -531,7 +534,7 @@ export async function replayBounded(session: SyntheticSession, sessionDir?: stri
           slate,
           frame,
           contextWindow: window,
-          providerId: "openai-codex",
+          profile,
           remainingRounds: estimateRemainingRounds({ round: roundIndex, maxRounds: 150 }),
           atPlanBoundary: false,
           forced,
@@ -549,7 +552,7 @@ export async function replayBounded(session: SyntheticSession, sessionDir?: stri
                 savedTokens: plan.savedTokens,
                 invalidatedTokens: tokensOf(h.slice(firstChangedIndex(plan, h))),
                 remainingRounds: estimateRemainingRounds({ round: roundIndex, maxRounds: 150 }),
-                cachedRatio: cachedPriceRatio("openai-codex"),
+                cachedRatio: cachedPriceRatio(profile),
                 forced,
               }).apply,
           });

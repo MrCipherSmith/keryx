@@ -1,0 +1,72 @@
+// ADR-0001 model profiles, flow P2: what a running session reads from the
+// capability profile — the context window, the compaction point and the profile
+// behind them — from one place, so the agent loop and `/status` show the same
+// figures.
+import { DEFAULT_COMPACT_AT } from "../provider/context-guard";
+import type { ModelCapabilityProfile } from "./model-capability";
+import { loadModelCapabilityProfile } from "./model-capability-resolve";
+
+export interface SessionCapabilityInput {
+  readonly providerId: string;
+  readonly modelId: string;
+  /** What the host's live probe (or its own setting) says now; `undefined` while unknown. */
+  readonly liveWindow?: number | undefined;
+  /** Config dir holding `model-profiles.json`; default = the real one. */
+  readonly dir?: string | undefined;
+}
+
+export interface SessionCapability {
+  /** `undefined` when no layer knows it: nothing compacts on a guessed window. */
+  readonly contextWindow: number | undefined;
+  readonly compactAt: number;
+  /** Absent when the stored profiles could not be loaded. */
+  readonly profile: ModelCapabilityProfile | undefined;
+}
+
+// The window is asked for many times per round and from TUI rendering, and the
+// store is large, so one answer is kept per owner until an input changes.
+const cache = new WeakMap<object, { readonly key: string; readonly value: SessionCapability }>();
+
+export function resolveSessionCapability(
+  owner: object,
+  input: SessionCapabilityInput,
+  load: typeof loadModelCapabilityProfile = loadModelCapabilityProfile,
+): SessionCapability {
+  const { providerId, modelId, liveWindow, dir } = input;
+  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null]);
+  const cached = cache.get(owner);
+  if (cached?.key === key) return cached.value;
+
+  let value: SessionCapability;
+  try {
+    const profile = load(providerId, modelId, {
+      ...(dir !== undefined ? { dir } : {}),
+      ...(liveWindow !== undefined ? { reported: { "context.window": liveWindow } } : {}),
+    });
+    const { window, compactAt } = profile.context;
+    value = {
+      contextWindow: window.value === "unknown" ? undefined : window.value,
+      compactAt: compactAt.value === "unknown" ? DEFAULT_COMPACT_AT : compactAt.value,
+      profile,
+    };
+  } catch {
+    value = { contextWindow: liveWindow, compactAt: DEFAULT_COMPACT_AT, profile: undefined };
+  }
+  cache.set(owner, { key, value });
+  return value;
+}
+
+/**
+ * A live `/status` limits snapshot with its window replaced by the one the agent
+ * loop uses (absent when unknown). `contextSource` stays only while it still
+ * describes the figure shown.
+ */
+export function withSessionContextWindow<L extends { contextWindow?: number; contextSource?: unknown }>(
+  limits: L,
+  input: Omit<SessionCapabilityInput, "liveWindow">,
+): L {
+  const { contextWindow } = resolveSessionCapability(limits, { ...input, liveWindow: limits.contextWindow });
+  if (contextWindow === limits.contextWindow) return limits;
+  const { contextWindow: _window, contextSource: _source, ...rest } = limits;
+  return (contextWindow === undefined ? rest : { ...rest, contextWindow }) as L;
+}
