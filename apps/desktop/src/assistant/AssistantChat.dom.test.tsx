@@ -198,6 +198,12 @@ class FakeAssistant {
     this.update(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
   }
 
+  /** keryx's request registry settled one of its requests (`KERYX_REQUEST_REGISTRY=1`): only the registry event, no cancel. */
+  settleRequest(sessionId: string, requestId: string, state: "answered" | "withdrawn" | "expired" | "open") {
+    if (state !== "open") this.pending.delete(requestId);
+    this.update(sessionId, { sessionUpdate: "_keryx/request", requestId, request: { id: "reg-1", kind: "question", state, settled: { to: state, by: "keryx", where: "keryx", at: "2026-12-19T10:00:00.000Z" } } });
+  }
+
   /** The agent process exits under the current owner. */
   exit(code: number, stderrTail = "") {
     this.running = false;
@@ -547,6 +553,40 @@ test("a question keryx closed elsewhere (its wait ran out) drops its card from t
   // Like a `$/cancel_request` drop: never an option the operator did not pick (keryx drops the crossing word).
   expect(fake.answers).toHaveLength(1);
   expect(fake.answers[0]).toMatchObject({ id, result: { outcome: { outcome: "cancelled" } } });
+});
+
+test("registry: a question the request registry settled drops its card on the registry event alone; an open one stays", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("_keryx/ask_user", { sessionId: "chat-1", question: "Which format?", options: [{ label: "A", description: "" }, { label: "B", description: "" }], multiSelect: false });
+  await waitFor(() => document.body.querySelector(".ask-card") !== null);
+  // An `open` event (or one for another session) is not a close.
+  fake.settleRequest("chat-1", id, "open");
+  fake.settleRequest("chat-2", id, "withdrawn");
+  await settle();
+  expect(document.body.querySelector(".ask-card")).not.toBeNull();
+  fake.settleRequest("chat-1", id, "withdrawn");
+  await waitFor(() => document.body.querySelector(".ask-card") === null);
+  await settle();
+  // No `$/cancel_request` was needed; the only word back is the card's own cancel, never an option.
+  expect(fake.answers).toHaveLength(1);
+  expect(fake.answers[0]).toMatchObject({ id, result: { outcome: "cancelled" } });
+});
+
+test("registry: an answered event after the operator answered changes nothing", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+  await React.act(async () => allow.click());
+  await waitFor(() => fake.answers.length === 1);
+  fake.settleRequest("chat-1", id, "answered");
+  await settle();
+  expect(fake.answers).toHaveLength(1);
+  expect(fake.answers[0]).toMatchObject({ id, result: { outcome: { outcome: "selected", optionId: "allow" } } });
 });
 
 test("send_to_project is answered through Desktop's forward", async () => {
