@@ -10,6 +10,7 @@ import { ContainedWriteError } from "../lib/contained-write";
 import { memoryCommand } from "./memory";
 import { defaultEntrypointTargets } from "../rules/entrypoint-targets";
 import { initCommand } from "./init";
+import { gdgraphCommand } from "./gdgraph";
 import { updateCommand } from "./update";
 
 // Round-1 finding T-001: the retired-rule warning print was tested only at
@@ -762,6 +763,30 @@ describe("flow 361: ignore rules go to info/exclude", () => {
       // `.keryx/sandbox-policy.json` is a project file init creates; nothing else shows up.
       expect(gitInEntrypointRepo(root, ["status", "--porcelain"])).toBe("?? .keryx/\n");
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  // `.keryx/` (the sandbox-policy skeleton) stays untracked after init by
+  // design; graph freshness must not read it as "the source tree moved".
+  test("init then gdgraph build then query prints no stale-graph note", async () => {
+    const root = await committedRepo("keryx-init-gdgraph-fresh-", { "index.js": "module.exports = require('./lib');\n", "lib.js": "module.exports = 1;\n" });
+    const { logs, restore } = captureInitConsoleLog();
+    try {
+      await withCwd(root, async () => {
+        await initCommand(ENTRYPOINT_INIT_ARGS);
+        await gdgraphCommand(["build"]);
+        logs.length = 0;
+        await gdgraphCommand(["query", "cycles"]);
+      });
+      restore();
+      expect(gitInEntrypointRepo(root, ["status", "--porcelain"])).toContain("?? .keryx/");
+      const output = logs.join("\n");
+      expect(output).not.toContain("repo moved since the last graph build");
+      expect(output).not.toContain(".keryx/");
+    } finally {
+      restore();
+      process.exitCode = 0;
       await rm(root, { recursive: true, force: true });
     }
   }, 120_000);
