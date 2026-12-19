@@ -76,8 +76,9 @@ const literalLength = (glob: string): number => glob.replaceAll("*", "").length;
 function specificity(row: CuratedCapabilityRow): readonly number[] {
   return [
     row.model.includes("*") ? 0 : 1,
-    row.modelTest === undefined ? 0 : 1,
     literalLength(row.model),
+    // Only between equal globs: a regex narrows `*`, it does not outrank a longer literal pattern.
+    row.modelTest === undefined ? 0 : 1,
     row.provider.includes("*") ? 0 : 1,
     literalLength(row.provider),
     row.host === undefined ? 0 : 1,
