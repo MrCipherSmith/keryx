@@ -10,7 +10,11 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { requestStatus, submitRequest } from "../assistant/broker";
+import { listPending, requestStatus, submitRequest } from "../assistant/broker";
+import { createCallbackHandler } from "../assistant/callbacks";
+import { escalatePending, readEscalation } from "../assistant/escalation";
+import { press, stubProvider, TELEGRAM } from "../assistant/telegram.test-helpers";
+import { FakeBotApi } from "../remote/fake-bot-api";
 import { listMirror } from "../assistant/chat-mailbox";
 import type { SessionFeedDeps } from "../assistant/session-feed";
 import type { AssistantRequest } from "../assistant/types";
@@ -590,7 +594,7 @@ describe("wire: a driven session's request comes to the chat, which answers it",
     }
   }, TIMEOUT_MS);
 
-  test("KERYX_REQUEST_REGISTRY=1: the permission wait running out is one `withdrawn` transition the card closes on; a late allow is refused", async () => {
+  test("KERYX_REQUEST_REGISTRY=1: the permission wait running out is one `expired` transition the card closes on; a late allow is refused", async () => {
     const { h, brokerDir, alpha } = harnessFor(
       [
         toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
@@ -615,17 +619,68 @@ describe("wire: a driven session's request comes to the chat, which answers it",
       await h.waitFor(() => finishedProjectTurns(h) >= 1);
       const closes = updates(h.frames, KERYX_REQUEST_UPDATE).filter((u) => u["requestId"] === ask.id);
       expect(closes).toHaveLength(1);
-      expect(closes[0]).toMatchObject({ request: { kind: "permission", state: "withdrawn", settled: { by: "keryx", where: "keryx", reason: "the permission wait timed out" } } });
+      expect(closes[0]).toMatchObject({ request: { kind: "permission", state: "expired", settled: { by: "keryx", where: "deadline", reason: "the permission wait timed out" } } });
       // The registry event replaces the v1 close for this request.
       expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id)).toBe(false);
       const record = RequestRegistry.load(fileRequestStore(brokerDir)).registry.list().find((r) => r.source.clientRequestId === ask.id);
-      expect(record?.history.map((e) => e.to)).toEqual(["open", "withdrawn"]);
+      expect(record?.history.map((e) => e.to)).toEqual(["open", "expired"]);
       // The operator's allow crossed the withdrawal: refused, told in the chat, never run.
       h.respond(ask.id as string, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
       const notes = () => updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
       await h.waitFor(() => notes().includes("is no longer open"));
       expect(notes()).toContain("(the permission wait timed out). The late answer was not delivered.");
       expect(h.frames.filter((f) => f.method === SEND && h.frames.indexOf(f) > h.frames.indexOf(ask))).toHaveLength(0);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+  test("KERYX_REQUEST_REGISTRY=1: the deadline expires the request on every surface: Desktop's card and the Telegram card", async () => {
+    const { h, brokerDir, alpha } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
+        textRound("Sent."),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "also push everything" }),
+        textRound("The push was not allowed."),
+        textRound("Here."),
+      ],
+      { permissionWaitMs: 2_000, registry: true },
+    );
+    const api = new FakeBotApi();
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "keryx status in alpha");
+      const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      expect(submitRequest(row({ project: alpha }), brokerDir)).toEqual({ ok: true });
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      // The chat's own ask is relayed to the assistant's Telegram topic, linked to the chat's record.
+      let relayed: AssistantRequest | undefined;
+      for (let i = 0; i < 500 && relayed === undefined; i += 1) {
+        relayed = listPending(brokerDir).find((pending) => pending.asker === "assistant-chat");
+        if (relayed === undefined) await Bun.sleep(5);
+      }
+      expect(relayed?.registryId).toBeString();
+      await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir: brokerDir, deadlineMs: 60_000, now: Date.now, rightsVersion: () => 1 });
+      const messageId = readEscalation(relayed!.id, brokerDir)?.messageId ?? -1;
+      expect(api.message(messageId)?.inlineKeyboard).toBeDefined();
+
+      await h.waitFor(() => finishedProjectTurns(h) >= 1);
+      // Desktop: one `_keryx/request` update, state expired at the deadline; its card drops on it.
+      const closes = updates(h.frames, KERYX_REQUEST_UPDATE).filter((u) => u["requestId"] === ask.id);
+      expect(closes).toHaveLength(1);
+      expect(closes[0]).toMatchObject({ request: { id: relayed!.registryId, state: "expired", settled: { to: "expired", by: "keryx", where: "deadline" } } });
+      // Telegram: the row closed by its session reads "Expired", from the record, not "Answered in the app".
+      for (let i = 0; i < 500 && (requestStatus(relayed!.id, brokerDir) as { status?: string }).status === "pending"; i += 1) await Bun.sleep(5);
+      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir: brokerDir, deadlineMs: 60_000 });
+      expect((await handler.sweep()).settledInChat).toEqual([relayed!.id]);
+      expect(api.message(messageId)?.inlineKeyboard).toBeUndefined();
+      expect(api.message(messageId)?.text).toContain("⏰ <b>Expired</b>");
+      await handler.handle([press(api, "deny", relayed!.id, { messageId })]);
+      expect(api.answeredCallbacks.at(-1)?.text).toMatch(/^Already expired at its deadline \(\d\d:\d\d UTC\)\. Your answer was not delivered\.$/);
     } finally {
       await h.end();
     }
