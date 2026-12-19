@@ -222,6 +222,11 @@ class FakeAssistant {
     this.update(sessionId, { sessionUpdate: "_keryx/assistant/project_turn", phase: "started", turnId });
   }
 
+  /** The text of that turn, as keryx streams it: a project session's reply handed to the assistant. */
+  projectReplyText(sessionId: string, text: string) {
+    this.update(sessionId, { sessionUpdate: "user_message_chunk", content: { type: "text", text } });
+  }
+
   /** That turn ends. */
   finishProjectTurn() {
     const turn = this.projectTurn;
@@ -1271,4 +1276,25 @@ test("D-F05: a stored session that fails to load for another reason is kept, not
   await waitFor(ready(view));
   expect(fake.loads.at(-1)).toBe("chat-keep");
   expect(fake.storedId).toBe("chat-keep");
+});
+
+// AV-0.4: a project session's reply relayed into the chat is not the owner's message, so it has no Edit.
+test("AV-0.4: a project session's reply has no Edit action, the owner's own message keeps it", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  await type(view.el, "ask the project");
+  await waitFor(() => fake.prompts.includes("ask the project"));
+  await React.act(async () => {
+    fake.startProjectTurn(fake.storedId!);
+    fake.projectReplyText(fake.storedId!, "The project says: done");
+  });
+  await waitFor(() => text(view.el).includes("The project says: done"));
+  expect(text(view.el)).toContain("Reply from a project session");
+  const rows = Array.from(view.el.querySelectorAll(".turn-user"));
+  const edits = (row: Element) => Array.from(row.querySelectorAll("button")).filter((b) => b.getAttribute("aria-label") === "Edit message");
+  const reply = rows.find((r) => r.textContent?.includes("The project says: done"))!;
+  const own = rows.find((r) => r.textContent?.includes("ask the project"))!;
+  expect(edits(reply)).toHaveLength(0);
+  expect(edits(own)).toHaveLength(1);
 });

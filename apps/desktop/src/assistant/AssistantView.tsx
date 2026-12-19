@@ -27,6 +27,8 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
   const chat = useAssistantChat(chatHost, chatOptions);
   const shown = useRef(visible);
   const { attach, status } = chat;
+  // What the chat hears (a message, a turn starting or ending) can change the sessions and requests the panel shows.
+  const chatSignal = `${chat.state.items.length}:${chat.state.busy}`;
   // New chat on a chat that has messages asks first (review r2 F-044); an empty chat starts without asking.
   const [confirming, setConfirming] = useState(false);
   const startNewChat = () => {
@@ -60,7 +62,7 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
       </div>
       <div className="assistant-layout">
         <AssistantChat chat={chat} visible={visible} />
-        <AssistantStatus load={load} pollMs={pollMs} visible={visible} onOpenSettings={onOpenSettings} />
+        <AssistantStatus load={load} pollMs={pollMs} visible={visible} refreshSignal={chatSignal} onOpenSettings={onOpenSettings} />
       </div>
       {confirming && visible ? (
         <Dialog
