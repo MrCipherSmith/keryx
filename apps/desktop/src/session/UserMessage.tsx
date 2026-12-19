@@ -82,8 +82,9 @@ export const UserMessage = memo(function UserMessage({ message: text, context, o
       </div>
       {draft === null ? (
         <div className="user-msg-actions" role="group" aria-label="Message actions">
-          <IconButton ref={editButton} type="button" size="sm" label="Edit message" aria-describedby={unavailable ? noteId : failed ? failedId : undefined} title={unavailable ? CANNOT_RESEND : !onEdit && editBlocked ? editBlocked : "Edit and resend"}
-            disabled={!onEdit || unavailable} onClick={() => setDraft(text)}><Icon name="pencil" size={14} /></IconButton>
+          {/* A project session's reply is not the owner's text: it is not theirs to edit or resend. */}
+          {source === "project" ? null : <IconButton ref={editButton} type="button" size="sm" label="Edit message" aria-describedby={unavailable ? noteId : failed ? failedId : undefined} title={unavailable ? CANNOT_RESEND : !onEdit && editBlocked ? editBlocked : "Edit and resend"}
+            disabled={!onEdit || unavailable} onClick={() => setDraft(text)}><Icon name="pencil" size={14} /></IconButton>}
           <IconButton type="button" size="sm" label="Copy message" title="Copy message"
             onClick={() => void copy()}><Icon name="copy" size={14} /></IconButton>
         </div>

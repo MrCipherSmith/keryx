@@ -35,6 +35,11 @@ export interface AssistantStatusProps {
   answer?: (requestId: string, decision: PendingDecision, text?: string) => Promise<unknown>;
   /** The view is on screen. A retained, hidden view does not poll; showing it again reads once. */
   visible?: boolean;
+  /**
+   * Changes whenever the chat beside the panel hears something (a message, a turn starting or ending): the panel reads
+   * again at once instead of waiting for its next poll. The first value is not a change.
+   */
+  refreshSignal?: unknown;
   /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
   onOpenSettings?: () => void;
   /** Reads the history; the platform call unless a test or host gives its own. */
@@ -49,7 +54,7 @@ export interface AssistantStatusProps {
  */
 export function AssistantStatus({
   load = assistantStatus, pollMs = POLL_MS, loadPending = assistantPending, pendingPollMs = PENDING_POLL_MS, answer = assistantAnswer,
-  visible = true, onOpenSettings, loadHistory,
+  visible = true, refreshSignal, onOpenSettings, loadHistory,
 }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [pending, setPending] = useState<PendingView[]>([]);
@@ -161,6 +166,15 @@ export function AssistantStatus({
     shown.current = visible;
     if (visible && !was) void refresh();
   }, [visible, refresh]);
+
+  const lastSignal = useRef(refreshSignal);
+  useEffect(() => {
+    if (Object.is(lastSignal.current, refreshSignal)) return;
+    lastSignal.current = refreshSignal;
+    // A read already running covers the change; a hidden view reads once when it shows again.
+    if (inFlight.current || !shown.current || document.visibilityState !== "visible") return;
+    void refresh();
+  }, [refreshSignal, refresh]);
 
   const telegram = status ? telegramLine(status.telegram) : null;
   const live = open ? pending.find((p) => p.id === open.id) : undefined;
