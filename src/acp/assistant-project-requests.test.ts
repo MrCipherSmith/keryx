@@ -32,7 +32,8 @@ import {
 } from "./assistant-project-requests";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE } from "./protocol";
+import { ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE } from "./protocol";
+import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { callsOf, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
@@ -426,7 +427,7 @@ describe("the request turn's prompt", () => {
 
 // ---- wire ---------------------------------------------------------------------------------------------------------
 
-function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number; askUser?: boolean } = {}) {
+function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number; askUser?: boolean; registry?: boolean } = {}) {
   const base = tempDir("keryx-project-requests-");
   const configDir = path.join(base, "config");
   mkdirSync(configDir);
@@ -446,7 +447,7 @@ function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { env: {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
+      assistant: { env: extra.registry === true ? { KERYX_REQUEST_REGISTRY: "1" } : {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
     },
   });
   return { h, alpha, brokerDir, requests: recorded.requests };
@@ -589,6 +590,46 @@ describe("wire: a driven session's request comes to the chat, which answers it",
     }
   }, TIMEOUT_MS);
 
+  test("KERYX_REQUEST_REGISTRY=1: the permission wait running out is one `withdrawn` transition the card closes on; a late allow is refused", async () => {
+    const { h, brokerDir, alpha } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
+        textRound("Sent."),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "also push everything" }),
+        textRound("The push was not allowed."),
+        textRound("Here."),
+      ],
+      { permissionWaitMs: 150, registry: true },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "keryx status in alpha");
+      const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      expect(submitRequest(row({ project: alpha }), brokerDir)).toEqual({ ok: true });
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      await h.waitFor(() => finishedProjectTurns(h) >= 1);
+      const closes = updates(h.frames, KERYX_REQUEST_UPDATE).filter((u) => u["requestId"] === ask.id);
+      expect(closes).toHaveLength(1);
+      expect(closes[0]).toMatchObject({ request: { kind: "permission", state: "withdrawn", settled: { by: "keryx", where: "keryx", reason: "the permission wait timed out" } } });
+      // The registry event replaces the v1 close for this request.
+      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id)).toBe(false);
+      const record = RequestRegistry.load(fileRequestStore(brokerDir)).registry.list().find((r) => r.source.clientRequestId === ask.id);
+      expect(record?.history.map((e) => e.to)).toEqual(["open", "withdrawn"]);
+      // The operator's allow crossed the withdrawal: refused, told in the chat, never run.
+      h.respond(ask.id as string, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+      const notes = () => updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
+      await h.waitFor(() => notes().includes("is no longer open"));
+      expect(notes()).toContain("(the permission wait timed out). The late answer was not delivered.");
+      expect(h.frames.filter((f) => f.method === SEND && h.frames.indexOf(f) > h.frames.indexOf(ask))).toHaveLength(0);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
   test("the operator's own answer to a request of their own turn is relayed only through the confirmation card, and written as theirs", async () => {
     const { h, brokerDir, alpha } = harnessFor([
       toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),

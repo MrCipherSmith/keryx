@@ -1,8 +1,9 @@
-// keryx's request registry as the assistant chat hears it (assistant v2 P2, slice 1; keryx
+// keryx's request registry as Desktop hears it (assistant v2 P2; keryx
 // docs/decisions/assistant-v2/ADR-0001-request-registry.md). Behind `KERYX_REQUEST_REGISTRY=1` keryx announces each
-// settled request once as a `_keryx/request` session update; the chat drops the card it raised for that request.
+// settled question or permission request once as a `_keryx/request` session update; the view that raised the card
+// (the assistant chat since slice 1, a project session's view since slice 2) drops it.
 
-import type { SessionUpdate } from "../acp/types";
+import type { SessionUpdate } from "./types";
 
 export const REQUEST_REGISTRY_UPDATE = "_keryx/request";
 

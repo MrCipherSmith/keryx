@@ -1,12 +1,14 @@
-// The assistant chat's own `ask_user` through the request registry (assistant v2 P2, slice 1;
+// Owner-facing client requests through the request registry (assistant v2 P2;
 // docs/decisions/assistant-v2/ADR-0001-request-registry.md).
 //
-// Behind `KERYX_REQUEST_REGISTRY=1`, for the `assistant` profile only. The server tells this bridge when it mints a
-// `_keryx/ask_user` id (`opened`), how the client request ended (`settleFromOutcome`), and when it closes the request
-// itself (`settle`, from `closeClientRequest`). Every one of those is one registry transition; the registry's
-// `settled` event, not the call site, is what reaches the client: one `_keryx/request` session update the assistant
-// chat in Desktop drops its card on. A Desktop answer that arrives after the close is offered to the registry, which
-// refuses it with the state and where it was settled; the bridge hands that text to `refused` and nothing else.
+// Behind `KERYX_REQUEST_REGISTRY=1`. Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
+// `_keryx/ask_user` and `session/request_permission`: the assistant chat's records are `assistant-chat`, every other
+// profile's (a project session in Keryx Desktop) are `project-session`. The server tells this bridge when it mints a
+// request id (`opened`, `openedPermission`), how the client request ended (`settleFromOutcome`), and when it closes the
+// request itself (`settle`, from `closeClientRequest`). Every one of those is one registry transition; the registry's
+// `settled` event, not the call site, is what reaches the client: one `_keryx/request` session update the Desktop view
+// drops its card on. A Desktop answer that arrives after the close is offered to the registry, which refuses it with
+// the state and where it was settled; the bridge hands that text to `refused` and nothing else.
 
 import { ASK_USER_CANCEL, type AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { askUserAnswerFromResult } from "./ask-user";
@@ -34,31 +36,46 @@ export function ownerProcessAlive(owner: string): boolean {
   }
 }
 
-export interface AskUserRequestBridgeOptions {
+/** The source kinds whose requests live in one ACP process: nothing can answer them once that process has ended. */
+export const IN_PROCESS_SOURCE_KINDS = ["assistant-chat", "project-session"] as const;
+export type ClientRequestSourceKind = (typeof IN_PROCESS_SOURCE_KINDS)[number];
+
+export interface ClientRequestBridgeOptions {
   readonly registry: RequestRegistry;
+  /** What this connection's requests are: the assistant chat's own, or a project session's. */
+  readonly sourceKind?: ClientRequestSourceKind;
   /** Sends one session update to the client. */
   readonly sendUpdate: (sessionId: string, update: AcpSessionUpdate) => void;
   /** A late answer was refused: `message` names the state and where it was settled. */
   readonly refused: (sessionId: string, message: string) => void;
 }
 
-interface Tracked {
-  readonly recordId: string;
-  readonly sessionId: string;
-  readonly request: AskUserRequest;
+type Tracked =
+  | { readonly kind: "question"; readonly recordId: string; readonly sessionId: string; readonly request: AskUserRequest }
+  | { readonly kind: "permission"; readonly recordId: string; readonly sessionId: string };
+
+/** A permission answer that picked an option: an answer, whichever option it was (a reject is an answer too). */
+function selectedOption(result: unknown): string | undefined {
+  if (typeof result !== "object" || result === null || Array.isArray(result)) return undefined;
+  const outcome = (result as { outcome?: unknown }).outcome;
+  if (typeof outcome !== "object" || outcome === null) return undefined;
+  const { outcome: kind, optionId } = outcome as { outcome?: unknown; optionId?: unknown };
+  return kind === "selected" && typeof optionId === "string" ? optionId : undefined;
 }
 
-export class AskUserRequestBridge {
+export class ClientRequestBridge {
   /** Open records by the client request id they were raised with; an entry goes when its record settles. */
   private readonly tracked = new Map<string, Tracked>();
   private readonly unsubscribe: () => void;
+  readonly sourceKind: ClientRequestSourceKind;
 
-  constructor(private readonly options: AskUserRequestBridgeOptions) {
+  constructor(private readonly options: ClientRequestBridgeOptions) {
     const { registry } = options;
+    const sourceKind = (this.sourceKind = options.sourceKind ?? "assistant-chat");
     this.unsubscribe = registry.subscribe((event) => {
       const { record } = event;
       const clientRequestId = record.source.clientRequestId;
-      if (event.type !== "settled" || record.source.kind !== "assistant-chat" || record.owner !== registry.owner || clientRequestId === undefined) return;
+      if (event.type !== "settled" || record.source.kind !== sourceKind || record.owner !== registry.owner || clientRequestId === undefined) return;
       const settled = record.history.at(-1);
       options.sendUpdate(record.source.sessionId, {
         sessionUpdate: KERYX_REQUEST_UPDATE,
@@ -72,16 +89,30 @@ export class AskUserRequestBridge {
     return this.options.registry;
   }
 
-  /** The chat raised `_keryx/ask_user` `clientRequestId` for `request`: one open record. */
-  opened(sessionId: string, clientRequestId: string, request: AskUserRequest): void {
+  private get openedBy(): { by: string; where: string } {
+    return this.sourceKind === "assistant-chat" ? { by: "assistant", where: "assistant-chat" } : { by: "keryx", where: "project-session" };
+  }
+
+  /** The session raised `_keryx/ask_user` `clientRequestId` for `request`: one open record. */
+  opened(sessionId: string, clientRequestId: string, request: AskUserRequest, project?: string): void {
     const record = this.options.registry.open({
-      source: { kind: "assistant-chat", sessionId, clientRequestId },
+      source: { kind: this.sourceKind, sessionId, clientRequestId, ...(project ? { project } : {}) },
       kind: "question",
       question: { text: request.question, options: request.options.map((option) => ({ id: option.id, label: option.label })) },
-      by: "assistant",
-      where: "assistant-chat",
+      ...this.openedBy,
     });
-    this.tracked.set(clientRequestId, { recordId: record.id, sessionId, request });
+    this.tracked.set(clientRequestId, { kind: "question", recordId: record.id, sessionId, request });
+  }
+
+  /** The session raised `session/request_permission` `clientRequestId` for the call titled `title`: one open record. */
+  openedPermission(sessionId: string, clientRequestId: string, title: string, project?: string): void {
+    const record = this.options.registry.open({
+      source: { kind: this.sourceKind, sessionId, clientRequestId, ...(project ? { project } : {}) },
+      kind: "permission",
+      permission: { title },
+      ...this.openedBy,
+    });
+    this.tracked.set(clientRequestId, { kind: "permission", recordId: record.id, sessionId });
   }
 
   /** Whether `clientRequestId` names a record this bridge opened and that is still open. */
@@ -97,12 +128,17 @@ export class AskUserRequestBridge {
     return this.options.registry.settle(tracked.recordId, to, actor).ok;
   }
 
+  /** Whether a client result for `tracked` is a real answer (not a decline or a dismissal). */
+  private isAnswer(tracked: Tracked, result: unknown): boolean {
+    return tracked.kind === "question" ? askUserAnswerFromResult(result, tracked.request) !== ASK_USER_CANCEL : selectedOption(result) !== undefined;
+  }
+
   /** How the client request ended, as a transition. A record already settled (closed by keryx first) is left as it is. */
   settleFromOutcome(clientRequestId: string, outcome: AcpClientRequestOutcome): void {
     const tracked = this.tracked.get(clientRequestId);
     if (tracked === undefined) return;
     if (outcome.kind === "result") {
-      if (askUserAnswerFromResult(outcome.result, tracked.request) !== ASK_USER_CANCEL) this.settle(clientRequestId, "answered", { by: "owner", where: "desktop" });
+      if (this.isAnswer(tracked, outcome.result)) this.settle(clientRequestId, "answered", { by: "owner", where: "desktop" });
       // Desktop answers a declined card and one its own view dropped alike (ADR-0001, open question 1).
       else this.settle(clientRequestId, "withdrawn", { by: "owner", where: "desktop", reason: "declined or dismissed in Desktop" });
     } else if (outcome.kind === "error") {
@@ -120,7 +156,7 @@ export class AskUserRequestBridge {
     const tracked = this.tracked.get(clientRequestId);
     if (tracked === undefined) return undefined;
     return (outcome) => {
-      if (outcome.kind !== "result" || askUserAnswerFromResult(outcome.result, tracked.request) === ASK_USER_CANCEL) return;
+      if (outcome.kind !== "result" || !this.isAnswer(tracked, outcome.result)) return;
       const result = this.options.registry.settle(tracked.recordId, "answered", { by: "owner", where: "desktop" });
       if (!result.ok) this.options.refused(tracked.sessionId, result.message);
     };
@@ -133,19 +169,26 @@ export class AskUserRequestBridge {
 }
 
 /**
- * The bridge over the journal in `dir` (the `keryxConfigDir` seam), with the open chat questions of processes that
- * have ended expired first: nothing can answer them any more. Journal problems go to `logError`.
+ * The bridge over the journal in `dir` (the `keryxConfigDir` seam), with the open in-process requests (chat and project
+ * session alike) of processes that have ended expired first: nothing can answer them any more. Journal problems go to
+ * `logError`.
  */
-export function startAskUserRequestBridge(input: {
+export function startClientRequestBridge(input: {
   readonly dir?: string;
   readonly store?: RequestStore;
-  readonly sendUpdate: AskUserRequestBridgeOptions["sendUpdate"];
-  readonly refused: AskUserRequestBridgeOptions["refused"];
+  readonly sourceKind?: ClientRequestSourceKind;
+  readonly sendUpdate: ClientRequestBridgeOptions["sendUpdate"];
+  readonly refused: ClientRequestBridgeOptions["refused"];
   readonly logError: (message: string) => void;
   readonly isLive?: (owner: string) => boolean;
-}): AskUserRequestBridge {
+}): ClientRequestBridge {
   const { registry, problems } = RequestRegistry.load(input.store ?? fileRequestStore(input.dir), { onJournalError: input.logError });
   for (const problem of problems) input.logError(`request registry: ${problem}`);
-  registry.expireOrphans(["assistant-chat"], input.isLive ?? ownerProcessAlive);
-  return new AskUserRequestBridge({ registry, sendUpdate: input.sendUpdate, refused: input.refused });
+  registry.expireOrphans(IN_PROCESS_SOURCE_KINDS, input.isLive ?? ownerProcessAlive);
+  return new ClientRequestBridge({
+    registry,
+    ...(input.sourceKind !== undefined ? { sourceKind: input.sourceKind } : {}),
+    sendUpdate: input.sendUpdate,
+    refused: input.refused,
+  });
 }

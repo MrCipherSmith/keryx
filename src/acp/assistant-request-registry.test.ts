@@ -18,7 +18,7 @@ import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replie
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE, type AcpSessionUpdate } from "./protocol";
-import { AskUserRequestBridge, ownerProcessAlive, requestRegistryEnabled, startAskUserRequestBridge } from "./request-registry";
+import { ClientRequestBridge, ownerProcessAlive, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
 import { recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
@@ -192,7 +192,7 @@ describe("the bridge", () => {
   function bridge() {
     const sent: { sessionId: string; update: AcpSessionUpdate }[] = [];
     const refused: string[] = [];
-    const b = startAskUserRequestBridge({ store: memoryRequestStore(), sendUpdate: (sessionId, update) => sent.push({ sessionId, update }), refused: (_s, m) => refused.push(m), logError: () => undefined });
+    const b = startClientRequestBridge({ store: memoryRequestStore(), sendUpdate: (sessionId, update) => sent.push({ sessionId, update }), refused: (_s, m) => refused.push(m), logError: () => undefined });
     return { b, sent, refused };
   }
 
@@ -239,14 +239,49 @@ describe("the bridge", () => {
     const store = memoryRequestStore();
     const other = RequestRegistry.load(store, { owner: `${process.pid}/other` }).registry;
     const theirs = other.open({ source: { kind: "assistant-chat", sessionId: "s", clientRequestId: "x" }, kind: "question" });
-    const b = startAskUserRequestBridge({ store, sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, logError: () => undefined });
+    const b = startClientRequestBridge({ store, sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, logError: () => undefined });
     b.registry.settle(theirs.id, "answered", { by: "owner", where: "telegram" });
     expect(sent).toEqual([]);
     b.opened("s", "r1", request);
     b.dispose();
     b.registry.settle(b.registry.list({ state: "open" })[0]!.id, "answered", { by: "owner", where: "desktop" });
     expect(sent).toEqual([]);
-    expect(b).toBeInstanceOf(AskUserRequestBridge);
+    expect(b).toBeInstanceOf(ClientRequestBridge);
+  });
+
+  test("permission requests: a selected option (allow or reject) is an answer, `cancelled` is not; a late allow is refused", () => {
+    const sent: AcpSessionUpdate[] = [];
+    const refused: string[] = [];
+    const b = startClientRequestBridge({ store: memoryRequestStore(), sourceKind: "project-session", sendUpdate: (_s, u) => sent.push(u), refused: (_s, m) => refused.push(m), logError: () => undefined });
+    b.openedPermission("s", "p1", "shell_exec", "/work/alpha");
+    b.openedPermission("s", "p2", "shell_exec");
+    b.openedPermission("s", "p3", "write_file");
+    b.settleFromOutcome("p1", { kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+    b.settleFromOutcome("p2", { kind: "result", result: { outcome: { outcome: "cancelled" } } });
+    const late = b.lateAnswer("p3")!;
+    b.settle("p3", "withdrawn", { by: "keryx", where: "keryx", reason: "the turn was cancelled" });
+    late({ kind: "result", result: { outcome: { outcome: "cancelled" } } });
+    expect(refused).toEqual([]);
+    late({ kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+    expect(refused).toEqual([expect.stringContaining('The request "write_file" is no longer open: it was withdrawn in keryx by keryx')]);
+    const records = b.registry.list();
+    expect(records.map((r) => [r.kind, r.source.kind, r.state])).toEqual([["permission", "project-session", "answered"], ["permission", "project-session", "withdrawn"], ["permission", "project-session", "withdrawn"]]);
+    expect(records[0]?.source.project).toBe("/work/alpha");
+    expect(sent).toHaveLength(3);
+  });
+
+  test("a project-session bridge expires a dead process's chat and project requests alike, and announces only its own kind", () => {
+    const store = memoryRequestStore();
+    const dead = RequestRegistry.load(store, { owner: "999999999/gone" }).registry;
+    dead.open({ source: { kind: "assistant-chat", sessionId: "c", clientRequestId: "a" }, kind: "question" });
+    dead.open({ source: { kind: "project-session", sessionId: "p", clientRequestId: "b" }, kind: "permission" });
+    dead.open({ source: { kind: "relay", sessionId: "r" }, kind: "question" });
+    const sent: unknown[] = [];
+    const b = startClientRequestBridge({ store, sourceKind: "project-session", sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, logError: () => undefined });
+    expect(b.registry.list().map((r) => [r.source.kind, r.state])).toEqual([["assistant-chat", "expired"], ["project-session", "expired"], ["relay", "open"]]);
+    b.opened("s", "q1", request);
+    b.settle("q1", "answered", { by: "owner", where: "desktop" });
+    expect(sent).toHaveLength(1);
   });
 
   test("ownerProcessAlive: this process is alive, a nonsense owner is not", () => {

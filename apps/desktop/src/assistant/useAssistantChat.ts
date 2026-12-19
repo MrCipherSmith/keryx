@@ -51,7 +51,7 @@ import {
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
-import { settledRegistryRequest } from "./requestRegistry";
+import { settledRegistryRequest } from "../acp/requestRegistry";
 
 /** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
 export interface DesktopProjectSource {
