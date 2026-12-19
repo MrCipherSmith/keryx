@@ -1,0 +1,4 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\":\"alpha\",\"text\":\"run the tests\",\"newSession\":true,\"model\":\"anthropic/claude-sonnet-5-5\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Started a session in alpha on anthropic/claude-sonnet-5-5."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c2","toolName":"project_session_set_model"},{"kind":"tool_call_end","toolCallId":"c2","input":"{\"project\":\"alpha\",\"model\":\"anthropic/claude-opus-5-5\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"alpha's session now runs on anthropic/claude-opus-5-5."},{"kind":"model_end"}]

@@ -10,14 +10,14 @@
 // Scenarios assert what the OWNER would see: Telegram messages, buttons and edits, and the ACP frames the chat gets.
 // Nothing here reads a package's internals except through the same seams the unit tests use.
 
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "../../../src/acp/assistant-project-replies";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
-import { recordingProvider, removeFixtureFiles, shellHarness, updates, type Round, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
+import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
 import { type AssistantTick, runAssistant } from "../../../src/assistant/process";
 import type { SessionFeedDeps } from "../../../src/assistant/session-feed";
@@ -25,22 +25,14 @@ import { cardsSent, stubProvider } from "../../../src/assistant/telegram.test-he
 import { registerProject } from "../../../src/lib/project-registry";
 import { FakeBotApi } from "../../../src/remote/fake-bot-api";
 import { OWNER_ID, until } from "../../../src/remote/remote.test-helpers";
+import { FINGERPRINT_ENV, RECORD_ENV, readFingerprint, readRounds, recordingFile, recordingWriter, replayProvider, writeFingerprint, type Fingerprint, type Round } from "./recording";
+import { liveProvider } from "./live-provider";
 
 export { OWNER_ID };
 
-const RECORDINGS = path.join(import.meta.dir, "recordings");
-
 /** The model rounds of one scenario: `recordings/<name>.jsonl`, each line one round (an array of provider events). */
-export function loadRecording(name: string): Round[] {
-  const text = readFileSync(path.join(RECORDINGS, `${name}.jsonl`), "utf8");
-  return text
-    .split("\n")
-    .filter((line) => line.trim() !== "")
-    .map((line, index) => {
-      const round: unknown = JSON.parse(line);
-      if (!Array.isArray(round)) throw new Error(`recordings/${name}.jsonl line ${index + 1}: a round is an array of events`);
-      return round as Round;
-    });
+export function loadRecording(name: string, dir?: string): Round[] {
+  return readRounds(recordingFile(name, dir)) as Round[];
 }
 
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
@@ -48,10 +40,14 @@ const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence:
 export interface WorldOptions {
   /** The recording to replay: `recordings/<scenario>.jsonl`. */
   readonly scenario: string;
+  /** Another folder to read the recording and its fingerprint from (the recording tests' own copies). */
+  readonly recordingsDir?: string;
   /** The app answers `_keryx/ask_user` (Desktop's question card). */
   readonly askUser?: boolean;
   /** The app can send to project sessions and gets their replies back. */
   readonly projects?: boolean;
+  /** The app renders operator cards (`_meta.keryx.operatorCards`): changing project tools ask on a card naming the exact command. */
+  readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
   readonly permissionWaitMs?: number;
 }
@@ -137,9 +133,23 @@ export async function startWorld(options: WorldOptions): Promise<World> {
   const daemon = await startDaemon();
   const { api, dir, base, configDir, threadId } = daemon;
 
-  // The chat: a real ACP server in the assistant profile, its model a replay of the recording.
-  const rounds = loadRecording(options.scenario);
-  const recorded = recordingProvider(rounds);
+  // The chat: a real ACP server in the assistant profile, its model a replay of the recording (or, with
+  // `KERYX_SCENARIO_RECORD=<scenario>`, the live provider, whose rounds are written back as the new recording).
+  const recording = process.env[RECORD_ENV] === options.scenario;
+  const scrub = [base];
+  const recorder = recording ? recordingWriter({ scenario: options.scenario, live: await liveProvider(options.scenario), scrub, ...(options.recordingsDir === undefined ? {} : { dir: options.recordingsDir }) }) : undefined;
+  const rounds = recording ? [] : loadRecording(options.scenario, options.recordingsDir);
+  let firstRequest: Fingerprint | undefined;
+  const replay = replayProvider({
+    scenario: options.scenario,
+    rounds,
+    expected: recording ? undefined : readFingerprint(options.scenario, options.recordingsDir),
+    scrub,
+    onFirstRequest: (fingerprint) => {
+      firstRequest = fingerprint;
+    },
+  });
+  const modelProvider = recorder?.provider ?? replay.provider;
   const chat = shellHarness({
     rounds,
     clientCapabilities: {
@@ -148,13 +158,14 @@ export async function startWorld(options: WorldOptions): Promise<World> {
           assistantIncoming: true,
           assistantSetSessionModel: true,
           ...(options.askUser === true ? { askUser: true } : {}),
+          ...(options.operatorCards === true ? { operatorCards: true } : {}),
           ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
         },
       },
     },
     serverOptions: {
       profile: "assistant",
-      provider: recorded.provider,
+      provider: modelProvider,
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
@@ -176,7 +187,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     ...daemon,
     chat,
     sessionId,
-    modelRequests: recorded.requests,
+    modelRequests: replay.requests,
     async ownerSaysInTelegram(text) {
       api.pushMessage({ fromId: OWNER_ID, text, threadId });
       // Desktop takes the topic's message (`_keryx/assistant/incoming`) and sends it as the chat's next prompt.
@@ -191,6 +202,13 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     async stop() {
       await chat.end();
       await daemon.stop();
+      if (recorder !== undefined) {
+        recorder.save();
+        return;
+      }
+      if (process.env[FINGERPRINT_ENV] === "write" && firstRequest !== undefined) writeFingerprint(options.scenario, firstRequest, options.recordingsDir);
+      // A recording that no longer fits fails the scenario with the way to refresh it, not only with its assertions.
+      if (replay.drifts.length > 0) throw new Error(replay.drifts[0]);
     },
   };
 }

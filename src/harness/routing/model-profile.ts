@@ -52,13 +52,22 @@ import { listFurtherAccounts } from "../../lib/provider-accounts";
 import { providerTypeOf } from "../../lib/provider-account-records";
 import { MODEL_RANK_HINTS, TIER_RANK_HINTS, pinHintsFor, rankModelId, type ModelRankHint } from "../../gdskills/model-tier";
 import type { AvailablePredicate } from "./table";
+import {
+  isCapabilityFieldPath,
+  isValidCapabilityValue,
+  sanitizeStoredCapabilities,
+  type CapabilityFieldPath,
+  type CapabilityValues,
+  type StoredCapabilities,
+  type StoredCapabilitySource,
+} from "./model-capability";
 
 // ---------------------------------------------------------------------------
 // Types (PRD §6.1)
 // ---------------------------------------------------------------------------
 
-/** Where a field's value came from, in the order each is tried (PRD §6.1). */
-export type ProfileSource = "reported" | "curated" | "guessed" | "operator" | "unknown";
+/** Where a field's value came from (PRD §6.1). `measured` (ADR-0001 model profiles) is a value a probe confirmed on the wire. */
+export type ProfileSource = "reported" | "curated" | "guessed" | "operator" | "measured" | "unknown";
 
 export type PrioritySource = "auto" | "operator";
 
@@ -76,6 +85,12 @@ export interface ModelProfile {
   readonly priceInputPerMillion: NumericProfileField;
   readonly priceOutputPerMillion: NumericProfileField;
   readonly contextLength: NumericProfileField;
+  /**
+   * ADR-0001 model profiles: sparse stored capability values (operator,
+   * measured or reported) beyond the columns above. Curated values are never
+   * stored here — `./model-capability-resolve.ts` merges them at read time.
+   */
+  readonly capabilities?: StoredCapabilities;
   readonly priority: { readonly value: number; readonly source: PrioritySource };
   /** False once a live fetch no longer lists this model (§6.2) — the profile is kept, not deleted. */
   readonly available: boolean;
@@ -424,7 +439,7 @@ export function parseModelProfileFieldsFromBody(body: unknown): Record<string, P
 // trusted, same posture as `provider-catalog-cache.ts`'s `sanitizeEntry`).
 // ---------------------------------------------------------------------------
 
-const PROFILE_SOURCES: ReadonlySet<string> = new Set(["reported", "curated", "guessed", "operator", "unknown"]);
+const PROFILE_SOURCES: ReadonlySet<string> = new Set(["reported", "curated", "guessed", "operator", "measured", "unknown"]);
 const PRIORITY_SOURCES: ReadonlySet<string> = new Set(["auto", "operator"]);
 const STRENGTH_TIERS: ReadonlySet<string> = new Set(["light", "standard", "deep"]);
 
@@ -461,6 +476,7 @@ function sanitizeStoredProfile(value: unknown): ModelProfile | undefined {
   // existed (every profile written by keryx prior to this rewrite) — see the
   // field's own doc on `ModelProfile`.
   const chatCapable = typeof record.chatCapable === "boolean" ? record.chatCapable : true;
+  const capabilities = sanitizeStoredCapabilities(record.capabilities);
   return {
     providerId: record.providerId,
     modelId: record.modelId,
@@ -468,6 +484,7 @@ function sanitizeStoredProfile(value: unknown): ModelProfile | undefined {
     priceInputPerMillion,
     priceOutputPerMillion,
     contextLength,
+    ...(capabilities !== undefined && { capabilities }),
     priority: { value: priority.value, source: priority.source as PrioritySource },
     available: record.available,
     ...(record.availabilityUnverified === true && { availabilityUnverified: true }),
@@ -873,8 +890,6 @@ export type ModelProfileFieldValue =
  * what it asked for) even though it could not be persisted.
  */
 export async function setModelProfileField(providerId: string, modelId: string, update: ModelProfileFieldValue, dir?: string, now: () => number = Date.now): Promise<ModelProfile> {
-  const key = profileKey(providerId, modelId);
-  const nowIso = new Date(now()).toISOString();
   const computeNext = (base: ModelProfile): ModelProfile => {
     switch (update.field) {
       case "tier":
@@ -893,6 +908,19 @@ export async function setModelProfileField(providerId: string, modelId: string, 
       }
     }
   };
+  return writeProfileUpdate(providerId, modelId, computeNext, dir, now);
+}
+
+/** The locked read-modify-write both profile writers share. Best-effort; never throws (see {@link setModelProfileField}). */
+async function writeProfileUpdate(
+  providerId: string,
+  modelId: string,
+  computeNext: (base: ModelProfile) => ModelProfile,
+  dir: string | undefined,
+  now: () => number,
+): Promise<ModelProfile> {
+  const key = profileKey(providerId, modelId);
+  const nowIso = new Date(now()).toISOString();
   const fallbackBase: ModelProfile = {
     availabilityUnverified: true,
     providerId,
@@ -921,6 +949,58 @@ export async function setModelProfileField(providerId: string, modelId: string, 
   } catch {
     return computeNext(fallbackBase);
   }
+}
+
+/** One capability value to store; `source` defaults to `operator`. */
+export type ModelCapabilityUpdate = {
+  [K in CapabilityFieldPath]: { readonly path: K; readonly value: CapabilityValues[K]; readonly source?: StoredCapabilitySource };
+}[CapabilityFieldPath];
+
+/** Which stored value may replace which inside `capabilities`. */
+const SOURCE_RANK: Readonly<Record<StoredCapabilitySource, number>> = { operator: 3, measured: 2, reported: 1 };
+
+const COLUMN_FIELDS: Partial<Record<CapabilityFieldPath, "contextLength" | "priceInputPerMillion" | "priceOutputPerMillion">> = {
+  "context.window": "contextLength",
+  "price.input": "priceInputPerMillion",
+  "price.output": "priceOutputPerMillion",
+};
+
+/**
+ * Store one capability value (ADR-0001 model profiles), under the same lock and
+ * the same materialize-the-effective-profile rule as
+ * {@link setModelProfileField}. An operator's `context.window` or `price.*`
+ * lands in the profile's own column; everything else, measured and reported
+ * figures included, in `capabilities` with the time it was written. A write from
+ * a lower-ranked source than the stored capability is ignored; an operator
+ * column outranks any capability at read time. Throws on a malformed value,
+ * which the next read would otherwise drop silently.
+ */
+export async function setModelCapabilityField(
+  providerId: string,
+  modelId: string,
+  update: ModelCapabilityUpdate,
+  dir?: string,
+  now: () => number = Date.now,
+): Promise<ModelProfile> {
+  const source: StoredCapabilitySource = update.source ?? "operator";
+  const { path, value } = update;
+  if (!isCapabilityFieldPath(path) || !isValidCapabilityValue(path, value)) {
+    throw new Error(`invalid value for ${path}: ${JSON.stringify(value)}`);
+  }
+  const column = source === "operator" ? COLUMN_FIELDS[path] : undefined;
+  const at = new Date(now()).toISOString();
+  return writeProfileUpdate(
+    providerId,
+    modelId,
+    (base) => {
+      if (column !== undefined) return { ...base, [column]: { value: value as number, source } };
+      const current = base.capabilities?.[path];
+      if (current !== undefined && SOURCE_RANK[source] < SOURCE_RANK[current.source]) return base;
+      return { ...base, capabilities: { ...base.capabilities, [path]: { value, source, at } } };
+    },
+    dir,
+    now,
+  );
 }
 
 // ---------------------------------------------------------------------------

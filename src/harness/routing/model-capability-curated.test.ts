@@ -1,0 +1,505 @@
+// ADR-0001 (docs/decisions/model-profiles) flow P1 — every curated capability
+// value reproduces what keryx does TODAY. Each check compares the resolved
+// profile with the mirrored code itself: an exported function, or the request a
+// real adapter builds against a fake `fetch`. No network, no real config dir.
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../commands/agent";
+import { resolveCompatReasoningPreset } from "../../commands/providers";
+import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
+import { cachedPriceRatio } from "../../session/rewrite-gate";
+import { AnthropicProvider, anthropicModelFamily } from "../provider/anthropic/anthropic-provider";
+import { needsCompaction } from "../provider/context-guard";
+import { GeminiProvider } from "../provider/gemini/gemini-provider";
+import { makeProvider } from "../provider/make-provider";
+import { OpenAiCodexProvider } from "../provider/openai-codex/openai-codex-provider";
+import { OpenAiProvider } from "../provider/openai/openai-provider";
+import type { NormalizedMessage, NormalizedRequest, ProviderPort, ProviderReplayItem } from "../provider/types";
+import { CAPABILITY_EFFORT_LEVELS, type CapabilityField, type ModelCapabilityProfile } from "./model-capability";
+import { loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
+import type { ModelProfile } from "./model-profile";
+import { estimateTaskCostUsd } from "./turn-cost";
+
+const roots: string[] = [];
+function tempConfigDir(): string {
+  const root = mkdtempSync(join(tmpdir(), "keryx-capability-curated-"));
+  roots.push(root);
+  return root;
+}
+/** Never written to: the resolver reads an empty store from here. */
+const EMPTY_DIR = tempConfigDir();
+afterAll(() => {
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+const resolve = (providerId: string, modelId: string, extra: { providerType?: string; baseUrl?: string } = {}): ModelCapabilityProfile =>
+  resolveModelCapability({ providerId, modelId, ...extra });
+
+function known<T>(field: CapabilityField<T>): T {
+  if (field.source === "unknown") throw new Error("expected a known capability value, got unknown");
+  return field.value;
+}
+
+const REQUESTABLE_LEVELS = REASONING_EFFORT_LEVELS.filter((level) => level !== "off");
+
+/** What the profile predicts goes on the wire for a requested level. */
+const predictedEffort = (profile: ModelCapabilityProfile, level: ReasoningEffortLevel): ReasoningEffortLevel =>
+  known(profile.reasoning.clamp)[level] ?? level;
+
+/** The distinct values the profile predicts, in `REASONING_EFFORT_LEVELS` order. */
+function predictedLevels(profile: ModelCapabilityProfile): ReasoningEffortLevel[] {
+  const sent = new Set(REQUESTABLE_LEVELS.map((level) => predictedEffort(profile, level)));
+  return REASONING_EFFORT_LEVELS.filter((level) => sent.has(level));
+}
+
+// --- Fake transport -------------------------------------------------------
+
+interface Sent {
+  readonly url: string;
+  readonly headers: Headers;
+  readonly body: Record<string, unknown>;
+}
+
+function captureFetch(): { fetch: typeof fetch; calls: { url: string; init: RequestInit | undefined }[] } {
+  const calls: { url: string; init: RequestInit | undefined }[] = [];
+  const fake = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    calls.push({ url: String(input), init });
+    return new Response("", { status: 200, headers: { "content-type": "text/event-stream" } });
+  };
+  return { fetch: fake as unknown as typeof fetch, calls };
+}
+
+function buildRequest(
+  providerId: string,
+  modelId: string,
+  extra: { reasoning?: string; promptCacheKey?: string; messages?: NormalizedMessage[] } = {},
+): NormalizedRequest {
+  return {
+    providerId,
+    modelId,
+    systemInstruction: "fixture system instruction",
+    messages: extra.messages ?? [{ role: "user", content: "hello" }],
+    budget: { maxOutputTokens: 2048, runReservation: 2048 },
+    stream: true,
+    requestId: "req-curated",
+    parentRunId: "run-curated",
+    ...(extra.reasoning === undefined ? {} : { options: { reasoning: extra.reasoning } }),
+    ...(extra.promptCacheKey === undefined ? {} : { promptCacheKey: extra.promptCacheKey }),
+  };
+}
+
+async function send(build: (transport: typeof fetch) => ProviderPort, request: NormalizedRequest): Promise<Sent> {
+  const transport = captureFetch();
+  for await (const _event of build(transport.fetch).stream(request, { attemptId: "attempt-curated" })) {
+    // Only the request matters; the empty stream ends the attempt.
+  }
+  const call = transport.calls[0];
+  if (call === undefined) throw new Error("the adapter sent no request");
+  return {
+    url: call.url,
+    headers: new Headers(call.init?.headers),
+    body: JSON.parse(String(call.init?.body)) as Record<string, unknown>,
+  };
+}
+
+const grant = { network: true as const, apiKey: "fixture-key-not-real" };
+const anthropic = (transport: typeof fetch): ProviderPort => new AnthropicProvider({ fetch: transport, grant });
+const gemini = (transport: typeof fetch): ProviderPort => new GeminiProvider({ fetch: transport, grant });
+const openai = (transport: typeof fetch): ProviderPort => new OpenAiProvider({ fetch: transport, grant });
+const codex = (transport: typeof fetch): ProviderPort =>
+  new OpenAiCodexProvider({ fetch: transport, authorize: async () => ({ access: "fixture-access", accountId: "fixture-account" }) });
+
+const assistantTurn = (item: ProviderReplayItem): NormalizedMessage[] => [
+  { role: "user", content: "first" },
+  { role: "assistant", content: "answer", reasoning: { replay: [item] } },
+  { role: "user", content: "second" },
+];
+
+// --- Effort levels ----------------------------------------------------------
+
+test("CAPABILITY_EFFORT_LEVELS equals REASONING_EFFORT_LEVELS", () => {
+  expect([...CAPABILITY_EFFORT_LEVELS]).toEqual([...REASONING_EFFORT_LEVELS]);
+});
+
+// --- Rewrite gate -----------------------------------------------------------
+
+const RATIO_PROVIDER_IDS = [
+  ...OPENAI_COMPAT_PROVIDERS.map((p) => p.name),
+  "anthropic",
+  "openai-codex",
+  "gemini",
+  "ollama",
+  // accounts-style ids with no stored record
+  "openai-2",
+  "openai-codex-2",
+  "anthropic-2",
+  "gemini-2",
+  "deepseek-2",
+  "openrouter-2",
+  // mixed substrings, in both orders, and case
+  "openai-claude",
+  "claude-openai",
+  "anthropic-openai",
+  "openai-anthropic",
+  "codex-claude",
+  "my-claude",
+  "codex-gemini",
+  "gemini-codex",
+  "google-x",
+  "google-claude",
+  "claude-google",
+  "Anthropic-Proxy",
+  "MY-OPENAI",
+  "fake",
+  "custom",
+];
+
+describe("rewrite gate: rewriteGateReadRatio(profile) ?? 0.5 is cachedPriceRatio(id)", () => {
+  test.each(RATIO_PROVIDER_IDS)("%s", (providerId) => {
+    for (const modelId of ["some-model", "claude-opus-5-5", "anthropic/claude-sonnet-4.5", "gemini-3"]) {
+      expect(rewriteGateReadRatio(resolve(providerId, modelId)) ?? 0.5).toBe(cachedPriceRatio(providerId));
+    }
+  });
+
+  test("stored accounts: rows follow the account's type, the gate reads its id", () => {
+    const dir = tempConfigDir();
+    for (const type of ["anthropic", "openai", "openai-codex", "gemini", "deepseek", "openrouter", "grok"]) {
+      const id = addProviderAccount(type, {}, dir);
+      expect(providerTypeOf(id, dir)).toBe(type);
+      const profile = loadModelCapabilityProfile(id, "some-model", { dir });
+      expect(rewriteGateReadRatio(profile) ?? 0.5).toBe(cachedPriceRatio(id));
+      expect(profile.api).toEqual(loadModelCapabilityProfile(type, "some-model", { dir: EMPTY_DIR }).api);
+      expect(resolve(id, "some-model", { providerType: type }).cache).toEqual(resolve(type, "some-model").cache);
+    }
+  });
+});
+
+// --- Cost estimate ------------------------------------------------------------
+
+const COST_PROVIDER_TYPES = [...new Set([...RATIO_PROVIDER_IDS, "openrouter"])];
+
+const priced: ModelProfile = {
+  providerId: "p",
+  modelId: "m",
+  strengthTier: { value: "standard", source: "operator" },
+  priceInputPerMillion: { value: 3, source: "operator" },
+  priceOutputPerMillion: { value: 15, source: "operator" },
+  contextLength: { value: 200_000, source: "operator" },
+  priority: { value: -3, source: "auto" },
+  available: true,
+  chatCapable: true,
+  lastSeenAt: "2026-01-01T00:00:00.000Z",
+  refreshedAt: "2026-01-01T00:00:00.000Z",
+};
+
+describe("cost estimate: estimateTaskCostUsd bills at cache.readRatio / cache.writeRatio (unknown = 1)", () => {
+  test.each(COST_PROVIDER_TYPES)("%s", (type) => {
+    const profile = resolve(type, "anthropic/claude-sonnet-4.5");
+    const read = profile.cache.readRatio.value === "unknown" ? 1 : profile.cache.readRatio.value;
+    const write = profile.cache.writeRatio.value === "unknown" ? 1 : profile.cache.writeRatio.value;
+    const input = 1_000_000;
+    for (const [cacheRead, cacheWrite] of [
+      [0, 0],
+      [600_000, 0],
+      [0, 300_000],
+      [600_000, 300_000],
+    ] as const) {
+      const expected = ((input - cacheRead - cacheWrite) * 3 + cacheRead * 3 * read + cacheWrite * 3 * write + 200_000 * 15) / 1_000_000;
+      expect(estimateTaskCostUsd(priced, type, input, 200_000, cacheRead, cacheWrite)).toBeCloseTo(expected, 10);
+    }
+  });
+});
+
+// --- Anthropic ----------------------------------------------------------------
+
+const ANTHROPIC_MODEL_IDS = [
+  "claude-sonnet-4-5",
+  "claude-haiku-4-5",
+  "claude-3-5-sonnet-20241022",
+  "claude-2.1",
+  "Claude-Opus-4-5",
+  "claude-opus-4-6",
+  "claude-sonnet-4-6",
+  // both the budget and the 4-6 pattern: the family decides first
+  "claude-3-4-6",
+  "claude-opus-4-8",
+  "claude-opus-5-5",
+  "claude-sonnet-5",
+];
+
+describe("anthropic: the request body is what the profile predicts", () => {
+  test.each(ANTHROPIC_MODEL_IDS)("%s", async (modelId) => {
+    const profile = resolve("anthropic", modelId);
+    const wire = known(profile.reasoning.wire);
+    expect(wire.kind).toBe(anthropicModelFamily(modelId));
+    expect([...known(profile.reasoning.levels)]).toEqual(predictedLevels(profile));
+
+    for (const level of REQUESTABLE_LEVELS) {
+      const { body } = await send(anthropic, buildRequest("anthropic", modelId, { reasoning: level }));
+      const sent = predictedEffort(profile, level);
+      const thinking = body.thinking as Record<string, unknown>;
+      if (wire.kind === "budget") {
+        expect(wire.path).toBe("thinking.budget_tokens");
+        expect({ level, budget: thinking.budget_tokens }).toEqual({ level, budget: wire.tokens[sent] });
+        expect(body.output_config).toBeUndefined();
+      } else {
+        expect(thinking.type).toBe("adaptive");
+        expect({ level, output: body.output_config }).toEqual({ level, output: { effort: sent } });
+      }
+    }
+  });
+
+  test("cache.mode breakpoints: cache_control is on the request", async () => {
+    expect(known(resolve("anthropic", "claude-opus-5-5").cache.mode)).toBe("breakpoints");
+    const { body } = await send(anthropic, buildRequest("anthropic", "claude-opus-5-5"));
+    expect((body.system as Record<string, unknown>[])[0]?.cache_control).toEqual({ type: "ephemeral" });
+    expect(body.prompt_cache_key).toBeUndefined();
+  });
+
+  test("reasoning.replay encrypted-item: an owned signed thinking block is sent back verbatim", async () => {
+    expect(known(resolve("anthropic", "claude-opus-5-5").reasoning.replay)).toBe("encrypted-item");
+    const block = { type: "thinking", thinking: "t", signature: "sig" };
+    const messages = assistantTurn({ providerId: "anthropic", kind: "thinking", data: block });
+    const { body } = await send(anthropic, buildRequest("anthropic", "claude-opus-5-5", { messages }));
+    expect((body.messages as { content: unknown[] }[])[1]?.content[0]).toMatchObject(block);
+  });
+});
+
+// --- Gemini -------------------------------------------------------------------
+
+const GEMINI_MODEL_IDS = [
+  "gemini-3.7-flash",
+  "gemini-3",
+  "gemini-3-pro-preview",
+  "Gemini-3-Pro",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash-lite",
+  // matches the glob `gemini-3*` but not the adapter's regex
+  "gemini-30-flash",
+];
+
+describe("gemini: thinkingLevel / thinkingBudget is what the profile predicts", () => {
+  test.each(GEMINI_MODEL_IDS)("%s", async (modelId) => {
+    const profile = resolve("gemini", modelId);
+    const wire = known(profile.reasoning.wire);
+    expect([...known(profile.reasoning.levels)]).toEqual(predictedLevels(profile));
+
+    for (const level of REQUESTABLE_LEVELS) {
+      const { body } = await send(gemini, buildRequest("gemini", modelId, { reasoning: level }));
+      const config = (body.generationConfig as Record<string, unknown>).thinkingConfig;
+      const sent = predictedEffort(profile, level);
+      if (wire.kind === "field") {
+        expect(wire.path).toBe("generationConfig.thinkingConfig.thinkingLevel");
+        expect({ level, config }).toEqual({ level, config: { includeThoughts: true, thinkingLevel: sent } });
+      } else if (wire.kind === "budget") {
+        expect(wire.path).toBe("generationConfig.thinkingConfig.thinkingBudget");
+        expect({ level, config }).toEqual({ level, config: { includeThoughts: true, thinkingBudget: wire.tokens[sent] as number } });
+      } else {
+        throw new Error(`unexpected wire kind ${wire.kind}`);
+      }
+    }
+    const { body } = await send(gemini, buildRequest("gemini", modelId, { reasoning: "off" }));
+    expect((body.generationConfig as Record<string, unknown>).thinkingConfig).toBeUndefined();
+  });
+
+  test("reasoning.replay encrypted-item: an owned thought signature is sent back", async () => {
+    expect(known(resolve("gemini", "gemini-2.5-pro").reasoning.replay)).toBe("encrypted-item");
+    const messages = assistantTurn({ providerId: "gemini", kind: "thought_signature", data: { target: "text", signature: "sig" } });
+    const { body } = await send(gemini, buildRequest("gemini", "gemini-2.5-pro", { messages }));
+    expect((body.contents as { parts: unknown[] }[])[1]?.parts[0]).toEqual({ text: "answer", thoughtSignature: "sig" });
+  });
+});
+
+// --- OpenAI and Codex ---------------------------------------------------------
+
+const RESPONSES_CASES = [
+  { providerId: "openai", build: openai, models: ["gpt-5.6", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-4.1"] },
+  { providerId: "openai-codex", build: codex, models: ["gpt-5.4", "gpt-6.1-sol"] },
+] as const;
+
+describe.each([...RESPONSES_CASES])("$providerId: the request is what the profile predicts", ({ providerId, build, models }) => {
+  test.each([...models])("%s: reasoning.effort, include", async (modelId) => {
+    const profile = resolve(providerId, modelId);
+    expect(known(profile.reasoning.wire)).toEqual({ kind: "field", path: "reasoning.effort" });
+    expect(known(profile.reasoning.replay)).toBe("encrypted-item");
+    expect([...known(profile.reasoning.levels)]).toEqual(predictedLevels(profile));
+
+    for (const level of REQUESTABLE_LEVELS) {
+      const { body } = await send(build, buildRequest(providerId, modelId, { reasoning: level }));
+      expect({ level, effort: (body.reasoning as Record<string, unknown>).effort }).toEqual({ level, effort: predictedEffort(profile, level) });
+      expect(body.include).toEqual(["reasoning.encrypted_content"]);
+    }
+  });
+
+  test("cache.keyTransport: body key and headers", async () => {
+    const profile = resolve(providerId, models[0]);
+    expect(known(profile.cache.mode)).toBe("key");
+    const transport = known(profile.cache.keyTransport);
+    const { body, headers } = await send(build, buildRequest(providerId, models[0], { promptCacheKey: "session-cache-key" }));
+    expect(transport.body).toBe("prompt_cache_key");
+    expect(body.prompt_cache_key).toBe("session-cache-key");
+    for (const header of ["session-id", "thread-id"]) {
+      const expected = (transport.headers ?? []).includes(header) ? "session-cache-key" : null;
+      expect({ header, value: headers.get(header) }).toEqual({ header, value: expected });
+    }
+  });
+
+  test("an owned reasoning item is sent back", async () => {
+    const item = { type: "reasoning", id: "rs_1", encrypted_content: "opaque" };
+    const messages = assistantTurn({ providerId, kind: "reasoning_item", data: item });
+    const { body } = await send(build, buildRequest(providerId, models[0], { messages }));
+    expect(body.input).toContainEqual(item);
+  });
+});
+
+// --- Replay presets ----------------------------------------------------------
+
+const REPLAY_BASE_URLS = [
+  ...OPENAI_COMPAT_PROVIDERS.filter((p) => p.name !== "openai").map((p) => p.baseUrl),
+  "https://api.minimax.io/v1",
+  "https://api.minimaxi.com",
+  "http://api.minimax.io:8080/proxy",
+  "https://API.MINIMAXI.COM/v1",
+  "https://api.deepseek.com/v1",
+  "https://API.DEEPSEEK.COM",
+  "https://sub.api.minimax.io",
+  "https://api.minimax.io.example.com",
+  "https://xapi.minimaxi.com",
+  "https://api.deepseek.com.example.com",
+  "https://deepseek.com",
+  "https://example.com/api.deepseek.com",
+  "not a url",
+];
+
+/** The profile's name for each replay preset the compat engine knows. */
+const REPLAY_BY_PRESET = { minimax: "split", deepseek: "reasoning-content", none: "none" } as const;
+
+describe("replay: host-matched rows are resolveCompatReasoningPreset", () => {
+  test.each(REPLAY_BASE_URLS)("%s", (baseUrl) => {
+    const preset = resolveCompatReasoningPreset(undefined, baseUrl)?.replay;
+    const expected = preset === undefined ? "unknown" : REPLAY_BY_PRESET[preset];
+    for (const providerId of ["my-gateway", "deepseek", "grok"]) {
+      expect(resolve(providerId, "some-model", { baseUrl }).reasoning.replay.value).toBe(expected);
+    }
+  });
+
+  test("the built-in deepseek gets its preset from the registry base URL alone", () => {
+    const registry = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === "deepseek");
+    expect(resolveCompatReasoningPreset(undefined, registry?.baseUrl ?? "")?.replay).toBe("deepseek");
+    expect(loadModelCapabilityProfile("deepseek", "deepseek-chat", { dir: EMPTY_DIR }).reasoning.replay.value).toBe("reasoning-content");
+  });
+});
+
+// --- Compaction ---------------------------------------------------------------
+
+test("context.compactAt is needsCompaction's boundary", () => {
+  for (const providerId of ["anthropic", "openai", "gemini", "ollama", "grok", "custom"]) {
+    const compactAt = known(resolve(providerId, "some-model").context.compactAt);
+    for (const window of [100, 1000, 8192, 128_000, 131_072, 200_000, 1_000_000, 2_000_000]) {
+      const boundary = Math.ceil(compactAt * window);
+      expect({ window, at: needsCompaction(boundary, window) }).toEqual({ window, at: true });
+      expect({ window, below: needsCompaction(boundary - 1, window) }).toEqual({ window, below: false });
+    }
+  }
+});
+
+// --- API family ---------------------------------------------------------------
+
+/** The API a request URL belongs to. */
+function apiOfUrl(url: string): string {
+  const path = new URL(url).pathname;
+  if (path.endsWith("/chat/completions")) return "chat-completions";
+  if (path.endsWith("/responses")) return "responses";
+  if (path.endsWith("/v1/messages")) return "anthropic-messages";
+  if (path.endsWith(":streamGenerateContent")) return "gemini";
+  return path;
+}
+
+const COMPAT_NAMES = OPENAI_COMPAT_PROVIDERS.map((p) => p.name).filter((name) => name !== "openai");
+
+const API_CASES: readonly (readonly [string, string])[] = [
+  ...COMPAT_NAMES.map((name) => [name, "chat-completions"] as const),
+  ["anthropic", "anthropic-messages"],
+  ["openai", "responses"],
+  ["openai-codex", "responses"],
+  ["gemini", "gemini"],
+  ["ollama", "chat-completions"],
+];
+
+describe("api: the profile names the endpoint makeProvider's adapter calls", () => {
+  const env: Record<string, string> = { ANTHROPIC_API_KEY: "fixture-key", GEMINI_API_KEY: "fixture-key" };
+  for (const provider of OPENAI_COMPAT_PROVIDERS) if (provider.envKey !== undefined) env[provider.envKey] = "fixture-key";
+
+  test.each(API_CASES.map((c) => [...c]))("%s -> %s", async (name, api) => {
+    expect(known(loadModelCapabilityProfile(name!, "some-model", { dir: EMPTY_DIR }).api)).toBe(api as "responses");
+    const { url } = await send(
+      (transport) =>
+        makeProvider(name!, "some-model", {
+          fetch: transport,
+          env,
+          configDir: EMPTY_DIR,
+          openAiCodexGrant: async () => ({ access: "fixture-access", accountId: "fixture-account" }),
+        }),
+      buildRequest(name!, "some-model"),
+    );
+    expect(apiOfUrl(url)).toBe(api!);
+  });
+});
+
+// --- Nothing is invented --------------------------------------------------------
+
+describe("providers the code holds no facts about stay unknown", () => {
+  test.each(["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"])("%s", (providerId) => {
+    const models = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
+    for (const modelId of [...models, "some-model", "claude-sonnet-4-5", "gemini-3"]) {
+      const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
+      const unknown = { value: "unknown", source: "unknown" } as const;
+      expect({ modelId, ...reasoning }).toEqual({ modelId, levels: unknown, defaultEffort: unknown, clamp: unknown, wire: unknown, replay: unknown });
+      expect({ modelId, ...cache }).toEqual({
+        modelId,
+        mode: unknown,
+        keyTransport: unknown,
+        readRatio: unknown,
+        writeRatio: unknown,
+        rewriteReadRatio: unknown,
+      });
+      expect(quirks).toEqual(unknown);
+    }
+  });
+});
+
+// --- Snapshot -------------------------------------------------------------------
+
+const SNAPSHOT_CASES: readonly (readonly [name: string, providerId: string, modelId: string, baseUrl?: string])[] = [
+  ["anthropic adaptive", "anthropic", "claude-opus-5-5"],
+  ["anthropic budget", "anthropic", "claude-haiku-4-5"],
+  ["anthropic 4-6 without xhigh", "anthropic", "claude-opus-4-6"],
+  ["gemini thinkingBudget", "gemini", "gemini-2.5-pro"],
+  ["gemini thinkingLevel", "gemini", "gemini-3.7-flash"],
+  ["openai", "openai", "gpt-5.6"],
+  ["openai-codex", "openai-codex", "gpt-5.4"],
+  ["ollama", "ollama", "llama3.1:latest"],
+  ...COMPAT_NAMES.map((name) => [`compat ${name}`, name, "some-model"] as const),
+  ["replay preset api.minimax.io", "my-minimax", "MiniMax-M3", "https://api.minimax.io/v1"],
+  ["replay preset api.minimaxi.com", "my-minimax-cn", "MiniMax-M3", "https://api.minimaxi.com/v1"],
+  ["rewrite ratio claude substring", "my-claude", "some-model"],
+  ["rewrite ratio codex substring", "my-codex", "some-model"],
+  ["rewrite ratio google substring", "google-x", "some-model"],
+  ["gateway anthropic vendor", "openrouter", "anthropic/claude-sonnet-4.5"],
+  ["gateway google vendor", "openrouter", "google/gemini-3-pro"],
+  ["gateway openai vendor", "openrouter", "openai/gpt-5.6"],
+  ["gateway deepseek vendor", "openrouter", "deepseek/deepseek-reasoner"],
+  ["gateway minimax vendor", "openrouter", "minimax/minimax-m3"],
+  ["gateway vendor without a family", "openrouter", "qwen/qwen-2.5-7b-instruct"],
+  ["unknown custom provider", "custom", "some-model"],
+];
+
+describe("resolved profile per curated family (empty store)", () => {
+  test.each(SNAPSHOT_CASES.map((c) => [c[0], c] as const))("%s", (_name, [, providerId, modelId, baseUrl]) => {
+    const options = { dir: EMPTY_DIR, ...(baseUrl === undefined ? {} : { baseUrl }) };
+    expect(loadModelCapabilityProfile(providerId, modelId, options)).toMatchSnapshot();
+  });
+});
