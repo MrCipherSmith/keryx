@@ -77,7 +77,9 @@ export function submitRequest(request: AssistantRequest, dir?: string): SubmitRe
     return { ok: false, reason: "invalid-request" };
   }
   if (Buffer.byteLength(text, "utf8") > REQUEST_MAX_BYTES) return { ok: false, reason: "invalid-request" };
-  const gated = gateText(text, request.project);
+  // The registry id is keryx's own UUID, not the session's text: its digit runs must not read as a phone number.
+  const { registryId: _registryId, ...judged } = request;
+  const gated = gateText(request.registryId === undefined ? text : JSON.stringify(judged), request.project);
   if (redactSensitiveText(gated) !== gated) return { ok: false, reason: "secret-in-request" };
   try {
     return writeRequest(request, dir) ? { ok: true } : { ok: false, reason: "duplicate" };

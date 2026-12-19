@@ -104,7 +104,7 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
     }
   }, TIMEOUT_MS);
 
-  test("open → withdrawn on the wait: the card closes from the registry event; a late answer is refused naming the state and place", async () => {
+  test("open → expired on the wait: the card closes from the registry event; a late answer is refused naming the state and place", async () => {
     const { h, assistantDir } = harnessFor(
       [
         toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }),
@@ -131,18 +131,18 @@ describe("flag on: the chat's ask_user settles through the registry", () => {
       expect(notesOf(h)).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
       expect(withdrawn(h, ask.id)).toBe(true);
       expect(registryUpdates(h)).toHaveLength(1);
-      expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { state: "withdrawn", settled: { by: "keryx", where: "keryx", reason: "the question wait timed out" } } });
+      expect(registryUpdates(h)[0]).toMatchObject({ requestId: ask.id, request: { state: "expired", settled: { to: "expired", by: "keryx", where: "deadline", reason: "the question wait timed out" } } });
       // The registry event replaces the v1 surface close for this request.
       expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
 
       // Desktop's answer crossed the withdrawal: refused by the registry, told in the chat, never handed to the tool.
       h.respond(ask.id as string, { result: { outcome: "answered", answers: ["Yes"] } });
       await h.waitFor(() => notesOf(h).includes("is no longer open"));
-      expect(notesOf(h)).toContain('The question "Push the fix to main?" is no longer open: it was withdrawn in keryx by keryx at ');
+      expect(notesOf(h)).toContain('The question "Push the fix to main?" is no longer open: it was expired in deadline by keryx at ');
       expect(notesOf(h)).toContain("(the question wait timed out). The late answer was not delivered.");
       const [record] = journal(assistantDir).list();
-      expect(record?.state).toBe("withdrawn");
-      expect(record?.history.map((e) => e.to)).toEqual(["open", "withdrawn"]);
+      expect(record?.state).toBe("expired");
+      expect(record?.history.map((e) => e.to)).toEqual(["open", "expired"]);
       expect(registryUpdates(h)).toHaveLength(1);
       // A Desktop decline crossing the withdrawal is no answer: nothing more is said.
     } finally {

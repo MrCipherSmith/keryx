@@ -115,6 +115,11 @@ export class ClientRequestBridge {
     this.tracked.set(clientRequestId, { kind: "permission", recordId: record.id, sessionId });
   }
 
+  /** The registry id of the open record raised as `clientRequestId`: a broker row the session posts for it links to it. */
+  recordIdOf(clientRequestId: string): string | undefined {
+    return this.tracked.get(clientRequestId)?.recordId;
+  }
+
   /** Whether `clientRequestId` names a record this bridge opened and that is still open. */
   tracks(clientRequestId: string): boolean {
     return this.tracked.has(clientRequestId);
@@ -133,12 +138,16 @@ export class ClientRequestBridge {
     return tracked.kind === "question" ? askUserAnswerFromResult(result, tracked.request) !== ASK_USER_CANCEL : selectedOption(result) !== undefined;
   }
 
-  /** How the client request ended, as a transition. A record already settled (closed by keryx first) is left as it is. */
-  settleFromOutcome(clientRequestId: string, outcome: AcpClientRequestOutcome): void {
+  /**
+   * How the client request ended, as a transition. A record already settled (closed by keryx first) is left as it is.
+   * `unused`: the caller could not use a Desktop answer (the decision it raced in had settled or gone stale), so the
+   * record is closed as `unused` says instead of `answered`: it follows what the tool got, not what Desktop sent.
+   */
+  settleFromOutcome(clientRequestId: string, outcome: AcpClientRequestOutcome, unused?: SettleActor): void {
     const tracked = this.tracked.get(clientRequestId);
     if (tracked === undefined) return;
     if (outcome.kind === "result") {
-      if (this.isAnswer(tracked, outcome.result)) this.settle(clientRequestId, "answered", { by: "owner", where: "desktop" });
+      if (this.isAnswer(tracked, outcome.result)) this.settle(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop" });
       // Desktop answers a declined card and one its own view dropped alike (ADR-0001, open question 1).
       else this.settle(clientRequestId, "withdrawn", { by: "owner", where: "desktop", reason: "declined or dismissed in Desktop" });
     } else if (outcome.kind === "error") {
