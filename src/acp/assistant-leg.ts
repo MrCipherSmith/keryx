@@ -46,7 +46,7 @@ import { journalDropped } from "../assistant/journal";
 import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
-import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
 import type { AcpProfile } from "./profile";
@@ -58,6 +58,8 @@ export const ASSISTANT_ENV_FLAG = "KERYX_ASSISTANT";
  * request. Any other abort (a cancel, a turn end, an answer given through the assistant) carries none.
  */
 export const DESKTOP_ANSWERED = "desktop-answered";
+/** The abort reason when the desktop's own card ended first with no answer (a decline, a timed-out wait, a turn end). */
+export const DESKTOP_UNANSWERED = "desktop-unanswered";
 
 export interface AcpAssistantOptions {
   /** Test seam for the environment the flag is read from. `process.env` otherwise. */
@@ -332,10 +334,13 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
       // Only the relay says where it was settled: the chat card's answer is one the operator gave in the chat.
       const inChat = asker !== undefined && signal.reason === DESKTOP_ANSWERED;
       try {
-        const closed = resolveRequest(request.id, { status: "dropped", reason: inChat ? ANSWERED_IN_CHAT_REASON : SETTLED_BY_SESSION_REASON }, options.dir);
+        // A card that ended with no answer must never read as answered elsewhere (AV-1.2 scenario 4).
+        const unanswered = signal.reason === DESKTOP_UNANSWERED;
+        const reason = inChat ? ANSWERED_IN_CHAT_REASON : unanswered ? CLOSED_UNANSWERED_REASON : SETTLED_BY_SESSION_REASON;
+        const closed = resolveRequest(request.id, { status: "dropped", reason }, options.dir);
         // Only the call that closed the row journals it; an answered or already-closed row has its own record.
         if (closed.ok) {
-          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: inChat ? "answered in the assistant chat" : "settled by the session elsewhere" }, options.dir);
+          journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: inChat ? "answered in the assistant chat" : unanswered ? "closed in Keryx Desktop without an answer" : "settled by the session elsewhere" }, options.dir);
         }
       } catch {
         // The row stays pending (or closed without its line); the operator's press then finds nobody waiting.
@@ -504,8 +509,8 @@ export async function raceWithAssistant<D>(options: {
       options.cancelDesktop();
       // The desktop request settles as cancelled; its late result is dropped.
       void desktop.catch(() => undefined);
-    } else if (options.desktopAnswered?.(first.value) === true) {
-      settledBy = DESKTOP_ANSWERED;
+    } else if (options.desktopAnswered !== undefined) {
+      settledBy = options.desktopAnswered(first.value) ? DESKTOP_ANSWERED : DESKTOP_UNANSWERED;
     }
     return first;
   } finally {
