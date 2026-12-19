@@ -1,0 +1,4 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"keryx_query"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\":\"alpha\",\"argv\":[\"flow\",\"list\"]}"},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c2","toolName":"keryx_query"},{"kind":"tool_call_end","toolCallId":"c2","input":"{\"project\":\"alpha\",\"argv\":[\"flow\",\"init\",\"--title\",\"Cleanup\"]}"},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c3","toolName":"project_flow_start"},{"kind":"tool_call_end","toolCallId":"c3","input":"{\"project\":\"alpha\",\"title\":\"Cleanup\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"I listed alpha's flows. Starting a flow needs your yes, and you declined."},{"kind":"model_end"}]

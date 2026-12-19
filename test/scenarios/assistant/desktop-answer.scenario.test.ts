@@ -36,7 +36,7 @@ test("a question answered in Desktop turns its Telegram card into 'Answered in t
   // The Telegram card says where it was answered, and nothing is left to press.
   await until(() => world!.telegramTextOf(cardId).includes("Answered in the app"), "the card to show where it was answered");
   expect(world.telegramTextOf(cardId)).toContain("Which report format do you want?");
-  expect(world.api.message(cardId)?.inlineKeyboard ?? []).toEqual([]);
+  await until(() => (world!.api.message(cardId)?.inlineKeyboard ?? []).length === 0, "the buttons to go");
   // No second card for the same question.
   expect(world.telegramMessages().filter((message) => message.text.includes("Which report format do you want?"))).toHaveLength(1);
 }, 20_000);

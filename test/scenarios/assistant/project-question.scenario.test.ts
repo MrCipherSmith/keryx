@@ -57,7 +57,7 @@ test("a project question with three options gets three buttons; the press is the
   // The session continues with exactly the option pressed…
   expect(continued).toMatchObject({ kind: "answered", answer: { decision: "other", text: "no-force" } });
   // …and the card says it was answered, without buttons.
-  await until(() => (world!.api.message(card?.messageId ?? 0)?.inlineKeyboard ?? []).length === 0, "the buttons to go");
+  await until(() => (world!.api.message(card?.messageId ?? 0)?.inlineKeyboard ?? []).length === 0 && world!.telegramTextOf(card?.messageId ?? 0).includes("Answered"), "the card to show it was answered");
   expect(world.telegramTextOf(card?.messageId ?? 0)).toContain("Answered");
   expect(world.telegramMessages()).toHaveLength(1);
 }, 20_000);
