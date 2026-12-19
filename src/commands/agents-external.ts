@@ -44,7 +44,6 @@
 // availability model used; this file adds none of its own.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -85,7 +84,7 @@ import type { AgentIO } from "./agent";
 import { VERSION } from "../cli-registry";
 import { getProjectPermissionMode } from "../lib/permission-mode-config";
 import { optionValue } from "../lib/args";
-import { keryxDataDir, writeOwnerOnlyFile } from "../lib/config-dir";
+import { saveFullResult } from "../harness/external/run-result-store";
 import { TerminalSafeTracker, terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { helpOptions, helpTitle, helpUsage, style } from "../lib/ui";
 
@@ -958,19 +957,6 @@ export function structuredAnswer(output: string): string[] | undefined {
   list("questions", "question", "questions");
   list("errors", "message", "errors");
   return lines;
-}
-
-/** Saves the full outcome under the keryx data dir, owner-only. Undefined when it cannot be written (the summary still prints). */
-function saveFullResult(result: unknown, dataDir?: string): string | undefined {
-  try {
-    const dir = path.join(keryxDataDir(dataDir), "external-runs");
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const file = path.join(dir, `${randomUUID()}.json`);
-    writeOwnerOnlyFile(file, JSON.stringify(result, null, 2));
-    return file;
-  } catch {
-    return undefined;
-  }
 }
 
 /** `--help` for the external surface. */
