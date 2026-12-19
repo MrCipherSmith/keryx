@@ -779,9 +779,9 @@ export function renderEscalation(request: AssistantRequest, view: EscalationView
     else if (askBody.descriptionsCut) lines.push(`<b>Not shown in full</b>: ${escapeHtml("option descriptions are shortened here; every option id and label is listed whole.")}`);
     if (cutBySession) lines.push(`<b>Cut by the session</b>: ${escapeHtml("the session cut the question before it reached the assistant.")}`);
   } else if (!fitsHere) {
-    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here; answer at the session to allow it.")}`);
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the request is longer than this message can show, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   } else if (cutBySession) {
-    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here; answer at the session to allow it.")}`);
+    lines.push(`<b>Not shown in full</b>: ${escapeHtml("the session cut the request before it reached the assistant, so Allow is not offered here: read it whole and answer in Keryx Desktop (the Assistant's Status panel or the session's own card).")}`);
   }
   if (hiddenChars) {
     lines.push(`<b>Hidden characters</b>: ${escapeHtml(`the request holds invisible or direction-changing characters, shown as ⟦U+…⟧, so ${ask ? "no option button is" : "Allow is not"} offered here.`)}`);
