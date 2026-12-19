@@ -1,0 +1,238 @@
+// ADR-0001 (docs/decisions/model-profiles) flow P1 — curated capability rows.
+//
+// Every value here reproduces what keryx ALREADY does today; each row names the
+// code it mirrors, and `model-capability-curated.test.ts` checks the rows
+// against that code. Nothing is researched or added: a fact the code does not
+// hold stays `unknown`. Rows are merged at read time and never persisted.
+//
+// Window and price are not here: they stay in `model-profile.ts`'s curated seed
+// (`CURATED_SEED`), the profile's own columns.
+import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
+import type { PartialCapabilities } from "./model-capability";
+
+export interface CuratedCapabilityRow {
+  /** Glob over the provider type (`*` = any run of characters). */
+  readonly provider: string;
+  /** Glob over the model id. A glob without `*` is an exact id and beats every pattern. */
+  readonly model: string;
+  /** Narrows `model` where the mirrored code tests the id with a regex a glob cannot express. */
+  readonly modelTest?: RegExp;
+  /** Exact hostname of the provider's base URL, where the mirrored code matches on the host. */
+  readonly host?: string;
+  readonly values: PartialCapabilities;
+  /** The code this row mirrors. */
+  readonly mirrors: string;
+}
+
+// --- Anthropic (`anthropic-provider.ts` `buildThinkingParams`) ----------------
+
+/** `clampAnthropicEffort`: no `minimal` level, so it goes up to `low`. */
+const ANTHROPIC_CLAMP = { minimal: "low" } as const;
+/** `BUDGET_TOKENS_BY_EFFORT`. */
+const ANTHROPIC_BUDGET_TOKENS = { low: 2048, medium: 4096, high: 8192, xhigh: 16000, max: 16000 } as const;
+/** `BUDGET_FAMILY_PATTERN` or `OLD_GENERATION_PATTERN` (`anthropicModelFamily` lowercases the id). */
+const ANTHROPIC_BUDGET_FAMILY = /(^|\D)4-5(\D|$)|claude-[23](\D|$)/i;
+/** `NO_XHIGH_PATTERN`. */
+const ANTHROPIC_NO_XHIGH = /(^|\D)4-6(\D|$)/i;
+
+const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
+  {
+    provider: "anthropic",
+    model: "*",
+    values: {
+      api: "anthropic-messages",
+      "reasoning.levels": ["low", "medium", "high", "xhigh", "max"],
+      "reasoning.clamp": ANTHROPIC_CLAMP,
+      // Adaptive is the default for any unrecognized claude id; the adapter owns
+      // the `output_config.effort` shape and its `max_tokens` room.
+      "reasoning.wire": { kind: "adaptive" },
+      "reasoning.replay": "encrypted-item",
+      "cache.mode": "breakpoints",
+      "cache.readRatio": 0.1,
+      "cache.writeRatio": 1.25,
+    },
+    mirrors:
+      "anthropic-provider.ts buildThinkingParams (adaptive family), signed thinking replay and cache_control; turn-cost.ts ANTHROPIC_CACHE_READ_MULTIPLIER / ANTHROPIC_CACHE_WRITE_MULTIPLIER",
+  },
+  // Before the 4-6 row: the adapter picks the family first, so a budget-family id never takes the 4-6 clamp.
+  {
+    provider: "anthropic",
+    model: "*",
+    modelTest: ANTHROPIC_BUDGET_FAMILY,
+    values: {
+      "reasoning.levels": ["low", "medium", "high", "xhigh", "max"],
+      "reasoning.clamp": ANTHROPIC_CLAMP,
+      "reasoning.wire": { kind: "budget", path: "thinking.budget_tokens", tokens: ANTHROPIC_BUDGET_TOKENS },
+    },
+    mirrors: "anthropic-provider.ts anthropicModelFamily 'budget' and BUDGET_TOKENS_BY_EFFORT",
+  },
+  {
+    provider: "anthropic",
+    model: "*",
+    modelTest: ANTHROPIC_NO_XHIGH,
+    values: {
+      "reasoning.levels": ["low", "medium", "high", "max"],
+      "reasoning.clamp": { ...ANTHROPIC_CLAMP, xhigh: "high" },
+    },
+    mirrors: "anthropic-provider.ts NO_XHIGH_PATTERN (Opus/Sonnet 4.6)",
+  },
+];
+
+// --- Gemini (`gemini-provider.ts` `buildThinkingConfig`) ----------------------
+
+const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
+  {
+    provider: "gemini",
+    model: "*",
+    values: {
+      api: "gemini",
+      "reasoning.levels": ["low", "medium", "high"],
+      "reasoning.clamp": { minimal: "low", xhigh: "high", max: "high" },
+      "reasoning.wire": {
+        kind: "budget",
+        path: "generationConfig.thinkingConfig.thinkingBudget",
+        tokens: { low: 1024, medium: 8192, high: 24576 },
+      },
+      "reasoning.replay": "encrypted-item",
+    },
+    mirrors: "gemini-provider.ts GEMINI_EFFORT_CLAMP, THINKING_BUDGET_BY_EFFORT and thought-signature replay",
+  },
+  {
+    provider: "gemini",
+    model: "gemini-3*",
+    modelTest: /^gemini-3(\.|-|$)/i,
+    values: {
+      "reasoning.levels": ["low", "high"],
+      "reasoning.clamp": { minimal: "low", medium: "high", xhigh: "high", max: "high" },
+      "reasoning.wire": { kind: "field", path: "generationConfig.thinkingConfig.thinkingLevel" },
+    },
+    mirrors: "gemini-provider.ts usesThinkingLevel and buildThinkingConfig's thinkingLevel branch",
+  },
+];
+
+// --- OpenAI and Codex (`openai-provider.ts`) ----------------------------------
+
+const OPENAI_SHARED: PartialCapabilities = {
+  api: "responses",
+  "reasoning.levels": ["minimal", "low", "medium", "high"],
+  "reasoning.clamp": { xhigh: "high", max: "high" },
+  "reasoning.wire": { kind: "field", path: "reasoning.effort" },
+  "reasoning.replay": "encrypted-item",
+  "cache.mode": "key",
+  "cache.readRatio": 0.5,
+};
+
+const OPENAI_ROWS: readonly CuratedCapabilityRow[] = [
+  {
+    provider: "openai",
+    model: "*",
+    values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key" } },
+    mirrors: "openai-provider.ts clampOpenAiReasoningEffort and prompt_cache_key; turn-cost.ts OPENAI_CACHED_INPUT_DISCOUNT",
+  },
+  {
+    provider: "openai-codex",
+    model: "*",
+    values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key", headers: ["session-id", "thread-id"] } },
+    mirrors: "openai-provider.ts Codex branch (session-id / thread-id headers); turn-cost.ts OPENAI_CACHED_INPUT_DISCOUNT",
+  },
+];
+
+// --- Rewrite gate (`session/rewrite-gate.ts` `cachedPriceRatio`) --------------
+
+// Substrings of the provider id, in the order the function checks them. Its 0.5
+// fallback is not a row: an unknown provider stays `unknown` and the consumer
+// applies the fallback.
+const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    ["*anthropic*", 0.1],
+    ["*claude*", 0.1],
+    ["*openai*", 0.25],
+    ["*codex*", 0.25],
+    ["*gemini*", 0.25],
+    ["*google*", 0.25],
+  ] as const
+).map(([provider, ratio]) => ({
+  provider,
+  model: "*",
+  values: { "cache.rewriteReadRatio": ratio },
+  mirrors: "rewrite-gate.ts cachedPriceRatio",
+}));
+
+// --- OpenAI-compatible providers ----------------------------------------------
+
+// The engine sends no effort and no cache key today, so only the API is known.
+// `openai` is in the registry too but `makeProvider` builds it natively.
+const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS.filter((p) => p.name !== "openai").map((p) => ({
+  provider: p.name,
+  model: "*",
+  values: { api: "chat-completions" },
+  mirrors: "make-provider.ts: a registry provider is built on the Chat Completions engine",
+}));
+
+/** `resolveCompatReasoningPreset` (`commands/providers.ts`): replay presets by exact base-URL host. */
+const REPLAY_PRESET_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    // MiniMax also sends `reasoning_split: true`; that belongs to the `split` shape the adapter builds.
+    ["api.minimax.io", "split"],
+    ["api.minimaxi.com", "split"],
+    ["api.deepseek.com", "reasoning-content"],
+  ] as const
+).map(([host, replay]) => ({
+  provider: "*",
+  model: "*",
+  host,
+  values: { "reasoning.replay": replay },
+  mirrors: "commands/providers.ts resolveCompatReasoningPreset",
+}));
+
+export const CURATED_CAPABILITY_ROWS: readonly CuratedCapabilityRow[] = [
+  ...ANTHROPIC_ROWS,
+  ...GEMINI_ROWS,
+  ...OPENAI_ROWS,
+  ...REWRITE_RATIO_ROWS,
+  ...COMPAT_API_ROWS,
+  ...REPLAY_PRESET_ROWS,
+  {
+    provider: "ollama",
+    model: "*",
+    values: { api: "chat-completions" },
+    mirrors: "ollama-provider.ts: OllamaProvider is the Chat Completions engine on the local /v1 endpoint, not Ollama's native API",
+  },
+  {
+    provider: "*",
+    model: "*",
+    values: { "context.compactAt": 0.85 },
+    mirrors: "context-guard.ts needsCompaction",
+  },
+];
+
+/**
+ * Pass-through gateways: they serve `vendor/model` ids and bill for them, so a
+ * model inherits `reasoning.*` and `quirks` from its vendor's family rows and
+ * takes everything else from the gateway's own entry (owner decision 2).
+ */
+export const GATEWAY_PROVIDERS: ReadonlySet<string> = new Set(["openrouter"]);
+
+export interface GatewayVendorFamily {
+  /** The family's provider type, matched against curated rows. */
+  readonly provider: string;
+  /** The vendor's own API host, so host-matched rows apply to the family too. */
+  readonly host?: string;
+  /** Rewrites a gateway spelling of an id to the vendor's own. */
+  readonly modelId?: (id: string) => string;
+}
+
+/** Gateway vendor prefix -> the family it inherits from. */
+export const GATEWAY_VENDOR_FAMILIES: Readonly<Record<string, GatewayVendorFamily>> = {
+  anthropic: {
+    provider: "anthropic",
+    // Gateways write `claude-sonnet-4.5`; Anthropic's own id, which the family regexes test, is `claude-sonnet-4-5`.
+    modelId: (id) => id.replace(/(\d)\.(\d)/g, "$1-$2"),
+  },
+  deepseek: { provider: "deepseek", host: "api.deepseek.com" },
+  google: { provider: "gemini" },
+  minimax: { provider: "minimax", host: "api.minimax.io" },
+  openai: { provider: "openai" },
+  "x-ai": { provider: "grok" },
+  "z-ai": { provider: "zai" },
+};
