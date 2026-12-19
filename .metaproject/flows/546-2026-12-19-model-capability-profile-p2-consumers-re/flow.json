@@ -11,13 +11,50 @@
   "title": "Model capability profile P2: consumers read the resolved profile",
   "status": "in-progress",
   "createdAt": "2026-12-19T20:15:16.935Z",
-  "updatedAt": "2026-12-19T20:57:03.930Z",
+  "updatedAt": "2026-12-19T21:33:54.736Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-19T21:33:51.792Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC2": {
+      "at": "2026-12-19T21:33:52.109Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC3": {
+      "at": "2026-12-19T21:33:52.433Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC4": {
+      "at": "2026-12-19T21:33:52.756Z",
+      "note": "bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure)"
+    },
+    "AC5": {
+      "at": "2026-12-19T21:33:53.086Z",
+      "note": "keryx ctx rg for the three constant names in src: 0 files"
+    },
+    "AC6": {
+      "at": "2026-12-19T21:33:53.406Z",
+      "note": "bun test src/harness/routing and context-guard: pass"
+    },
+    "AC7": {
+      "at": "2026-12-19T21:33:53.733Z",
+      "note": "bun test src/harness/routing: pass; 170k non-compaction covers the four 1M Claude models"
+    },
+    "AC8": {
+      "at": "2026-12-19T21:33:54.063Z",
+      "note": "bun test src/tui/session-info.test.ts, src/harness/routing and the /status REPL cases: pass; TUI modal not run"
+    },
+    "AC9": {
+      "at": "2026-12-19T21:33:54.407Z",
+      "note": "bun run check:static: exit 0 on the merged head"
+    }
+  },
   "pr": {
     "url": null
   },
@@ -79,7 +116,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -87,7 +124,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -338,6 +376,56 @@
       "at": "2026-12-19T20:57:03.930Z",
       "event": "task-done",
       "detail": "T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows"
+    },
+    {
+      "at": "2026-12-19T21:33:51.792Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.109Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.433Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:52.756Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.086Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: keryx ctx rg for the three constant names in src: 0 files (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.406Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bun test src/harness/routing and context-guard: pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:53.733Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun test src/harness/routing: pass; 170k non-compaction covers the four 1M Claude models (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.063Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: bun test src/tui/session-info.test.ts, src/harness/routing and the /status REPL cases: pass; TUI modal not run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.407Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: bun run check:static: exit 0 on the merged head (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-19T21:33:54.736Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
@@ -377,5 +465,106 @@
       "kind": "exec",
       "check": "bun run check:static"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-19T21:33:51.792Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.109Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.433Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:52.756Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.086Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.406Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:53.733Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:54.063Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    },
+    {
+      "at": "2026-12-19T21:33:54.407Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
+    }
+  ]
 }
