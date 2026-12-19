@@ -3,7 +3,7 @@
 
 import { assistantMayAnswer } from "../assistant/request-answer";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
@@ -16,7 +16,7 @@ import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { assistantOptedIn, createAssistantSeam, permissionWaitText, raceWithAssistant, raceWithPermissionWait, stateRefOf } from "./assistant-leg";
+import { assistantOptedIn, createAssistantSeam, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, stateRefOf } from "./assistant-leg";
 import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
@@ -166,8 +166,12 @@ describe("the permission leg", () => {
   });
 
   test("the assistant chat's answer settles a request it may answer (a read inside the project)", async () => {
+    // A read is placed in the project on disk (fail-closed): the project folder and the file read are real.
+    const project = path.join(realpathSync(dir), "project");
+    mkdirSync(path.join(project, "src"), { recursive: true });
+    writeFileSync(path.join(project, "src", "a.ts"), "export {};\n");
     const desktop = pendingDesktop();
-    const result = race(seamOf(), desktop);
+    const result = race(seamOf(), desktop, { project });
     const row = await waitFor(() => listPending(dir)[0]);
     resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "assistant", reason: "assistant-chat" }, dir);
     expect(await result).toEqual(allowOnce);
@@ -235,6 +239,19 @@ describe("the permission leg", () => {
     expect(resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir)).toMatchObject({ ok: false, reason: "already-resolved" });
     // The session's drop leaves a journal line like every other way a row leaves the assistant's hands.
     expect(listDecisions(dir)).toMatchObject([{ requestId: row.id, outcome: "dropped", decidedBy: "assistant", note: "settled by the session elsewhere" }]);
+  });
+
+  test("an answer the race no longer takes is journaled as superseded, not left as the assistant's decision (A-F11)", async () => {
+    const claims: string[] = [];
+    seamOf().approvalLeg(context())(new AbortController().signal, (answer) => {
+      claims.push(answer.decision);
+      return false;
+    });
+    const row = await waitFor(() => listPending(dir)[0]);
+    resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
+    const line = await waitFor(() => listDecisions(dir).find((entry) => entry.requestId === row.id && String(entry.note ?? "").startsWith("superseded")));
+    expect(claims).toEqual(["allow"]);
+    expect(line.note).toContain("was not acted on");
   });
 
   test("a deadline leaves the human legs to decide", async () => {
@@ -560,6 +577,18 @@ describe("stateRefOf", () => {
     expect(stateRefOf("s", a)).toBe(stateRefOf("s", a));
     expect(stateRefOf("s", a)).not.toBe(stateRefOf("s", b));
     expect(stateRefOf("s", undefined)).toBe("s:idle");
+  });
+});
+
+describe("permissionWaitMsOf (A-F12)", () => {
+  test("the env value is held to [1 s, 24 h]; a bad one gives the default", () => {
+    const of = (value: string) => permissionWaitMsOf({ env: { KERYX_ASSISTANT_PERMISSION_WAIT_SEC: value } });
+    expect(of("30")).toBe(30_000);
+    expect(of("0.01")).toBe(1_000);
+    expect(of("999999999")).toBe(24 * 60 * 60_000);
+    expect(of("0")).toBe(5 * 60_000);
+    expect(of("soon")).toBe(5 * 60_000);
+    expect(permissionWaitMsOf({ permissionWaitMs: 150 })).toBe(150);
   });
 });
 

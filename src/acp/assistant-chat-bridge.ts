@@ -8,7 +8,7 @@ import { createTurnStatusRecorder, newTurnId, type TurnStatusRecorder } from "..
 import { fallbackRecap } from "../assistant/voice";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { assistantOptedOut, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantOptedOut, DEFAULT_INCOMING_DELIVER_TIMEOUT_MS, type AcpAssistantOptions } from "./assistant-leg";
 
 /** One turn of the chat, as the mirror sees it. */
 export interface MirroredTurn {
@@ -52,14 +52,24 @@ export interface ChatBridge {
   followUpStarted(session: string | undefined): MirroredTurn;
   /** The chat drives `session` now (it sent it a text): the assistant process gives it a topic. */
   drivenSession(session: DrivenSession): void;
-  /** Start taking messages from the topic. Only for a client that handles the request. */
-  listen(deliver: (params: { id: string; text: string; at: string }) => Promise<AcpClientRequestOutcome>): void;
+  /**
+   * Start taking messages from the topic. Only for a client that handles the request. A hand-off the app does not answer
+   * within the deliver timeout is withdrawn (`attempt.signal` aborts); `attempt.late` hears the app's answer if it still
+   * comes, so a message the app did take is not handed over again.
+   */
+  listen(deliver: (params: { id: string; text: string; at: string }, attempt: DeliveryAttempt) => Promise<AcpClientRequestOutcome>): void;
   /**
    * The app took the message `id` (it was 👍'd) but could not send it after all: the topic it came from is told to
    * send it again. Unknown or old ids are ignored.
    */
   undelivered(id: string): void;
   close(): void;
+}
+
+/** One hand-off of a topic message to the app: aborted when it waited too long; `late` takes an answer given after that. */
+export interface DeliveryAttempt {
+  readonly signal: AbortSignal;
+  readonly late: (outcome: Exclude<AcpClientRequestOutcome, { kind: "closed" }>) => void;
 }
 
 /** A text handed to the app, and what the reply to it must do. */
@@ -123,6 +133,9 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
   const noticed = new Set<string>();
   const topicKey = (session: string | undefined): string => session ?? "main";
   const inFlight = new Set<string>();
+  /** Inbox ids whose hand-off timed out, and when they may be handed over again. */
+  const retryAfter = new Map<string, number>();
+  const deliverTimeoutMs = options.incomingDeliverTimeoutMs ?? DEFAULT_INCOMING_DELIVER_TIMEOUT_MS;
   let timer: ReturnType<typeof setInterval> | undefined;
 
   /** Queue the spoken recap of `reply`; the model's retelling when the host has one, else the first sentences. */
@@ -267,8 +280,11 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         quietly(() => {
           if (!chatListening(dir, (other) => other === pid)) writeChatListener(dir, pid);
           const waiting = listIncoming(dir, Date.now(), () => queueMirror(dir, "note", "A message waited too long for the chat and was not delivered. Send it again."));
-          // One at a time, oldest first: the app answers as soon as it has taken or queued the text.
-          const next = waiting[0];
+          // One at a time, oldest first: the app answers as soon as it has taken or queued the text. A message whose
+          // hand-off was just withdrawn waits out its back-off; the others go first meanwhile.
+          const now = Date.now();
+          for (const [id, at] of retryAfter) if (at <= now || !waiting.some((entry) => entry.id === id)) retryAfter.delete(id);
+          const next = waiting.find((entry) => !retryAfter.has(entry.id));
           if (next === undefined || inFlight.size > 0) return;
           inFlight.add(next.id);
           const reply = next.chatId !== undefined && next.messageId !== undefined ? { chatId: next.chatId, messageId: next.messageId } : undefined;
@@ -283,28 +299,55 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
             removeIncoming(dir, next.id);
             quietly(() => queueMirror(dir, "note", "The app did not take that message. Send it again.", undefined, mark.session));
           };
-          void deliver({ id: next.id, text: next.text, at: next.at })
+          const tookIt = (outcome: AcpClientRequestOutcome): boolean =>
+            outcome.kind === "result" && (outcome.result as { accepted?: unknown } | null)?.accepted === true;
+          const acceptedNow = (): void => {
+            removeIncoming(dir, next.id);
+            accepted.set(next.id, mark);
+            while (accepted.size > ACCEPTED_KEEP) {
+              const oldest = accepted.keys().next().value;
+              if (oldest === undefined) break;
+              accepted.delete(oldest);
+            }
+            // The topic's message is in the chat now: 👍 on it, by the process that holds the bot.
+            if (next.chatId !== undefined && next.messageId !== undefined) {
+              const target = { chatId: next.chatId, messageId: next.messageId };
+              quietly(() => queueAccepted(dir, target));
+            }
+          };
+          // A hand-off the app does not answer in time is withdrawn: the inbox moves on, and the message stays in it for
+          // a later try. It is not tried again before the app's late answer could have come, so a message the app did
+          // take is not handed over twice.
+          const abort = new AbortController();
+          let expired = false;
+          const lateAccepted = (outcome: AcpClientRequestOutcome): void => {
+            if (!tookIt(outcome)) return;
+            retryAfter.delete(next.id);
+            quietly(acceptedNow);
+          };
+          const expiry = setTimeout(() => {
+            expired = true;
+            forget();
+            retryAfter.set(next.id, Date.now() + deliverTimeoutMs);
+            inFlight.delete(next.id);
+            abort.abort();
+          }, deliverTimeoutMs);
+          expiry.unref?.();
+          void deliver({ id: next.id, text: next.text, at: next.at }, { signal: abort.signal, late: lateAccepted })
             .then((outcome) => {
-              if (outcome.kind === "error") refused();
-              else if (outcome.kind === "result" && (outcome.result as { accepted?: unknown } | null)?.accepted === true) {
-                removeIncoming(dir, next.id);
-                accepted.set(next.id, mark);
-                while (accepted.size > ACCEPTED_KEEP) {
-                  const oldest = accepted.keys().next().value;
-                  if (oldest === undefined) break;
-                  accepted.delete(oldest);
-                }
-                // The topic's message is in the chat now: 👍 on it, by the process that holds the bot.
-                if (next.chatId !== undefined && next.messageId !== undefined) {
-                  const target = { chatId: next.chatId, messageId: next.messageId };
-                  quietly(() => queueAccepted(dir, target));
-                }
-              }
+              if (expired) lateAccepted(outcome);
+              else if (outcome.kind === "error") refused();
+              else if (tookIt(outcome)) acceptedNow();
               // The app is not ready (still loading the chat), or the connection closed: it stays in the inbox.
               else forget();
             })
-            .catch(refused)
-            .finally(() => inFlight.delete(next.id));
+            .catch(() => {
+              if (!expired) refused();
+            })
+            .finally(() => {
+              clearTimeout(expiry);
+              if (!expired) inFlight.delete(next.id);
+            });
         });
       };
       timer = setInterval(poll, options.pollMs ?? 1000);

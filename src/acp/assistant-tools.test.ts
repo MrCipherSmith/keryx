@@ -22,12 +22,18 @@ import { saveShellConfig } from "../lib/shell-config";
 import {
   ASSISTANT_SEND_TO_PROJECT_ANSWER_MS,
   ASSISTANT_SEND_TO_PROJECT_CAPABILITY,
+  ASSISTANT_SET_SESSION_MODEL_CAPABILITY,
+  CONFIRMATION_TOKEN_TTL_MS,
+  LIST_BYTES_MAX,
+  LIST_ROWS_MAX,
+  REQUEST_DETAIL_LIST_MAX,
   SEND_TO_PROJECT_ANSWER_GRACE_MS,
   SEND_TO_PROJECT_DEFAULT_WAIT_MS,
   SEND_TO_PROJECT_MAX_ANSWER_MS,
   MODEL_VALUE_MAX,
   assistantTools,
   clientSendsToProject,
+  clientSetsSessionModel,
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
@@ -35,6 +41,7 @@ import {
   type ProjectRequestsPort,
   type SendToProjectRequest,
 } from "./assistant-tools";
+import { turnOutputBudgetBytes } from "./assistant-output-budget";
 import { MAX_DESKTOP_PROJECTS, parseDesktopProjects } from "./assistant-projects";
 import { lastKnownAssistantProjects, listAssistantProjects, mergeAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import type { AcpClientRequestOutcome } from "./client-requests";
@@ -1365,7 +1372,7 @@ describe("the request tools: project_requests_list and project_request_answer ov
     expect(listed.definition.risk).toBe("read");
     const result = await listed.invoke({});
     expect(result).toMatchObject({ isError: false, untrusted: true });
-    expect(JSON.parse(result.output)).toEqual({ requests: [] });
+    expect(JSON.parse(result.output)).toEqual({ requests: [], total: 0, shown: 0, truncated: false });
     expect(JSON.parse((await tools()["project_requests_list"]!.invoke({})).output)).toMatchObject({ requests: [] });
   });
 
@@ -1520,5 +1527,134 @@ describe("project_session_set_model over injected seams", () => {
     expect(JSON.parse((await refused.tool.invoke({ project: "alpha", model: "a/b" })).output)).toMatchObject({ applied: false, reason: "invalid: `text` is missing" });
     const old = tool({}, { kind: "result", result: { opened: true, sessionId: "alpha-s1" } });
     expect((await old.tool.invoke({ project: "alpha", model: "a/b" })).output).toContain("not understood");
+  });
+});
+
+describe("project_session_set_model needs Keryx Desktop's model-switch capability (A-F08)", () => {
+  const entry: AssistantProject = { projectId: "id-alpha", path: "/work/alpha", displayName: "alpha", registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" };
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+
+  test("a Desktop that sends to projects but does not declare the switch is told it is too old; nothing is sent", async () => {
+    const tool = assistantTools({ listProjects: () => [entry], listSessions: noSessions, setSessionModelTooOld: true, drivenSessionsOf: () => ["alpha-s1"] })
+      .find((candidate) => candidate.definition.name === "project_session_set_model");
+    expect(tool?.refuseBeforeApproval?.({ project: "alpha", model: "a/b" })?.output).toContain("this Keryx Desktop is too old to change a session's model");
+    expect((await tool?.invoke({ project: "alpha", model: "a/b" }))?.output).toContain("too old");
+  });
+
+  test("the capability is read only when exactly true", () => {
+    expect(clientSetsSessionModel({ _meta: { keryx: { [ASSISTANT_SET_SESSION_MODEL_CAPABILITY]: true } } })).toBe(true);
+    expect(clientSetsSessionModel({ _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true } } })).toBe(false);
+    expect(clientSetsSessionModel({ _meta: { keryx: { [ASSISTANT_SET_SESSION_MODEL_CAPABILITY]: "yes" } } })).toBe(false);
+  });
+});
+
+describe("the list tools are bounded (A-F05)", () => {
+  const project = (i: number): AssistantProject => ({ projectId: `id-${i}`, path: `/work/p${String(i).padStart(3, "0")}`, displayName: `p${i}`, registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" });
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  const named = (deps: AcpAssistantToolsInput, name: string): InteractiveTool => {
+    const found = assistantTools(deps).find((candidate) => candidate.definition.name === name);
+    if (found === undefined) throw new Error(`expected ${name}`);
+    return found;
+  };
+
+  test("projects_list returns at most 25 rows with total and truncated; filter finds one that was left out", async () => {
+    const tool = named({ listProjects: () => Array.from({ length: 60 }, (_, i) => project(i)), listSessions: noSessions }, "projects_list");
+    const all = JSON.parse((await tool.invoke({})).output) as { projects: unknown[]; total: number; shown: number; truncated: boolean };
+    expect(all.projects).toHaveLength(LIST_ROWS_MAX);
+    expect(all).toMatchObject({ total: 60, shown: LIST_ROWS_MAX, truncated: true });
+    const one = JSON.parse((await tool.invoke({ filter: "P059" })).output) as { projects: { path: string }[]; total: number; truncated: boolean };
+    expect(one.projects.map((row) => row.path)).toEqual(["/work/p059"]);
+    expect(one).toMatchObject({ total: 1, truncated: false });
+    expect((await tool.invoke({ filter: 5 })).isError).toBe(true);
+  });
+
+  test("sessions_list returns at most 25 rows, bounded in bytes too, and stays untrusted", async () => {
+    const sessions = Array.from({ length: 40 }, (_, i) => ({ sessionId: `s${i}`, name: "n".repeat(2_000), project: `/work/p${i}`, source: "session-lease", seenBy: ["session-lease"], pendingCount: 0 }));
+    const tool = named({ listProjects: () => [], listSessions: async () => ({ sessions, sources: [], sourcesCovered: [] }) as unknown as SessionFeed }, "sessions_list");
+    const result = await tool.invoke({});
+    expect(result.untrusted).toBe(true);
+    expect(Buffer.byteLength(result.output)).toBeLessThanOrEqual(LIST_BYTES_MAX);
+    const parsed = JSON.parse(result.output) as { sessions: unknown[]; total: number; truncated: boolean };
+    expect(parsed.sessions.length).toBeLessThan(LIST_ROWS_MAX);
+    expect(parsed).toMatchObject({ total: 40, truncated: true });
+  });
+
+  test("project_requests_list clips each detail and shows one request whole by requestId", async () => {
+    const row = (i: number) => ({
+      requestId: `r${i}`, project: "/work/alpha", projectName: "alpha", sessionId: "alpha-s1", kind: "permission" as const, tool: "shell_exec", class: "shell",
+      raisedAt: "2026-12-18T00:00:00.000Z", summary: `run ${i}`, detail: `${i}:${"d".repeat(5_000)}`, mayAnswer: true,
+    });
+    const rows = Array.from({ length: 30 }, (_, i) => row(i));
+    const port: ProjectRequestsPort = { route: () => ({ ok: false, reason: "x" }), answer: () => ({ ok: false, reason: "x" }), list: () => rows };
+    const tool = named({ listProjects: () => [], listSessions: noSessions, projectRequests: port }, "project_requests_list");
+    const listed = await tool.invoke({});
+    expect(listed.untrusted).toBe(true);
+    const parsed = JSON.parse(listed.output) as { requests: { detail: string; detailTruncated?: boolean }[]; total: number; truncated: boolean };
+    expect(parsed).toMatchObject({ total: 30, truncated: true });
+    expect(parsed.requests.every((r) => r.detail.length <= REQUEST_DETAIL_LIST_MAX && r.detailTruncated === true)).toBe(true);
+    const whole = JSON.parse((await tool.invoke({ requestId: "r29" })).output) as { requests: { detail: string }[] };
+    expect(whole.requests).toHaveLength(1);
+    expect(whole.requests[0]?.detail).toBe(rows[29]?.detail as string);
+    expect(JSON.parse((await tool.invoke({ requestId: "gone" })).output).note).toContain("no pending request gone");
+  });
+});
+
+describe("the turn's tool output budget (A-F04)", () => {
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  const big = (i: number): AssistantProject => ({ projectId: `id-${i}`, path: `/work/${"x".repeat(400)}${i}`, displayName: `p${i}`, registered: true, desktop: false, registeredAt: "2026-12-15T00:00:00.000Z" });
+
+  test("the list tools share one budget per turn; past it a call returns the spent note; a new turn starts afresh", async () => {
+    const tool = assistantTools({ listProjects: () => Array.from({ length: 25 }, (_, i) => big(i)), listSessions: noSessions, turnOutputBudgetBytes: 20 * 1024 })
+      .find((candidate) => candidate.definition.name === "projects_list") as InteractiveTool;
+    const turn = new AbortController();
+    const first = await tool.invoke({}, { signal: turn.signal });
+    expect(first.output).not.toContain("budget");
+    const second = await tool.invoke({}, { signal: turn.signal });
+    expect(second.output).toContain("cut at this turn's tool output budget");
+    expect(second.output).toContain("not retrievable in this turn");
+    const third = await tool.invoke({}, { signal: turn.signal });
+    expect(third.isError).toBe(true);
+    expect(third.output).toContain("tool output budget (20 KB) is spent");
+    const next = await tool.invoke({}, { signal: new AbortController().signal });
+    expect(next.output).not.toContain("budget");
+  });
+
+  test("the budget is read from KERYX_ASSISTANT_TURN_OUTPUT_KB, held to [16, 1024] KB", () => {
+    expect(turnOutputBudgetBytes({})).toBe(120 * 1024);
+    expect(turnOutputBudgetBytes({ KERYX_ASSISTANT_TURN_OUTPUT_KB: "64" })).toBe(64 * 1024);
+    expect(turnOutputBudgetBytes({ KERYX_ASSISTANT_TURN_OUTPUT_KB: "1" })).toBe(16 * 1024);
+    expect(turnOutputBudgetBytes({ KERYX_ASSISTANT_TURN_OUTPUT_KB: "999999" })).toBe(1024 * 1024);
+    expect(turnOutputBudgetBytes({ KERYX_ASSISTANT_TURN_OUTPUT_KB: "lots" })).toBe(120 * 1024);
+  });
+});
+
+describe("project_request_answer's confirmation tokens expire (A-F14)", () => {
+  test("a token older than the TTL is refused as unconfirmed; one inside it is honoured", async () => {
+    let clock = 1_000_000;
+    const answered: string[] = [];
+    const port: ProjectRequestsPort = {
+      route: () => ({ ok: true, by: "operator-via-chat", why: "dangerous", answerShown: "Allow", detail: "rm -rf build" }),
+      answer: (requestId) => {
+        answered.push(requestId);
+        return { ok: true, answer: { decision: "allow" } } as unknown as ReturnType<ProjectRequestsPort["answer"]>;
+      },
+    };
+    const tool = assistantTools({ listProjects: () => [], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), projectRequests: port, now: () => clock })
+      .find((candidate) => candidate.definition.name === "project_request_answer") as InteractiveTool;
+    const input = { requestId: "r1", verb: "allow" };
+    const tokenOf = async (): Promise<string> => {
+      const card = await tool.confirmation?.(input);
+      if (card === undefined || !("token" in card) || card.token === undefined) throw new Error("expected a card with a token");
+      return card.token;
+    };
+    const stale = await tokenOf();
+    clock += CONFIRMATION_TOKEN_TTL_MS + 1;
+    const refused = await tool.invoke(input, { confirmationToken: stale, confirmationVia: "local" });
+    expect(refused.output).toContain("was not confirmed");
+    const fresh = await tokenOf();
+    clock += 60_000;
+    const ok = await tool.invoke(input, { confirmationToken: fresh, confirmationVia: "local" });
+    expect(ok.isError).toBe(false);
+    expect(answered).toEqual(["r1"]);
   });
 });

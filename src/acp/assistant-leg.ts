@@ -85,6 +85,11 @@ export interface AcpAssistantOptions {
    */
   readonly permissionWaitMs?: number;
   /**
+   * Assistant profile: how long one Telegram message handed to the app (`_keryx/assistant/incoming`) may wait for the
+   * app's answer before the hand-off is withdrawn and the message stays in the inbox for the next try. 30 s by default.
+   */
+  readonly incomingDeliverTimeoutMs?: number;
+  /**
    * Assistant profile: how long a project's follow-up waits after a turn ends before it takes the session, so a
    * message the app queued meanwhile goes first. 1.5 s by default.
    */
@@ -94,14 +99,22 @@ export interface AcpAssistantOptions {
 /** The env variable that sets the permission wait of a project request's turn, in seconds. */
 export const PERMISSION_WAIT_ENV = "KERYX_ASSISTANT_PERMISSION_WAIT_SEC";
 export const DEFAULT_PERMISSION_WAIT_MS = 5 * 60_000;
+/** The bounds the env variable is held to: a wait under a second denies before anyone can look, one over a day is no bound. */
+export const PERMISSION_WAIT_MIN_MS = 1_000;
+export const PERMISSION_WAIT_MAX_MS = 24 * 60 * 60_000;
 export const DEFAULT_FOLLOW_UP_GRACE_MS = 1_500;
+export const DEFAULT_INCOMING_DELIVER_TIMEOUT_MS = 30_000;
 
-/** The permission wait of a project request's turn: the option, else the env variable (whole seconds > 0), else 5 min. */
+/**
+ * The permission wait of a turn nobody watches in the app: the option, else the env variable (seconds > 0, held to
+ * [1 s, 24 h]), else 5 min.
+ */
 export function permissionWaitMsOf(options: AcpAssistantOptions = {}): number {
   if (options.permissionWaitMs !== undefined) return options.permissionWaitMs;
   const raw = (options.env ?? process.env)[PERMISSION_WAIT_ENV]?.trim();
   const seconds = raw === undefined || raw === "" ? Number.NaN : Number(raw);
-  return Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : DEFAULT_PERMISSION_WAIT_MS;
+  if (!Number.isFinite(seconds) || seconds <= 0) return DEFAULT_PERMISSION_WAIT_MS;
+  return Math.min(PERMISSION_WAIT_MAX_MS, Math.max(PERMISSION_WAIT_MIN_MS, Math.round(seconds * 1000)));
 }
 
 /** A permission wait as the chat note says it: whole seconds under a minute, whole minutes from a minute on. */
@@ -332,6 +345,15 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
     else signal.addEventListener("abort", close, { once: true });
   };
 
+  /** An answer the relay recorded that the session did not act on: the race had already settled. Best effort. */
+  const journalSuperseded = (request: AssistantRequest): void => {
+    try {
+      journalDropped({ request, ruleMatched: null, rightsVersion: null, model: null, note: "superseded: the session settled the request elsewhere before this answer arrived; it was not acted on" }, options.dir);
+    } catch {
+      // The row keeps its answered record; only the note is missing.
+    }
+  };
+
   /**
    * Relay `request` and wait for its answer. An answer the assistant chat gave that this session refuses
    * (`assistant-may-not-answer`) closed the row, so the request is raised again under a new id: the operator's card and
@@ -381,7 +403,9 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
         void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
           const decision = result.answer.decision;
-          if (decision === "allow" || decision === "deny") claim({ decision });
+          if (decision !== "allow" && decision !== "deny") return;
+          // The race settled elsewhere first: the row's answer did not decide the call, and the journal says so.
+          if (!claim({ decision })) journalSuperseded(request);
         }).catch(() => undefined);
       };
     },
