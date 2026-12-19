@@ -469,3 +469,17 @@ test("after an answer the list is read again at once, not at the next tick", asy
   expect(reads).toBe(1);
   expect(host.textContent).toContain("Nothing is waiting for an answer.");
 });
+
+test("AV-0.3: the panel reads again when the chat beside it hears something, and not while a read runs or the view is hidden", async () => {
+  let calls = 0;
+  const load = async () => { calls += 1; return status; };
+  await mount(load, LONG, true, { refreshSignal: "1:false" });
+  const first = calls;
+  await mount(load, LONG, true, { refreshSignal: "1:false" });
+  expect(calls).toBe(first);
+  await mount(load, LONG, true, { refreshSignal: "2:true" });
+  await React.act(async () => { await Promise.resolve(); });
+  expect(calls).toBe(first + 1);
+  await mount(load, LONG, false, { refreshSignal: "3:false" });
+  expect(calls).toBe(first + 1);
+});
