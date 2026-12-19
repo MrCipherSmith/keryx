@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { CI_JOB, DEFAULT_REPO, parseArgs, releaseTag, type ReleaseTagDeps } from "./release-tag.ts";
+import { CI_JOB, DEFAULT_REPO, parseArgs, releaseTag, type ReleaseTagDeps } from "./release-tag";
 
 const SHA = "a".repeat(40);
 

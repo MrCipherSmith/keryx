@@ -163,8 +163,12 @@ export function parseArgs(argv: string[]): ReleaseTagOptions {
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (arg === "--push") opts.push = true;
-    else if (arg === "--desktop") opts.desktop = argv[++i];
-    else if (arg === "--sha") opts.sha = argv[++i];
+    else if (arg === "--desktop" || arg === "--sha") {
+      const value = argv[++i];
+      if (value === undefined) throw new Error(`${arg} needs a value`);
+      if (arg === "--desktop") opts.desktop = value;
+      else opts.sha = value;
+    }
     else if (arg === "--repo") opts.repo = argv[++i] ?? DEFAULT_REPO;
     else if (!arg.startsWith("--") && !opts.version) opts.version = arg;
     else throw new Error(`Unknown argument ${arg}`);
