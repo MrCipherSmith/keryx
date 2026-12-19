@@ -1,0 +1,2 @@
+[{"kind":"tool_call_start","toolCallId":"q1","toolName":"ask_user"},{"kind":"tool_call_end","toolCallId":"q1","input":"{\"question\":\"Which report format do you want?\",\"options\":[{\"id\":\"short\",\"label\":\"Short\"},{\"id\":\"full\",\"label\":\"Full\"}]}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Short report it is."},{"kind":"model_end"}]

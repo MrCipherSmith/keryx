@@ -66,6 +66,8 @@ export function isAssistantChatRequest(request: Pick<AssistantRequest, "asker">)
  */
 export const ANSWERED_IN_CHAT_REASON = "answered-in-chat";
 export const SETTLED_BY_SESSION_REASON = "settled-by-session";
+/** The session closed the row after Keryx Desktop's own card ended with no answer (declined, timed out, turn ended). */
+export const CLOSED_UNANSWERED_REASON = "closed-unanswered";
 
 /**
  * The `reason` of an `answered` resolution written outside Telegram (src/assistant/request-answer.ts): the operator

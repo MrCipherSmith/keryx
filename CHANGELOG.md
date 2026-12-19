@@ -8,10 +8,12 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
+- Assistant scenario gate (`bun run scenarios:assistant`): end-to-end scenarios of the operator assistant (fake Telegram Bot API, real ACP chat, replayed model) in `test/scenarios/assistant/`; they also run in the full suite on every PR.
 - Flaky-test quarantine: `test/quarantine.json` lists tests by name with an owner, reason and expiry; they skip in blocking runs, run in a non-blocking CI job, and an expired entry fails `check:static`.
 
 ### Fixed
 
+- The Telegram card of an assistant question that ended with no answer (declined, timed out) now says "closed in Keryx Desktop without an answer" instead of claiming it was answered in the app.
 - Assistant chat: a project session's question handed to the chat is no longer asked again with the chat's own `ask_user`. The hand-over text says the operator already sees it, and an `ask_user` repeating it opens no second card and tells the model the question is already in front of the operator.
 - Desktop: the Assistant Status panel reads again as soon as the chat beside it hears something (a message, a turn starting or ending), not only on its poll; a project session's reply in the assistant chat no longer offers Edit.
 

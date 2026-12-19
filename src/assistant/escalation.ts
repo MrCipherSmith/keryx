@@ -77,7 +77,7 @@ import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToTopics } from "./telegram-topic";
 import { projectName, readableArgs, type ReadableArgs } from "./naming";
 import { isRequestId } from "./store";
-import { ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { CLOSED_UNANSWERED_REASON, ANSWERED_BY_ASSISTANT_REASON, ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, isAssistantChatRequest, isFloorClass, rowDeadlineMs, SETTLED_BY_SESSION_REASON, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** `(kind, detail)`: a short fact the process may log. Never carries a token or a request body. */
 export type TelegramEventSink = (kind: string, detail: string) => void;
@@ -440,7 +440,7 @@ export function listEscalatedIds(dir?: string): string[] {
 
 /** A `dropped` reason the session side writes when it stops waiting (src/acp/assistant-leg.ts). */
 function closedBySession(reason: string | undefined): boolean {
-  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON;
+  return reason === ANSWERED_IN_CHAT_REASON || reason === SETTLED_BY_SESSION_REASON || reason === CLOSED_UNANSWERED_REASON;
 }
 
 /**
@@ -545,6 +545,9 @@ export function sessionClosure(status: ResolvedStatus, resolution: AssistantReso
   }
   if (status === "answered" && resolution?.reason === ANSWERED_BY_ASSISTANT_REASON) {
     return { label: "Answered", closing: `${answerWords(resolution)} by the assistant`, notice: "Already answered by the assistant." };
+  }
+  if (resolution?.reason === CLOSED_UNANSWERED_REASON) {
+    return { label: "Closed", closing: "closed in Keryx Desktop without an answer", notice: "Already closed without an answer." };
   }
   const closing = resolution?.reason === SETTLED_BY_SESSION_REASON ? "settled in the session (answered there or cancelled)" : (resolution?.reason ?? status);
   return { label: "Closed", closing, notice: `Already ${status}.` };

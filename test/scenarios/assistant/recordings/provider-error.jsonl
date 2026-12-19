@@ -1,0 +1,2 @@
+[{"kind":"provider_error","error":{"kind":"authentication","retryable":false,"message":"401 Insufficient Balance"}}]
+[{"kind":"text_delta","text":"Back again: all green."},{"kind":"model_end"}]
