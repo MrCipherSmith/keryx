@@ -12,6 +12,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- Assistant chat: a project session's question handed to the chat is no longer asked again with the chat's own `ask_user`. The hand-over text says the operator already sees it, and an `ask_user` repeating it opens no second card and tells the model the question is already in front of the operator.
 - Desktop: the Assistant Status panel reads again as soon as the chat beside it hears something (a message, a turn starting or ending), not only on its poll; a project session's reply in the assistant chat no longer offers Edit.
 
 ## [0.6.9] - 2026-12-19
