@@ -24,7 +24,7 @@ import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/reque
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
-import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
+import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
 import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
@@ -163,6 +163,7 @@ import type { McpToolBinding } from "../commands/interactive-agent-tools";
 import { DEFAULT_PERMISSION_MODE, isPermissionMode, type PermissionMode } from "../commands/permission-mode";
 import { createDefaultSearchProviderController, type SearchProviderController } from "../harness/search";
 import { ASK_USER_CANCEL, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
+import { ASK_USER_ALREADY_SHOWN } from "../lib/ask-user-contract";
 import { createJobRegistry, type JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { NormalizedUsage } from "../harness/provider/types";
 import { getProjectPermissionMode } from "../lib/permission-mode-config";
@@ -1274,6 +1275,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   const openIssueAsks = new Map<string, ReturnType<AskUserFn>>();
   const askUserFor = (sessionId: string): AskUserFn => async (request) => {
+    // AV-0.5: the assistant chat repeating a project question it was handed (already shown to the operator) opens no second card.
+    if (profile === "assistant") {
+      const notice = relayedQuestionNotice(drivenSessions, readPendingRows(brokerDir), sessionId, request);
+      if (notice !== undefined) return ASK_USER_ALREADY_SHOWN + notice;
+    }
     const state = registry.get(sessionId);
     const bound = state && issueContextForSession(state.handle.dir, options.dataDir);
     if (!state || !bound?.launch.flow) return askClientFor(sessionId)(request);

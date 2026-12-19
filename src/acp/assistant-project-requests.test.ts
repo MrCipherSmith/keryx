@@ -28,6 +28,7 @@ import {
   projectRequestNotice,
   projectRequestPrompt,
   projectRequestReplayHeadline,
+  relayedQuestionNotice,
 } from "./assistant-project-requests";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -289,6 +290,92 @@ describe("the operator's relay card", () => {
   });
 });
 
+describe("a question already shown is not asked again (AV-0.5)", () => {
+  const wait = { sessionId: "chat1", project: "/work/alpha" };
+  const question = (over: Partial<AssistantRequest> = {}) =>
+    row({
+      id: "q1",
+      kind: "ask",
+      tool: "_keryx/ask_user",
+      class: "question-clarify",
+      args: { question: "Close how?", options: [{ id: "repair-close", label: "Repair and close", description: "", recommended: true }, { id: "no-force", label: "Do not force", description: "", recommended: false }], allowFreeform: false },
+      ...over,
+    });
+  const asked = { question: "  close   HOW? ", options: [{ id: "a", label: "x", description: "" }, { id: "b", label: "y", description: "" }] };
+
+  function handedOver(): { driven: DrivenSessions; rows: AssistantRequest[] } {
+    const driven = new DrivenSessions(() => 10_000);
+    driven.drive("alpha-s1", "7", wait, "run keryx status and report the result");
+    const rows = [question({ raisedAt: new Date(10_010).toISOString() })];
+    expect(driven.collect(rows)).toHaveLength(1);
+    return { driven, rows };
+  }
+
+  test("the same question (whitespace and case aside) that was handed over is refused with the project, session and request id", () => {
+    const { driven, rows } = handedOver();
+    const notice = relayedQuestionNotice(driven, rows, "chat1", asked);
+    expect(notice).toContain("already in front of the operator");
+    expect(notice).toContain("alpha-s1");
+    expect(notice).toContain("alpha");
+    expect(notice).toContain("requestId: q1");
+    expect(notice).toContain("do not ask it again");
+  });
+
+  test("the same options under a reworded question are refused too", () => {
+    const { driven, rows } = handedOver();
+    const options = [{ id: "1", label: "repair and close", description: "" }, { id: "2", label: "Do not force", description: "" }];
+    expect(relayedQuestionNotice(driven, rows, "chat1", { question: "How should alpha close the flow?", options })).toContain("requestId: q1");
+  });
+
+  test("an unrelated question, a question of another chat, a row not handed over, and a settled row are all left alone", () => {
+    const { driven, rows } = handedOver();
+    const other = { question: "Which port?", options: [{ id: "a", label: "80", description: "" }, { id: "b", label: "8080", description: "" }] };
+    expect(relayedQuestionNotice(driven, rows, "chat1", other)).toBeUndefined();
+    expect(relayedQuestionNotice(driven, rows, "chat2", asked)).toBeUndefined();
+    expect(relayedQuestionNotice(new DrivenSessions(() => 10_000), rows, "chat1", asked)).toBeUndefined();
+    expect(relayedQuestionNotice(driven, [], "chat1", asked)).toBeUndefined();
+  });
+
+  test("wire: ask_user repeating a handed-over question opens no card and tells the model; a different question still asks", async () => {
+    const same = { question: "Close how?", options: [{ id: "x", label: "Repair and close" }, { id: "y", label: "Do not force" }] };
+    const { h, brokerDir, alpha } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run keryx status and report the result", newSession: true }),
+        textRound("Sent."),
+        toolRound("q1", "ask_user", same),
+        toolRound("q2", "ask_user", { question: "Anything else?", options: [{ id: "a", label: "Yes" }, { id: "b", label: "No" }] }),
+        textRound("Done."),
+      ],
+      { askUser: true },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "close alpha's flow");
+      const send = await h.waitFor((f) => f.method === SEND && h.frames.indexOf(f) >= start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+
+      expect(submitRequest(question({ project: alpha }), brokerDir)).toEqual({ ok: true });
+      // The unrelated second question is the only one that reaches the operator.
+      const card = await h.waitFor((f) => f.method === "_keryx/ask_user");
+      expect(JSON.stringify(card.params)).toContain("Anything else?");
+      expect(JSON.stringify(card.params)).not.toContain("Close how?");
+      h.respond(card.id, { result: { outcome: "answered", answers: ["Yes"] } });
+      await h.waitFor(() => finishedProjectTurns(h) >= 1);
+      expect(h.frames.filter((f) => f.method === "_keryx/ask_user")).toHaveLength(1);
+      const output = callsOf(h.frames, "ask_user").updates.map((u) => String(u.rawOutput ?? "")).join("\n");
+      expect(output).toContain("already in front of the operator");
+      expect(output).toContain("requestId: q1");
+      expect(requestStatus("q1", brokerDir)).toMatchObject({ status: "pending" });
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
 describe("the request turn's prompt", () => {
   const wait = { sessionId: "chat1", project: "/work/alpha" };
 
@@ -317,12 +404,19 @@ describe("the request turn's prompt", () => {
     expect(text).toContain("You may not answer it yourself");
     expect(text).toContain("Do not answer it on your own judgement");
     expect(text).toContain("confirm it on an approval card");
+    expect(text).toContain("do not raise it again with ask_user");
+  });
+
+  test("a request it may answer says it is already shown to the operator and not to be asked again", () => {
+    const notice = projectRequestNotice(row({ project: tempDir("keryx-req-project-") }), tempDir("keryx-req-rights-"));
+    const text = (projectRequestPrompt(wait, notice)[0] as { text: string }).text;
+    expect(text).toContain("do not raise this question again with ask_user");
   });
 });
 
 // ---- wire ---------------------------------------------------------------------------------------------------------
 
-function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number } = {}) {
+function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number; askUser?: boolean } = {}) {
   const base = tempDir("keryx-project-requests-");
   const configDir = path.join(base, "config");
   mkdirSync(configDir);
@@ -335,14 +429,14 @@ function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number
   const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
   const h = shellHarness({
     rounds,
-    clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true, assistantSetSessionModel: true } } },
+    clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true, assistantSetSessionModel: true, ...(extra.askUser === true ? { askUser: true } : {}) } } },
     serverOptions: {
       profile: "assistant",
       provider: recorded.provider,
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { env: {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...extra },
+      assistant: { env: {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
     },
   });
   return { h, alpha, brokerDir, requests: recorded.requests };

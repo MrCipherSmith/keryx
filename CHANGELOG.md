@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Assistant chat: a project session's question handed to the chat is no longer asked again with the chat's own `ask_user`. The hand-over text says the operator already sees it, and an `ask_user` repeating it opens no second card and tells the model the question is already in front of the operator.
+
 ## [0.6.9] - 2026-12-19
 
 The CLI release of the 0.6.8 changes (0.6.8 was tagged but never published: its release run failed on a test whose worker could exit before it was killed). Keryx Desktop 0.4.8 already carries them.

@@ -28,7 +28,8 @@ import { realpathSync } from "node:fs";
 import path from "node:path";
 import { listPending } from "../assistant/broker";
 import { assistantMayAnswer, requestCut, requestDetailView } from "../assistant/request-answer";
-import type { AskRowOption } from "../assistant/escalation";
+import { askArgsOf, type AskRowOption } from "../assistant/escalation";
+import type { AskUserRequest } from "../lib/ask-user-contract";
 import { redactSensitiveText } from "../security/service";
 import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
@@ -272,10 +273,47 @@ export class DrivenSessions {
     }
   }
 
+  /**
+   * The still-pending question handed to assistant session `assistantSessionId` that `asked` repeats: the same question
+   * (whitespace and case aside), or the same option labels. Only a request already shown to the operator counts, so an
+   * unrelated `ask_user` of the chat is never held back (AV-0.5).
+   */
+  handedQuestionLike(rows: readonly AssistantRequest[], assistantSessionId: string, asked: Pick<AskUserRequest, "question" | "options">): AssistantRequest | undefined {
+    const wantedQuestion = normalizeAsk(asked.question);
+    const wantedLabels = asked.options.map((option) => normalizeAsk(option.label));
+    for (const request of rows) {
+      if (this.delivered.get(request.id) !== assistantSessionId) continue;
+      const args = askArgsOf(request);
+      if (args === undefined) continue;
+      if (normalizeAsk(args.question) === wantedQuestion) return request;
+      const labels = args.options.map((option) => normalizeAsk(option.label));
+      if (labels.length >= 2 && labels.length === wantedLabels.length && labels.every((label, index) => label === wantedLabels[index])) return request;
+    }
+    return undefined;
+  }
+
   /** Whether request `requestId` was handed to assistant session `sessionId`. */
   handedTo(requestId: string, sessionId: string): boolean {
     return this.delivered.get(requestId) === sessionId;
   }
+}
+
+function normalizeAsk(text: string): string {
+  return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/**
+ * What `ask_user` returns to the assistant chat in place of a second card when `asked` repeats a project question that
+ * was already handed to it (and so is already shown to the operator). Undefined when it repeats none.
+ */
+export function relayedQuestionNotice(driven: DrivenSessions, rows: readonly AssistantRequest[], assistantSessionId: string, asked: Pick<AskUserRequest, "question" | "options">): string | undefined {
+  const request = driven.handedQuestionLike(rows, assistantSessionId, asked);
+  if (request === undefined) return undefined;
+  return (
+    `This question is already in front of the operator: the project session ${sanitizeForDisplay(request.sessionId)} in ${projectName(request.project)} ` +
+    `asked it (requestId: ${request.id}) and they see it with its options in Keryx Desktop and Telegram. No second card was opened. ` +
+    "Answer it with project_request_answer only if you already know the answer from the task you gave; otherwise wait for the operator and do not ask it again."
+  );
 }
 
 /** The pending inbox rows, read for the watch; an unreadable inbox reads as none. */
@@ -336,8 +374,8 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
   const decide =
     "Decide from what is attached and the task you gave. A quick read-only look is fine (project_requests_list, or a " +
     "read-only shell command such as `git status` or `git log -1`, which runs without the operator in trust and auto mode); " +
-    "anything else asks the operator first, so do not investigate further. When that does not settle it, ask the operator " +
-    "in one short message instead.";
+    "anything else asks the operator first, so do not investigate further. When that does not settle it, say so to the operator " +
+    "in one short message; do not raise this question again with ask_user, it is already shown to them with its options.";
   const framing =
     `[project request] The project session in ${projectName(wait.project)} (${sanitizeForDisplay(wait.project)}) ${kindWords(request)}` +
     ` while it works on what you sent it with project_session_send. requestId: ${request.id}. ` +
@@ -347,7 +385,8 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
         `${decide} The operator sees the request too (Keryx Desktop's Status ` +
         "panel, Telegram) and may answer first; the first answer counts. Tell the operator in one sentence what you answered and why."
       : `You may not answer it yourself: ${mayAnswer.reason}. Tell the operator in one or two sentences what is waiting, with its options, ` +
-        "and that they answer it in Keryx Desktop (the session's card or the Assistant Status panel) or in Telegram. When the operator " +
+        "and that they answer it in Keryx Desktop (the session's card or the Assistant Status panel) or in Telegram. The operator already sees it " +
+        "with its options, so do not raise it again with ask_user; wait for them. When the operator " +
         `tells you the answer in this chat, relay it: ${how}; keryx then asks them to confirm it on an approval card before it is sent. ` +
         "Do not answer it on your own judgement, and do not investigate it.");
   const lines = [
