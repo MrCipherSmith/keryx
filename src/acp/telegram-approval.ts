@@ -12,7 +12,8 @@ import { DESKTOP_ANSWERED } from "./assistant-leg";
  */
 export async function raceProjectedApproval(options: {
   desktop: () => Promise<AcpClientRequestOutcome>;
-  cancelDesktop: () => void;
+  /** The desktop's request is closed: `settledBy` names who answered instead, absent when nobody did (`kind` says why). */
+  cancelDesktop: (settledBy: Exclude<DecisionSource, "desktop"> | undefined, kind: "answered" | "expired" | "cancelled") => void;
   /** Telegram projection. Its signal aborts when the decision settles any other way. */
   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
@@ -64,7 +65,8 @@ export async function raceProjectedApproval(options: {
         const source = outcome.kind === "answered" ? outcome.source : undefined;
         projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
       }
-      if (outcome.kind !== "answered" || outcome.source !== "desktop") options.cancelDesktop();
+      if (outcome.kind !== "answered") options.cancelDesktop(undefined, outcome.kind);
+      else if (outcome.source !== "desktop") options.cancelDesktop(outcome.source, "answered");
     },
   });
   /** The one option a remote answer may select; no other option kind is reachable remotely. */
