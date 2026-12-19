@@ -287,7 +287,9 @@ export class DrivenSessions {
       if (args === undefined) continue;
       if (normalizeAsk(args.question) === wantedQuestion) return request;
       const labels = args.options.map((option) => normalizeAsk(option.label));
-      if (labels.length >= 2 && labels.length === wantedLabels.length && labels.every((label, index) => label === wantedLabels[index])) return request;
+      // Same labels alone are not enough: "Yes"/"No" fits many different questions. The wording must overlap too.
+      const sameLabels = labels.length >= 2 && labels.length === wantedLabels.length && labels.every((label, index) => label === wantedLabels[index]);
+      if (sameLabels && wordOverlap(args.question, asked.question) >= 0.5) return request;
     }
     return undefined;
   }
@@ -300,6 +302,18 @@ export class DrivenSessions {
 
 function normalizeAsk(text: string): string {
   return text.replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+/** Share of the shorter question's words (three letters or more) that the other question also uses; 0 when either has none. */
+function wordOverlap(a: string, b: string): number {
+  const words = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
+  const left = words(a);
+  const right = words(b);
+  const smaller = Math.min(left.size, right.size);
+  if (smaller === 0) return 0;
+  let shared = 0;
+  for (const word of left) if (right.has(word)) shared += 1;
+  return shared / smaller;
 }
 
 /**

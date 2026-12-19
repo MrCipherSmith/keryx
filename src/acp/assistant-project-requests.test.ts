@@ -327,6 +327,16 @@ describe("a question already shown is not asked again (AV-0.5)", () => {
     expect(relayedQuestionNotice(driven, rows, "chat1", { question: "How should alpha close the flow?", options })).toContain("requestId: q1");
   });
 
+  test("the same options under a different question are left alone (yes/no fits many questions)", () => {
+    const driven = new DrivenSessions(() => 10_000);
+    driven.drive("alpha-s1", "7", wait, "run keryx status and report the result");
+    const yesNo = [{ id: "y", label: "Yes", description: "", recommended: true }, { id: "n", label: "No", description: "", recommended: false }];
+    const rows = [question({ raisedAt: new Date(10_010).toISOString(), args: { question: "Push the branch now?", options: yesNo, allowFreeform: false } })];
+    expect(driven.collect(rows)).toHaveLength(1);
+    expect(relayedQuestionNotice(driven, rows, "chat1", { question: "Should I also open the pull request?", options: yesNo })).toBeUndefined();
+    expect(relayedQuestionNotice(driven, rows, "chat1", { question: "Push this branch now, yes?", options: yesNo })).toContain("requestId: q1");
+  });
+
   test("an unrelated question, a question of another chat, a row not handed over, and a settled row are all left alone", () => {
     const { driven, rows } = handedOver();
     const other = { question: "Which port?", options: [{ id: "a", label: "80", description: "" }, { id: "b", label: "8080", description: "" }] };
