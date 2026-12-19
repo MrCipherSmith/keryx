@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Flaky-test quarantine: `test/quarantine.json` lists tests by name with an owner, reason and expiry; they skip in blocking runs, run in a non-blocking CI job, and an expired entry fails `check:static`.
+
 ## [0.6.9] - 2026-12-19
 
 The CLI release of the 0.6.8 changes (0.6.8 was tagged but never published: its release run failed on a test whose worker could exit before it was killed). Keryx Desktop 0.4.8 already carries them.
