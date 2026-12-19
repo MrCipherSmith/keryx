@@ -1,6 +1,6 @@
 # ADR-0001: One model capability profile drives every provider adapter
 
-- **Status:** Proposed (2026-12-19)
+- **Status:** Accepted (2026-12-19; owner decisions recorded at the end)
 - **Scope:** `src/harness/provider/**`, `src/commands/providers.ts`,
   `src/harness/routing/model-profile.ts`, `src/session/rewrite-gate.ts`,
   `src/harness/provider/context-guard.ts`, `src/commands/model-limits.ts`,
@@ -149,6 +149,7 @@ twice with the session key routed per profile. It records:
 
 Results are stored with source `measured` and a timestamp. The probe spends
 real tokens, so it only runs on an explicit command, never in the background.
+`/status` suggests it when key fields of the selected model are `unknown`.
 
 ### 6. Visible, never silent
 
@@ -209,13 +210,19 @@ which the tests pin.
 P0 and P1 are independent. P2 to P4 depend on P1. P6 depends on P5's
 measurement and may be dropped.
 
-## Open questions for the owner
+## Owner decisions (2026-12-19)
 
-1. Should a per-model default effort replace the global setting outright, or
-   apply only when the operator never set a global one?
-2. Should curated rows ship only for providers keryx lists today, or also for
-   OpenRouter pass-through families?
-3. Should the probe be allowed to run once automatically when a model is first
-   selected, with a visible cost notice, or only on explicit command?
-4. Where should operator overrides live: `model-profiles.json` (one store,
-   already per model) or the shell config next to `modelParams`?
+1. **Effort default.** A model's own default effort wins. The global setting
+   (`ShellConfig.reasoningEffort`, `KERYX_REASONING_EFFORT`) applies only to
+   models with no default of their own. `/reasoning` in a session overrides
+   both.
+2. **Gateway models.** A model reached through OpenRouter inherits reasoning
+   and quirks from its family profile. Cache and price come from the
+   gateway's own entry, since the gateway bills them. No separate curated
+   rows for OpenRouter families.
+3. **Probe.** Runs only on an explicit command. `/status` suggests it when key
+   fields of the selected model are `unknown`; it never runs on first
+   selection or in the background.
+4. **Operator overrides.** Stored in `model-profiles.json` with source
+   `operator`, written by `keryx routing profile set` extended with the new
+   fields. The shell config's per-provider `modelParams` is not extended.
