@@ -254,8 +254,8 @@ describe("/schedule form", () => {
 
   test("rates are prefilled from keryx's known pricing for the session model", async () => {
     const form = viewOf(await run(modelHost("claude-sonnet-5-5"), "schedule")).form;
-    expect(fieldOf(form, "rateIn")?.value).toBe("3");
-    expect(fieldOf(form, "rateOut")?.value).toBe("15");
+    expect(fieldOf(form, "rateIn")?.value).toBe("2");
+    expect(fieldOf(form, "rateOut")?.value).toBe("10");
   });
 
   test("every connected provider is offered, usage-reporting or not; the session's is the default", async () => {

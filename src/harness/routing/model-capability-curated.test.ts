@@ -166,7 +166,7 @@ function pinnedRewriteRatio(providerId: string): number {
 
 describe("rewrite gate: rewriteGateReadRatio(profile) ?? 0.5 is the pinned ratio", () => {
   test.each(RATIO_PROVIDER_IDS)("%s", (providerId) => {
-    for (const modelId of ["some-model", "claude-opus-5-5", "anthropic/claude-sonnet-4.5", "gemini-3"]) {
+    for (const modelId of ["some-model", "claude-opus-4-8", "anthropic/claude-sonnet-4.5", "gemini-3"]) {
       expect(rewriteGateReadRatio(resolve(providerId, modelId)) ?? 0.5).toBe(pinnedRewriteRatio(providerId));
     }
   });
@@ -294,6 +294,48 @@ describe("published rows", () => {
     const profile = load(providerId, modelId);
     expect(factsOf(profile)).toEqual(none);
     expect(estimateTaskCostUsd(profile, 1_000_000, 200_000)).toBeUndefined();
+  });
+});
+
+describe("published Anthropic figures", () => {
+  const load = (modelId: string): ModelCapabilityProfile => loadModelCapabilityProfile("anthropic", modelId, { dir: EMPTY_DIR });
+  const figuresOf = ({ price, cache, context }: ModelCapabilityProfile) => ({
+    input: price.input.value,
+    output: price.output.value,
+    readRatio: cache.readRatio.value,
+    writeRatio: cache.writeRatio.value,
+    rewriteReadRatio: cache.rewriteReadRatio.value,
+    window: context.window.value,
+  });
+
+  test.each([
+    ["claude-opus-5-5", 4, 20],
+    ["claude-sonnet-5-5", 2, 10],
+  ] as const)("%s: price, window and both cache read ratios", (modelId, input, output) => {
+    const profile = load(modelId);
+    expect(figuresOf(profile)).toEqual({ input, output, readRatio: 0.05, writeRatio: 1.25, rewriteReadRatio: 0.05, window: 1_000_000 });
+    expect(profile.cache.readRatio).toMatchObject({ source: "curated", pattern: `anthropic/${modelId}` });
+    expect(rewriteGateReadRatio(profile)).toBe(0.05);
+  });
+
+  test("claude-sonnet-5 keeps the family figures", () => {
+    const profile = load("claude-sonnet-5");
+    expect(figuresOf(profile)).toEqual({ input: 3, output: 15, readRatio: 0.1, writeRatio: 1.25, rewriteReadRatio: 0.1, window: 200_000 });
+    expect(rewriteGateReadRatio(profile)).toBe(0.1);
+  });
+
+  test("claude-opus-5-5 turn cost with a cache read and a cache write", () => {
+    const cost = estimateTurnCostUsd({
+      providerId: "anthropic",
+      modelId: "claude-opus-5-5",
+      inputTokens: 1_000_000,
+      outputTokens: 200_000,
+      cacheReadTokens: 600_000,
+      cacheWriteTokens: 300_000,
+      userConfigDir: EMPTY_DIR,
+    });
+    // 100K uncached at $4, 600K read at $0.20, 300K written at $5, 200K output at $20.
+    expect(cost).toBeCloseTo(0.4 + 0.12 + 1.5 + 4, 10);
   });
 });
 
@@ -558,7 +600,7 @@ describe("providers the code holds no facts about stay unknown", () => {
 // --- Snapshot -------------------------------------------------------------------
 
 const SNAPSHOT_CASES: readonly (readonly [name: string, providerId: string, modelId: string, baseUrl?: string])[] = [
-  ["anthropic adaptive", "anthropic", "claude-opus-5-5"],
+  ["anthropic adaptive", "anthropic", "claude-opus-4-8"],
   ["anthropic budget", "anthropic", "claude-haiku-4-5"],
   ["anthropic 4-6 without xhigh", "anthropic", "claude-opus-4-6"],
   ["gemini thinkingBudget", "gemini", "gemini-2.5-pro"],

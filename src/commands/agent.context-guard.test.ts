@@ -263,6 +263,27 @@ test("a curated window arms compaction while there is no live figure", async () 
   expect(await turnWith(model, seeded)).toEqual({ compacted: true, window: 200_000 });
 });
 
+test.each(["claude-opus-5-5", "claude-sonnet-5-5"])("%s compacts against a 1M window, not 200K", async (modelId) => {
+  // Five old turns, `chars` per message: about 2.5 * chars tokens in all.
+  const history = (chars: number): NormalizedMessage[] =>
+    [1, 2, 3, 4, 5].flatMap((n): NormalizedMessage[] => [
+      { role: "user", content: `old question ${n} `.padEnd(chars, "q"), provenance: "project" },
+      { role: "assistant", content: `old answer ${n} `.padEnd(chars, "a"), provenance: "model" },
+    ]);
+  const tokensOf = (seeded: NormalizedMessage[]): number => estimateRequestTokens([...seeded, { content: "new question" }], "sys", []);
+  const model = { providerId: "anthropic", modelId, getContextWindow: () => undefined };
+
+  // Past the former compaction point (85% of 200K), far under the current one.
+  const below = history(69_000);
+  expect(tokensOf(below)).toBeGreaterThan(170_000);
+  expect(tokensOf(below)).toBeLessThan(200_000);
+  expect(await turnWith(model, below)).toEqual({ compacted: false, window: 1_000_000 });
+
+  const above = history(345_000);
+  expect(tokensOf(above)).toBeGreaterThan(850_000);
+  expect(await turnWith(model, above)).toEqual({ compacted: true, window: 1_000_000 });
+});
+
 test("an operator context.compactAt moves the compaction boundary both ways", async () => {
   const seeded = [1, 2, 3, 4, 5].flatMap(bigTurn);
   const tokens = estimateRequestTokens([...seeded, { content: "new question" }], "sys", []);

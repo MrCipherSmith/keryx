@@ -193,7 +193,27 @@ const REPLAY_PRESET_ROWS: readonly CuratedCapabilityRow[] = (
 
 // --- Published facts ----------------------------------------------------------
 
-// No `cache.rewriteReadRatio` here: the rewrite gate then uses the billing ratio.
+// No `cache.rewriteReadRatio` on a row whose provider has no assumed ratio: the
+// rewrite gate then uses the billing ratio. An Anthropic row sets both, or the
+// generic `*anthropic*` rewrite row would still answer for its model.
+
+/**
+ * Anthropic models whose cache read is billed below the family's 0.1: $0.20 on
+ * $4 input (Opus 5.5) and $0.10 on $2 (Sonnet 5.5) per million tokens, checked
+ * 2026-12-20. Their 5-minute cache write is the family's 1.25. Window and price
+ * are in `CURATED_SEED`.
+ */
+const ANTHROPIC_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    ["claude-opus-5-5", "https://platform.claude.com/docs/en/models/opus-5-5/overview"],
+    ["claude-sonnet-5-5", "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"],
+  ] as const
+).map(([model, url]) => ({
+  provider: "anthropic",
+  model,
+  values: { "cache.readRatio": 0.05, "cache.rewriteReadRatio": 0.05 },
+  mirrors: `${url} (checked 2026-12-20)`,
+}));
 
 /**
  * DeepSeek, https://api-docs.deepseek.com/quick_start/pricing, checked
@@ -226,6 +246,7 @@ const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
     mirrors: "https://docs.grok.com/docs/models (checked 2026-12-19)",
   },
   ...DEEPSEEK_ROWS,
+  ...ANTHROPIC_PUBLISHED_ROWS,
   // https://docs.z.ai/guides/overview/pricing, checked 2026-12-19: $1.4 input,
   // $4.4 output, $0.26 cached input per million tokens. `zai` only: `zai-coding`
   // is a subscription plan.
