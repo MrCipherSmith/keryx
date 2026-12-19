@@ -20,5 +20,5 @@
   // `src/metrics/benchmark.ts` and `src/harness/decision/jev-client.ts` the
   // same way `scripts/benchmark/**` does, and a benchmark whose own cost-cap
   // arithmetic silently typechecked wrong would be worse than no benchmark.
-  "include": ["src/**/*.ts", "scripts/**/*.ts", "bench/**/*.ts"]
+  "include": ["src/**/*.ts", "scripts/**/*.ts", "bench/**/*.ts", "test/**/*.ts"]
 }
