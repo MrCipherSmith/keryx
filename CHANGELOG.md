@@ -5,6 +5,30 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.8] - 2026-12-19
+
+**Keryx Desktop 0.4.8** bundles Keryx CLI 0.6.8. The assistant is hardened for daily use: a security floor for what it may read and answer, bounded waits, a Telegram daemon that survives repeats and outages, and recovery in the Desktop chat.
+
+### Added
+
+- `keryx agents external run --summary` prints a compact result with the agent's summary instead of the whole transcript (a structured answer is reduced to its summary); the full result is still saved.
+- The assistant chat's list tools (`projects_list`, `sessions_list`, `project_requests_list`) return at most 25 rows and 16 KB, with `total`, `shown` and `truncated`, take a `filter`, and `project_requests_list` looks up one `requestId`. One turn's tool output is capped at 120 KB (`KERYX_ASSISTANT_TURN_OUTPUT_KB`, 16 to 1024).
+- The assistant guide has a day-to-day runbook: starting and stopping the daemon, what to do when Telegram is down, a 409 conflict, and the limits that remain.
+
+### Fixed
+
+- Assistant chat: a question or approval keryx settled elsewhere (its wait ran out, it was answered in Telegram or through the assistant) no longer leaves its card pinned above the composer. keryx now withdraws the request with `$/cancel_request` as well as the closed decision update, and the assistant chat drops the card on either.
+- Assistant chat: paths a read-only command or an answer names are placed on disk through links and must stay inside the project; anything that cannot be placed is refused. Every operand of a read-only shell command is checked, and recursive `grep -R` / `diff -r` are no longer read-only.
+- Assistant chat: edits to agent configuration (`.claude/`, `.codex/`, `.cursor/`, `.vscode` tasks/settings/launch, `.envrc`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.cursorrules`, `.metaproject/*.json` and its hooks) stay with you. The keryx commands it may answer are an explicit list of reading verbs.
+- Assistant chat: a project request belongs to the chat only in the same project folder and when the task matches closely (at least 20 characters, 40 for a clipped one); a finished task is forgotten and tasks expire after 6 hours.
+- Assistant chat: the 5-minute wait applies to every turn nobody watches (follow-ups and Telegram turns), `ask_user` included; a send to a project the app does not confirm in 30 s is withdrawn; follow-up retries are counted per session.
+- Assistant chat: `project_session_set_model` is offered only to a Desktop that advertises it.
+- Telegram daemon: an update seen again after a restart is skipped (the last 500 ids are kept for 24 hours) and a message queued twice is taken once. A card that fails to send is retried on 429, 5xx and network errors with backoff, up to 5 tries or 10 minutes. A 409 conflict is retried every minute, a topic is created once even when two posts race, and an HTML 5xx without a proxy is no longer reported as a proxy block. The daemon checks a pid's command line before trusting it.
+- Telegram: a card too long to show whole says to answer it in Keryx Desktop.
+- Desktop: a failed assistant send can be edited and sent again; the reply draft survives New chat; New chat waits while the assistant is busy; a chat whose session failed to load offers Restart instead of silently starting a new one; banners can be dismissed and are announced.
+- Desktop: Run on a code block leaves the Assistant screen for the terminal tab it opened; the welcome Assistant shows no Run buttons.
+- `keryx issues`: a GitHub token missing the `project` scope is reported with the command that adds it.
+
 ## [0.6.7] - 2026-12-18
 
 **Keryx Desktop 0.4.7** bundles Keryx CLI 0.6.7. The assistant chat gets read access to a project's keryx state, answers project questions by option, and is mirrored per session in Telegram.
