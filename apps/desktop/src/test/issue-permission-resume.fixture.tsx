@@ -7,7 +7,6 @@ const { createRoot } = await import("react-dom/client");
 const { emit } = await import("@tauri-apps/api/event");
 const { mockIPC, mockWindows, clearMocks } = await import("@tauri-apps/api/mocks");
 const { ToastProvider } = await import("../components/Toasts");
-const { PermissionDialog } = await import("../session/Approvals");
 const { SessionView } = await import("../session/SessionView");
 const { useAcpSession } = await import("../session/useAcpSession");
 
@@ -59,7 +58,6 @@ mockIPC(async (cmd, args) => {
 function Workspace() {
   const s = useAcpSession(cwd, "ssh-fixture");
   const [view, setView] = React.useState("issue");
-  const pending = s.permissions[0];
   return <ToastProvider>
     <nav>
       <button type="button" onClick={() => void s.openIssueSession(sessionId, { launchId, text: "Prepare this Flow." }).then(() => setView("session"))}>Prepare Flow</button>
@@ -69,7 +67,7 @@ function Workspace() {
     <main>
       <div hidden={view !== "session"}><SessionView s={s} cwd={cwd} projectName="Issue checkout" host="ssh-fixture"
         onGoFlows={() => {}} onGoSettings={() => {}} onProviders={() => {}} narrow={false} visible={view === "session"} /></div>
-      {pending && <PermissionDialog key={pending.id} pending={pending} modeId="ask" queued={0} onAnswer={s.answerPermission} />}
+      <data className="pending-permissions" value={s.permissions.length}>{s.permissions.length}</data>
     </main>
     <output>{s.state.phase}:{s.state.sessionId}:{s.state.busy ? "busy" : "idle"}</output>
   </ToastProvider>;
@@ -83,7 +81,9 @@ async function waitFor(check: () => boolean) {
   assert.ok(check(), `Window is ${output()}, loaded ${loads.join(", ")}, ${starts} ACP starts, ${turns.length} prompts, ${answers.length} answers. ${host.querySelector('[role="alert"]')?.textContent ?? ""}`);
 }
 const button = (label: string, area: ParentNode = host) => [...area.querySelectorAll("button")].find(b => b.textContent?.trim().startsWith(label));
-const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
+// The approval card is docked in the session view; a hidden view draws none.
+const card = () => [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find(el => !el.closest("[hidden]")) ?? null;
+const pendingPermissions = () => Number(host.querySelector(".pending-permissions")?.textContent);
 const output = () => host.querySelector("output")?.textContent;
 
 try {
@@ -94,9 +94,11 @@ try {
   assert.deepEqual(turns[0]?.meta, { issueLaunchId: launchId });
   await React.act(async () => button("Pull requests")!.click());
   await React.act(async () => { await ask(sessionId, "wire:1"); });
-  assert.equal(dialog()?.parentElement?.parentElement, document.body);
+  // Asked while another view is shown: the request waits for the session view, unanswered.
+  assert.equal(pendingPermissions(), 1);
+  assert.equal(card(), null);
   await React.act(async () => { await emit("acp://exit", { code: 255, stderrTail: "SSH disconnected" }); });
-  assert.equal(dialog(), null);
+  assert.equal(pendingPermissions(), 0);
   assert.deepEqual(answers, []);
 
   await React.act(async () => button("Return to issue session")!.click());
@@ -104,7 +106,7 @@ try {
   await React.act(async () => button("Reconnect")!.click());
   await waitFor(() => Boolean(button("Resume preparation")));
   assert.equal(loads.at(-1), sessionId);
-  assert.equal(dialog(), null);
+  assert.equal(card(), null);
   assert.equal(turns.length, 1);
   const resume = button("Resume preparation")!;
   await React.act(async () => { resume.click(); resume.click(); });
@@ -116,9 +118,9 @@ try {
   await React.act(async () => { await ask(unrelatedId, "orphan"); });
   await waitFor(() => answers.length === 1);
   assert.deepEqual(answers[0], { id: "orphan", result: { outcome: { outcome: "cancelled" } } });
-  assert.equal(dialog(), null);
+  assert.equal(card(), null);
   await React.act(async () => { await ask(sessionId, "wire:1"); });
-  const shown = dialog()!;
+  const shown = card()!;
   const details = shown.querySelector<HTMLElement>('[aria-label="Request details"]');
   assert.equal(details?.tabIndex, 0);
   assert.ok(details?.textContent?.includes("last line"));
@@ -131,7 +133,7 @@ try {
     id: turns[1]!.id, result: { stopReason: "end_turn", _meta: { keryx: { pendingIssuePreparation: false } } },
   }); });
   await waitFor(() => output() === `ready:${sessionId}:idle`);
-  assert.equal(dialog(), null);
+  assert.equal(card(), null);
   assert.equal(button("Resume preparation"), undefined);
   assert.equal(turns.length, 2);
   assert.equal(answers.length, 2);
