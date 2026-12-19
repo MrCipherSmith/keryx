@@ -225,7 +225,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
   }, [dispatch]);
 
   /** Load the chat's session; while a turn another view started is still running keryx refuses, so try again later. */
-  const loadSession = useCallback(async (client: AcpClient, gen: number, sessionId: string): Promise<"loaded" | "busy" | "gone"> => {
+  const loadError = useRef("");
+  const loadSession = useCallback(async (client: AcpClient, gen: number, sessionId: string): Promise<"loaded" | "busy" | "gone" | "failed"> => {
     const l = live.current;
     dispatch({ t: "loadStart", sessionId });
     try {
@@ -239,10 +240,10 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (l.gen !== gen || l.client !== client) return "gone";
       dispatch({ t: "loadFailed", sessionId });
       if (isBusyRefusal(e)) return "busy";
-      if (!(e instanceof RpcError && e.code === UNKNOWN_SESSION)) {
-        dispatch({ t: "banner", level: "warn", text: `The previous assistant chat could not be opened (${errMessage(e)}). A new chat was started.` });
-      }
-      return "gone";
+      // Only a session keryx no longer knows is replaced; any other failure keeps the stored id, so Restart tries it again.
+      if (e instanceof RpcError && e.code === UNKNOWN_SESSION) return "gone";
+      loadError.current = errMessage(e);
+      return "failed";
     }
   }, [dispatch, applyDefaultMode]);
 
@@ -257,9 +258,10 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (outcome === "busy") scheduleReload(client, gen, sessionId);
         // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
         else if (outcome === "gone") void connectRef.current?.();
+        else if (outcome === "failed") dispatch({ t: "banner", level: "error", text: `The assistant chat could not be reloaded (${loadError.current}). Restart to try again.` });
       });
     }, busyRetryMs);
-  }, [busyRetryMs, loadSession]);
+  }, [busyRetryMs, loadSession, dispatch]);
 
   /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
   /**
@@ -419,7 +421,10 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
           sessionId = stored;
           queueKept = stored === priorId;
         }
-        else if (outcome === "busy") {
+        else if (outcome === "failed") {
+          // Not "unknown session": the chat may still be there, so no new session is started over it.
+          throw new Error(`The previous assistant chat could not be opened (${loadError.current}). Restart to try again.`);
+        } else if (outcome === "busy") {
           // A turn another view started is still running: show what it streams from now, load the whole chat after.
           sessionId = stored;
           dispatch({ t: "created", sessionId, show: true });
@@ -777,7 +782,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     attach,
     newChat,
     /** New chat can start now: the chat is held here and no turn runs. */
-    canStartNewChat: status.kind === "ready" && !state.busy && !newChatBusy,
+    canStartNewChat: status.kind === "ready" && !state.busy && !newChatBusy && !chatBusy(state.sessionId ? win.convs[state.sessionId] : undefined),
     dismissBanner: (id: number) => dispatch({ t: "dismissBanner", id }),
     answerPermission: (p: PendingPermission, outcome: PermissionOutcome) => dialogs.answerPermission(p, outcome),
     answerAsk: (a: PendingAsk, result: AskUserResult) => dialogs.answerAsk(a, result),

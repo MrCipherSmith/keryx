@@ -36,9 +36,10 @@ export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
 /**
  * The `initialize` `clientCapabilities._meta.keryx` flags: keryx may send `send_to_project` to this client, and this
  * client returns the project session's reply to it (`_keryx/assistant/project_reply`, sent by the host once the turn
- * the text started ends: see `watchedTurnOutcome`).
+ * the text started ends: see `watchedTurnOutcome`). `assistantSetSessionModel`: keryx may pass `setModel` on a send to
+ * a project, which Desktop applies, and gates `project_session_set_model` on this flag.
  */
-export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true } as const;
+export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true } as const;
 
 /**
  * The `_meta.keryx` key under which this client states the host's answer bound for a send, in milliseconds (review r1

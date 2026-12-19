@@ -167,7 +167,8 @@ export function App() {
         </div>
       ) : welcomeAssistant ? (
         // The assistant chat without a project (flow 541): the same chat any project window shows.
-        <div className="standalone">
+        // No side panel and no terminal here, so a code block's Run would do nothing visible: it is hidden (assistant.css).
+        <div className="standalone assistant-no-run">
           <div className="welcome-drag" data-tauri-drag-region />
           <AssistantView actions={<Button size="sm" onClick={() => setWelcomeAssistant(false)}>Back</Button>} />
         </div>

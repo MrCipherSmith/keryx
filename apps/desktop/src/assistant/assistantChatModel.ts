@@ -16,6 +16,9 @@ export const ASSISTANT_CWD = "~/.keryx/assistant";
 /** The draft key of the chat's composer: the assistant belongs to no project. */
 export const ASSISTANT_DRAFT_IDENTITY = "keryx-assistant";
 
+/** The composer's draft key: one draft for the chat, so New chat or a fallback session never hides what was typed. */
+export const ASSISTANT_REPLY_DRAFT_KEY = "assistant-chat";
+
 /**
  * `initialize` for the chat. The interaction capabilities a project session sends (`askUser`, `operatorCards`) so
  * approval cards and `ask_user` reach the panel, plus `assistantSendToProject` so keryx may ask Desktop to submit a
