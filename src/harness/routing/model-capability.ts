@@ -5,8 +5,9 @@
 // layered resolver in `./model-capability-resolve.ts`, persistence in
 // `./model-profile.ts` (`model-profiles.json`).
 //
-// P1 changes no consumer: adapters, the rewrite gate, the context guard and the
-// cost estimate still read their own tables.
+// The rewrite gate, the cost estimate, the context window and `/status` read
+// the resolved profile (flow P2); the adapters still build requests from their
+// own tables.
 //
 // No runtime import of `./model-profile.ts` here (type-only), so that module can
 // import the sanitizer without a cycle.
@@ -68,9 +69,8 @@ export interface CapabilityValues {
   readonly "cache.writeRatio": number;
   /**
    * Beyond the ADR schema: the ratio the rewrite gate assumes, which differs
-   * today from the billing ratio (`cachedPriceRatio` says 0.25 for OpenAI,
-   * `turn-cost.ts` bills 0.5). Kept apart so both reproduce exactly; read it
-   * through `rewriteGateReadRatio`.
+   * from the billing ratio (0.25 against 0.5 for OpenAI). Kept apart so both
+   * reproduce exactly; read it through `rewriteGateReadRatio`.
    */
   readonly "cache.rewriteReadRatio": number;
   /** Per million tokens. Stored as `ModelProfile.priceInputPerMillion` / `priceOutputPerMillion`. */

@@ -2,9 +2,11 @@
 // capability profile — the context window, the compaction point and the profile
 // behind them — from one place, so the agent loop and `/status` show the same
 // figures.
+import { statSync } from "node:fs";
 import { DEFAULT_COMPACT_AT } from "../provider/context-guard";
 import type { ModelCapabilityProfile } from "./model-capability";
 import { loadModelCapabilityProfile } from "./model-capability-resolve";
+import { modelProfilesFilePath } from "./model-profile";
 
 export interface SessionCapabilityInput {
   readonly providerId: string;
@@ -24,8 +26,19 @@ export interface SessionCapability {
 }
 
 // The window is asked for many times per round and from TUI rendering, and the
-// store is large, so one answer is kept per owner until an input changes.
+// store is large, so one answer is kept per owner until an input changes, the
+// store file included: `keryx routing profile set` may write it mid-session.
 const cache = new WeakMap<object, { readonly key: string; readonly value: SessionCapability }>();
+
+/** Modification time and size of `model-profiles.json`; `null` when it cannot be read, missing included. */
+function storeStamp(dir: string | undefined): readonly [number, number] | null {
+  try {
+    const stat = statSync(modelProfilesFilePath(dir), { throwIfNoEntry: false });
+    return stat === undefined ? null : [stat.mtimeMs, stat.size];
+  } catch {
+    return null;
+  }
+}
 
 export function resolveSessionCapability(
   owner: object,
@@ -33,7 +46,7 @@ export function resolveSessionCapability(
   load: typeof loadModelCapabilityProfile = loadModelCapabilityProfile,
 ): SessionCapability {
   const { providerId, modelId, liveWindow, dir } = input;
-  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null]);
+  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null, storeStamp(dir)]);
   const cached = cache.get(owner);
   if (cached?.key === key) return cached.value;
 

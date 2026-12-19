@@ -56,6 +56,17 @@ test("one answer per owner until an input changes, the live probe arriving inclu
   expect(loads).toBe(3);
 });
 
+test("a window set while the session runs reaches the same owner", async () => {
+  const owner = {};
+  const read = () => resolveSessionCapability(owner, { ...unlisted, dir, liveWindow: 128_000 }).contextWindow;
+
+  expect(read()).toBe(128_000);
+  await setModelProfileField("scripted", "m", { field: "contextLength", value: 32_000 }, dir);
+  expect(read()).toBe(32_000);
+  await setModelProfileField("scripted", "m", { field: "contextLength", value: 8_000 }, dir);
+  expect(read()).toBe(8_000);
+});
+
 test("/status shows the window the agent loop uses", async () => {
   await setModelProfileField("scripted", "m", { field: "contextLength", value: 32_000 }, dir);
   const loop = agentContextWindow({ ...unlisted, modelProfileDir: dir, getContextWindow: () => 128_000 });

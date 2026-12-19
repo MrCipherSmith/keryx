@@ -1,7 +1,8 @@
-// ADR-0001 (docs/decisions/model-profiles) flow P1 — every curated capability
-// value reproduces what keryx does TODAY. Each check compares the resolved
-// profile with the mirrored code itself: an exported function, or the request a
-// real adapter builds against a fake `fetch`. No network, no real config dir.
+// ADR-0001 (docs/decisions/model-profiles) — the curated capability rows. A row
+// that mirrors code is compared with that code: an exported function, or the
+// request a real adapter builds against a fake `fetch`. The cost and rewrite
+// ratios, whose tables P2 removed, and the published facts are pinned as
+// literals. No network, no real config dir.
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -10,7 +11,6 @@ import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../comman
 import { resolveCompatReasoningPreset } from "../../commands/providers";
 import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
-import { cachedPriceRatio } from "../../session/rewrite-gate";
 import { AnthropicProvider, anthropicModelFamily } from "../provider/anthropic/anthropic-provider";
 import { needsCompaction } from "../provider/context-guard";
 import { GeminiProvider } from "../provider/gemini/gemini-provider";
@@ -21,7 +21,7 @@ import type { NormalizedMessage, NormalizedRequest, ProviderPort, ProviderReplay
 import { CAPABILITY_EFFORT_LEVELS, type CapabilityField, type ModelCapabilityProfile } from "./model-capability";
 import { loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
 import type { ModelProfile } from "./model-profile";
-import { estimateTaskCostUsd } from "./turn-cost";
+import { estimateTaskCostUsd, estimateTurnCostUsd } from "./turn-cost";
 
 const roots: string[] = [];
 function tempConfigDir(): string {
@@ -157,10 +157,17 @@ const RATIO_PROVIDER_IDS = [
   "custom",
 ];
 
-describe("rewrite gate: rewriteGateReadRatio(profile) ?? 0.5 is cachedPriceRatio(id)", () => {
+/** The ratios the rewrite gate used before it read the profile. */
+function pinnedRewriteRatio(providerId: string): number {
+  if (/anthropic|claude/i.test(providerId)) return 0.1;
+  if (/openai|codex|gemini|google/i.test(providerId)) return 0.25;
+  return 0.5;
+}
+
+describe("rewrite gate: rewriteGateReadRatio(profile) ?? 0.5 is the pinned ratio", () => {
   test.each(RATIO_PROVIDER_IDS)("%s", (providerId) => {
     for (const modelId of ["some-model", "claude-opus-5-5", "anthropic/claude-sonnet-4.5", "gemini-3"]) {
-      expect(rewriteGateReadRatio(resolve(providerId, modelId)) ?? 0.5).toBe(cachedPriceRatio(providerId));
+      expect(rewriteGateReadRatio(resolve(providerId, modelId)) ?? 0.5).toBe(pinnedRewriteRatio(providerId));
     }
   });
 
@@ -170,7 +177,7 @@ describe("rewrite gate: rewriteGateReadRatio(profile) ?? 0.5 is cachedPriceRatio
       const id = addProviderAccount(type, {}, dir);
       expect(providerTypeOf(id, dir)).toBe(type);
       const profile = loadModelCapabilityProfile(id, "some-model", { dir });
-      expect(rewriteGateReadRatio(profile) ?? 0.5).toBe(cachedPriceRatio(id));
+      expect(rewriteGateReadRatio(profile) ?? 0.5).toBe(pinnedRewriteRatio(id));
       expect(profile.api).toEqual(loadModelCapabilityProfile(type, "some-model", { dir: EMPTY_DIR }).api);
       expect(resolve(id, "some-model", { providerType: type }).cache).toEqual(resolve(type, "some-model").cache);
     }
@@ -195,11 +202,17 @@ const priced: ModelProfile = {
   refreshedAt: "2026-01-01T00:00:00.000Z",
 };
 
-describe("cost estimate: estimateTaskCostUsd bills at cache.readRatio / cache.writeRatio (unknown = 1)", () => {
+/** Read and write multiples of the input price; every provider not listed bills cache tokens at x1. */
+const PINNED_COST_RATIOS: Readonly<Record<string, readonly [read: number, write: number]>> = {
+  openai: [0.5, 1],
+  "openai-codex": [0.5, 1],
+  anthropic: [0.1, 1.25],
+};
+
+describe("cost estimate: estimateTaskCostUsd bills cache tokens at the pinned ratios", () => {
   test.each(COST_PROVIDER_TYPES)("%s", (type) => {
-    const profile = resolve(type, "anthropic/claude-sonnet-4.5");
-    const read = profile.cache.readRatio.value === "unknown" ? 1 : profile.cache.readRatio.value;
-    const write = profile.cache.writeRatio.value === "unknown" ? 1 : profile.cache.writeRatio.value;
+    const profile = resolveModelCapability({ providerId: type, modelId: "anthropic/claude-sonnet-4.5", stored: priced });
+    const [read, write] = PINNED_COST_RATIOS[type] ?? [1, 1];
     const input = 1_000_000;
     for (const [cacheRead, cacheWrite] of [
       [0, 0],
@@ -208,8 +221,79 @@ describe("cost estimate: estimateTaskCostUsd bills at cache.readRatio / cache.wr
       [600_000, 300_000],
     ] as const) {
       const expected = ((input - cacheRead - cacheWrite) * 3 + cacheRead * 3 * read + cacheWrite * 3 * write + 200_000 * 15) / 1_000_000;
-      expect(estimateTaskCostUsd(priced, type, input, 200_000, cacheRead, cacheWrite)).toBeCloseTo(expected, 10);
+      expect(estimateTaskCostUsd(profile, input, 200_000, cacheRead, cacheWrite)).toBeCloseTo(expected, 10);
     }
+  });
+});
+
+// --- Published facts ------------------------------------------------------------
+
+describe("published rows", () => {
+  const load = (providerId: string, modelId: string): ModelCapabilityProfile =>
+    loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
+  const factsOf = ({ price, cache, context }: ModelCapabilityProfile) => ({
+    input: price.input.value,
+    output: price.output.value,
+    readRatio: cache.readRatio.value,
+    writeRatio: cache.writeRatio.value,
+    rewriteReadRatio: cache.rewriteReadRatio.value,
+    window: context.window.value,
+  });
+  const none = {
+    input: "unknown",
+    output: "unknown",
+    readRatio: "unknown",
+    writeRatio: "unknown",
+    rewriteReadRatio: "unknown",
+    window: "unknown",
+  } as const;
+
+  test.each([
+    ["grok", "grok-4.7", { input: 2, output: 6, readRatio: 0.25, window: 500_000 }],
+    ["deepseek", "deepseek-flash", { readRatio: 0.003 / 0.15 }],
+    ["deepseek", "deepseek-v4-flash", { readRatio: 0.003 / 0.15 }],
+    ["deepseek", "deepseek-v4-pro", { readRatio: 0.022 / 0.66 }],
+    ["zai", "glm-5.3", { input: 1.4, output: 4.4, readRatio: 0.26 / 1.4 }],
+  ] as const)("%s/%s: price, cache ratio and window", (providerId, modelId, facts) => {
+    const profile = load(providerId, modelId);
+    expect(factsOf(profile)).toEqual({ ...none, ...facts });
+    expect(profile.cache.readRatio).toMatchObject({ source: "curated", pattern: `${providerId}/${modelId}` });
+    expect(rewriteGateReadRatio(profile)).toBe(facts.readRatio);
+  });
+
+  test("grok-4.7 has a cost with no stored profile", () => {
+    const cost = estimateTurnCostUsd({
+      providerId: "grok",
+      modelId: "grok-4.7",
+      inputTokens: 1_000_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 400_000,
+      userConfigDir: EMPTY_DIR,
+    });
+    expect(cost).toBeCloseTo((600_000 * 2 + 400_000 * 2 * 0.25 + 100_000 * 6) / 1_000_000, 10);
+  });
+
+  test.each([
+    ["deepseek-flash", 0.02],
+    ["deepseek-v4-flash", 0.02],
+    ["deepseek-v4-pro", 1 / 30],
+  ] as const)("%s: no cost without a stored price, the curated ratio with one", (modelId, ratio) => {
+    expect(estimateTaskCostUsd(load("deepseek", modelId), 1_000_000, 200_000, 600_000)).toBeUndefined();
+    const profile = resolveModelCapability({ providerId: "deepseek", modelId, stored: priced });
+    expect(estimateTaskCostUsd(profile, 1_000_000, 200_000, 600_000)).toBeCloseTo(
+      (400_000 * 3 + 600_000 * 3 * ratio + 200_000 * 15) / 1_000_000,
+      10,
+    );
+  });
+
+  test.each([
+    ["openrouter", "x-ai/grok-4.7"],
+    ["grok", "grok-4.6"],
+    ["zai-coding", "glm-5.3"],
+  ] as const)("%s/%s takes nothing from them", (providerId, modelId) => {
+    const profile = load(providerId, modelId);
+    expect(factsOf(profile)).toEqual(none);
+    expect(estimateTaskCostUsd(profile, 1_000_000, 200_000)).toBeUndefined();
   });
 });
 
