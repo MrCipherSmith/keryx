@@ -406,6 +406,20 @@ test("a Run outside a session (no origin) still opens its own tab, and nothing i
   expect(t.opened).toEqual([]);
 });
 
+test("a Run click tells the window (so the Assistant screen, which has no side panel, can give way), until unsubscribed", async () => {
+  let heard = 0;
+  const off = bus.onRunRequested(() => void heard++);
+  await act(async () => root.render(createElement(ToastProvider, null, createElement(TerminalPanel, { cwd: "/proj" }), createElement(Markdown, { text: MESSAGE }))));
+  await flush();
+  await act(async () => host.querySelector<HTMLButtonElement>("button.code-run")!.click());
+  expect(heard).toBe(1);
+  expect(prefs.getPrefs().sidePanel).toBe("terminal");
+  off();
+  await act(async () => host.querySelector<HTMLButtonElement>("button.code-run")!.click());
+  await flush();
+  expect(heard).toBe(1);
+});
+
 test("a Run that opens the panel opens only the run tab, not an extra shell tab", async () => {
   const t = tracker();
   bus.runInTerminal("bun test", { sessionId: "s1" });

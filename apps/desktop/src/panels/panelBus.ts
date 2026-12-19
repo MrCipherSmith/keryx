@@ -43,6 +43,17 @@ type RunListener = (request: RunRequest) => void;
 let listener: RunListener | null = null;
 let pending: RunRequest[] = [];
 
+const requestedListeners = new Set<() => void>();
+
+/**
+ * Called on every Run click, after the side panel was asked to show Terminal. A screen with no side panel
+ * (the Assistant) uses it to give way, so the run is seen.
+ */
+export function onRunRequested(l: () => void): () => void {
+  requestedListeners.add(l);
+  return () => void requestedListeners.delete(l);
+}
+
 /**
  * Run `command` in a new terminal tab of its own, opening the panel when needed (D-13). With `origin`
  * the run is tracked and its result goes to that session; without (Markdown outside a session) it is
@@ -50,6 +61,7 @@ let pending: RunRequest[] = [];
  */
 export function runInTerminal(command: string, origin?: RunOrigin): void {
   openSideGroup("terminal");
+  requestedListeners.forEach((l) => l());
   const runId = origin && tracker ? tracker.requested(command, origin) : undefined;
   const request: RunRequest = { command, ...(runId !== undefined && { runId }), ...(origin && { sessionId: origin.sessionId }) };
   if (listener) listener(request);

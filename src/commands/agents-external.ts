@@ -75,7 +75,7 @@ import { createBunSpawnPort } from "../harness/external/bun-spawn-port";
 import { readExternalDepth } from "../harness/external/env";
 import { CODEC_WRITE_AGENT_IDS } from "../harness/external/dispatch";
 import { runExternalChild, type ExternalChildOutcome, type RunExternalChildInput } from "../harness/external/runtime";
-import { runExternalWriteChild, type ExternalWriteRunResult } from "../harness/external/write-run";
+import { runExternalWriteChild, type ExternalWriteRunRecord, type ExternalWriteRunResult } from "../harness/external/write-run";
 import { discardWriteRun, landWriteRun, viewWriteRun, writeRunLandBlock, type WriteRunView } from "../harness/external/write-land";
 import type { ExternalSpawnPort } from "../harness/external/supervise";
 import type { AcpChildOptions } from "../harness/external/acp-run";
@@ -84,6 +84,7 @@ import type { AgentIO } from "./agent";
 import { VERSION } from "../cli-registry";
 import { getProjectPermissionMode } from "../lib/permission-mode-config";
 import { optionValue } from "../lib/args";
+import { saveFullResult } from "../harness/external/run-result-store";
 import { TerminalSafeTracker, terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { helpOptions, helpTitle, helpUsage, style } from "../lib/ui";
 
@@ -472,13 +473,14 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
   }
   const seams = deps.run ?? {};
   const json = args.includes("--json");
+  const summaryOnly = args.includes("--summary");
   const typedId = args.find((arg, index) => !arg.startsWith("-") && !["--task", "--timeout"].includes(args[index - 1] ?? ""));
   // Resolved ONCE, here: the per-agent config, the consent record and the vendor
   // gates below all key on this string, so an alias must never reach them.
   const id = typedId === undefined ? undefined : canonicalExternalAgentId(typedId);
   const task = optionValue(args, "--task");
   if (id === undefined || task === undefined || task.trim().length === 0) {
-    console.error('Usage: keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json]');
+    console.error('Usage: keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]');
     process.exitCode = 1;
     return;
   }
@@ -615,6 +617,9 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     seams.onOutcome?.(result.outcome);
     if (json) {
       log(JSON.stringify({ ...result.outcome, write: result.run }, null, 2));
+    } else if (summaryOnly) {
+      const full = saveFullResult({ ...result.outcome, write: result.run }, seams.dataDir);
+      for (const line of renderRunSummary(result.outcome, { ...(result.run === undefined ? {} : { run: result.run }), ...(full === undefined ? {} : { fullResultPath: full }) })) log(line);
     } else {
       for (const line of renderRunOutcome(result.outcome)) log(line);
       for (const line of renderWriteRun(result)) log(line);
@@ -639,6 +644,9 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
 
   if (json) {
     log(JSON.stringify(outcome, null, 2));
+  } else if (summaryOnly) {
+    const full = saveFullResult(outcome, seams.dataDir);
+    for (const line of renderRunSummary(outcome, full === undefined ? {} : { fullResultPath: full })) log(line);
   } else {
     for (const line of renderRunOutcome(outcome)) log(line);
   }
@@ -867,6 +875,90 @@ export function renderRunOutcome(outcome: ExternalChildOutcome): string[] {
   return lines;
 }
 
+/** Longest agent answer `--summary` prints; the rest is in the saved full result. */
+export const SUMMARY_TEXT_CAP = 4000;
+/** Most changed paths `--summary` lists. */
+export const SUMMARY_FILES_CAP = 30;
+
+/**
+ * The compact report for one run (`--summary`): small enough for an agent to read whole.
+ * Status, the agent's answer (or the failure), changed files and the path of the full
+ * JSON result. Pure.
+ */
+export function renderRunSummary(
+  outcome: ExternalChildOutcome,
+  extra: { readonly run?: ExternalWriteRunRecord; readonly fullResultPath?: string } = {},
+): string[] {
+  const lines = [`status: ${outcome.status}`];
+  const structured = outcome.status === "Completed" ? structuredAnswer(outcome.output) : undefined;
+  if (structured !== undefined) {
+    lines.push(...structured);
+    return withFiles(lines, extra);
+  }
+  const answer = terminalSafeBlock(outcome.output).text.trim();
+  const clipped =
+    answer.length > SUMMARY_TEXT_CAP ? `${answer.slice(0, SUMMARY_TEXT_CAP)}\n[... ${answer.length - SUMMARY_TEXT_CAP} more characters in the full result]` : answer;
+  lines.push(outcome.status === "Completed" ? "summary:" : "error:", clipped.length > 0 ? clipped : "(no output)");
+  if (outcome.partial !== undefined && outcome.partial.trim().length > 0) {
+    const partial = terminalSafeBlock(outcome.partial).text.trim();
+    lines.push("partial output:", partial.length > 1000 ? `${partial.slice(0, 1000)}[...]` : partial);
+  }
+  return withFiles(lines, extra);
+}
+
+/** Appends the changed files and the saved path to a summary. */
+function withFiles(
+  lines: string[],
+  extra: { readonly run?: ExternalWriteRunRecord; readonly fullResultPath?: string },
+): string[] {
+  const files = extra.run?.files ?? [];
+  if (files.length > 0) {
+    lines.push(`changed files (${files.length}, never applied; review: keryx agents external review ${extra.run?.runId ?? "<run-id>"}):`);
+    for (const file of files.slice(0, SUMMARY_FILES_CAP)) lines.push(`- ${file.status}: ${plain(file.path)}`);
+    if (files.length > SUMMARY_FILES_CAP) lines.push(`- ... ${files.length - SUMMARY_FILES_CAP} more`);
+  }
+  if (extra.fullResultPath !== undefined) lines.push(`full result (JSON): ${extra.fullResultPath}`);
+  return lines;
+}
+
+function clip(text: string): string {
+  return text.length > SUMMARY_TEXT_CAP ? `${text.slice(0, SUMMARY_TEXT_CAP)}\n[... ${text.length - SUMMARY_TEXT_CAP} more characters in the full result]` : text;
+}
+
+/**
+ * An agent that answers in the subagent-result shape (a JSON object with a string `summary`, bare or in a
+ * code fence) is reduced to its own status, summary, questions and errors; any other answer is undefined.
+ */
+export function structuredAnswer(output: string): string[] | undefined {
+  const text = output.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  if (!text.startsWith("{")) return undefined;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (typeof value !== "object" || value === null) return undefined;
+  const result = value as Record<string, unknown>;
+  if (typeof result["summary"] !== "string") return undefined;
+  const lines: string[] = [];
+  if (typeof result["status"] === "string") lines.push(`agent status: ${plain(result["status"])}`);
+  const summary = terminalSafeBlock(result["summary"]).text.trim();
+  lines.push("summary:", summary.length > 0 ? clip(summary) : "(no output)");
+  const list = (key: string, field: string, label: string): void => {
+    const items = Array.isArray(result[key]) ? (result[key] as unknown[]) : [];
+    const texts = items
+      .map((item) => (typeof item === "object" && item !== null ? (item as Record<string, unknown>)[field] : undefined))
+      .filter((t): t is string => typeof t === "string" && t.trim().length > 0);
+    if (texts.length === 0) return;
+    lines.push(`${label}:`);
+    for (const t of texts.slice(0, 10)) lines.push(`- ${terminalSafeBlock(t).text.trim().slice(0, 500)}`);
+  };
+  list("questions", "question", "questions");
+  list("errors", "message", "errors");
+  return lines;
+}
+
 /** `--help` for the external surface. */
 export function printExternalHelp(): void {
   helpTitle("keryx agents external", "inspect the external agent registry, or drive one ACP or line-stream agent");
@@ -875,7 +967,7 @@ export function printExternalHelp(): void {
     "keryx agents external disable [--json]",
     "keryx agents external list [--json] [--no-probe]",
     "keryx agents external probe <id> [--json]",
-    'keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json]',
+    'keryx agents external run <id> --task "<text>" [--unattended] [--write] [--timeout <ms>] [--json | --summary]',
     "keryx agents external review <run-id>",
     "keryx agents external apply <run-id> [--allow-flagged]",
     "keryx agents external discard <run-id>",
@@ -889,6 +981,7 @@ export function printExternalHelp(): void {
     { flag: "--allow-flagged", desc: "apply: also land a diff that touches flagged paths (.git, CI, hooks, agent config). It does not skip the hash prompt." },
     { flag: "discard", desc: "Drop a stored write run and delete its patch." },
     { flag: "--json", desc: "Emit the registry + availability document (list/probe) or the run outcome (run) as JSON." },
+    { flag: "--summary", desc: "run: print a short plain-text result (status, the agent's answer, changed files, the path of the full JSON saved under the keryx data dir) instead of the long report. Use it when an agent or script reads the output." },
     { flag: "--no-probe", desc: "Skip detection entirely; every entry reports `not-probed`." },
     { flag: "--task", desc: "run: what the agent should do. It runs in a disposable worktree; your tree is never touched." },
     { flag: "--unattended", desc: "run: refuse every permission that would need a human (also implied without a TTY)." },

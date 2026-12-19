@@ -465,7 +465,7 @@ export function shellExecTool(
         "minutes cannot be kept alive this way: make it print progress, or start it detached from the shell " +
         "(`setsid nohup <command> > <log> 2>&1 &`) and read its log. Output over 20,000 characters is saved in full to a " +
         "file: you see the head, the tail, the last lines of stderr, the line and byte counts of both streams " +
-        "and the file's path, and read the rest with read_file or search_code on that path. Do not use " +
+        "and the file's path, and read the rest with read_file or search_code on that path. For `keryx agents external run` add `--summary`: its default report is long and only the tail survives. Do not use " +
         "sed/grep/cat/awk here to locate code; use search_code or graph_symbol instead, which are built " +
         "for that and stay within the cap.",
       inputSchema: {
