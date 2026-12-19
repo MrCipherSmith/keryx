@@ -1,0 +1,4 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\":\"alpha\",\"text\":\"close the flow and report the result\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Sent."},{"kind":"model_end"}]
+[{"kind":"tool_call_start","toolCallId":"c2","toolName":"project_request_answer"},{"kind":"tool_call_end","toolCallId":"c2","input":"{\"requestId\":\"pq1\",\"option\":\"2\"}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"Relayed your answer: Do not force."},{"kind":"model_end"}]

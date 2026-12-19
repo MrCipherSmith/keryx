@@ -42,10 +42,10 @@ test("an unanswered question of a project-reply turn is declined and withdrawn f
   const { desktopCardId, cardId } = await questionTimesOut();
   const { chat, api } = world!;
   // The chat says the question was declined.
-  expect(world!.chatReply()).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
+  await until(() => world!.chatReply().includes('The question "Push the fix to main?" was not answered within 1 s, so it was declined.'), "the chat to say the question was declined");
   // Desktop's card is withdrawn, by ACP's own cancel and by the closing update the session view keys its card on.
-  expect(chat.frames.some((f) => f.method === "$/cancel_request" && (f.params as { requestId?: unknown } | undefined)?.requestId === desktopCardId)).toBe(true);
-  expect(updates(chat.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === desktopCardId && u["phase"] === "closed")).toBe(true);
+  await until(() => chat.frames.some((f) => f.method === "$/cancel_request" && (f.params as { requestId?: unknown } | undefined)?.requestId === desktopCardId), "Desktop's card to be cancelled");
+  await until(() => updates(chat.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === desktopCardId && u["phase"] === "closed"), "Desktop's card to be closed");
   // Telegram's card has no buttons left.
   await until(() => (api.message(cardId)?.inlineKeyboard ?? []).length === 0, "the Telegram buttons to go");
 }, 20_000);

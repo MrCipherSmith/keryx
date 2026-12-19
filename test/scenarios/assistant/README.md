@@ -20,8 +20,14 @@ partitions, which run on every PR) pick them up too.
 | `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram |
 | `provider-error` | 8 – the real provider error reaches Telegram and the chat; the next turn works |
 
-Not yet: 5 (relay an owner answer), 6 (start a session on a chosen model), 7 (`keryx_query`), and a real project
-session on a fixture repo (here the project side is the broker row a session raises).
+| `relay-answer` | 5 – the owner relays an answer through the assistant; a confirmation card; confirmed, the session continues (declined, it does not) |
+| `model-switch` | 6 – a session started on a chosen model is switched to another between turns |
+| `keryx-query` | 7 – a read answers directly; a changing command is refused as a query and asks on a card, which does nothing until confirmed |
+
+Not yet: a real project session on a fixture repo (here the project side is the broker row a session raises).
+
+Reads of async state wait with `until(...)`; a scenario never reads a Telegram message, an edit or a frame the instant after
+the thing that causes it.
 
 ## Recording format
 
@@ -31,7 +37,20 @@ string, `usage_update`, `provider_error`, `model_end`). The replay provider answ
 so a recording is exactly the scripted round list the ACP wire tests build with `toolRound` / `textRound`, stored as
 data. `loadRecording(name)` in `harness.ts` reads it.
 
-## Next
+## Recording (AV-1.3)
 
-AV-1.3: `--record` against a live provider, which captures the rounds a real model gave to a scenario's prompts into
-this format, so a scenario can be re-recorded when the prompts or tools change. Until then recordings are written by hand.
+`bun run scenarios:assistant --record <scenario>` re-records that scenario against the live provider the assistant chat is
+configured with (`chat.provider` / `chat.model`, else keryx shell's saved selection, with the credentials keryx has). Only
+that scenario's test files run, the model's rounds are captured, and `recordings/<scenario>.jsonl` is rewritten when the run
+ends. Needs network and a key: the owner runs it, CI never does. (`bun test` takes no custom flags, so `run.ts` turns the flag
+into `KERYX_SCENARIO_RECORD=<scenario>`.)
+
+Next to each recording, `recordings/<scenario>.meta.json` holds a fingerprint of the first request the chat made (system
+prompt and tool schemas, with per-run values removed). A replay fails, naming the scenario and the command above, when:
+
+- the fingerprint no longer matches (the prompt or a tool changed since the recording),
+- the model is asked more often than the recording has rounds,
+- a recorded tool call names a tool the chat no longer offers.
+
+`KERYX_SCENARIO_FINGERPRINT=write bun test test/scenarios/assistant/` refreshes the fingerprints from the current replay
+without touching the rounds (for a prompt change that the recorded answers survive).
