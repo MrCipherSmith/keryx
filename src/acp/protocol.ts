@@ -935,7 +935,22 @@ export interface AcpSessionSyncState {
   readonly message?: string;
 }
 
+/**
+ * Assistant profile behind `KERYX_REQUEST_REGISTRY=1` (src/acp/request-registry.ts): a request keryx raised on this
+ * session was settled in the request registry. `requestId` is the client request id its card was raised with;
+ * `request.settled` says how, by whom, where and when. Surfaces drop the card on any state but `open`.
+ */
+export const KERYX_REQUEST_UPDATE = "_keryx/request";
+/** What a `_keryx/request` update carries about the record. */
+export interface AcpRequestRegistryState {
+  readonly id: string;
+  readonly kind: "question" | "permission";
+  readonly state: "open" | "answered" | "withdrawn" | "expired";
+  readonly settled?: { readonly to: string; readonly by: string; readonly where: string; readonly at: string; readonly reason?: string };
+}
+
 export type AcpSessionUpdate =
+  | { readonly sessionUpdate: typeof KERYX_REQUEST_UPDATE; readonly requestId: string; readonly request: AcpRequestRegistryState }
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_UPDATE; readonly hubShare: { readonly state: "off" | "connecting" | "shared" | "lost" } }
   | { readonly sessionUpdate: typeof KERYX_HUB_SHARE_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }
   | { readonly sessionUpdate: typeof KERYX_ASSISTANT_PROJECT_TURN_UPDATE; readonly phase: "started" | "finished"; readonly turnId: string }

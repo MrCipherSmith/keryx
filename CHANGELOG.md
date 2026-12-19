@@ -10,6 +10,7 @@ All notable changes to `keryx` are documented here. The format follows
 - `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
 - Assistant scenario gate (`bun run scenarios:assistant`): end-to-end scenarios of the operator assistant (fake Telegram Bot API, real ACP chat, replayed model) in `test/scenarios/assistant/`; they also run in the full suite on every PR.
 - Flaky-test quarantine: `test/quarantine.json` lists tests by name with an owner, reason and expiry; they skip in blocking runs, run in a non-blocking CI job, and an expired entry fails `check:static`.
+- Request registry (assistant v2 P2, behind `KERYX_REQUEST_REGISTRY=1`): the assistant chat's own `ask_user` is one record in an append-only journal (`<config>/assistant/journal/requests.jsonl`) that settles once as answered, withdrawn or expired; Desktop drops the card on the registry's `_keryx/request` update, and a late answer is refused with where and when the question was settled.
 
 ### Fixed
 

@@ -143,6 +143,7 @@ import {
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
 } from "./protocol";
+import { requestRegistryEnabled, startAskUserRequestBridge } from "./request-registry";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
@@ -698,6 +699,22 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   });
 
   /**
+   * Assistant v2 P2, slice 1 (`request-registry.ts`): with `KERYX_REQUEST_REGISTRY=1` the assistant chat's own
+   * `ask_user` opens, settles and closes through the request registry. Undefined otherwise: every path is unchanged.
+   */
+  const requestBridge = profile === "assistant" && requestRegistryEnabled(options.assistant?.env ?? process.env)
+    ? startAskUserRequestBridge({
+        ...(options.assistant?.dir !== undefined ? { dir: options.assistant.dir } : {}),
+        sendUpdate,
+        refused: (sessionId, message) => {
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META });
+          options.logError(`acp: session ${sessionId}: ${message}`);
+        },
+        logError: (message) => options.logError(`acp: ${message}`),
+      })
+    : undefined;
+
+  /**
    * Set false the first time this client proves it cannot answer a permission
    * request (it refused the method, or answered something that is not an
    * answer).
@@ -1144,7 +1161,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
    * Returns false, and tells nobody, when the request is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string): boolean {
+  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered"; by: string; where: string }): boolean {
+    // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
+    if (requestBridge?.tracks(requestId) === true) {
+      if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
+      requestBridge.settle(requestId, settledAs?.to ?? "withdrawn", settledAs ?? { by: "keryx", where: "keryx", reason });
+      return true;
+    }
     if (!clientRequests.withdraw(requestId, reason)) return false;
     sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
     return true;
@@ -1244,6 +1267,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       own.requestId = id;
       // Settled by `session/cancel` exactly like a pending permission ask.
       turn?.permissionRequestIds.add(id);
+      requestBridge?.opened(sessionId, id, request);
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
     const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", sessionName: registry.get(sessionId)?.handle.summary.title, sessionTask: turn?.task, request, stateRef: stateRefOf(sessionId, turn) });
@@ -1253,11 +1277,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
       cancelDesktop: () => {
-        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant");
+        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", by: "assistant", where: "assistant" });
       },
     });
     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
+    if (requestId !== undefined && outcome !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
     if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(

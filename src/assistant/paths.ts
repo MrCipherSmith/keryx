@@ -91,6 +91,13 @@ export function assistantJournalPath(dir?: string): string {
   return path.join(assistantJournalDir(dir), ASSISTANT_JOURNAL_FILE);
 }
 
+/** The request registry's append-only journal (src/assistant/request-registry.ts, assistant v2 P2). */
+export const ASSISTANT_REQUESTS_JOURNAL_FILE = "requests.jsonl";
+
+export function assistantRequestsJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), ASSISTANT_REQUESTS_JOURNAL_FILE);
+}
+
 /** Which forum topic each project's requests go to (project-topics.ts). */
 export function assistantProjectTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "project-topics.json");
