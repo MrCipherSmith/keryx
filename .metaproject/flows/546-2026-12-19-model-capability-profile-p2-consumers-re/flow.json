@@ -9,9 +9,9 @@
   "id": "546",
   "slug": "model-capability-profile-p2-consumers-re",
   "title": "Model capability profile P2: consumers read the resolved profile",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-19T20:15:16.935Z",
-  "updatedAt": "2026-12-19T21:33:54.736Z",
+  "updatedAt": "2026-12-19T21:34:42.428Z",
   "source": {
     "type": "description",
     "ref": null
@@ -56,7 +56,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1660"
   },
   "baseBranch": "main",
   "outcomeAuthor": "agent",
@@ -426,6 +426,11 @@
       "at": "2026-12-19T21:33:54.736Z",
       "event": "task-done",
       "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-19T21:34:42.428Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1660 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {
