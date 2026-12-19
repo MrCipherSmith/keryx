@@ -78,3 +78,13 @@ export function callRound(id: string, name: string, input: string): Script {
 }
 
 export const okReply: Script = [{ kind: "text_delta", text: "done" }, { kind: "model_end" }];
+
+/** The newest plan note a request carries, from its header to the end of that message; "" without one. */
+export function latestPlanNote(request: Pick<NormalizedRequest, "messages">): string {
+  for (let i = request.messages.length - 1; i >= 0; i--) {
+    const content = request.messages[i]!.content;
+    const at = content.lastIndexOf("Current execution plan");
+    if (at >= 0) return content.slice(at);
+  }
+  return "";
+}

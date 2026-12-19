@@ -109,6 +109,7 @@ import {
   type PruneResult,
 } from "../session/prune";
 import { restoredHistoryForProvider } from "../session/restored-history";
+import { hasPlanNote, projectPlanNotes, recordPlanNote, withPlanNotes, type PendingPlanNote } from "../session/plan-notes";
 import { addRestoreOriginNote } from "../session/sync/restore-note";
 import { formatStepRanges, tokensOf } from "../session/bounded-request";
 import {
@@ -2652,9 +2653,10 @@ export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getC
  * has `requiresToolReplay`, the tool rounds of a restored session go as plain text; for every
  * provider, a restored line recorded with the system role goes as quoted text in the user role
  * (review HUB-D3-002). `history`, which the host persists, keeps both as they were stored.
+ * The turn's plan notes (`../session/plan-notes.ts`) are part of the request only, too.
  */
 function requestMessages(deps: Pick<AgentDeps, "provider">, history: NormalizedMessage[]): NormalizedMessage[] {
-  const sent = restoredHistoryForProvider(history, { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+  const sent = restoredHistoryForProvider(withPlanNotes(history), { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
   return sent === history ? [...history] : sent;
 }
 
@@ -3254,6 +3256,7 @@ interface RoundRewriteInput {
   maxRounds: number;
   systemInstruction: string;
   toolDefs: Parameters<typeof estimateRequestTokens>[2];
+  planNote: PendingPlanNote | undefined;
   controlNonce: string;
   now: () => string;
   system: (text: string) => void;
@@ -3285,7 +3288,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     maxRounds: input.maxRounds,
   });
   const forced = needsCompaction(
-    estimateRequestTokens(history, input.systemInstruction, input.toolDefs),
+    estimateRequestTokens(projectPlanNotes(history, history, input.planNote), input.systemInstruction, input.toolDefs),
     agentContextWindow(deps),
   );
   const logDecision = (d: RewriteDecision): void => {
@@ -3423,14 +3426,15 @@ async function pruneThenCompact(
     // Flow 387 review r1 F-010: the anchored prefix just shrank, same as in the round loop.
     usageAnchors.delete(history);
   }
-  const estimate = estimateRequestTokens(history, systemInstruction, toolDefs);
+  const estimate = estimateRequestTokens(projectPlanNotes(history), systemInstruction, toolDefs);
   if (!needsCompaction(estimate, agentContextWindow(deps))) {
     return;
   }
   await firePreCompactBestEffort(deps, estimate);
   const compacted = compactWithFallback(history, {
     keepLastUserTurns: 3,
-    fits: (ctx) => !needsCompaction(estimateRequestTokens(ctx, systemInstruction, toolDefs), agentContextWindow(deps)),
+    fits: (ctx) =>
+      !needsCompaction(estimateRequestTokens(projectPlanNotes(history, ctx), systemInstruction, toolDefs), agentContextWindow(deps)),
   });
   if (!compacted.noop) {
     history.splice(0, history.length, ...compacted.context);
@@ -4121,11 +4125,18 @@ async function runAgentTurnCore(
         io.onSystem?.(`execution plan read failed (ignored): ${cause instanceof Error ? cause.message : String(cause)}\n`);
       }
     }
-    const snapshot = renderExecutionPlanSnapshot(currentPlan);
+    // An emptied plan is said out loud only where an earlier note still shows its items.
+    const snapshot =
+      renderExecutionPlanSnapshot(currentPlan) ??
+      (currentPlan?.items.length === 0 && hasPlanNote(history)
+        ? `Current execution plan (revision ${currentPlan.revision}): no items, the plan was cleared.`
+        : undefined);
     const planSnapshot =
       snapshot !== undefined && planStale(currentPlan, roundState.round) ? `${snapshot}\n${EXECUTION_PLAN_STALE_NOTE}` : snapshot;
-    const roundSystemInstruction =
-      planSnapshot === undefined ? deps.systemInstruction : `${deps.systemInstruction}\n\n${planSnapshot}`;
+    // The plan goes to the model as a note at the tail of the request, never in the system
+    // instruction: every revision there would lose the prompt cache (`../session/plan-notes.ts`).
+    const planNote: PendingPlanNote | undefined =
+      planSnapshot === undefined ? undefined : { snapshot: planSnapshot, text: wrapHarnessNudge(planSnapshot, controlNonce) };
     // Flow 267: compact BEFORE building the request, not after — once the
     // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a
     // shrunk `history` in place so this round's own request cannot 400 on
@@ -4155,8 +4166,9 @@ async function runAgentTurnCore(
       plan: currentPlan,
       round: roundState.round,
       maxRounds: roundState.maxRounds,
-      systemInstruction: roundSystemInstruction,
+      systemInstruction: deps.systemInstruction,
       toolDefs,
+      planNote,
       controlNonce,
       now,
       system,
@@ -4170,17 +4182,22 @@ async function runAgentTurnCore(
         `\n[prune] Shrank ${pruneResult.pruned} old tool results (${pruneResult.collapsed} exchanges collapsed, ${pruneResult.reasoningStripped} old reasoning replays dropped, ~${pruneResult.savedTokens} tokens) in the request.\n`,
       );
     }
+    const projected = projectPlanNotes(history, history, planNote);
     const preRequestEstimate =
       pruneResult.pruned + pruneResult.reasoningStripped > 0
-        ? estimateRequestTokens(history, roundSystemInstruction, toolDefs)
-        : estimateWithUsageAnchor(history, roundSystemInstruction, toolDefs, liveAnchor);
+        ? estimateRequestTokens(projected, deps.systemInstruction, toolDefs)
+        : estimateWithUsageAnchor(projected, deps.systemInstruction, toolDefs, liveAnchor);
     if (needsCompaction(preRequestEstimate, agentContextWindow(deps))) {
       await firePreCompactBestEffort(deps, preRequestEstimate);
       // Flow 387 T11: fewer operator turns, then a cut inside the current turn,
       // while the result is still over the threshold.
       const compacted = compactWithFallback(history, {
         keepLastUserTurns: 3,
-        fits: (ctx) => !needsCompaction(estimateRequestTokens(ctx, roundSystemInstruction, toolDefs), agentContextWindow(deps)),
+        fits: (ctx) =>
+          !needsCompaction(
+            estimateRequestTokens(projectPlanNotes(history, ctx, planNote), deps.systemInstruction, toolDefs),
+            agentContextWindow(deps),
+          ),
       });
       if (!compacted.noop) {
         // Splice, never reassign — `runAgentTurn`'s own contract (see its doc
@@ -4195,13 +4212,15 @@ async function runAgentTurnCore(
         });
       }
     }
+    // Recorded only now, after every rewrite of the history, so the note never follows a message that is gone.
+    recordPlanNote(history, planNote);
     // Flow 387 T7: describe the request exactly as sent (after any compaction
     // splice above) so a usage_update can be anchored to it.
-    const requestSnapshot = snapshotRequest(history, roundSystemInstruction, toolDefs);
+    const requestSnapshot = snapshotRequest(projectPlanNotes(history), deps.systemInstruction, toolDefs);
     const baseRequest: Omit<NormalizedRequest, "signal"> = {
       providerId: deps.providerId,
       modelId: deps.modelId,
-      systemInstruction: roundSystemInstruction,
+      systemInstruction: deps.systemInstruction,
       messages: requestMessages(deps, history),
       tools: toolDefs,
       budget: { maxOutputTokens, runReservation: maxOutputTokens },
@@ -4537,7 +4556,11 @@ async function runAgentTurnCore(
       // compaction actually shrinks something — a noop surfaces the error now.
       if (pendingOverflowError !== undefined) {
         if (assistantMessage === undefined && calls.length === 0) {
-          const overflowEstimate = estimateRequestTokens(history, roundSystemInstruction, toolDefs);
+          const overflowEstimate = estimateRequestTokens(
+            projectPlanNotes(history, history, planNote),
+            deps.systemInstruction,
+            toolDefs,
+          );
           // Flow 387 T11: prune first (any saving counts now), then compact with
           // the same fallback as the pre-request guard.
           const overflowPrune = await pruneHistory(io, deps, history, pruneSessionDir(io, deps, options), 1);
@@ -4558,7 +4581,7 @@ async function runAgentTurnCore(
             keepLastUserTurns: 3,
             fits: (ctx) =>
               overflowTarget !== undefined &&
-              estimateRequestTokens(ctx, roundSystemInstruction, toolDefs) <= overflowTarget,
+              estimateRequestTokens(projectPlanNotes(history, ctx, planNote), deps.systemInstruction, toolDefs) <= overflowTarget,
           });
           if (compacted.noop && overflowPrune.pruned + overflowPrune.reasoningStripped > 0) {
             overflowRetried = true;

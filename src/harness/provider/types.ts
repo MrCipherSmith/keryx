@@ -271,6 +271,12 @@ export interface NormalizedMessage {
    */
   injected?: true;
   /**
+   * Request-only: `true` on a message produced while a request is being built (today, a plan
+   * note, see `src/session/plan-notes.ts`). It is never stored in history. An adapter whose
+   * wire format wants alternating turns merges it into the preceding user-role turn.
+   */
+  requestNote?: true;
+  /**
    * Assistant only: the tool calls this turn emitted.
    *
    * Without this the assistant's own turn was absent from every subsequent

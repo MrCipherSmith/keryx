@@ -245,8 +245,9 @@ export function hasActionableExecutionPlanItems(plan: ExecutionPlan | undefined)
 export const EXECUTION_PLAN_STALE_ROUNDS = 6;
 
 /**
- * Appended to the plan snapshot once the plan is stale. The text is fixed, not a running count: the snapshot rides in
- * the system instruction, and a line that changed every round would break the prompt cache on every round.
+ * Appended to the plan snapshot once the plan is stale. The text is fixed, not a running count: a changed snapshot is
+ * sent to the model again as a new plan note (`./plan-notes.ts`), so a line that changed every round would add one
+ * note per round.
  */
 export const EXECUTION_PLAN_STALE_NOTE =
   `This plan has not changed in the last ${EXECUTION_PLAN_STALE_ROUNDS} model rounds while the work went on, and the operator ` +

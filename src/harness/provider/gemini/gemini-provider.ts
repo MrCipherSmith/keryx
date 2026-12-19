@@ -393,6 +393,12 @@ function toGeminiContents(messages: readonly NormalizedMessage[]): Record<string
       out.push({ role: "model", parts });
       continue;
     }
+    const previous = out[out.length - 1];
+    if (message.requestNote === true && previous?.role === "user") {
+      // A request-only note joins the user turn before it, after that turn's `functionResponse` parts.
+      (previous.parts as Record<string, unknown>[]).push({ text: message.content });
+      continue;
+    }
     const part: Record<string, unknown> = { text: message.content };
     if (message.role === "assistant") {
       // This message shape has no `functionCall` part to carry a

@@ -365,6 +365,16 @@ export function toAnthropicMessages(messages: readonly NormalizedMessage[]): Rec
       out.push({ role: "assistant", content: blocks });
       continue;
     }
+    const previous = out[out.length - 1];
+    if (message.requestNote === true && previous?.role === "user") {
+      // A request-only note joins the user turn before it, after that turn's `tool_result` blocks.
+      const content = previous.content;
+      previous.content = [
+        ...(typeof content === "string" ? [{ type: "text", text: content }] : (content as Record<string, unknown>[])),
+        { type: "text", text: message.content },
+      ];
+      continue;
+    }
     out.push({
       role: message.role === "assistant" ? "assistant" : "user",
       content: message.content,
