@@ -14,13 +14,17 @@
 // is the more useful one in the Telegram message, and all of them are floor classes, so the decision
 // is the same either way.
 //
-// Limit: path containment is lexical (`path.resolve`), not a `realpath`. A symlink inside the project
-// that points out of it is not seen here; the permission layer and the sandbox own that boundary.
+// Path containment follows links when the project folder exists (project-path.ts `staysInProject`, review
+// SEC-01): a link committed in the project that points out of it makes the request `unknown`. When the project
+// folder cannot be read (a row replayed elsewhere, a test fixture), only the lexical check runs; the answering floor
+// (request-answer.ts) places every path on disk again and refuses what it cannot place.
 
+import { existsSync } from "node:fs";
 import path from "node:path";
 import type { ApprovalMeta } from "../commands/agent";
 import { isDestructiveCommand, isPublishCommand } from "../lib/command-risk";
 import { permissionIsEscalated } from "../acp/permission";
+import { staysInProject } from "./project-path";
 import { ASSISTANT_CHAT_ASKER, type AssistantAsker, type RequestClass } from "./types";
 
 export { FLOOR_CLASSES, isFloorClass } from "./types";
@@ -65,7 +69,8 @@ export interface ClassifyInput {
 function isInside(project: string, candidate: string): boolean {
   const root = path.resolve(project);
   const resolved = path.resolve(root, candidate);
-  return resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+  if (!(resolved === root || resolved.startsWith(root.endsWith(path.sep) ? root : root + path.sep))) return false;
+  return existsSync(root) ? staysInProject(root, candidate) : true;
 }
 
 function classifyAsk(input: ClassifyInput, ask: ClassifyAskUser): RequestClass {

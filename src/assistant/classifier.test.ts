@@ -2,6 +2,9 @@
 // safe default and every class the classifier cannot place stays in the floor.
 
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { classifyRequest, type ClassifyInput } from "./classifier";
 import { FLOOR_CLASSES, isFloorClass } from "./types";
 
@@ -21,6 +24,22 @@ describe("classifyRequest", () => {
     expect(classifyRequest(base({ tool: "apply_patch", kind: "edit", paths: ["/etc/passwd"] }))).toBe("unknown");
     expect(classifyRequest(base({ tool: "apply_patch", kind: "edit", paths: ["/work/app-evil/x"] }))).toBe("unknown");
     expect(classifyRequest(base({ tool: "apply_patch", kind: "edit" }))).toBe("unknown");
+  });
+
+  test("SEC-01: an edit or a cwd through a link out of an existing project is unknown", () => {
+    const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-classifier-outside-")));
+    const root = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-classifier-project-")));
+    try {
+      mkdirSync(path.join(root, "src"));
+      symlinkSync(outside, path.join(root, "notes"));
+      const at = (over: Partial<ClassifyInput>): ClassifyInput => ({ ...base(over), project: root });
+      expect(classifyRequest(at({ tool: "apply_patch", kind: "edit", paths: ["src/a.ts"] }))).toBe("project-write");
+      expect(classifyRequest(at({ tool: "apply_patch", kind: "edit", paths: ["notes/a.ts"] }))).toBe("unknown");
+      expect(classifyRequest(at({ tool: "shell_exec", kind: "execute", command: "ls", cwd: path.join(root, "notes") }))).toBe("unknown");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 
   test("a non-destructive shell command in the project is project-shell", () => {

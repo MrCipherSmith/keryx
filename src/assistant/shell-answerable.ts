@@ -10,7 +10,8 @@
 // word-initial `~`; `hasUnquotedExpansion`), no redirection, subshell, background or substitution outside quotes, and
 // each command word is a bare unquoted name (no path, no assignment prefix, no wrapper such as `env`, `command`,
 // `nice`, `xargs`, `sudo`). No word may name an absolute path, a home directory (`~` anywhere but a git revision such
-// as `HEAD~2`) or a path that climbs out with `..`; no option may force. keryx's own floors are kept too: publishing,
+// as `HEAD~2`) or a path that climbs out with `..`, nor (with `ShellContext.pathInside`) a path that leaves the project
+// through a link (review SEC-01); no option may force. keryx's own floors are kept too: publishing,
 // destructive commands, credentials and every human-confirmation family (`command-risk.ts`).
 //
 // Package scripts: `bun|npm|pnpm|yarn run <name>` (and `test`, and `pnpm|yarn <name>`) is answerable only when
@@ -40,6 +41,12 @@ export interface ShellContext {
   readonly remotes?: readonly string[];
   /** Whether folder `relative` (to the project root) exists and resolves inside the project, links followed. */
   readonly folderInside?: (relative: string) => boolean;
+  /**
+   * Whether `relative` (to the project root) lands inside the project once links are followed, its nearest existing
+   * parent when it is not there yet (project-path.ts `staysInProject`). Every word of the command is put to it (review
+   * SEC-01: a link `notes -> ~/.ssh` makes `cat notes/id_rsa` read outside). Absent: words are checked lexically only.
+   */
+  readonly pathInside?: (relative: string) => boolean;
 }
 
 /** Where the command stands as its simple commands run: the folder `cd` moved to, relative to the project root. */
@@ -111,6 +118,22 @@ function leavesProject(word: string, git: boolean): boolean {
   for (const part of word.split(/[=:,]/)) {
     if (part.startsWith("/")) return true;
     if (part.split(/[\\/]/).includes("..")) return true;
+  }
+  return false;
+}
+
+/**
+ * A word (or a value after `=`, `:` or `,`) that names a path landing outside the project once links are followed,
+ * read from the folder `cd` moved to. Option names are skipped; anything else is put to `pathInside`, so a pattern or
+ * message that happens to name a link out of the project is refused too (a false refusal only means the operator
+ * answers it).
+ */
+function linksOutOfProject(word: string, place: Place, context: ShellContext): boolean {
+  const inside = context.pathInside;
+  if (inside === undefined) return false;
+  for (const part of word.split(/[=:,]/)) {
+    if (part.length === 0 || part.startsWith("-")) continue;
+    if (!inside(path.posix.join(place.folder, part))) return true;
   }
   return false;
 }
@@ -194,8 +217,9 @@ const RG_OPTIONS: OptionSpec = {
 /** `keryx ctx rg` takes ripgrep's options and its own `--all`. */
 const KERYX_CTX_RG_OPTIONS: OptionSpec = { flags: [...(RG_OPTIONS.flags ?? []), "--all"], valued: RG_OPTIONS.valued ?? [] };
 
+/** `-R` (follow every link while recursing) is left out: a link inside a searched folder may point out of the project. */
 const GREP_OPTIONS: OptionSpec = {
-  flags: ["-n", "-i", "-l", "-L", "-c", "-w", "-v", "-r", "-R", "-E", "-F", "-o", "-h", "-H", "-s", "-q", "-x", "-I"],
+  flags: ["-n", "-i", "-l", "-L", "-c", "-w", "-v", "-r", "-E", "-F", "-o", "-h", "-H", "-s", "-q", "-x", "-I"],
   valued: ["-e", "--include", "--exclude", "--exclude-dir", "-A", "-B", "-C", "-m"],
 };
 
@@ -213,7 +237,8 @@ const READERS: ReadonlyMap<string, OptionSpec> = new Map<string, OptionSpec>([
   ["printf", {}],
   ["which", { flags: ["-a"] }],
   ["sort", { flags: ["-n", "-r", "-u", "-h", "-V", "-b"], valued: ["-k", "-t"] }],
-  ["diff", { flags: ["-u", "-q", "-r", "-N", "-w", "-b", "-B"], valued: ["-U"] }],
+  // No `-r`: a recursive diff follows links found inside the folders it compares.
+  ["diff", { flags: ["-u", "-q", "-N", "-w", "-b", "-B"], valued: ["-U"] }],
   ["file", { flags: ["-b"] }],
   ["stat", {}],
   ["du", { flags: ["-s", "-h", "-a", "-c"], valued: ["-d"] }],
@@ -373,43 +398,58 @@ const KERYX_OPTIONS: OptionSpec = {
 };
 
 /**
- * keryx subcommands the assistant may allow, and for some only these verbs (`null`: any verb). Everything else (its
- * own controls, `update`, `ctx run`, `harness exec`, agents, the hub, triggers, review runs, worktrees) goes to the
- * operator. Only verbs keryx dispatches are listed (owner decision 2026-12-18): `keryx update` rewrites the project's
- * Keryx files, so it always asks the operator.
+ * keryx commands the assistant may allow (review SEC-03): the verbs that only read, plus the contracted actions that
+ * refresh the project's own indexes and reports (`gdgraph build`, `wiki index`, `health run`). Each command lists its
+ * verbs explicitly; `bare` says whether it may run with no verb, and `operands` whether words other than options may
+ * follow (a topic for `help`). A command with any writing subcommand never takes an open verb: `keryx orient` alone
+ * prints the orientation, `keryx orient install-hook` writes agent settings, so `orient` takes no operand at all.
+ * Everything else (its own controls, `update`, `ctx run`, `test analyze|run|init`, `harness exec`, agents, the hub,
+ * triggers, review runs, worktrees) goes to the operator. `keryx update` rewrites the project's Keryx files, so it
+ * always asks the operator (owner decision 2026-12-18).
  */
-const KERYX_ANSWERABLE: ReadonlyMap<string, ReadonlySet<string> | null> = new Map<string, ReadonlySet<string> | null>([
-  ["status", null],
-  ["doctor", null],
-  ["version", null],
-  ["help", null],
-  ["orient", null],
-  ["gdgraph", new Set(["build", "context", "query", "affected"])],
-  ["wiki", new Set(["status", "index"])],
-  ["health", new Set(["run", "status"])],
-  ["ctx", new Set(["rg", "read", "diff"])],
-  ["flow", new Set(["status", "list"])],
-  ["test", new Set(["analyze", "context"])],
+interface KeryxRule {
+  readonly verbs: ReadonlySet<string>;
+  readonly bare?: boolean;
+  readonly operands?: boolean;
+}
+
+const NO_VERBS: ReadonlySet<string> = new Set();
+
+const KERYX_ANSWERABLE: ReadonlyMap<string, KeryxRule> = new Map<string, KeryxRule>([
+  ["status", { verbs: NO_VERBS, bare: true }],
+  ["doctor", { verbs: NO_VERBS, bare: true }],
+  ["version", { verbs: NO_VERBS, bare: true }],
+  ["help", { verbs: NO_VERBS, bare: true, operands: true }],
+  ["orient", { verbs: NO_VERBS, bare: true }],
+  ["gdgraph", { verbs: new Set(["build", "context", "query", "affected"]), operands: true }],
+  ["wiki", { verbs: new Set(["status", "index"]) }],
+  ["health", { verbs: new Set(["run", "status"]) }],
+  ["ctx", { verbs: new Set(["rg", "read", "diff"]), operands: true }],
+  ["flow", { verbs: new Set(["status", "list"]), operands: true }],
+  ["test", { verbs: new Set(["context"]) }],
 ]);
 
 function keryxRefusal(args: readonly string[]): string | undefined {
   const command = args[0];
   if (command === undefined) return "keryx with no command";
-  if (!KERYX_ANSWERABLE.has(command)) return `keryx ${command}`;
-  const verbs = KERYX_ANSWERABLE.get(command);
+  const rule = KERYX_ANSWERABLE.get(command);
+  if (rule === undefined) return `keryx ${command}`;
   let rest = args.slice(1);
-  if (verbs !== null && verbs !== undefined) {
-    const verb = rest[0];
-    if (verb === undefined || !verbs.has(verb)) return `keryx ${command} ${verb ?? ""}`.trim();
+  const verb = rest[0];
+  if (verb !== undefined && rule.verbs.has(verb)) {
     rest = rest.slice(1);
     // `keryx ctx rg` forwards ripgrep's options: held to ripgrep's list.
     if (command === "ctx" && verb === "rg") {
       const parsed = operandsOf(rest, KERYX_CTX_RG_OPTIONS);
       return parsed.ok ? undefined : `keryx ctx rg ${parsed.option}`;
     }
+  } else if (rule.bare !== true || (verb !== undefined && !verb.startsWith("-") && rule.operands !== true)) {
+    return `keryx ${command} ${verb ?? ""}`.trim();
   }
   const parsed = operandsOf(rest, KERYX_OPTIONS);
-  return parsed.ok ? undefined : `keryx ${command} ${parsed.option}`;
+  if (!parsed.ok) return `keryx ${command} ${parsed.option}`;
+  if (rule.operands !== true && parsed.operands.length > 0) return `keryx ${command} ${parsed.operands[0]}`;
+  return undefined;
 }
 
 /** Why simple command `head args` (its head checked plain) is not answerable, or undefined when it is. */
@@ -485,6 +525,8 @@ function answerableAt(command: string, context: ShellContext, depth: number): Sh
     const args = segment.words.slice(1);
     const outside = args.find((arg) => leavesProject(arg, head === "git"));
     if (outside !== undefined) return refuse(`\`${outside}\` reaches outside the project`);
+    const linked = args.find((arg) => linksOutOfProject(arg, place, context));
+    if (linked !== undefined) return refuse(`\`${linked}\` reaches outside the project through a link`);
     const forced = args.find(forces);
     if (forced !== undefined) return refuse(`\`${forced}\` forces something`);
     const why = simpleCommandRefusal(head, args, context, depth, place);

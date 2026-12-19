@@ -32,7 +32,8 @@
 //   - a shell command only when `shellAnswerable` (shell-answerable.ts) reads it as ordinary project work: fail-closed,
 //     anything it cannot read plainly, anything deleting, forcing, publishing, redirecting or reaching outside the
 //     project goes to the operator;
-//   - a read only of paths inside the project;
+//   - a read only of paths inside the project, links followed (a link committed in the project that points out of it
+//     is outside; project-path.ts), and a shell command's words likewise;
 //   - an edit only of ordinary project files: never one of the files that decide what the next allowed command runs
 //     (`.git/`, hook folders, package.json, build.rs, `.cargo/config*`, `.npmrc`, `bunfig.toml` and the like;
 //     edit-paths.ts), since the assistant may also allow that session's tests and builds;
@@ -52,6 +53,7 @@ import { effectiveRight, loadRights, type LoadRightsResult } from "./rights";
 import { isOrphaned } from "./stale";
 import { readRequest } from "./store";
 import { editTargets, sensitiveEditPath } from "./edit-paths";
+import { staysInProject } from "./project-path";
 import { shellAnswerable, type ShellContext } from "./shell-answerable";
 import { processIsAlive } from "./telegram-runtime";
 import { redactSensitiveText } from "../security/service";
@@ -125,14 +127,6 @@ function readPaths(request: AssistantRequest): string[] | undefined {
   return found;
 }
 
-/** `candidate` (relative to the project, or absolute) stays inside `project`. */
-function insideProject(project: string, candidate: string): boolean {
-  if (candidate.startsWith("~")) return false;
-  const resolved = path.resolve(project, candidate);
-  const relative = path.relative(path.resolve(project), resolved);
-  return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-}
-
 /** The package scripts of `project`'s package.json; none when it cannot be read. */
 function packageScripts(project: string): Record<string, string> {
   try {
@@ -169,6 +163,7 @@ export function projectShellContext(project: string): ShellContext {
         return false;
       }
     },
+    pathInside: (relative) => staysInProject(project, relative),
   };
 }
 
@@ -186,6 +181,16 @@ function askedAfterUntrusted(request: AssistantRequest): boolean {
   return typeof args === "object" && args !== null && (args as Record<string, unknown>)["untrustedContent"] === true;
 }
 
+/** The project folder exists and resolves on disk: the paths a call names can be placed in it (project-path.ts). */
+function projectResolves(project: string): boolean {
+  try {
+    realpathSync(project);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** Whether the assistant may answer `request` itself (see the file header); `rights` is read when absent. */
 export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRightsResult, dir?: string, shell?: ShellContext): MayAnswer {
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
@@ -193,6 +198,10 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   const cls = effectiveClass(request);
   if (ASSISTANT_NEVER_ANSWERS.includes(cls)) {
     return { ok: false, reason: `it is a ${cls} request; dangerous requests are answered by the operator only` };
+  }
+  const placesPaths = request.tool === "shell_exec" || cls === "project-shell" || cls === "read-only-tool" || cls === "project-write";
+  if (placesPaths && !projectResolves(request.project)) {
+    return { ok: false, reason: "keryx cannot resolve the project folder to place what this call reaches; the operator answers it" };
   }
   if (request.tool === "shell_exec" || cls === "project-shell") {
     const command = commandOfRequest(request);
@@ -203,7 +212,7 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   if (cls === "read-only-tool") {
     const paths = readPaths(request);
     if (paths === undefined) return { ok: false, reason: "keryx cannot read what this call reaches; the operator answers it" };
-    const outside = paths.find((candidate) => !insideProject(request.project, candidate));
+    const outside = paths.find((candidate) => !staysInProject(request.project, candidate));
     if (outside !== undefined) return { ok: false, reason: "it reads outside the project; the operator answers it" };
   }
   if (cls === "project-write") {
