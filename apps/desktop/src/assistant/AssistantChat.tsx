@@ -10,7 +10,7 @@ import { Composer, type ComposerHandle } from "../session/Composer";
 import { QueuePanel } from "../session/QueuePanel";
 import { Transcript } from "../session/Transcript";
 import { useReplyVoice } from "../session/useReplyVoice";
-import { ASSISTANT_DRAFT_IDENTITY, type ChatStatus } from "./assistantChatModel";
+import { ASSISTANT_DRAFT_IDENTITY, ASSISTANT_REPLY_DRAFT_KEY, type ChatStatus } from "./assistantChatModel";
 import type { AssistantChat as Chat } from "./useAssistantChat";
 
 /** The banner each state of the chat panel shows above the transcript (plan.md, assistant chat panel matrix). */
@@ -92,10 +92,10 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
       <div className="session-banners">
         <StatusBanner status={status} restarting={chat.restarting} onRestart={() => void chat.restart()} onAttach={chat.attach} />
         {state.banners.map((b) => (
-          <Banner key={b.id} tone={b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"}>
+          <Banner key={b.id} tone={b.level === "error" ? "danger" : b.level === "warn" ? "warn" : "neutral"} role={b.level === "info" ? "status" : "alert"}>
             <Icon name={b.level === "info" ? "info" : "alert"} size={14} />
             <span>{b.text}</span>
-            <IconButton size="sm" onClick={() => chat.dismissBanner(b.id)} label="Dismiss" title="Dismiss">
+            <IconButton size="sm" onClick={() => chat.dismissBanner(b.id)} label={`Dismiss: ${b.text.slice(0, 60)}`} title="Dismiss">
               <Icon name="x" size={12} />
             </IconButton>
           </Banner>
@@ -108,6 +108,8 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
         items={state.items}
         busy={state.busy}
         replaying={state.replaying || (state.sessionId === null && status.kind === "connecting")}
+        // A failed send keeps its text here: Edit puts it back through the composer's own send (queue and busy rules included).
+        onEditMessage={(text) => chat.submit(text)}
         renderTurnEnd={renderTurnEnd}
         empty={status.kind === "ready" ? (
           <p className="assistant-chat-empty">Ask the assistant about your projects and their sessions, or have it send a message to one of them.</p>
@@ -123,6 +125,7 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
           voice={composerVoice}
           projectIdentity={ASSISTANT_DRAFT_IDENTITY}
           sessionId={state.sessionId}
+          replyDraftKey={ASSISTANT_REPLY_DRAFT_KEY}
           busy={state.busy}
           disabledReason={chat.disabledReason}
           replyPlaceholder={state.busy

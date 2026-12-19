@@ -22,6 +22,8 @@ import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
+import { listPending } from "../assistant/broker";
+import { sanitizeForDisplay } from "../lib/project-registry";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
 import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
@@ -181,6 +183,7 @@ import {
 import { ensureAssistantWorkspace } from "./assistant-workspace";
 import {
   clientSendsToProject,
+  clientSetsSessionModel,
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
@@ -746,7 +749,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
      */
-    permissionWait?: { readonly ms: number; readonly timedOut: (tool: string) => void };
+    permissionWait?: { readonly ms: number; readonly timedOut: (subject: string, kind?: "permission" | "question") => void };
   }
   const sideQuestions = new SideQuestions();
   const activeTurns = new Map<string, AcpActiveTurn>();
@@ -976,7 +979,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     drivenPoll = setInterval(pollDriven, DRIVEN_POLL_MS);
     drivenPoll.unref?.();
   };
-  let followUpRetry: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the broker still holds request `id` pending; a read that fails counts as pending, so nothing is skipped on doubt. */
+  const projectRequestStillPending = (id: string): boolean => {
+    let rows: readonly { readonly id: string }[];
+    try {
+      rows = listPending(brokerDir);
+    } catch {
+      return true;
+    }
+    return rows.some((row) => row.id === id);
+  };
+  /** One retry per session that was opening or waking when its follow-up came: one session's wait never holds another's. */
+  const followUpRetries = new Map<string, ReturnType<typeof setTimeout>>();
   /**
    * Start the oldest reply held for `sessionId` when the session is free. A running turn starts it when it ends; a
    * session that is only opening (a load) is looked at again shortly.
@@ -992,21 +1006,39 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     if (activeTurns.has(sessionId)) return;
     if (opening.has(sessionId) || childWakes.isWaking(sessionId)) {
-      if (followUpRetry === undefined) {
-        followUpRetry = setTimeout(() => {
-          followUpRetry = undefined;
+      if (!followUpRetries.has(sessionId)) {
+        const retry = setTimeout(() => {
+          followUpRetries.delete(sessionId);
           startFollowUp(sessionId);
         }, 1000);
-        followUpRetry.unref?.();
+        retry.unref?.();
+        followUpRetries.set(sessionId, retry);
       }
       return;
     }
-    const followUp = projectReplies.next(sessionId);
+    let followUp = projectReplies.next(sessionId);
+    // A held project request that was answered meanwhile (in the app, in Telegram, by another turn) starts no turn.
+    while (followUp !== undefined && followUp.request !== undefined && !projectRequestStillPending(followUp.request.request.id)) {
+      followUp = projectReplies.next(sessionId);
+    }
     if (followUp === undefined) return;
     // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
     void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
       options.logError(`acp: session ${sessionId}: the project reply turn failed: ${error instanceof Error ? error.message : String(error)}`);
     });
+  };
+
+  /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */
+  const followUpAfterOpen = (sessionId: string): void => {
+    if (!projectReplies.holds(sessionId)) return;
+    const pending = followUpRetries.get(sessionId);
+    if (pending !== undefined) clearTimeout(pending);
+    const soon = setTimeout(() => {
+      followUpRetries.delete(sessionId);
+      startFollowUp(sessionId);
+    }, 0);
+    soon.unref?.();
+    followUpRetries.set(sessionId, soon);
   };
 
   const followUpGraceMs = options.assistant?.followUpGraceMs ?? DEFAULT_FOLLOW_UP_GRACE_MS;
@@ -1166,9 +1198,37 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const generation = telegramBindings.currentGeneration(sessionId);
     if (generation !== undefined && turn !== undefined && telegramControlEnabled() && vettedFormatQuestion(request)) return askVettedQuestion(sessionId, request, turn, generation);
     if (generation !== undefined) void telegramBindings.send(sessionId, generation, "Waiting for the Desktop operator to answer a question.").catch(() => false);
+    const wait = turn?.permissionWait;
+    if (wait === undefined) return askClientOnce(sessionId, request, turn, {});
+    // A turn nobody watches in the app: the question waits as long as a permission does, then counts as declined.
+    const answered = await raceWithPermissionWait({
+      ms: wait.ms,
+      ask: (own) => askClientOnce(sessionId, request, turn, own),
+      closeOwn: (id) => {
+        if (clientRequests.cancel(id, "the question wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+      },
+      timedOut: () => wait.timedOut(questionLabel(request.question), "question"),
+    });
+    return answered ?? ASK_USER_CANCEL;
+  };
+
+  /** The question as a chat note quotes it: one line, at most 120 characters. */
+  const questionLabel = (question: string): string => {
+    const line = sanitizeForDisplay(question).replace(/\s+/g, " ").trim();
+    return line.length <= 120 ? line : `${line.slice(0, 119)}…`;
+  };
+
+  /** One `_keryx/ask_user` to the client (raced against the assistant leg when there is one); `own` learns its request id. */
+  const askClientOnce = async (
+    sessionId: string,
+    request: Parameters<AskUserFn>[0],
+    turn: AcpActiveTurn | undefined,
+    own: { requestId?: string },
+  ): Promise<import("../lib/ask-user-contract").AskUserAnswer> => {
     let requestId: string | undefined;
     const desktopAsk = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, askUserParams(sessionId, request), (id) => {
       requestId = id;
+      own.requestId = id;
       // Settled by `session/cancel` exactly like a pending permission ask.
       turn?.permissionRequestIds.add(id);
     });
@@ -1380,7 +1440,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           projectRequests: projectRequestsFor(sessionId),
-          setSessionModel: setSessionModelFor(sessionId),
+          // The switch rides the send method, so only a client that says it understands it gets it (an older one would
+          // take it for an empty send).
+          ...(clientSetsSessionModel(state.clientCapabilities) ? { setSessionModel: setSessionModelFor(sessionId) } : { setSessionModelTooOld: true }),
           drivenSessionsOf: (project: string) => drivenSessions.sessionsSentTo(sessionId, project),
           ...(clientReturnsProjectReplies(state.clientCapabilities) ? { repliesFollow: true } : {}),
         }
@@ -2638,7 +2700,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     initialized = true;
     clientCapabilities = capabilities;
     if ((capabilities?._meta?.keryx as { assistantIncoming?: unknown } | undefined)?.assistantIncoming === true) {
-      chatBridge?.listen((message) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantIncoming, message));
+      chatBridge?.listen((message, attempt) => {
+        let requestId: string | undefined;
+        const pending = clientRequests.request(KERYX_ACP_EXTENSION_METHODS.assistantIncoming, message, (id) => {
+          requestId = id;
+        });
+        // Withdrawn when the app did not answer in time; its late answer, if any, still reaches the bridge.
+        const withdraw = (): void => {
+          if (requestId !== undefined) clientRequests.withdraw(requestId, "the app did not take the message in time", attempt.late);
+        };
+        if (attempt.signal.aborted) withdraw();
+        else attempt.signal.addEventListener("abort", withdraw, { once: true });
+        return pending.finally(() => attempt.signal.removeEventListener("abort", withdraw));
+      });
     }
     return {
       protocolVersion: negotiation.version,
@@ -2737,6 +2811,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         throw error;
       } finally {
         opening.delete(sessionId);
+        // A follow-up that arrived while the session was opening starts once this answer is out, not a retry later.
+        followUpAfterOpen(sessionId);
       }
     });
   }
@@ -3753,12 +3829,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       : wake === undefined && terminalResults === undefined && !resumePreparation
         ? chatBridge?.turnStarted(renderAcpPrompt(promptField).text, sessionId)
         : undefined;
-    if (projectReply?.request !== undefined) {
+    // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
+    // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
+    // waits for its operator, who is there.
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : undefined;
+    if (unwatchedBy !== undefined) {
       const ms = permissionWaitMsOf(options.assistant);
       turn.permissionWait = {
         ms,
-        timedOut: (tool) => {
-          const note = `Permission for ${tool} was not answered within ${permissionWaitText(ms)}, so it was denied. A project session's request cannot keep the chat waiting longer.`;
+        timedOut: (subject, kind = "permission") => {
+          const what = kind === "question" ? `The question "${subject}" was not answered within ${permissionWaitText(ms)}, so it was declined.` : `Permission for ${subject} was not answered within ${permissionWaitText(ms)}, so it was denied.`;
+          const note = `${what} ${unwatchedBy} cannot keep the chat waiting longer.`;
           sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
           options.logError(`acp: session ${sessionId}: ${note}`);
           chatTurn?.note(`⏱ ${note}`);
@@ -4554,6 +4635,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         throw error;
       } finally {
         opening.delete(sessionId);
+        // A follow-up that arrived while the session was opening starts once this answer is out, not a retry later.
+        followUpAfterOpen(sessionId);
       }
     });
   }

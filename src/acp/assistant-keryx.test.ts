@@ -173,7 +173,10 @@ describe("spawnKeryxRunner (a real child)", () => {
     expect(result.output.length).toBe(1_000);
     expect(result.droppedBytes).toBe(39_000);
     const shown = renderKeryxRun(["big"], alphaDir, result).output;
-    expect(shown).toContain("…[output cut: 39000 more bytes not shown]");
+    expect(shown).toContain("…[output cut: 39000 more bytes not shown and not retrievable.");
+    // The cut must not invite re-running variants of the command to see the rest (A-F04).
+    expect(shown).toContain("Do not re-run this command or variants of it");
+    expect(shown).toContain("narrow the query");
   });
 
   test("a failing command reports its exit code and stderr", async () => {
@@ -262,6 +265,33 @@ describe("keryx_query", () => {
       if (saved === undefined) delete process.env["GH_TOKEN"];
       else process.env["GH_TOKEN"] = saved;
     }
+  });
+});
+
+describe("keryx_query's turn output budget and reported timeout (A-F04, A-F13)", () => {
+  const bigRunner: KeryxRunFn = async () => ({ exitCode: 0, output: "y".repeat(10_000), truncated: false, droppedBytes: 0, timedOut: false });
+
+  test("one turn's runs share the budget; past it the next run is not started and says to answer with what is shown", async () => {
+    let runs = 0;
+    const counting: KeryxRunFn = async (request) => {
+      runs += 1;
+      return bigRunner(request);
+    };
+    const tool = keryxQueryTool({ listProjects, runKeryx: counting, turnOutputBudgetBytes: 16 * 1024 });
+    const turn = new AbortController();
+    expect((await tool.invoke({ project: "alpha", argv: ["flow", "list"] }, { signal: turn.signal })).output).not.toContain("budget");
+    const cut = await tool.invoke({ project: "alpha", argv: ["flow", "list"] }, { signal: turn.signal });
+    expect(cut.untrusted).toBe(true);
+    expect(cut.output).toContain("not retrievable in this turn");
+    const spent = await tool.invoke({ project: "alpha", argv: ["flow", "list"] }, { signal: turn.signal });
+    expect(spent).toMatchObject({ isError: true, output: expect.stringContaining("is spent; nothing was read") });
+    expect(runs).toBe(2);
+  });
+
+  test("a stopped run names the timeout it was given, not the query's", () => {
+    const stopped = { exitCode: null, output: "", truncated: false, droppedBytes: 0, timedOut: true };
+    expect(renderKeryxRun(["gdgraph", "build"], alphaDir, stopped, 600_000).output).toContain("stopped after 600 s without finishing");
+    expect(renderKeryxRun(["flow", "list"], alphaDir, stopped).output).toContain("stopped after 60 s without finishing");
   });
 });
 

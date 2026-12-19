@@ -1,8 +1,8 @@
 // Answers given outside Telegram: Keryx Desktop's Status panel and the assistant chat (owner decisions 2026-12-18).
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_MAY_NOT_ANSWER, askViaAssistant } from "./answer-provider";
@@ -12,6 +12,12 @@ import { answerRequest, assistantMayAnswer, checkAnswer, projectShellContext, re
 import { shellAnswerable } from "./shell-answerable";
 import { REQUEST_ARGS_MAX } from "./types";
 import type { AssistantRequest } from "./types";
+
+// The floor places paths on disk (links followed; project-path.ts), so the rows' project is a real folder.
+const PROJECT = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-request-answer-project-")));
+afterAll(() => {
+  rmSync(PROJECT, { recursive: true, force: true });
+});
 
 let dir: string;
 beforeEach(() => {
@@ -28,7 +34,7 @@ function row(over: Partial<AssistantRequest> = {}): AssistantRequest {
   return {
     id: "req1",
     sessionId: "proj-s1",
-    project: "/work/app",
+    project: PROJECT,
     class: "project-shell",
     kind: "execute",
     tool: "shell_exec",
@@ -147,6 +153,51 @@ describe("assistantMayAnswer: the dangerous requests stay the operator's", () =>
       expect({ file, may: assistantMayAnswer(edit(JSON.stringify({ file_path: file })), undefined, dir) }).toEqual({ file, may: { ok: true } });
       expect({ file, may: assistantMayAnswer(edit(patch(file)), undefined, dir) }).toEqual({ file, may: { ok: true } });
     }
+  });
+
+  test("SEC-02: an edit of an agent's or editor's hooks, permissions, settings or instructions is the operator's", () => {
+    const edit = (file: string): AssistantRequest => row({ class: "project-write", kind: "edit", tool: "apply_patch", args: JSON.stringify({ path: file }) });
+    for (const file of [
+      ".claude/settings.json", ".claude/settings.local.json", ".claude/hooks/x.sh", ".CLAUDE/agents/a.md", ".codex/config.toml", ".cursor/rules/a.mdc",
+      ".vscode/tasks.json", ".vscode/settings.json", ".VSCode/Tasks.json", ".envrc", "sub/.envrc", ".mcp.json", ".metaproject/metaproject.json",
+      ".metaproject/routing.config.json", ".metaproject/hooks/pre-tool.sh", "AGENTS.md", "CLAUDE.md", "packages/app/claude.md",
+    ]) {
+      expect({ file, may: assistantMayAnswer(edit(file), undefined, dir).ok }).toEqual({ file, may: false });
+    }
+    for (const file of [".vscode/extensions-notes.md", ".metaproject/wiki/page.md", ".metaproject/flows/1/flow.json", "docs/agents-guide.md"]) {
+      expect({ file, may: assistantMayAnswer(edit(file), undefined, dir) }).toEqual({ file, may: { ok: true } });
+    }
+  });
+
+  test("SEC-01: a link committed in the project that points out of it is outside, for reads, writes and shell words", () => {
+    const outside = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-request-answer-outside-")));
+    const project = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-request-answer-linked-")));
+    try {
+      writeFileSync(path.join(outside, "id_rsa"), "secret");
+      mkdirSync(path.join(project, "src"));
+      mkdirSync(path.join(project, ".git"));
+      writeFileSync(path.join(project, "src", "a.ts"), "x");
+      symlinkSync(outside, path.join(project, "notes"));
+      symlinkSync(path.join(project, ".git"), path.join(project, "gitdir"));
+      symlinkSync(path.join(outside, "missing"), path.join(project, "dangling"));
+      const read = (args: string): boolean => assistantMayAnswer(row({ project, class: "read-only-tool", kind: "read", tool: "read_file", args }), undefined, dir).ok;
+      const write = (file: string): boolean => assistantMayAnswer(row({ project, class: "project-write", kind: "edit", tool: "apply_patch", args: JSON.stringify({ path: file }) }), undefined, dir).ok;
+      const shell = (command: string): boolean => assistantMayAnswer(row({ project, args: command }), undefined, dir).ok;
+      expect([read("notes/id_rsa"), read(JSON.stringify({ path: "notes" })), read("dangling")]).toEqual([false, false, false]);
+      expect([write("notes/new.txt"), write("notes/deeper/new.txt"), write("gitdir/hooks/pre-commit"), write("dangling")]).toEqual([false, false, false, false]);
+      expect([shell("cat notes/id_rsa"), shell("grep -r key notes"), shell("rg key notes"), shell("grep -R key src")]).toEqual([false, false, false, false]);
+      // Inside stays answerable, a file not there yet included.
+      expect([read("src/a.ts"), write("src/a.ts"), write("src/new/b.ts"), shell("cat src/a.ts"), shell("grep -r key src")]).toEqual([true, true, true, true, true]);
+    } finally {
+      rmSync(project, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("SEC-01: a project folder that cannot be resolved places nothing", () => {
+    const project = path.join(tmpdir(), "keryx-request-answer-missing-project");
+    expect(assistantMayAnswer(row({ project, class: "read-only-tool", kind: "read", tool: "read_file", args: "src/a.ts" }), undefined, dir).ok).toBe(false);
+    expect(assistantMayAnswer(row({ project, args: "cat src/a.ts" }), undefined, dir).ok).toBe(false);
   });
 
   test("the shell rule reads the project's package.json scripts, git remotes and folders from disk", () => {

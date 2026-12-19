@@ -12,6 +12,7 @@ import { randomBytes } from "node:crypto";
 import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantTelegramLockPath, ensureAssistantDir } from "./paths";
+import { assistantProcessIsAlive } from "./telegram-runtime";
 
 const EMPTY_LOCK_GRACE_MS = 5_000;
 
@@ -21,15 +22,6 @@ export interface AcquireTelegramLockOptions {
   dir?: string;
   pid?: number;
   isAlive?: (pid: number) => boolean;
-}
-
-function processIsAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
-  }
 }
 
 function parsePid(text: string): number {
@@ -54,7 +46,8 @@ export function acquireTelegramLock(options: AcquireTelegramLockOptions = {}): T
   ensureAssistantDir(options.dir);
   const file = assistantTelegramLockPath(options.dir);
   const pid = options.pid ?? process.pid;
-  const isAlive = options.isAlive ?? processIsAlive;
+  // The holder must still be an assistant process: a pid reused by another program after a crash holds nothing.
+  const isAlive = options.isAlive ?? assistantProcessIsAlive;
   const refusal = (holder: number): TelegramLock => ({
     ok: false,
     holderPid: holder,

@@ -65,17 +65,39 @@ export const WRITE_HERE_TEXT =
   "✍️ Write to the assistant here. Each project session the assistant drives gets its own topic: what you write there reaches the assistant with that session named.";
 
 /**
+ * Topic creations in flight in this process, by store and topic. The pinned message, the mirror, a card and a voice
+ * note may all find no topic in the same instant (the voice flush and the pin run apart from the tick): they share ONE
+ * `createForumTopic`, or each would leave a topic of its own behind (review S-10).
+ */
+const creating = new Map<string, Promise<number>>();
+
+function singleFlight(key: string, create: () => Promise<number>): Promise<number> {
+  const running = creating.get(key);
+  if (running !== undefined) return running;
+  const started = create().finally(() => {
+    creating.delete(key);
+  });
+  creating.set(key, started);
+  return started;
+}
+
+/**
  * The topic id for this machine's assistant, creating the topic on first use. The id is read from the
  * store on every call; a created id is written to the store before it is returned.
  */
 export async function ensureAssistantTopic(bot: BotApi, dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): Promise<number> {
   const existing = readAssistantTopicId(dir, telegram);
   if (existing !== undefined) return existing;
-  const created = await bot.createForumTopic({ chatId: telegram.chatId, name: telegram.topicName });
-  // Load again right before the write: another process may have saved a record since the read above.
-  const store = openStore(dir);
-  store.put({ name: telegram.topicName, chatId: telegram.chatId, threadId: created.message_thread_id });
-  return created.message_thread_id;
+  return singleFlight(`machine\0${dir ?? ""}\0${telegram.chatId}\0${telegram.topicName}`, async () => {
+    // Another caller may have finished a creation between the read above and this one.
+    const stored = readAssistantTopicId(dir, telegram);
+    if (stored !== undefined) return stored;
+    const created = await bot.createForumTopic({ chatId: telegram.chatId, name: telegram.topicName });
+    // Load again right before the write: another process may have saved a record since the read above.
+    const store = openStore(dir);
+    store.put({ name: telegram.topicName, chatId: telegram.chatId, threadId: created.message_thread_id });
+    return created.message_thread_id;
+  });
 }
 
 const pinnedMarkPath = (dir: string | undefined): string => path.join(assistantDirPath(dir), "write-here-pinned.json");
@@ -120,10 +142,14 @@ export async function ensureWriteHerePinned(bot: BotApi, dir: string | undefined
 export async function ensureSessionTopic(bot: BotApi, dir: string | undefined, chatId: number, session: DrivenSession): Promise<number> {
   const existing = readSessionTopic(dir, session.sessionId, chatId);
   if (existing !== undefined) return existing.threadId;
-  const name = session.name ?? sessionTopicName(session);
-  const created = await bot.createForumTopic({ chatId, name });
-  saveSessionTopic(dir, { sessionId: session.sessionId, project: session.project, chatId, name, threadId: created.message_thread_id });
-  return created.message_thread_id;
+  return singleFlight(`session\0${dir ?? ""}\0${chatId}\0${session.sessionId}`, async () => {
+    const stored = readSessionTopic(dir, session.sessionId, chatId);
+    if (stored !== undefined) return stored.threadId;
+    const name = session.name ?? sessionTopicName(session);
+    const created = await bot.createForumTopic({ chatId, name });
+    saveSessionTopic(dir, { sessionId: session.sessionId, project: session.project, chatId, name, threadId: created.message_thread_id });
+    return created.message_thread_id;
+  });
 }
 
 export interface TopicMessage {

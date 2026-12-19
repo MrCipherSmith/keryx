@@ -221,20 +221,43 @@ export interface MirrorDeps {
   holdTurn?: (turnId: string) => boolean;
 }
 
+/** The parts of a mirror entry already in the topic: `<entry>.parts` holds their count. */
+const partsMarkOf = (file: string): string => file.replace(/\.json$/, ".parts");
+
+function partsSent(file: string): number {
+  const read = readConfigFile(partsMarkOf(file));
+  if (!read.ok) return 0;
+  const count = Number.parseInt(read.text.trim(), 10);
+  return Number.isSafeInteger(count) && count > 0 ? count : 0;
+}
+
+function removeMirrorItem(file: string): void {
+  remove(file);
+  remove(partsMarkOf(file));
+}
+
+/** Per mailbox: the time a 429 from Telegram asked the mirror to wait until. Kept in memory: a restart tries at once. */
+const mirrorHolds = new Map<string, number>();
+
 /**
  * Post what is waiting, in order. A refusal by Telegram drops that entry; a network or server error keeps it and
- * stops, so the order holds and the next poll tries again (until it is stale).
+ * stops, so the order holds and the next poll tries again (until it is stale), and a 429 holds the whole mailbox for
+ * the time Telegram asks. A long entry goes out in parts: the count already sent is kept beside it, so a retry goes
+ * on from the first part not sent rather than posting the earlier ones again.
  */
 export async function flushMirror(deps: MirrorDeps): Promise<number> {
   const now = deps.now ?? Date.now;
+  const box = outbox(deps.dir);
+  if ((mirrorHolds.get(box) ?? 0) > now()) return 0;
+  mirrorHolds.delete(box);
   let sent = 0;
-  for (const { file, value } of entries(outbox(deps.dir))) {
+  for (const { file, value } of entries(box)) {
     const entry = value as unknown as MirrorEntry;
     // An entry queued before the session topics (`project`) goes to the machine topic.
     const session = typeof value["session"] === "string" ? value["session"] : undefined;
     const replyIn = value["replyIn"] === "session" && session !== undefined ? "session" : "main";
     if (stale(entry.at, now())) {
-      remove(file);
+      removeMirrorItem(file);
       continue;
     }
     if (typeof value["turnId"] === "string" && deps.holdTurn?.(value["turnId"]) === true) break;
@@ -242,8 +265,11 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
       // Only the first part answers the message: a long reply is not quoted at every part.
       const replyToMessageId = entry.kind === "assistant" ? replyTarget(deps.dir, value, deps.telegram.chatId) : undefined;
       const key = entry.kind === "you" && typeof value["key"] === "string" ? value["key"] : undefined;
-      let first = true;
-      for (const message of renderMirror(entry)) {
+      const done = partsSent(file);
+      const parts = renderMirror(entry);
+      let first = done === 0;
+      for (const [index, message] of parts.entries()) {
+        if (index < done) continue;
         const sent = await sendToTopics(
           { bot: deps.bot, telegram: deps.telegram, ...(deps.dir === undefined ? {} : { dir: deps.dir }) },
           { ...message, ...(first && replyToMessageId !== undefined ? { replyToMessageId } : {}) },
@@ -258,16 +284,29 @@ export async function flushMirror(deps: MirrorDeps): Promise<number> {
           }
         }
         first = false;
+        if (index < parts.length - 1) {
+          try {
+            writeOwnerOnlyFileAtomic(partsMarkOf(file), `${index + 1}\n`);
+          } catch {
+            // Only spares a repeat of the parts sent so far on a retry.
+          }
+        }
       }
     } catch (error) {
       deps.onEvent?.("mirror-failed", path.basename(file));
+      if (isBotApiError(error) && error.kind === "rate-limited") {
+        mirrorHolds.set(box, now() + Math.min(Math.max(1, error.retryAfterSec ?? 1) * 1000, MIRROR_RETRY_AFTER_MAX_MS));
+      }
       if (!isBotApiError(error) || error.kind !== "rejected") break;
     }
-    remove(file);
+    removeMirrorItem(file);
     sent += 1;
   }
   return sent;
 }
+
+/** Longest a 429 can hold the mirror back, whatever Telegram asks. */
+const MIRROR_RETRY_AFTER_MAX_MS = 10 * 60_000;
 
 /** The assistant chat drives `session` now (it sent it a text): the assistant process gives the session its topic. */
 export function queueDrivenSession(dir: string | undefined, session: DrivenSession, now: number = Date.now()): void {
@@ -297,9 +336,18 @@ export async function flushDrivenSessions(deps: MirrorDeps): Promise<void> {
   }
 }
 
-export function queueIncoming(dir: string | undefined, text: string, now: number = Date.now(), meta: IncomingMeta = {}): void {
+/**
+ * Queue a message of the topic for the app's chat. A message already waiting (same chat and message id: Telegram served
+ * its update again) is not queued twice; returns false then.
+ */
+export function queueIncoming(dir: string | undefined, text: string, now: number = Date.now(), meta: IncomingMeta = {}): boolean {
+  if (meta.chatId !== undefined && meta.messageId !== undefined) {
+    const waiting = entries(inbox(dir)).some(({ value }) => value["chatId"] === meta.chatId && value["messageId"] === meta.messageId);
+    if (waiting) return false;
+  }
   const clipped = text.length > TEXT_MAX ? text.slice(0, TEXT_MAX) : text;
   put(inbox(dir), dir, (id) => ({ ...meta, id, text: clipped, at: new Date(now).toISOString() }) satisfies IncomingEntry, now);
+  return true;
 }
 
 /** The app took a message of the topic into the chat: the assistant process marks it with a reaction. */

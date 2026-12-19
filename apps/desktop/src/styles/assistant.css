@@ -58,3 +58,6 @@
 .rail-mark, .inline-mark { display: block; flex: none; object-fit: contain; user-select: none; }
 .rail-mark { width: 18px; height: 18px; }
 .inline-mark { width: 15px; height: 15px; }
+
+/* The project-less Assistant screen has no terminal to run a code block in. */
+.assistant-no-run .code-run { display: none; }

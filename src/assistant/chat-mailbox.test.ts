@@ -22,6 +22,7 @@ import {
   queueDrivenSession,
   queueVoice,
   removeChatListener,
+  removeIncoming,
   writeChatListener,
 } from "./chat-mailbox";
 import { assistantDirPath } from "./paths";
@@ -92,6 +93,39 @@ describe("mirroring the app chat", () => {
     expect(listMirror(dir)).toEqual([]);
     expect(api.sent).toEqual([]);
   });
+
+  test("a long reply that fails part-way goes on from the first part not sent, after the 429's wait", async () => {
+    queueMirror(dir, "assistant", "line of text\n\n".repeat(700), T0);
+    // The topic exists first, so every send below is one part.
+    await sendToAssistantTopic({ bot: api, telegram: TELEGRAM, dir }, { text: "hi" });
+    api.sent.length = 0;
+    let calls = 0;
+    const flaky = new Proxy(api, {
+      get: (target, key) =>
+        key === "sendMessage"
+          ? async (params: Parameters<FakeBotApi["sendMessage"]>[0]) => {
+              calls += 1;
+              if (calls === 2) throw new BotApiError("rate-limited", "sendMessage: 429", { status: 429, retryAfterSec: 30 });
+              return target.sendMessage(params);
+            }
+          : Reflect.get(target, key),
+    });
+    expect(await flushMirror({ bot: flaky, telegram: TELEGRAM, dir, now: () => T0 })).toBe(0);
+    expect(api.sent).toHaveLength(1);
+    const firstPart = api.sent[0]?.text;
+
+    // Telegram asked for 30 s: nothing is sent before that.
+    expect(await flushMirror({ bot: flaky, telegram: TELEGRAM, dir, now: () => T0 + 10_000 })).toBe(0);
+    expect(api.sent).toHaveLength(1);
+
+    expect(await flushMirror({ bot: flaky, telegram: TELEGRAM, dir, now: () => T0 + 31_000 })).toBe(1);
+    const texts = sentTexts();
+    expect(texts.length).toBeGreaterThan(2);
+    // The first part went out once; the rest followed it.
+    expect(texts.filter((text) => text === firstPart)).toHaveLength(1);
+    expect(listMirror(dir)).toEqual([]);
+    expect(readdirSync(path.join(assistantDirPath(dir), "chat-outbox"))).toEqual([]);
+  });
 });
 
 describe("messages written in the topic", () => {
@@ -128,6 +162,27 @@ describe("messages written in the topic", () => {
 
     expect(sentTexts().at(-1)).toContain("not open in Keryx Desktop");
     expect(listIncoming(dir, T0)).toEqual([]);
+  });
+
+  test("an update Telegram serves again, also after a restart, is queued once", async () => {
+    const threadId = await machineTopic();
+    writeChatListener(dir, process.pid);
+    const update = api.pushMessage({ fromId: OWNER_ID, text: "deploy alpha", threadId });
+    await handler().handle([update]);
+    await handler().handle([update]);
+    expect(listIncoming(dir, T0).map((entry) => entry.text)).toEqual(["deploy alpha"]);
+
+    // Taken by the chat, then served again to a restarted process: still not a second task.
+    for (const entry of listIncoming(dir, T0)) removeIncoming(dir, entry.id);
+    await handler().handle([update]);
+    expect(listIncoming(dir, T0)).toEqual([]);
+  });
+
+  test("the same message is not queued twice while it waits", () => {
+    expect(queueIncoming(dir, "once", T0, { chatId: 1, messageId: 7 })).toBe(true);
+    expect(queueIncoming(dir, "once", T0, { chatId: 1, messageId: 7 })).toBe(false);
+    expect(queueIncoming(dir, "other", T0, { chatId: 1, messageId: 8 })).toBe(true);
+    expect(listIncoming(dir, T0).map((entry) => entry.text)).toEqual(["once", "other"]);
   });
 
   test("a message that waited too long is not delivered", () => {

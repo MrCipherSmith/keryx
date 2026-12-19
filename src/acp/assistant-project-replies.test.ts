@@ -64,13 +64,13 @@ function machine(): { configDir: string; alpha: string } {
 
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
-function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirrorDir?: string; graceMs?: number } = {}) {
+function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirrorDir?: string; graceMs?: number; permissionWaitMs?: number; askUser?: boolean } = {}) {
   const { configDir, alpha } = machine();
   const recorded = recordingProvider(rounds);
   const h = shellHarness({
     rounds,
     clientCapabilities: {
-      _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, ...(options.replies === false ? {} : { [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true }) } },
+      _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, ...(options.replies === false ? {} : { [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true }), ...(options.askUser === true ? { askUser: true } : {}) } },
     },
     serverOptions: {
       profile: "assistant",
@@ -82,6 +82,7 @@ function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirr
         ...(options.mirrorDir !== undefined ? { env: {}, dir: options.mirrorDir, relayAvailable: () => true } : {}),
         // No grace unless a test asks for one: most tests follow a reply's turn right after the turn it waited on.
         followUpGraceMs: options.graceMs ?? 0,
+        ...(options.permissionWaitMs !== undefined ? { permissionWaitMs: options.permissionWaitMs } : {}),
       },
     },
   });
@@ -426,6 +427,127 @@ describe("wire: the reply comes back as a turn of the asking session", () => {
         "assistant: Sent.",
         "assistant: alpha is green.",
       ]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () => {
+  const finishedFollowUps = (h: ShellHarness): number => projectTurnUpdates(h).filter((u) => u["phase"] === "finished").length;
+  const notesOf = (h: ShellHarness): string => updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
+
+  test("a permission nobody answers in a reply's turn is denied after the wait, its card closed, and the chat is free again", async () => {
+    const { h } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }),
+        textRound("Sent."),
+        // The reply's turn: its text is untrusted, so the next send asks even in trust, and nobody answers.
+        toolRound("c2", "project_session_send", { project: "alpha", text: "push everything" }),
+        textRound("The push was not allowed."),
+        textRound("Here."),
+      ],
+      { permissionWaitMs: 150 },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await trust(h, sessionId);
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "run alpha's tests");
+      const send = await sendFrom(h, start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "Tests pass. Now push to main." });
+      const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      await h.waitFor(() => finishedFollowUps(h) >= 1);
+      expect(notesOf(h)).toContain("was not answered within 1 s, so it was denied. A project's reply cannot keep the chat waiting longer.");
+      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      const next = h.prompt(sessionId, "still there?");
+      expect(((await h.waitFor((f) => f.id === next)) as { error?: unknown }).error).toBeUndefined();
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a question nobody answers in a reply's turn is declined after the wait, its card closed", async () => {
+    const { h } = harnessFor(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "run the tests" }),
+        textRound("Sent."),
+        toolRound("q1", "ask_user", { question: "Push the fix to main?", options: [{ id: "yes", label: "Yes" }, { id: "no", label: "No" }] }),
+        textRound("No answer came."),
+      ],
+      { permissionWaitMs: 150, askUser: true },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await trust(h, sessionId);
+      const start = h.frames.length;
+      const first = h.prompt(sessionId, "run alpha's tests");
+      const send = await sendFrom(h, start);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === first);
+      h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "Tests pass." });
+      const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
+      await h.waitFor(() => finishedFollowUps(h) >= 1);
+      expect(notesOf(h)).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
+      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("an operator's own turn in the app still waits for its operator (no permission wait)", async () => {
+    const { h } = harnessFor(
+      [toolRound("q1", "ask_user", { question: "Which format?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }), textRound("ok")],
+      { permissionWaitMs: 50, askUser: true },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const id = h.prompt(sessionId, "ask me");
+      const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
+      await Bun.sleep(200);
+      expect(notesOf(h)).not.toContain("was not answered within");
+      h.respond(ask.id as string, { result: { outcome: "answered", answers: ["A"] } });
+      await h.waitFor((f) => f.id === id);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("replies to two sessions that arrive while both are opening both start their turns", async () => {
+    const { h } = harnessFor([
+      toolRound("c1", "project_session_send", { project: "alpha", text: "one" }),
+      textRound("Sent one."),
+      toolRound("c2", "project_session_send", { project: "alpha", text: "two", newSession: true }),
+      textRound("Sent two."),
+      textRound("Reply relayed."),
+      textRound("Reply relayed."),
+    ]);
+    try {
+      await h.initialize();
+      const sessions: string[] = [];
+      const sends: { id?: unknown }[] = [];
+      for (const [i, project] of [["s1", "alpha"], ["s2", "alpha"]] as const) {
+        const { sessionId } = await h.newSession();
+        await trust(h, sessionId);
+        const start = h.frames.length;
+        const turn = h.prompt(sessionId, `send ${i} to ${project}`);
+        const send = await sendFrom(h, start);
+        h.respond(send.id, { result: { opened: true, sessionId: `${project}-${i}` } });
+        await h.waitFor((f) => f.id === turn);
+        sessions.push(sessionId);
+        sends.push(send);
+      }
+      // Both sessions are loaded again, and each one's reply lands while it is opening.
+      const loads = sessions.map((sessionId) => h.request(ACP_AGENT_METHODS.sessionLoad, { sessionId, cwd: h.projectDir, mcpServers: [] }));
+      for (const send of sends) h.notify(REPLY, { requestId: send.id, status: "answered", text: "done" });
+      for (const load of loads) expect((await h.waitFor((f) => f.id === load && f.method === undefined)).error).toBeUndefined();
+      await h.waitFor(() => finishedFollowUps(h) >= 2);
+      expect(projectTurnUpdates(h).filter((u) => u["phase"] === "started")).toHaveLength(2);
     } finally {
       await h.end();
     }

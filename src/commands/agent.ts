@@ -186,9 +186,9 @@ export const PROJECT_REQUEST_LIST_TOOL_NAMES: ReadonlySet<string> = new Set(["pr
 const READ_ONLY_SHELL_TOOL = "shell_exec";
 
 /** The `shell_exec` call's command is read-only (`shellReadOnly`); false when the input cannot be read. */
-function readOnlyShellCommand(rawInput: string): boolean {
+function readOnlyShellCommand(rawInput: string, root: string): boolean {
   const command = parseToolInput(rawInput)["command"];
-  return typeof command === "string" && shellReadOnly(command).ok;
+  return typeof command === "string" && shellReadOnly(command, root).ok;
 }
 
 /** Whose managed text holds a call back: what the model and the operator are told. */
@@ -5116,7 +5116,7 @@ async function runAgentTurnCore(
       // A read-only shell command in a turn whose only untrusted text is a project session's request: a lookup, not an act.
       const readOnlyShellOnProjectRequest =
         !untrustedFromOtherSources && !childTextSeen && projectRequestSeen && call.name === READ_ONLY_SHELL_TOOL &&
-        readOnlyShellCommand(call.input);
+        readOnlyShellCommand(call.input, deps.cwd ?? process.cwd());
       const childChannelCallOnChildText =
         readOnlyShellOnProjectRequest ||
         (!untrustedFromOtherSources &&

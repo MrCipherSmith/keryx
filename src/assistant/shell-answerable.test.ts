@@ -146,3 +146,51 @@ describe("shellReadOnly: what a project-request turn may run without asking", ()
     }
   });
 });
+
+describe("shellAnswerable: keryx verbs (review SEC-03)", () => {
+  test("a keryx command with a writing subcommand is the operator's; its reads and the contracted actions are not", () => {
+    expectAll([
+      "keryx orient install-hook", "keryx orient uninstall-hook", "keryx orient install-hook --runtime claude", "keryx orient claude",
+      "keryx test analyze", "keryx test init", "keryx test run", "keryx status x", "keryx doctor fix", "keryx version check",
+      "keryx wiki sync", "keryx wiki migrate", "keryx health gate", "keryx ctx run -- ls", "keryx flow complete 1", "keryx gdgraph repomap",
+    ], false);
+    expectAll([
+      "keryx gdgraph build", "keryx wiki index", "keryx health run", "keryx doctor", "keryx doctor --json", "keryx status", "keryx version",
+      "keryx orient", "keryx help", "keryx help flow", "keryx test context", "keryx flow status 487", "keryx gdgraph query x",
+    ], true);
+  });
+});
+
+describe("shellAnswerable: links out of the project (review SEC-01)", () => {
+  // `notes` is a link committed in the project that points at ~/.ssh: every path through it lands outside.
+  const linked: ShellContext = { ...CONTEXT, pathInside: (relative) => !relative.split("/").includes("notes") };
+
+  test("a word that reaches through a link out of the project is the operator's", () => {
+    expectAll(["cat notes/id_rsa", "grep -r key notes", "rg key notes", "ls notes", "keryx ctx read notes/id_rsa", "cd sub && cat notes/x",
+      "rg --glob=notes/x key"], false, linked);
+  });
+
+  test("words that stay inside still pass; -R (follow every link) and diff -r are not offered", () => {
+    expectAll(["cat src/a.ts", "grep -r key src", "git log --oneline -5", "git commit -m 'fix: the notes'"], true, linked);
+    expectAll(["grep -R key src", "diff -r a b"], false, linked);
+  });
+});
+
+describe("shellReadOnly: links out of the folder the command runs in", () => {
+  test("a read through a link that leaves the run folder is refused; a plain read inside is allowed", () => {
+    const { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+    const { tmpdir } = require("node:os") as typeof import("node:os");
+    const { join } = require("node:path") as typeof import("node:path");
+    const base = mkdtempSync(join(tmpdir(), "ro-shell-"));
+    const root = join(base, "work");
+    const outside = join(base, "secret");
+    mkdirSync(root);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "key"), "x");
+    writeFileSync(join(root, "notes.md"), "x");
+    symlinkSync(outside, join(root, "notes"));
+    expect(shellReadOnly("cat notes/key", root).ok).toBe(false);
+    expect(shellReadOnly("cat notes.md", root).ok).toBe(true);
+    expect(shellReadOnly("cat notes/key").ok).toBe(true);
+  });
+});

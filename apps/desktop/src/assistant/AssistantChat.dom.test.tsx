@@ -61,6 +61,8 @@ class FakeAssistant {
   forwarded: Array<{ project: string; text: string; newSession: boolean }> = [];
   /** The next start fails as an old keryx does: `--profile assistant` is a usage error. */
   usageError = false;
+  /** session/load fails with this internal error (not "unknown session"). */
+  loadFailure: string | null = null;
   /** session/load is refused while a turn runs. */
   turnRunning = false;
   /** Prompts wait for `finishTurn` instead of answering at once. */
@@ -284,6 +286,7 @@ class FakeAssistant {
         }
         const history = this.sessions.get(sessionId);
         this.loadOutcomes.push({ label, sessionId, ok: history !== undefined });
+        if (this.loadFailure) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32603, message: this.loadFailure } });
         if (!history) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32002, message: `Unknown ACP session: ${sessionId}` } });
         for (const u of history) this.update(sessionId, u);
         this.reply(msg.id, {});
@@ -1194,4 +1197,58 @@ test("project lists read out of order: only the latest read is sent", async () =
   await waitFor(() => fake.desktopProjects.length === 2);
   await React.act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(fake.desktopProjects).toEqual([{ projects: [{ path: "/work/first" }] }, { projects: [{ path: "/work/newest" }] }]);
+});
+
+// Review D-F01: a send that failed (the composer is already cleared) can be edited and sent again.
+test("D-F01: a message that was not sent can be edited and sent again", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a", { chatOptions: { ...CHAT_OPTIONS, sendRetryDeadlineMs: 40 } });
+  await waitFor(ready(view));
+  fake.refusePrompts = 1_000_000;
+  await type(view.el, "first try");
+  await waitFor(() => text(view.el).includes("Not sent"));
+  fake.refusePrompts = 0;
+  const edit = Array.from(view.el.querySelectorAll<HTMLButtonElement>("button")).find((b) => b.getAttribute("aria-label") === "Edit message")!;
+  expect(edit.disabled).toBe(false);
+  await React.act(async () => edit.click());
+  const area = view.el.querySelector<HTMLTextAreaElement>('textarea[aria-label="Edit sent message"]')!;
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area, "second try");
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await React.act(async () => button(view.el, "Send as new message")!.click());
+  await waitFor(() => fake.prompts.includes("second try"));
+  expect(fake.prompts).toEqual(["second try"]);
+});
+
+// Review D-F02: the draft belongs to the chat, not to a session id, so New chat does not hide it.
+test("D-F02: a typed draft survives New chat", async () => {
+  const fake = new FakeAssistant();
+  const view = await mount(fake, "a");
+  await waitFor(ready(view));
+  await React.act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(composer(view.el), "half-typed");
+    composer(view.el).dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await React.act(async () => button(view.el, "New chat")!.click());
+  await waitFor(() => fake.storedId === "chat-2");
+  await waitFor(ready(view));
+  expect(composer(view.el).value).toBe("half-typed");
+});
+
+// Review D-F05: a load failure that is not "unknown session" keeps the stored id and offers Restart.
+test("D-F05: a stored session that fails to load for another reason is kept, not replaced", async () => {
+  const fake = new FakeAssistant();
+  fake.storedId = "chat-keep";
+  fake.sessions.set("chat-keep", []);
+  fake.loadFailure = "disk hiccup";
+  const view = await mount(fake, "a");
+  await waitFor(() => text(view.el).includes("disk hiccup"));
+  expect(fake.storedId).toBe("chat-keep");
+  expect(fake.news).toBe(0);
+  fake.loadFailure = null;
+  await React.act(async () => button(view.el, "Restart")!.click());
+  await waitFor(ready(view));
+  expect(fake.loads.at(-1)).toBe("chat-keep");
+  expect(fake.storedId).toBe("chat-keep");
 });
