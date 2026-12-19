@@ -8,6 +8,11 @@ All notable changes to `keryx` are documented here. The format follows
 ### Added
 
 - `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
+- Flaky-test quarantine: `test/quarantine.json` lists tests by name with an owner, reason and expiry; they skip in blocking runs, run in a non-blocking CI job, and an expired entry fails `check:static`.
+
+### Fixed
+
+- Desktop: the Assistant Status panel reads again as soon as the chat beside it hears something (a message, a turn starting or ending), not only on its poll; a project session's reply in the assistant chat no longer offers Edit.
 
 ## [0.6.9] - 2026-12-19
 
