@@ -15,3 +15,13 @@
 - Skipped review-orchestrator steps: dispatch-check, mutation pass, verifier and premise agents, readiness and complete. Findings were checked by reading the code and by the tests written for them. The review package stays in the worktree, not committed: it holds local machine paths and this repository is public.
 - Verified before commit: typecheck clean; eslint clean on changed files (one `prefer-const` error found and fixed); 344 impacted and changed test files, 5830 pass, 0 fail (run with an empty GIT_TEMPLATE_DIR, a local git hook refuses fixture commits). Not verified: any live provider call, the full suite, CI.
 - Open: a user message now follows a tool result when the plan changes (OpenAI may drop in-loop reasoning once; templates that reject user-after-tool would fail); not checked live.
+- 2026-12-19T20:00:02.473Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-19T20:00:02.805Z - ac-confirmed: AC1: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:03.160Z - ac-confirmed: AC2: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:03.530Z - ac-confirmed: AC3: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:03.863Z - ac-confirmed: AC4: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:04.186Z - ac-confirmed: AC5: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:04.508Z - ac-confirmed: AC6: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:04.841Z - ac-confirmed: AC7: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:05.179Z - ac-confirmed: AC9: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])
+- 2026-12-19T20:00:08.412Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1656 (warning: PR is not a draft)
