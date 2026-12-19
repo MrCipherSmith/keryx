@@ -64,6 +64,11 @@ function machine(): { configDir: string; alpha: string } {
 
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
+/** Whether keryx withdrew request `id` from the client with ACP's own `$/cancel_request`. */
+function withdrawn(h: ShellHarness, id: unknown): boolean {
+  return h.frames.some((f) => f.method === "$/cancel_request" && (f.params as { requestId?: unknown } | undefined)?.requestId === id);
+}
+
 function harnessFor(rounds: readonly Round[], options: { replies?: boolean; mirrorDir?: string; graceMs?: number; permissionWaitMs?: number; askUser?: boolean } = {}) {
   const { configDir, alpha } = machine();
   const recorded = recordingProvider(rounds);
@@ -463,6 +468,7 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain("was not answered within 1 s, so it was denied. A project's reply cannot keep the chat waiting longer.");
       expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      expect(withdrawn(h, ask.id)).toBe(true);
       const next = h.prompt(sessionId, "still there?");
       expect(((await h.waitFor((f) => f.id === next)) as { error?: unknown }).error).toBeUndefined();
     } finally {
@@ -494,6 +500,8 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
       expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The assistant chat in Desktop closes its card on ACP's own cancel, not only on the decision update.
+      expect(withdrawn(h, ask.id)).toBe(true);
     } finally {
       await h.end();
     }

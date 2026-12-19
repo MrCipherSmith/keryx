@@ -192,6 +192,12 @@ class FakeAssistant {
     return { ...info, attached: false, pendingRequests: [] };
   }
 
+  /** keryx settled one of its requests elsewhere (Telegram, the assistant, a wait that ran out) and says so. */
+  closeDecision(sessionId: string, requestId: string) {
+    this.pending.delete(requestId);
+    this.update(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+  }
+
   /** The agent process exits under the current owner. */
   exit(code: number, stderrTail = "") {
     this.running = false;
@@ -522,6 +528,20 @@ test("AC9: an approval card shows in the chat and its answer goes to keryx; a ca
   await waitFor(() => fake.answers.length === 1);
   expect(fake.answers[0]).toMatchObject({ id: "100", result: { outcome: { outcome: "selected", optionId: "allow" } } });
   expect(fake.pending.size).toBe(0);
+});
+
+test("a question keryx closed elsewhere (its wait ran out) drops its card from the chat; the only word back is a cancel", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  fake.closeDecision("chat-1", id);
+  await waitFor(() => document.body.querySelector(".permission-overlay") === null);
+  await settle();
+  // Like a `$/cancel_request` drop: never an option the operator did not pick (keryx drops the crossing word).
+  expect(fake.answers).toHaveLength(1);
+  expect(fake.answers[0]).toMatchObject({ id, result: { outcome: { outcome: "cancelled" } } });
 });
 
 test("send_to_project is answered through Desktop's forward", async () => {

@@ -1137,6 +1137,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       !request.allowFreeform && !request.irreversible && !request.untrustedContent && request.action === undefined && request.policy === undefined && request.source === undefined;
   }
 
+  /**
+   * Closes one outstanding client request this server raised (a question or a permission card) because it was settled
+   * elsewhere or its wait ran out. The client hears it twice: ACP's own `$/cancel_request` (which every client that
+   * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
+   * Returns false, and tells nobody, when the request is no longer pending.
+   */
+  function closeClientRequest(sessionId: string, requestId: string, reason: string): boolean {
+    if (!clientRequests.withdraw(requestId, reason)) return false;
+    sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+    return true;
+  }
+
   async function askVettedQuestion(sessionId: string, request: Parameters<AskUserFn>[0], turn: AcpActiveTurn, generation: string): Promise<import("../lib/ask-user-contract").AskUserAnswer> {
     const projection = new AbortController();
     let requestId: string | undefined;
@@ -1148,7 +1160,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       onSettled: (outcome) => {
         if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
         if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
-          if (clientRequests.cancel(requestId, "the question was settled elsewhere")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
+          closeClientRequest(sessionId, requestId, "the question was settled elsewhere");
         }
       },
     });
@@ -1205,7 +1217,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ms: wait.ms,
       ask: (own) => askClientOnce(sessionId, request, turn, own),
       closeOwn: (id) => {
-        if (clientRequests.cancel(id, "the question wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+        closeClientRequest(sessionId, id, "the question wait timed out");
       },
       timedOut: () => wait.timedOut(questionLabel(request.question), "question"),
     });
@@ -1238,11 +1250,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       desktop: desktopAsk,
       assistant: assistantAsk,
       desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
-      // Like the sibling sites: the Desktop drops its dialog only on the `closed` decision update.
+      // Like the sibling sites: the client is told, so the card it raised for this question closes.
       cancelDesktop: () => {
-        if (requestId !== undefined && clientRequests.cancel(requestId, "the question was answered through the assistant")) {
-          sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
-        }
+        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant");
       },
     });
     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
@@ -1994,9 +2004,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               return outcome;
             },
             cancelDesktop: () => {
-              if (requestId !== undefined && clientRequests.cancel(requestId, "the decision was settled elsewhere")) {
-                sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
-              }
+              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere");
             },
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
@@ -2072,7 +2080,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           ms: wait.ms,
           ask: (own) => askClient(ask, hub, own),
           closeOwn: (id) => {
-            if (clientRequests.cancel(id, "the permission wait timed out")) sendUpdate(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId: id, phase: "closed" });
+            closeClientRequest(sessionId, id, "the permission wait timed out");
           },
           timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
         });

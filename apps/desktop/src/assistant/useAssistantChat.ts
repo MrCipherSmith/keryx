@@ -317,7 +317,12 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     client.onNotification = (method, params) => {
       if (method === "session/update") {
         const p = params as { sessionId?: unknown; update?: SessionUpdate } | null;
-        if (p?.update && typeof p.sessionId === "string") enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
+        if (p?.update && typeof p.sessionId === "string") {
+          // A question or permission keryx settled elsewhere (Telegram, the assistant, its wait running out): its card goes.
+          if (p.update.sessionUpdate === "_keryx/telegram/decision" && p.update.phase === "closed" &&
+            typeof p.update.requestId === "string") dialogs.dropRequest(p.sessionId, p.update.requestId);
+          enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
+        }
       } else if (method === CANCEL_REQUEST) {
         const id = (params as { requestId?: unknown } | null)?.requestId;
         if (typeof id === "string" || typeof id === "number") dialogs.dropRequestId(id);
