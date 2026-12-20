@@ -19,6 +19,7 @@ import {
   type AssistantStatusView,
   type TelegramChatExpected,
 } from "../../platform/assistant";
+import { settingsGet, settingsSetAssistantAutostart } from "../../platform/commands";
 
 /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
 export const TIMING_CONFIG_KEYS = ["tiers.triage", "tiers.judgement", "deadlineSeconds"] as const;
@@ -65,6 +66,9 @@ export interface AssistantSettingsApi {
   rightsShow(): Promise<AssistantRightsView>;
   /** `rights set`; with `expectedRevision` (review r1 F-011) a file at another revision is refused and nothing is written. */
   rightsSet(document: string, expectedRevision?: number): Promise<AssistantCliOutput>;
+  /** Desktop's own setting (not keryx's): start the assistant when the app opens. Off by default. */
+  autostart(): Promise<boolean>;
+  setAutostart(on: boolean): Promise<boolean>;
 }
 
 export const platformAssistantSettingsApi: AssistantSettingsApi = {
@@ -80,4 +84,6 @@ export const platformAssistantSettingsApi: AssistantSettingsApi = {
   setTopic: assistantTelegramSetTopic,
   rightsShow: assistantRightsShow,
   rightsSet: assistantRightsSet,
+  autostart: async () => (await settingsGet()).assistantAutostart === true,
+  setAutostart: async (on) => (await settingsSetAssistantAutostart(on)).assistantAutostart === true,
 };

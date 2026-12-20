@@ -83,6 +83,9 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     status: () => verb("status", [], () => structuredClone(state.status)),
     start: () => verb("start", [], () => { state.status = { ...state.status, running: true, pid: 77 }; return ok; }),
     stop: () => verb("stop", [], () => { state.status = { ...state.status, running: false, pid: null }; return ok; }),
+    // Desktop's own launch switch (AutostartSection.dom.test.tsx tests it): not a keryx verb, so not in the call log.
+    autostart: async () => false,
+    setAutostart: async (on) => on,
     configShow: () => verb("configShow", [], () => initial.configView ?? {
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
@@ -1131,7 +1134,7 @@ test("F-046: a field's hint and its error sit inside the .field label, so the gr
 
 // ---- Requests from app sessions ----
 
-const relayBox = () => host.querySelector<HTMLInputElement>('input[type="checkbox"]');
+const relayBox = () => [...host.querySelectorAll<HTMLInputElement>('label.settings-row')].find((l) => l.textContent?.includes("Send requests from app sessions"))?.querySelector("input") ?? null;
 
 test("the app-sessions relay is on by default and is saved over the value this tab read", async () => {
   const cli = fakeCli();

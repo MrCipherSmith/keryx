@@ -115,6 +115,8 @@ pub fn run() {
             std::thread::spawn(move || {
                 let _ = handle.state::<bridge::AppState>().environment();
             });
+            // Setup runs once per launch, whatever the number of windows: the assistant starts at most once.
+            assistant::autostart(app.handle().clone());
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -178,6 +180,7 @@ pub fn run() {
             settings::settings_get,
             settings::settings_set,
             settings::settings_set_changes_review,
+            settings::settings_set_assistant_autostart,
             settings::settings_add_recent,
             settings::settings_restore_project,
             bridge::version_check,
