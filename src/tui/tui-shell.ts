@@ -9551,6 +9551,7 @@ export async function launchTuiAgentShell(opts: {
           reasoningOverride = effort;
           opts.setReasoningOverride?.(effort);
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort });
         } });
         io.onSystem?.(`Reasoning effort: ${wanted}\n`);

@@ -3860,6 +3860,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...turnSettings,
       cwd: state.resolvedRoot,
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      // A `/reasoning` level of this session outranks the model's own default; the shell's resolution does not.
+      ...(reasoningOverrides.has(sessionId) ? { reasoningEffortSource: "session" as const } : {}),
       provider,
       providerId,
       modelId,

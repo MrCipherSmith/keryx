@@ -232,7 +232,7 @@ import {
   REASONING_EFFORT_LEVELS,
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
-  resolveReasoningEffort,
+  resolveReasoningEffortFields,
   agentCompactAt,
   agentContextWindow,
   runAgentTurn,
@@ -3424,6 +3424,7 @@ export async function runAgentRepl(
           // rebuilds it (no `/model`-style deps swap), so mutating this one
           // field takes effect starting with the very next turn.
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort }, configDir);
           } });
           agentIo.onSystem?.(`Reasoning effort: ${wanted}\n`);
@@ -4640,7 +4641,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // `setReasoningOverride`) > KERYX_REASONING_EFFORT env > the
           // operator's persisted global setting > "off". See
           // `resolveReasoningEffort`'s doc comment.
-          reasoningEffort: resolveReasoningEffort({
+          ...resolveReasoningEffortFields({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
           }),
@@ -5243,7 +5244,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // `/model`-style deps-rebuild path), and also updates
         // `reasoningSessionOverride` so a value stays consistent if anything
         // else in this scope ever reads it, plus persists to `ShellConfig`.
-        reasoningEffort: resolveReasoningEffort({
+        ...resolveReasoningEffortFields({
           sessionOverride: reasoningSessionOverride,
           globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
         }),
