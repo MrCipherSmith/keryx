@@ -1455,8 +1455,17 @@ session state and still see recent context about the busy main turn.
   model's own default effort from its capability profile (`keryx routing
   profile set <provider>/<model> --effort-default <level>`), then
   `KERYX_REASONING_EFFORT`, then the persisted `reasoningEffort` in the shell
-  config, then `off` (no reasoning requested — the default). Setting it also persists to the shell config, so
-  it survives a restart. Readline (`--no-tui`) has the same command.
+  config, then `off` (no reasoning requested — the default). Setting it also
+  persists to the shell config, so it applies again after a restart unless the
+  model has its own default effort, which then wins (`/reasoning` and
+  `/settings` say so when you set it). Readline (`--no-tui`) has the same
+  command.
+- In a native or Hub session, only the session's own `reasoning` command (or a
+  settings-panel change of the level in force) is the session's choice. Until
+  then the model's own default effort outranks the level the session started
+  with, clamped to the nearest level the session's model publishes, and
+  `reasoning`, `/settings` and the Hub panel show the level the next turn
+  sends.
 - Each native provider maps the requested level onto its own knob and clamps
   a level it does not support to the nearest one it does, rather than
   sending an unrecognized value:

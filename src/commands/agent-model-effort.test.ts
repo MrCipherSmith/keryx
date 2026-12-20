@@ -6,6 +6,7 @@ import { describeReasoningEffortSource, ENV_REASONING_EFFORT, resolveReasoningEf
 import type { AgentDeps } from "./agent";
 import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "./agent.test-helpers";
 import { setModelCapabilityField } from "../harness/routing/model-profile";
+import { loadModelOwnDefaultEffort } from "../harness/routing/reasoning-effort-turn";
 import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
 import { SUBMIT_RESULT_TOOL_NAME } from "../harness/tool/builtin/submit-result-tool";
 
@@ -123,4 +124,24 @@ test("resolveReasoningEffortFields pairs the resolved level with its tier", () =
   expect(resolveReasoningEffortFields({ env: {}, sessionOverride: "low" })).toEqual({ reasoningEffort: "low", reasoningEffortSource: "session" });
   expect(resolveReasoningEffortFields({ env: {}, globalEffort: "medium" })).toEqual({ reasoningEffort: "medium", reasoningEffortSource: "global" });
   expect(resolveReasoningEffortFields({ env: {} })).toEqual({ reasoningEffort: "off", reasoningEffortSource: "default" });
+});
+
+// Review architecture-w2 F-002: one rule. The request path (the host's fields, then the loop's own profile) and the view path
+// (`describeReasoningEffortSource` over the model's own default) give the same level over the same inputs.
+test("the request a turn sends and the level a view names agree on every tier combination", async () => {
+  const withDefault = await storeWithDefaults({ m: "high" });
+  const withoutDefault = await storeWithDefaults({});
+  for (const modelProfileDir of [withDefault, withoutDefault]) {
+    for (const sessionOverride of [undefined, "off", "low"]) {
+      for (const env of [{}, { [ENV_REASONING_EFFORT]: "minimal" }]) {
+        for (const globalEffort of [undefined, "medium"]) {
+          const sent = await reasoningOf({ modelProfileDir, ...resolveReasoningEffortFields({ env, sessionOverride, globalEffort }) });
+          const modelDefault = loadModelOwnDefaultEffort({ providerId: "scripted", modelId: "m", dir: modelProfileDir });
+          const shown = describeReasoningEffortSource({ env, sessionOverride, globalEffort, modelDefault }).effort;
+          expect({ sessionOverride, env, globalEffort, withDefault: modelProfileDir === withDefault, sent }).toEqual({
+            sessionOverride, env, globalEffort, withDefault: modelProfileDir === withDefault, sent: shown === "off" ? undefined : shown });
+        }
+      }
+    }
+  }
 });

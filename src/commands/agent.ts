@@ -100,7 +100,7 @@ import {
   toUsageAnchor,
   type UsageAnchor,
 } from "../harness/provider/context-guard";
-import { resolveTurnReasoningEffort } from "../harness/routing/reasoning-effort-turn";
+import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harness/routing/reasoning-effort-turn";
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { compactWithFallback } from "../session/compact";
@@ -1499,12 +1499,22 @@ export function describeReasoningEffortSource(
     modelDefault?: string | undefined;
   } = {},
 ): { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model" } {
+  // Where the model's default sits is the routing rule's call (the one a round's request goes by), not this host's.
+  const host = hostReasoningEffortSource(options);
+  const modelDefault = options.modelDefault !== undefined && isReasoningEffortLevel(options.modelDefault) ? options.modelDefault : undefined;
+  const decided = decideTurnReasoningEffort({ effort: host.effort, source: host.source, modelDefault });
+  return { effort: decided.effort, source: decided.tier };
+}
+
+/** The host's own tiers (session, env, saved global, off), without the model's default. */
+function hostReasoningEffortSource(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource } {
   const env = options.env ?? process.env;
   if (options.sessionOverride !== undefined && isReasoningEffortLevel(options.sessionOverride)) {
     return { effort: options.sessionOverride, source: "session" };
-  }
-  if (options.modelDefault !== undefined && isReasoningEffortLevel(options.modelDefault)) {
-    return { effort: options.modelDefault, source: "model" };
   }
   const raw = env[ENV_REASONING_EFFORT];
   if (raw !== undefined) {

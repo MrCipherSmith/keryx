@@ -131,12 +131,16 @@ test("flow 550: with a saved low and the model's own default high, the row shows
   expect(withEnv.reasoning).toEqual({ effort: "high", source: "model" });
 });
 
-test("flow 550: a session choice outranks the model's default, and the variable is not said to win after a restart over it", async () => {
+test("flow 550: a session choice outranks the model's default, and the model's default (not the variable) is said to win after a restart", async () => {
   saveShellConfig({ reasoningEffort: "low" }, configDir);
   await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" }, configDir);
   process.env.KERYX_REASONING_EFFORT = "medium";
   const snapshot = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningOverride: "low", reasoningModel: onModel(configDir) }, configDir);
-  expect(snapshot.reasoning).toEqual({ effort: "low", source: "session" });
+  expect(snapshot.reasoning).toEqual({ effort: "low", source: "session", modelWinsOnRestart: true });
+  // Review degradation-w1 F-001: with no variable either, the saved level does not survive a restart over the model's default.
+  delete process.env.KERYX_REASONING_EFFORT;
+  const noEnv = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningOverride: "low", reasoningModel: onModel(configDir) }, configDir);
+  expect(noEnv.reasoning).toEqual({ effort: "low", source: "session", modelWinsOnRestart: true });
 });
 
 test("flow 550: a host that resolves the turn's level itself (the native session) is shown as given", async () => {

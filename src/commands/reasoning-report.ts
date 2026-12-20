@@ -9,6 +9,7 @@
 import type { ProviderPort } from "../harness/provider/types";
 import { loadModelCapabilityProfile } from "../harness/routing/model-capability-resolve";
 import type { ReasoningEffortNotSentReason, ReasoningEffortSupport } from "../harness/routing/reasoning-effort-support";
+import { loadModelOwnDefaultEffort } from "../harness/routing/reasoning-effort-turn";
 import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 
 const NOT_SENT_TEXT: Readonly<Record<ReasoningEffortNotSentReason, string>> = {
@@ -79,12 +80,7 @@ export function reasoningCommandReport(
   const ownDefault = (): ReasoningEffortLevel | undefined => {
     if (!loaded && model !== undefined) {
       loaded = true;
-      try {
-        const { defaultEffort } = load(model.providerId, model.modelId, model.dir === undefined ? {} : { dir: model.dir }).reasoning;
-        own = defaultEffort.value === "unknown" ? undefined : defaultEffort.value;
-      } catch {
-        own = undefined;
-      }
+      own = loadModelOwnDefaultEffort(model, load);
     }
     return own;
   };

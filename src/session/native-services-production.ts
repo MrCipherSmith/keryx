@@ -43,7 +43,9 @@ export interface NativeProviderServices {
 export interface NativeSessionServicesOptions {
   cwd:string;configDir:string;jobs:JobRegistry;
   identity():NativeServiceIdentity;
-  sessionState():{config:Control["SessionConfig"];restriction:SessionRestriction;permissionMode:PermissionMode;status:Control["SessionRecord"]["state"];/** Flow 550: the effort a turn sends and its tier, from the runtime (`NativeSessionRuntime.reasoningEffort`). */reasoning?:LiveSettings["reasoning"]};
+  sessionState():{config:Control["SessionConfig"];restriction:SessionRestriction;permissionMode:PermissionMode;status:Control["SessionRecord"]["state"]};
+  /** Flow 550: the effort a turn sends and its tier, from the runtime (`NativeSessionRuntime.reasoningEffort`). It loads the model's profile, so only the settings snapshot calls it. */
+  reasoning?():NonNullable<LiveSettings["reasoning"]>;
   routingAvailability():Pick<Control["RoutingAvailability"],"candidates">;
   searchController?:SearchProviderController;
   providers?:NativeProviderServices;
@@ -130,7 +132,7 @@ export function createNativeSessionServices(options:NativeSessionServicesOptions
   const root=realpathSync(options.cwd),owner={...options.identity()};let closed=false;
   if(!owner.nativeSessionId||!owner.projectId||!owner.checkoutId)throw new Error("native-service-identity-required");
   const active=()=>{const current=options.identity();if(closed||realpathSync(options.cwd)!==root||current.nativeSessionId!==owner.nativeSessionId||current.projectId!==owner.projectId||current.checkoutId!==owner.checkoutId)throw new Error("native-service-owner-mismatch");};
-  const settings:SettingsInspectionPort={snapshot:async()=>{active();const state=options.sessionState();return loadSettingsSnapshot(root,{permissionMode:state.permissionMode,plan:state.restriction.enabled,routing:state.config.routing.enabled,reasoningOverride:state.config.reasoningEffort,...(state.reasoning===undefined?{}:{reasoning:state.reasoning})},options.configDir);},permissions:()=>{active();return loadPermissionsView({dir:options.configDir});},...(options.searchController===undefined?{}:{search:options.searchController})};
+  const settings:SettingsInspectionPort={snapshot:async()=>{active();const state=options.sessionState();return loadSettingsSnapshot(root,{permissionMode:state.permissionMode,plan:state.restriction.enabled,routing:state.config.routing.enabled,reasoningOverride:state.config.reasoningEffort,...(options.reasoning===undefined?{}:{reasoning:options.reasoning()})},options.configDir);},permissions:()=>{active();return loadPermissionsView({dir:options.configDir});},...(options.searchController===undefined?{}:{search:options.searchController})};
   const channels=new ChannelsClient({dir:options.configDir});
   const integrations:TasksIntegrationsPort={channels:{status:async()=>{active();return channels.status();},localFiles:()=>{active();return channels.localFiles();}},remotePolicy:()=>{active();return loadPosture({dir:options.configDir})??{state:"not-configured"};},
     autoreview:createNativeAutoReviewOwner({cwd:root,jobs:options.jobs,owner:{kind:"session",identity:owner.nativeSessionId},command:options.reviewCommand??keryxSelfCommand(),active})};

@@ -160,6 +160,13 @@ describe("buildSettingsRows", () => {
     expect(model).toMatchObject({ value: "high", scope: "session" });
     expect(model.detail).toContain("this model's own default");
     expect(model.actions.find((action) => action.active)?.label).toBe("high");
+    // Review degradation-w1 F-001: a press over the model's own default is not `saved` for good; the default wins after a restart.
+    expect(of({ effort: "low", source: "session", modelWinsOnRestart: true })).toMatchObject({
+      scope: "session", detail: "set this session; this model's own default wins again after a restart" });
+    // Review architecture-w2 F-001: a native session's own starting level is not the saved shell config.
+    const config = of({ effort: "low", source: "config" });
+    expect(config.scope).toBe("session");
+    expect(config.detail).toBe("this session's starting level; a model's own default outranks it");
   });
 
   test("reasoning display: one button per mode", () => {

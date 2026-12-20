@@ -8,7 +8,8 @@
 
 import { resolveExternalAgentsCapability } from "../capability/external-agents";
 import { describeReasoningEffortSource } from "../commands/agent";
-import { reasoningCommandReport, type ReasoningCommandModel } from "../commands/reasoning-report";
+import type { ReasoningCommandModel } from "../commands/reasoning-report";
+import { loadModelOwnDefaultEffort } from "../harness/routing/reasoning-effort-turn";
 import type { PermissionMode } from "../commands/permission-mode";
 import { loadProjectContextStatus } from "../gdskills/project-context-status";
 import { loadPosture,type PolicyPosture } from "../commands/remote-policy-command";
@@ -49,12 +50,15 @@ export interface LiveSettings {
 function readReasoning(live: LiveSettings, globalEffort: string | undefined): SettingsSnapshot["reasoning"] {
   if (live.reasoning !== undefined) return live.reasoning;
   const sessionOverride = live.reasoningOverride;
-  // The same tiers a turn's request goes by (`resolveTurnReasoningEffort`): the model's own default sits right after the session.
-  const modelDefault = reasoningCommandReport(live.reasoningModel).ownDefault();
+  // `describeReasoningEffortSource` places the model's own default by the rule a turn's request goes by.
+  const modelDefault = live.reasoningModel === undefined ? undefined : loadModelOwnDefaultEffort(live.reasoningModel);
   const resolved = describeReasoningEffortSource({ sessionOverride, globalEffort, modelDefault });
+  if (resolved.source !== "session") return resolved;
   // Without the session override, who wins next start: the model's default, the variable, or the saved value?
   const afterRestart = describeReasoningEffortSource({ globalEffort, modelDefault });
-  return resolved.source === "session" && afterRestart.source === "env" ? { ...resolved, envWinsOnRestart: true } : resolved;
+  if (afterRestart.source === "env") return { ...resolved, envWinsOnRestart: true };
+  if (afterRestart.source === "model") return { ...resolved, modelWinsOnRestart: true };
+  return resolved;
 }
 
 function readRendering(dir: string | undefined): SettingsSnapshot["rendering"] {

@@ -7,7 +7,7 @@ import { setModelCapabilityField } from "./model-profile";
 import { resolveSessionCapability } from "./session-capability";
 import { saveShellConfig } from "../../lib/shell-config";
 import type { ModelCapabilityProfile } from "./model-capability";
-import { resolveTurnReasoningEffort } from "./reasoning-effort-turn";
+import { decideTurnReasoningEffort, loadModelOwnDefaultEffort, modelOwnDefaultEffort, nearestPublishedLevel, resolveTurnReasoningEffort } from "./reasoning-effort-turn";
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 
 /** A profile whose own default is `defaultEffort` (a reported value), or none when absent. */
@@ -128,5 +128,68 @@ describe("resolveTurnReasoningEffort", () => {
       expect(profile?.reasoning.defaultEffort).toMatchObject({ value: "high", source: "operator" });
       expect(resolveTurnReasoningEffort({ effort: "low", source: "global", profile })).toBe("high");
     });
+  });
+});
+
+describe("decideTurnReasoningEffort (the one rule: a level and its tier)", () => {
+  test("a session level wins and keeps its tier, even off and even with a model default", () => {
+    expect(decideTurnReasoningEffort({ effort: "off", source: "session", modelDefault: "high" })).toEqual({ effort: "off", tier: "session" });
+  });
+
+  test("the model's own default outranks every host tier below the session, the native `config` tier included", () => {
+    for (const source of ["env", "global", "config", "default", undefined] as const) {
+      expect(decideTurnReasoningEffort({ effort: "low", source, modelDefault: "high" })).toEqual({ effort: "high", tier: "model" });
+    }
+  });
+
+  test("with no model default the host's own level and tier stand, untouched", () => {
+    expect(decideTurnReasoningEffort({ effort: "low", source: "config", modelDefault: undefined })).toEqual({ effort: "low", tier: "config" });
+    expect(decideTurnReasoningEffort({ effort: undefined, source: undefined, modelDefault: undefined })).toEqual({ effort: undefined, tier: undefined });
+  });
+
+  test("the model's default is clamped to the levels the candidate publishes (owner: «Ограничить уровнями»); a session level is not", () => {
+    const published = ["none", "low", "medium", "high"];
+    expect(decideTurnReasoningEffort({ effort: "off", source: "config", modelDefault: "xhigh", allowed: published })).toEqual({ effort: "high", tier: "model" });
+    expect(decideTurnReasoningEffort({ effort: "max", source: "session", modelDefault: "xhigh", allowed: published })).toEqual({ effort: "max", tier: "session" });
+  });
+
+  test("resolveTurnReasoningEffort is the decision's level", () => {
+    const profile = resolveModelCapability({ providerId: "acme", modelId: "m-high", reported: { "reasoning.defaultEffort": "high" } });
+    for (const source of ["session", "env", "global", "config", "default"] as const) {
+      expect(resolveTurnReasoningEffort({ effort: "low", source, profile })).toBe(decideTurnReasoningEffort({ effort: "low", source, modelDefault: "high" }).effort);
+    }
+  });
+});
+
+describe("nearestPublishedLevel", () => {
+  test("a published level is kept, an unpublished one goes to the nearest published one", () => {
+    expect(nearestPublishedLevel("medium", ["none", "low", "medium", "high"])).toBe("medium");
+    expect(nearestPublishedLevel("xhigh", ["none", "low", "medium", "high"])).toBe("high");
+    expect(nearestPublishedLevel("max", ["none", "low", "medium", "high"])).toBe("high");
+    expect(nearestPublishedLevel("minimal", ["low", "high"])).toBe("low");
+  });
+
+  test("`none` is off, and a tie goes to the lower, cheaper level", () => {
+    expect(nearestPublishedLevel("high", ["none"])).toBe("off");
+    expect(nearestPublishedLevel("medium", ["low", "high"])).toBe("low");
+  });
+
+  test("no published levels (or none keryx knows) leaves the level as it is", () => {
+    expect(nearestPublishedLevel("xhigh", undefined)).toBe("xhigh");
+    expect(nearestPublishedLevel("xhigh", [])).toBe("xhigh");
+    expect(nearestPublishedLevel("xhigh", ["turbo"])).toBe("xhigh");
+  });
+});
+
+describe("modelOwnDefaultEffort / loadModelOwnDefaultEffort", () => {
+  test("an unknown default is no default", () => {
+    expect(modelOwnDefaultEffort(profileWithDefault("m-none"))).toBeUndefined();
+    expect(modelOwnDefaultEffort(undefined)).toBeUndefined();
+    expect(modelOwnDefaultEffort(profileWithDefault("m-low", "low"))).toBe("low");
+  });
+
+  test("a profile that cannot be loaded has no default; a loaded one gives its own", () => {
+    expect(loadModelOwnDefaultEffort({ providerId: "acme", modelId: "m" }, () => { throw new Error("unreadable store"); })).toBeUndefined();
+    expect(loadModelOwnDefaultEffort({ providerId: "acme", modelId: "m-high" }, (providerId, modelId) => profileWithDefault(modelId, "high"))).toBe("high");
   });
 });

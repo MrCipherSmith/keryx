@@ -33,12 +33,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -118,12 +118,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -157,17 +157,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -217,12 +217,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -275,12 +275,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -325,12 +325,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -378,12 +378,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -422,12 +422,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -472,17 +472,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -533,12 +533,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -583,12 +583,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -632,12 +632,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -671,17 +671,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -729,12 +729,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -768,17 +768,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -822,12 +822,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -861,17 +861,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -910,12 +910,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -958,22 +958,22 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1008,17 +1008,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1052,17 +1052,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1103,22 +1103,22 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1159,22 +1159,22 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1209,17 +1209,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1266,12 +1266,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1324,12 +1324,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1363,17 +1363,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1414,12 +1414,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1467,12 +1467,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1515,22 +1515,22 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1564,17 +1564,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1608,17 +1608,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1667,12 +1667,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1711,12 +1711,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1755,12 +1755,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1803,17 +1803,17 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1857,12 +1857,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1912,12 +1912,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -1956,22 +1956,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2016,12 +2016,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2060,12 +2060,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2119,12 +2119,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2168,12 +2168,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2219,17 +2219,17 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2266,22 +2266,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2326,12 +2326,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2376,22 +2376,22 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2436,17 +2436,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2487,22 +2487,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2668,12 +2668,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2721,17 +2721,17 @@
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2768,22 +2768,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2822,12 +2822,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2893,12 +2893,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2946,12 +2946,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -2996,17 +2996,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3050,12 +3050,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3092,7 +3092,7 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
@@ -3102,17 +3102,17 @@
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3155,7 +3155,7 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
@@ -3165,12 +3165,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3219,12 +3219,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3268,12 +3268,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3322,12 +3322,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3362,17 +3362,17 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3408,17 +3408,17 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3460,12 +3460,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3510,12 +3510,12 @@
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-state.ts",
-          "sha256": "71dd6657b7976732fae500e29c9c511963b1731877f378150bbe55510373a840",
+          "sha256": "8666ee315fee5f2e02f7fcfc587c85d0fd71abd698208b3273ba84817caa7353",
           "anchor": "line:1"
         },
         {
@@ -3525,17 +3525,17 @@
         },
         {
           "path": "src/session/commands/settings-inspection.ts",
-          "sha256": "324ab14844bf07f62d0871eb83952e477c6f4114837d062b5adce224f9bafb8c",
+          "sha256": "7b1e0c2b4700a431dd42e0aaaeec514e9bd47117e5c8311de068564a0bad5db6",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3580,12 +3580,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3629,12 +3629,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3670,7 +3670,7 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
@@ -3685,12 +3685,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3724,17 +3724,17 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3782,12 +3782,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3821,22 +3821,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3873,22 +3873,22 @@
         },
         {
           "path": "src/session/commands/handlers.ts",
-          "sha256": "ef573b249e61f6f683cbc8e4f1a5e7798d93cd59291647615d8d37e75a794e8e",
+          "sha256": "3954e7d8714c018235be7005e059bb2e462c3807e1640caa14d697e4716c922b",
           "anchor": "line:1"
         },
         {
           "path": "src/tui/settings-model.ts",
-          "sha256": "a3925ce99ce3e8d6115e8772a4d39c1a09e06978a106ce671b34c10d04f7ed08",
+          "sha256": "0924bcb48380acc0e012328b8c9a04e36ead4cbbb58a8be15586eb28fa3b6db8",
           "anchor": "buildSettingsRows"
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3936,12 +3936,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -3985,12 +3985,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -4038,12 +4038,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -4090,12 +4090,12 @@
         },
         {
           "path": "src/session/host.ts",
-          "sha256": "fe6a67784b5d34e8f3c6427cba1ef8b0be3a8fee54176d93390a9859716d6170",
+          "sha256": "87cdc19e4e1abcad02cf0f42a5a6b453ac1a10543f797198cf44f58ceede3634",
           "anchor": "line:1"
         },
         {
           "path": "src/session/native-runtime.ts",
-          "sha256": "7594d78172e4e79dae0c3792ae5aba2d8197c81fe3386996add826cded0141a6",
+          "sha256": "ce502ea32eeabdb5e97f22e9a3ef97c0a48e1e63dce79926e3bbdfaa5357f257",
           "anchor": "line:1"
         },
         {
@@ -13199,7 +13199,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "035759508564f3a68b5b841eb1828f81f17168685e6ecd1971d6df73f6a1d6dd"
+      "receiptDigest": "2d5a9b9b03b93271ab69b1aa3edf9788332a4a5e91902b50e225f3c219f548c9"
     },
     {
       "variantId": "help.default",
@@ -13207,7 +13207,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "cdac56a0d9416b5a3e0e3ea30bae03b91d788395e9a717c9711f6bde47224943"
+      "receiptDigest": "bfa37a87fb743534a8456db0871595c2dd21cba58a88204ed185bf0cc88dcd0b"
     },
     {
       "variantId": "model.list",
@@ -13215,7 +13215,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c3288d1e332ef258fdb8dc754321acf311405378e284d430bef0d429b81f49c9"
+      "receiptDigest": "304b84b2ce19025557a6c29c00c936bda6420298199410e1f39789f453936d71"
     },
     {
       "variantId": "model.select",
@@ -13223,7 +13223,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "dc1e65dfba939de65462cf10d57223b14447d0805224b5262d503baecd54a07c"
+      "receiptDigest": "dde64586ebefad241636ea968a97dd56db5864e0a86ec58509f722193d6386dd"
     },
     {
       "variantId": "connect.list",
@@ -13231,7 +13231,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "098ad05c9f7906d692e6cf086ad286a6ba009e2a5293dd0373c64a847e753de5"
+      "receiptDigest": "b0d6009af01d030c2e1ea28c9a3cda758138f79e944a692794198005868ad49a"
     },
     {
       "variantId": "connect.test",
@@ -13239,7 +13239,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "d83477a628a8443403a710908448d9b55a2c7036163e04c5279fabbbf7b55a64"
+      "receiptDigest": "6944d88ae8ae65a86ecbc2194daba2b1da036fd1ffe0a7e76356d4710dddd42e"
     },
     {
       "variantId": "connect.select",
@@ -13247,7 +13247,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4b991b3d38d4be83a06a9a2b83addf907786dc8143f7e30cd64216556367a3e3"
+      "receiptDigest": "e1c7ca5fe6a65429e417e178fda3b3a23d1961e38bf81a97686b666c7b92c686"
     },
     {
       "variantId": "connect.disconnect",
@@ -13255,7 +13255,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "76caa48bfd2b831eeb674d4fa997aebcd5de745798f192aea518bde6df0ea3df"
+      "receiptDigest": "536bd0b89dd3108e978d99c98768a7b3ea8e4fc19eed489715c6119b8cff74c9"
     },
     {
       "variantId": "connect.add-key",
@@ -13263,7 +13263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "c4b885ba0abfbaddb7e6edc9a0d62301320a057c925c84a44bd13090a4725302"
+      "receiptDigest": "7bf1d4fa764661030724528286c8d2a878a8ecf759685c1767a0a0f9ac2acfd9"
     },
     {
       "variantId": "connect.device-login",
@@ -13271,7 +13271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "ea8abc82efcdaa98d7ebd812ddfaef721e636d4eb111ac7f4ea22bb41e1a1aa8"
+      "receiptDigest": "fe6e724a4e956323d0839c685aae3e93da9ecf00cd196680e89b27308a48b118"
     },
     {
       "variantId": "search-provider.list",
@@ -13279,7 +13279,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "90794d8c1ab5c5d094b1c78cdda031b1be77e4016f3bda52867cccac338e659e"
+      "receiptDigest": "bd0961d20e7aaafd6a445d9100b177da62a39c0777c4fc5d5b3777442fe77737"
     },
     {
       "variantId": "search-provider.configure",
@@ -13287,7 +13287,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "763f6207c637b5cc65fc91ef188f3c2b0b163788ed7404986ea2ae3a0122af6e"
+      "receiptDigest": "71e10b72789666fa1fb79d076d92d048c9527d8c283cf6d91de72ce7092b36a8"
     },
     {
       "variantId": "search-provider.test-configuration",
@@ -13295,7 +13295,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "81e989b0460c4445d44ba331137d22f3578c87900a2c2b6e5a63781874a4c8b5"
+      "receiptDigest": "ce7c34e4abf608d7e84beab4e363d82a1e8fd388fc174fceaced32cfbd38b2ce"
     },
     {
       "variantId": "search-connect.list",
@@ -13303,7 +13303,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b59598228987589f403ac75a60260fac4a4da49edf3e336856d254a4173b16f7"
+      "receiptDigest": "e3447206f5856955e2708fc6409127dba59fbd29ef85264550f233bf383359a5"
     },
     {
       "variantId": "search-connect.select",
@@ -13311,7 +13311,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0beb480286487eeaf03c928b85f79188bf8e404fa5338e0040aa5f7ea02a5e4d"
+      "receiptDigest": "f875b60d5eb6200af11ff3694a8c9fd33502027aab4e9160f37a64cd444f022c"
     },
     {
       "variantId": "think.auto",
@@ -13319,7 +13319,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "27bef372a0dfe4fd21df015bb750771994edf5591835dec898b171b49ab856fa"
+      "receiptDigest": "9f230a5477a01706060ece451a36a059c5b41c2185e31e2cf47428b57f57c284"
     },
     {
       "variantId": "think.expand",
@@ -13327,7 +13327,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "4b0b6b829851f43d83dc370c4f69bf7c606ed7c4df342b483e5d851d539083a9"
+      "receiptDigest": "fd84803bee41a2169f1e3ec5ae22f98b68131cf9dbb301e61dec124fb36d0744"
     },
     {
       "variantId": "think.hide",
@@ -13335,7 +13335,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "ac9269a757fa86159edc5bcdfc5d57caba67d9f2be9224b6e9ad9378fec97fc7"
+      "receiptDigest": "17610a9e59a7bc2328989e77dec0aaecbcb939a5923477cd6c1e41852c645eb8"
     },
     {
       "variantId": "think.collapse",
@@ -13343,7 +13343,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "9fa25ebe8e70b90012f34025ccf582a0ea2670c731af9450999f538325b536e2"
+      "receiptDigest": "116ec183c4f86ca1583eaddebcbedfa7acd1fe9b9c0840512ec0e0537fc69b75"
     },
     {
       "variantId": "expand.default",
@@ -13351,7 +13351,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "b54024e4c0f94b63519b216ba120b4f33d4aca0e62115bbc51f773c18a60350d"
+      "receiptDigest": "a1a7414b6b3befc639ecad269ae4e9903ff18570354af1fdcfc3a35df311a5fe"
     },
     {
       "variantId": "copy.default",
@@ -13359,7 +13359,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "229326bb798f9ba8edbda68b8e23fac6a1f441b792fab2756b73360ce6f01bda"
+      "receiptDigest": "a10cc92a9b8eda65e259260c1a9cea7ae28b2a953427a6e1839ea3ec4a1e5a9f"
     },
     {
       "variantId": "diag.default",
@@ -13367,7 +13367,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "ea4aed792906ba54e4d64fbfc12153d6d012673180ee236968db4d7400a4b865"
+      "receiptDigest": "21e29152a78a34651043918a63f98c9d29469fc492d77cc0de92473c800d5c93"
     },
     {
       "variantId": "task.default",
@@ -13375,7 +13375,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "6e32a7d6b314fed0e1a81f4b6d9c2f426b7084027a6a56a4872320857db71352"
+      "receiptDigest": "cba76af08072822f1af52ca75b20c56c1108729146770d1252ec5b3f804c4955"
     },
     {
       "variantId": "new.default",
@@ -13383,7 +13383,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b8ebd1f0715efaa1aafcea4d11eb94bbc5a630f40f571f309df0dae338a78e10"
+      "receiptDigest": "41f1ab8b9c8a49f6eb4df791c444eff755fcbe91c6dea130a6aac26199469185"
     },
     {
       "variantId": "goal.-workspace",
@@ -13391,7 +13391,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "9124b64b5e3ebc8168bbdd01a9573726a247953c7841a7b90ff44fd1ac5440de"
+      "receiptDigest": "9664e2ca096158640c97b369b4ba4a06fe4a7b17b2e03b9b3c03a5a3a4354ce5"
     },
     {
       "variantId": "goal.-auto",
@@ -13399,7 +13399,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "41503dd24ed5e062686bc32bcac2f396ebe1e1cf5c777d292fa1c812dac4e32c"
+      "receiptDigest": "c8518d4ce76c7460ed1af55de75a786d80b298049e01ebf1203abb5c866b2b94"
     },
     {
       "variantId": "resume.picker",
@@ -13407,7 +13407,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ffb6053a9cb0cf492cc24c9a6460eb0d031da56857448fe26f4ede62db290b60"
+      "receiptDigest": "4eb85ffdd52785be57077b9286d74e6f36dd0776343c67ab44d067662c6bab0a"
     },
     {
       "variantId": "sessions.picker",
@@ -13415,7 +13415,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "663d691702ef404a74da16bce1aab85e2c1d65cca9089cad4a053b6119c32fb2"
+      "receiptDigest": "b31e40abade172d8c7ec9395a15dedc63222c3c2a92d07e45c8f44c472a32d90"
     },
     {
       "variantId": "sessions.open",
@@ -13423,7 +13423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f766f799d930d853f5d620ff7a82649c392f78157b914c6b065f74442ddfdfc8"
+      "receiptDigest": "c2f60959e6dff352da0082aabe614847d058881612e6277ae3aeb474ebdfb986"
     },
     {
       "variantId": "sessions.resume",
@@ -13431,7 +13431,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ced3742b8575c3b46b7a3b26de633b77acf06d36fd72d78c29876059da726c63"
+      "receiptDigest": "2b03092cfd9687ec6a29d2fcacc1b8863e77d7161759095f85c7bc5f2a0825df"
     },
     {
       "variantId": "sessions.fork",
@@ -13439,7 +13439,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "18a0c804bc139a18a476332c0dd8f1e4fb3037c5eb77343eb28d2cacbf7e98e9"
+      "receiptDigest": "60557621ce9c609581c8ef8df8ac1b1ab700e2f307b76253d590d81961018ca8"
     },
     {
       "variantId": "status.default",
@@ -13447,7 +13447,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3850cf3ba74ac6114e3be870f8bc47eff080ff1dcc566d801ba2aa27a00a2b6d"
+      "receiptDigest": "388e308c003a3d57adcd59f37a025bc6e49da24ed5ef5aa5af0bed6f53970f93"
     },
     {
       "variantId": "flows.list",
@@ -13455,7 +13455,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3dfa158015e65173b9d88e3249dd026df45b206f15bb61cc6dd6a40a07f32f88"
+      "receiptDigest": "b1ba5054aa55f3ea74e9c4adff74ed5d9f9b91a73076f2e57b84c92a6458d9bd"
     },
     {
       "variantId": "flows.detail",
@@ -13463,7 +13463,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0fde1bc596fce0bd50c0baf36cd0b33c592ddc49aa526b622dd3921a9aabc19f"
+      "receiptDigest": "dfb124757a9fed3bef5a3ad719b6c4fb6e76599b0dae691b079fa9cff6833e74"
     },
     {
       "variantId": "flows.ac-cached",
@@ -13471,7 +13471,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "7f3a6e21b28a6f998b426dc794915473bd630ee45540286b9078643aa0d91607"
+      "receiptDigest": "7726e8e6ca7c1d28e784a8df945759e79d86e4970ea1299f639d3ccc6e732ba5"
     },
     {
       "variantId": "flows.ac-check",
@@ -13479,7 +13479,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2800623d9b0599696b745bc327c60ed078b9aca3f2f6d4080a21332c113c8590"
+      "receiptDigest": "5942951023172f377ef648323ac23ab2ab051c351beb35cdb312eda3309d5e93"
     },
     {
       "variantId": "doctor.report",
@@ -13487,7 +13487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "645058049865229ce5eb4bfb181f339592dc904401ae502e85ca1fc1090e058b"
+      "receiptDigest": "8bb9584009c9f4b97375f7eb4b1e1e680eeb54fcfa4d0c57451bce7bb04cfb1f"
     },
     {
       "variantId": "setup.init",
@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4e0ef539bca9ac09a1355b770e761da2e4090ed1b9488909239428d529005d80"
+      "receiptDigest": "dffc7bca59cfaaf9f74f2be0ef18024db18896fc166e1e8eaf6237890562132a"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6963fb8bc9d0020056f971e30cc6125339a38ba538b4d3f9d9b43d2ec12625b3"
+      "receiptDigest": "4850702b24d514e682c6576974147d5414653adc97bc3af6772fcd06c3d06f10"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "fa0d0aea5b005d6ab2374635861a902b0b84f6de99515807d7339992c4a0b4d5"
+      "receiptDigest": "c70c8862f36098a33e3ee425e588b521bda53d45e030c710a39cd5b917dddc7c"
     },
     {
       "variantId": "ac.cached",
@@ -13519,7 +13519,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ce5283d4ff4845fc9300cc14bdc3097f2c2476c8eb5b5a86ca55d817ff5418a3"
+      "receiptDigest": "1b1eb5f1b142b04aada356d75af7fdf760183b30cd4b26a1d6f9cbd1eb268bc3"
     },
     {
       "variantId": "ac.check",
@@ -13527,7 +13527,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f110944a4608fe36ff5a30234569b38bb9a450c57fbef2d3ec779b688cdf47f5"
+      "receiptDigest": "42c5977c1234d6ee7287d01766aad56cc3200dd5ddfcacc916cfb816fec71556"
     },
     {
       "variantId": "workspace.overview",
@@ -13535,7 +13535,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8b7d1ea75f0988b99c73cccd4d95d4c214cb8e7a0f14785ecf9f97a222ed6d94"
+      "receiptDigest": "972ee90f90fd8280d6bb98f996c8574a310e43befabf6d47ea0b65326ad64abc"
     },
     {
       "variantId": "workspace.slates",
@@ -13543,7 +13543,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "af4bf17db05a6be25f1279b649531984be1c521a4703c70d807277620dfefc7a"
+      "receiptDigest": "38bcaaa91bd55129aeef56bd21704f5aa43614ec7408dd53cd4266c6b2fc5fe0"
     },
     {
       "variantId": "workspace.slate-detail",
@@ -13551,7 +13551,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a2bb302c539d7a74926ebb7b183c5d4c0a8bcf8a72e6f8d1fd00cbab5309edcf"
+      "receiptDigest": "dc951b8a003c34fbceef0e1dd8da6d487871eefd7bc56381f7927b8f53d902be"
     },
     {
       "variantId": "review.catch-up",
@@ -13559,7 +13559,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4add4493471d583964f17503e44ee624b105d659a4c585ffebae5b38a749279c"
+      "receiptDigest": "73602ae7bab7a344e2d25dbe698418d9f0d0c3417f557cfe4b5b971ffb28d1a6"
     },
     {
       "variantId": "review.layers",
@@ -13567,7 +13567,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d850199ef62cf6d384ac12dea509c1af32c0efd0630ff81d8212c11b4e3a0337"
+      "receiptDigest": "87e809f27bbdf69701b154ad10e7746717df913fa4c4b0755a86703baf06b7f9"
     },
     {
       "variantId": "review.parity",
@@ -13575,7 +13575,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "feb17ad860355055d3085109f8372ebe956ad7423bcb1f860a9deb6a722d8d47"
+      "receiptDigest": "811923a903e024939d864b5e3a323219c8367d7c767ce66cca3c11dd8185caf9"
     },
     {
       "variantId": "review.readiness",
@@ -13583,7 +13583,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "eb346b8873fe01701a4d706da9ff6eb49245fe073d36a56f91c8da81f2344981"
+      "receiptDigest": "c53236822c02989f0363fb47a1492d2cb1efd721ed9dfe365cc23f156938f4be"
     },
     {
       "variantId": "review.proposal.accept",
@@ -13591,7 +13591,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "78484b56ef11f49e915ba4d50c0181615ac13173e2be6df25ef040e45c66b4d1"
+      "receiptDigest": "1130391c46f8276d391c48fbcd2667b659c867173a2a04ca6f36438c38b72a3b"
     },
     {
       "variantId": "review.proposal.accept-acknowledged",
@@ -13599,7 +13599,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "fd60ca864e843dff4c1bdb8c7d4b075f363555227345c6b87398f0a0062c6aba"
+      "receiptDigest": "580a725e39d9cde388559997423920f1e2ad4f275ffb333bc8fef259f902cf59"
     },
     {
       "variantId": "review.proposal.decline",
@@ -13607,7 +13607,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "65e4af73274e0c8d7f22607c8877012d61eb59699339ec2516a1a3de29dd679e"
+      "receiptDigest": "7027ad8afcb4a582107dbd8f9e34ee297cc739b486e6098afb73cef146deba84"
     },
     {
       "variantId": "reviews.metrics",
@@ -13615,7 +13615,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d8e4759e6378dd2f970164a8a38b3d5115751f9bca3bec4d2d1698665bafa660"
+      "receiptDigest": "aba639c382c7a8c542c78f4843fa2346fa2c28082f0371de13cf449ac9c6b00b"
     },
     {
       "variantId": "reviews.depth",
@@ -13623,7 +13623,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "20b80c7a3d97f895e47d8907f59fd1ce51147154178f4c14e6545fc22f2560ab"
+      "receiptDigest": "6b0a868722723a0057e24e775513cac039939daf96da5314d4a676ee2e48650b"
     },
     {
       "variantId": "reviews.refresh-layers",
@@ -13631,7 +13631,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "54b77746c87c49d9e08f2a568be8397299101c434213d291cf9e6506a9f6bd72"
+      "receiptDigest": "0f22edfe0116ef06875e28bf9ca4fd724bd01446cbdd531bedafd6aff86025be"
     },
     {
       "variantId": "reviews.prepare-missing-chunks",
@@ -13639,7 +13639,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "d818be37b26970108f9c697418aa6f2520573f3bd3d0164cb33c2a0d4faadb13"
+      "receiptDigest": "0d1dc3f42a6255674999ddc6d6c32f2318c8160c50e5894ae013a7a1b48359bd"
     },
     {
       "variantId": "remote-control.name",
@@ -13647,7 +13647,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "ccd7dec4d7d8185322c3e75b9ecc9aefe6434a58fac460a1211028a15fd408d4"
+      "receiptDigest": "230ba221d9499d9b295d3e18250cb5692cc1444276ebbdc6a153a5da966b0680"
     },
     {
       "variantId": "remote-control.off",
@@ -13655,7 +13655,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "fa4d2b386ab2a9abef5eca81fe03272f5a0876e9f55df27b932b83c26c2176d9"
+      "receiptDigest": "f733826cee03cf78d1be4b8ef6157a6cedf932f2af410540665ea4778fabc179"
     },
     {
       "variantId": "remote-control.status",
@@ -13663,7 +13663,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "77b6b4cd34a87624c4016b2584435e36f41485dcf925091e93e452c29c9c9910"
+      "receiptDigest": "c56a6edcdadd3d9a1e4c180bc5ff82235ab35554dbd5f7c4f1df7e659e79803c"
     },
     {
       "variantId": "remote-control.on",
@@ -13671,7 +13671,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "c3f5b579d13c94e47050633cc8c34f7e8663e1d0e0695067f56129272df6e28f"
+      "receiptDigest": "fab70f9f411f81d07b444b8520abb4208f41840fe9a9cf73ae2210a0a780358f"
     },
     {
       "variantId": "history.N-1-20",
@@ -13679,7 +13679,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a93beb362b7244bc26f2b9622b79aa1de9109148cf05d55deafd71f07c8f1180"
+      "receiptDigest": "6487aee5d275aea5302fc849e7c4fd77303f53254f5384216235310cb8dc01a0"
     },
     {
       "variantId": "channels.status",
@@ -13687,7 +13687,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "2860d5699471a9c8c342e679eb0b8c324bb8c77ffba518014e43134eaedaf4c1"
+      "receiptDigest": "50685fc1573c1fdcc0653a014b12a01071091f4acc57465c61b2356333e4544d"
     },
     {
       "variantId": "intake.status",
@@ -13695,7 +13695,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "53ad9b04099bac3246c3c9dafaa36eceebc0767139e2b71f51a2248a533b603c"
+      "receiptDigest": "da02b9185fcd3e72bdadd89c6652f12ff324d390702abfa2a367bb58c2f1cf16"
     },
     {
       "variantId": "intake.list",
@@ -13703,7 +13703,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a113a720f2a8201569ae052bdad1adf4a9db00cf48691e7d14ced05377a99193"
+      "receiptDigest": "886824a8eef689191ea3e6fea134140b4ee59590048654871ba31233026d2df3"
     },
     {
       "variantId": "intake.pause",
@@ -13711,7 +13711,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "d92ca1c1136192c6ab590baf80c7cb2f672eb958a8ae0df228664a3ffb496093"
+      "receiptDigest": "cd8e74cf5a5c42275fee0df70d8d3ef39f6bd02fa7f0dbe92ed5c49811013a8b"
     },
     {
       "variantId": "intake.resume",
@@ -13719,7 +13719,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "40fc189139009d9798c2a7464982b7dd17e57fcc33b92ff5f6b80474e4477139"
+      "receiptDigest": "9e637cc8889c58bd6cb54addf82c8039306bf50cc8e3faef120b7e876801dda8"
     },
     {
       "variantId": "intake.poll",
@@ -13727,7 +13727,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "6c3b6d08f21297c190c536b94326fe94eee54ac71e3aec4d2d07054c522cefa3"
+      "receiptDigest": "2dc21aca4a0db0d60dd2d8dc941f5841b2d5dfcf49719567e3b3fda1e1828d00"
     },
     {
       "variantId": "rendering.auto",
@@ -13735,7 +13735,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "ecea3d0be2f6c71751b264e61e8048592e39be7beeec99cb3625cd9149a69ba6"
+      "receiptDigest": "252480932af860c3abe4d9d2b1ca5c5c2dc6f9b54b9c25fa971cda135c0e9539"
     },
     {
       "variantId": "rendering.rich",
@@ -13743,7 +13743,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "c7e5d6746b54eb1d33b931a9ef4e2e6ff85add8b6814b62e14e93d29030945ba"
+      "receiptDigest": "66fc3396ef55b1478b2e068ff8bfe8505d8d295b82b814728f5b2a8829bc4559"
     },
     {
       "variantId": "rendering.html",
@@ -13751,7 +13751,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "ac6cc1b657d813e90af41b6a94de9dac2240a840a2c7b16a659e4a6179126f6c"
+      "receiptDigest": "4f0cbc3010bdf8846b48f7643ca6b6b71ec5ed65ade64ee1fd7588b8bb3852df"
     },
     {
       "variantId": "rendering.plain",
@@ -13759,7 +13759,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "687864ce6eb3fb13561ff8d869bbee2a75487beb08bd59f4c5d689ea4c14932f"
+      "receiptDigest": "b87e5b53500d97bc9456b7cb3ce3926bc2b089b1cd48bb7258fc56e8f473ab42"
     },
     {
       "variantId": "remote-policy.mode-ask",
@@ -13767,7 +13767,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "a6e97733dd6bdd6b8de4953760f6ea8f5c6c69b97d99f150cedb92449b7ee9f0"
+      "receiptDigest": "cf24445201059b441c1515d60bb3505a5c684a36b90cceaa5eea9b7c04125f18"
     },
     {
       "variantId": "remote-policy.mode-trust",
@@ -13775,7 +13775,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "d14d8a02478b76fe54f872cbad778664d1fe8c52627d6fcad288c01d343f22a8"
+      "receiptDigest": "fb1c571a964ecbfa7ba8b7b51a5fedf554f440246c8100c9fb2ae23ff9d18980"
     },
     {
       "variantId": "remote-policy.limit-none",
@@ -13783,7 +13783,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "945270ef1b6f57aef247ac50c1b0bc0bc043c4e6cc73ecc93f0d3952a4dcede3"
+      "receiptDigest": "672b5d189c87959ba806fcab59e56828ffac1ec423c1ea2c3eb7ce16a803f0bc"
     },
     {
       "variantId": "remote-policy.limit-minutes",
@@ -13791,7 +13791,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "6d9607ba2fa0fbfb5543518b24a59de5b21a66e3a407b7ea3d9bc947c1a135ec"
+      "receiptDigest": "e7ba1aff0c12742bd75ad3893d0f21de906d6a3f2fb179289feb48d876373f3a"
     },
     {
       "variantId": "remote-policy.wait-minutes",
@@ -13799,7 +13799,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "7714175ee05c9c229e2db713c3da9ecea435d2229af6e6264d92e089c7011bfb"
+      "receiptDigest": "5722deb1cb382f31905c142a5c7cdfcc1f53ada65dd44b2df41e24ece11dcd90"
     },
     {
       "variantId": "trail.count",
@@ -13807,7 +13807,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6494a4edc2246567a492f171e44b8840f2e89922a45411d5b409139cb920787f"
+      "receiptDigest": "65402449cde7e836c84f93674a61ad8186b8dda094864a0f754b057fcf37e833"
     },
     {
       "variantId": "trail.tool-NAME",
@@ -13815,7 +13815,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d4f3bae6fe7ba7c4412cbd1eaab44a75db727711dae81bd0ca8b9c647504d6fc"
+      "receiptDigest": "deb07ed6d835ab57ecfe526c389d04e35b255f41da43b19c1121a69061de1bb5"
     },
     {
       "variantId": "trail.file-TEXT",
@@ -13823,7 +13823,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0340124203950793e09692fb373516b52668525c2c086cd95f76c81c1ae8402c"
+      "receiptDigest": "fc5f66bc26144d950f65d0a129d6d9c076cb8166a94a9d505a9c477e6a92007b"
     },
     {
       "variantId": "trail.from-STEP",
@@ -13831,7 +13831,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0795ea3d7f739e2bacddded5e1c8e3cd0af936974b23c94856476357f3b9aae0"
+      "receiptDigest": "d22bccc49f8127958bd0848be1cbb2f8adeae768625388b44c10418070a837b3"
     },
     {
       "variantId": "trail.to-STEP",
@@ -13839,7 +13839,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5f143b8442730fb999b8e790f94119bc37024c6c3432896b136493ccc0752809"
+      "receiptDigest": "da0495564de7d36a27c217481a83e3e3226317a4d91fe73868af82f54dab4648"
     },
     {
       "variantId": "notes.key",
@@ -13847,7 +13847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "34b14aeb8af16ad2b34ba5964f8703cc09594d2ad9bdc462ac6013b66c247bb5"
+      "receiptDigest": "b829cf0c305f15511e432fd97b14bba4f9fdd6c382aee0db23f992eea0e6a964"
     },
     {
       "variantId": "product.report",
@@ -13855,7 +13855,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6dc2ffe8003389ba1d5a718d3098a25300f461a410336b1eff527119f64ca049"
+      "receiptDigest": "e4e6331fbb173a74525344dc61966b4eaf20bab2367926a5b3bea63fbdec2561"
     },
     {
       "variantId": "governance.inspection",
@@ -13863,7 +13863,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "9be4651698632622fbbd634793244ba7d538990b54c243bb1fd303ff85453cdd"
+      "receiptDigest": "525afb6ca3dfcb144a6e224bab8bb8d13f8bb8aa019971c097bca6b7d1de2fad"
     },
     {
       "variantId": "governance.check",
@@ -13871,7 +13871,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "01984563ddcee80a662e80755fc11fb4bcb568192780b8df1f1bf68d3d8368b1"
+      "receiptDigest": "0075b23c2625384003397ed5ca4f89687bd63201940d51b7fd734c62e0ac8716"
     },
     {
       "variantId": "governance.complete",
@@ -13879,7 +13879,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "9b2fa87758d71840880939831d7570013e7084621905c08b69891330d89bbe90"
+      "receiptDigest": "31ff7dba88657b1dbc9dcd4c839d3d0076490500373f466c901d218d70844335"
     },
     {
       "variantId": "governance.rerun",
@@ -13887,7 +13887,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "45a832e8a0bd3bb6209eac616abcd6108d798df31821900bd4990b2e87121d2f"
+      "receiptDigest": "797a0a5490c41b707778a9bdb1b494a3c1320e3f31d71b499d226b8ec645466d"
     },
     {
       "variantId": "triggers.list",
@@ -13895,7 +13895,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4db12b6203e9244059d6ab714d1ebd2f8a94ffd5252fecfe5e343122287fd4e6"
+      "receiptDigest": "04dee59cd5dfe2b1fb20a971cc1da79a6dbb21de5c8c78cde2ec2bd3ded661a4"
     },
     {
       "variantId": "triggers.detail",
@@ -13903,7 +13903,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "74236e69aee3c07bd488e376e68fd1f831550c5801fc909a55ae7696a7c025f1"
+      "receiptDigest": "024a307836c6363412f90d1f920db76acc63ae59543c56410d05772640984762"
     },
     {
       "variantId": "triggers.run",
@@ -13911,7 +13911,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "10775e3db2680179aca09b66453aba624c8b51ecfad9704ff2091480571e726c"
+      "receiptDigest": "f03367c97a917c0e9442319e82dccfd67590e74438077a80aa40041a0d4c423d"
     },
     {
       "variantId": "triggers.confirm-run",
@@ -13919,7 +13919,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "754fb4b2e99b28ba4955f7bb3355820116782f218d2749629074dddf275189ff"
+      "receiptDigest": "383bd4b917257da670b80a55cd3be531a7e20118183102e9901ee400a4e459b6"
     },
     {
       "variantId": "routing.inspection",
@@ -13927,7 +13927,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d6427a414bba1e562d7dff9900b7d0715d26cfacbe7dd093307012441ce81be6"
+      "receiptDigest": "6b6ae63486afa41a42c6a7706ff94e23b5c7b07c8b8231b5a765f71c70254e5f"
     },
     {
       "variantId": "routing.configure",
@@ -13935,7 +13935,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "dd4b1a7a282c961558ad14cab0f7cfc9eb982ac4cc322e853ff0056c3d510fc9"
+      "receiptDigest": "7f227fc94843cbd5388208186d90bd50e4167fcdec14abc578bcd9975724c5fe"
     },
     {
       "variantId": "routing.trust-project-file",
@@ -13943,7 +13943,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "382bd5c45653846a6e85c266e9e855c03a6f74bd7f74e63eccbb81e13fc8d41f"
+      "receiptDigest": "a56f80a73816bb3e8d55c4eb63eecbde8a1d37fca3cc3bc4cd1e4e9dfac7aebe"
     },
     {
       "variantId": "schedule.add-confirmed",
@@ -13951,7 +13951,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "5c1fcd812801171e35025878093232c300f42e816af4713f6d18e48e8b36e4f8"
+      "receiptDigest": "1968fe3cac157ee80b35899d93c29e5fd9251ff314f0bd769efecb846070203a"
     },
     {
       "variantId": "schedules.list",
@@ -13959,7 +13959,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c4cd27b7684d4f9461612c09d92bdb94d1c4ecb97a4341f0c00108fc3b95bb72"
+      "receiptDigest": "998b9e14ed20d63db59783306a99e22ddad113658dc6ffa4e009493375aac5e5"
     },
     {
       "variantId": "schedules.pause",
@@ -13967,7 +13967,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "dd54a6985270da9fb3d1b57673598ed4c7802410066c04a487d21f2c646f3849"
+      "receiptDigest": "afde8eed69fe2cb93e32584c42e54e8a1b6f844ab9b35ffaa7f6c8edeb2b4861"
     },
     {
       "variantId": "schedules.resume",
@@ -13975,7 +13975,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "52e6a1484f1b2aa4bb0d2aa8015afdc318d4de7654b5a6bfe1403e676ea4a9ae"
+      "receiptDigest": "56af6efdd53ace56f06a486cca6552c96b603f7c554be2b6699694ca1a22d1c3"
     },
     {
       "variantId": "schedules.run",
@@ -13983,7 +13983,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "620c02c43b7ecaf704ca5789794be0729f413d21b55afcaed17e67ba4d5ae95b"
+      "receiptDigest": "40cf3b1a1f123e6b2fa10d03756beedbbf1ac4255ea57cbd1ec7f84d34fcd5b0"
     },
     {
       "variantId": "schedules.delete",
@@ -13991,7 +13991,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "7cae889980c75f34b3256e35d5118a1c55448021db1f0a5f273194432ca37a29"
+      "receiptDigest": "4c9c31d59822b4b07d5ee3d3d3802f7d5bdf7b31b3c4009c548c78cad050ba61"
     },
     {
       "variantId": "autoreview.list",
@@ -13999,7 +13999,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "4e07646714415601da8c160982338783664cabcc9031d42912ddc6d83ab5c084"
+      "receiptDigest": "a25c491010eae2ded2c1ed7ea924829d2d049a35c620cd89130f9b9daefbf5c2"
     },
     {
       "variantId": "autoreview.ls",
@@ -14007,7 +14007,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b29877dd615f92c6d33a5b7b8dc87cf49d583557bdf5cc6012c8b1a32e28cc65"
+      "receiptDigest": "8fb39aa66259d9525bd192c4d0302107b291d067fe5fa3a6597629919e1376da"
     },
     {
       "variantId": "autoreview.start-budget-minutes-budget-tokens",
@@ -14015,7 +14015,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "5523e584326be0f3826231ad189c83b4cda3ffb17527e4e0a97fe9a5f27426f6"
+      "receiptDigest": "6a983619851a325a5a74d8b446494ded73b64e9e3ce9d99941cffb6f266c0062"
     },
     {
       "variantId": "autoreview.stop",
@@ -14023,7 +14023,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "8792e694e3cf1369ced0598ff38c45bd5edfcade7ded263a6d9f2662c6a368da"
+      "receiptDigest": "9b0b1a53b290ee4ba16c1d855a9d6ff6d64765033c5f2bcf3622b543d9165b9f"
     },
     {
       "variantId": "autoreview.arbiter",
@@ -14031,7 +14031,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c46ff0550c68ba699dbff64b4baa40c686917ac04cfa6d9ddefd253ee8a639c5"
+      "receiptDigest": "528c973836bafb42a801a6374e485f0385354b71caea5efa62f472def8d7ee84"
     },
     {
       "variantId": "autoreview.start",
@@ -14039,7 +14039,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "14241d55ec7bd3b117a52bf353f2f3a825529ca055ab3c9522eab3715a7b5458"
+      "receiptDigest": "d95d5f6f31f0f7fafa43d61ae2709f25ee91149ed5cf914749eeabebb8d02db0"
     },
     {
       "variantId": "approvals.list",
@@ -14047,7 +14047,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "60ab68f76ecea9d27accfc25b5abedd457f4f564d2a3e25698d995625b89c3a5"
+      "receiptDigest": "d093df341b6e878cb018245323353a4c7bcd5cff3570a3b1626ed31d72e02b29"
     },
     {
       "variantId": "approvals.allow-once",
@@ -14055,7 +14055,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8b7c42823c0d5a2d691a8b5eb196201d2401f3f184fe44bea126a92924ef854d"
+      "receiptDigest": "03dfc158a6c9cc810842398adfc526334b8c16f5e9ee6104fe17c9b6dc1e74ff"
     },
     {
       "variantId": "approvals.deny",
@@ -14063,7 +14063,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c6b8b5bb5c651a158c67845d93823a1e7a71584b0c9c63af8797019cda4e8019"
+      "receiptDigest": "82cb61d89dabc72c5898709a9417f6ed75ee803620dd91fa9b4c7685a5fe441b"
     },
     {
       "variantId": "permissions.list",
@@ -14071,7 +14071,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "252c00ab776a5a52378aaae4bdda011a6d3237ebc441ee59c7eca65050befc57"
+      "receiptDigest": "da754ce8aa5554417c303a3f10dba23c70480c17d70dd8be7af2d3e05aaf2028"
     },
     {
       "variantId": "permissions.remove",
@@ -14079,7 +14079,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "8c006a691970f1df3389bbce5a5cd269e9a37b654df634d907330e1e43c89118"
+      "receiptDigest": "19fcda3dfc5c2be37878c12d3decfd139370aa086c0068afa16a77b2b3ae6c89"
     },
     {
       "variantId": "decisions.show",
@@ -14087,7 +14087,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f42adcad91fd9a7dc4eecfcfc2b75d62190559721cc633bac0524301dca950a7"
+      "receiptDigest": "954b61c6dc5ea025a825711bec58d52189f2d3be5ad68f7465030d1c433f1514"
     },
     {
       "variantId": "decisions.arms",
@@ -14095,7 +14095,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "916a1182e604e5df87c3960ff9e100d9286c1bcd3588b49e42286d630653941f"
+      "receiptDigest": "11d91dbcc03c163f08394e196db4f7267df80eebbf30b91798ab3ad2f6740c56"
     },
     {
       "variantId": "decisions.reason",
@@ -14103,7 +14103,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "812f30332a677171e035ba33d4a64fcf9a0613d705402eaf19354804af6639ad"
+      "receiptDigest": "619ac1da65963ab9518eacef634950a427bddb9760974d4c712a5c70c306c531"
     },
     {
       "variantId": "decisions.change",
@@ -14111,7 +14111,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "04d6c201802b9600a9ae2fa30744a51a4e9f52dd56c6ca174b1a665b20391767"
+      "receiptDigest": "b4f01a4243b878b0cbd8cf773bc20fe12e1e297baaa5a46dadfadf7860cb371b"
     },
     {
       "variantId": "integrate.default",
@@ -14119,7 +14119,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "e7434d4f4b86abd7afcb1fb56abde17d41c340f328f7c32481484689f1703376"
+      "receiptDigest": "e1e9fc52daf2a377c9c2c8fb0ede3fd368d5cd320a9f05ea1bb55da399a78515"
     },
     {
       "variantId": "ci.list",
@@ -14127,7 +14127,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bf5e812251c45f5485c5e2dbcdf8ab4b38d7f37e57ab246c6e4060e9b966d92a"
+      "receiptDigest": "70745766e524ff6737ce3a18ef85de20e84e2a6b8c406f629a363982f84d2b40"
     },
     {
       "variantId": "ci.detail",
@@ -14135,7 +14135,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "b292bf830ce8b1fdf6e5865a2c8e04c2a2d11b8c9342222b9d7953c2c37906b6"
+      "receiptDigest": "745d5789378830d8770fc771a27ac35312fd5dfe8296bca5a7b2bf14f01f6913"
     },
     {
       "variantId": "ci.triage",
@@ -14143,7 +14143,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "5e7340ccfbb7acaeaf6faa17aa0e5722661d736ed6e8d12fb0cdff5d8707a40f"
+      "receiptDigest": "7f5751a120cc58f062b5caa27c43f8753d4ec4e3d9049e1b32cac82dcc3eed42"
     },
     {
       "variantId": "ci.retry",
@@ -14151,7 +14151,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "3892dc828f022c54660301312a02d6c80ac75babe7d30ff91b336ed242477818"
+      "receiptDigest": "329b272c5297d7f523feafca27fbafbb2e89cbf52fca56e306ce56dcf26e8532"
     },
     {
       "variantId": "conform.setup",
@@ -14159,7 +14159,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "15b4933a54b07cc25e5a501ea0256fa64b7a5c770762eb032ef9ea649ed0b767"
+      "receiptDigest": "c0ba1acf15d0750e0de9a4e9816fb936d1378f7846f3cbf635e50d8799b044a9"
     },
     {
       "variantId": "conform.reference-select",
@@ -14167,7 +14167,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "6a5a9e956825750bdfae2eff41f6bfe8ba1b30d054b1f552e5388acacc80a5a8"
+      "receiptDigest": "4fd7b087122375106450ead51e349cc7564e67c75d6583f50751287b5454cb7e"
     },
     {
       "variantId": "conform.target-diff",
@@ -14175,7 +14175,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "a40432c27ee0fa51c515da2f7a5b995c8bfb317b909780f6e2a768ca0f31ba7b"
+      "receiptDigest": "3da6958e2166819e789541e79d35ac10bd7312d5d7ec5392579caacfada454eb"
     },
     {
       "variantId": "conform.target-pr",
@@ -14183,7 +14183,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "8af0f19b119b89a2172e2a837a9883debe109a375e57dd0a2b56e2ab76bdab3d"
+      "receiptDigest": "caf039ec0e518c5e8f24c649069ecd2209649d2a4e23d29bea92fdab9051abb8"
     },
     {
       "variantId": "conform.target-report",
@@ -14191,7 +14191,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "a34ee7a0446c41337ec5348dceeac9d7da08769035eb098c3b0110b1c4d72458"
+      "receiptDigest": "167f6d7639555ec404f4fae74d6cf1d297ee6bb177fe4a628db18a8af8949f62"
     },
     {
       "variantId": "conform.run",
@@ -14199,7 +14199,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "4d81c50e08099ba9a2eab08756cccce6d73144d61e9d2b40793772822b93dc73"
+      "receiptDigest": "8cd5d62b4288751012d21acaf38a19fafc7831d4e8fc17bdef812bfd56fd7ea6"
     },
     {
       "variantId": "conform.clause-detail",
@@ -14207,7 +14207,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ece6d46412f4e962c0e9762a88f6329dbeba0f9c537fa2d782e04083b70a1e7d"
+      "receiptDigest": "dabc834f0e0d20f7f990ffdb4f975234070cde86f2fb2494195a7be51dfe07f9"
     },
     {
       "variantId": "risk.working-diff",
@@ -14215,7 +14215,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "92db01f7577a34208ce1c311d1c6a9171423a4e365cae2ac626c9b7ec48d5940"
+      "receiptDigest": "d49597cad86fb2487c2ac4b08b6e649a57c4c10918d48deaf823f5eefe16b87c"
     },
     {
       "variantId": "scenarios.working-diff",
@@ -14223,7 +14223,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "614ee005e2830c975c889e4a1571afb3ffa922d6d59ed5038380fbdb948b60bd"
+      "receiptDigest": "8cb6359340cf0ed69d2f5f8d882a7f3c273bbb8b70efedcc8c2552fb43d097aa"
     },
     {
       "variantId": "jevrules.working-diff",
@@ -14231,7 +14231,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "61e070c2e29ae6d915a2bcec886fa2d79a06049f19dd4fb3611fd358a8bb27b7"
+      "receiptDigest": "7afb8c7891109978747939770c2b2d30a320d6aa4832d8f4a3898dfea610c1ef"
     },
     {
       "variantId": "staledocs.working-diff",
@@ -14239,7 +14239,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "00af58a5f6fca672095e9e31481d7deb05d8d56304d798a651af5dca93a75ec6"
+      "receiptDigest": "69ba7504afe128291dfcadc918ed99e26f6285742e3d70f0386cad09a34958b5"
     },
     {
       "variantId": "flow.origin-show",
@@ -14247,7 +14247,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "25b2f27f24c7919777600d81f54fde6b15557f5e5d63aa8f6e5d901e73302cb3"
+      "receiptDigest": "de8ffb8dbcaa5a522948cb6d34f968e199d48f49e6a87b8323f9de24472f8029"
     },
     {
       "variantId": "flow.origin-set-reason",
@@ -14255,7 +14255,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "14132a273f5ba07605a53796057dd2b3af1bbf4643a3e3894f079acf3a4ecb49"
+      "receiptDigest": "1ea1141c38a79ea031169708d989f4964ffc779493e934db6b6108e19a34b991"
     },
     {
       "variantId": "opencomments.repo-pr",
@@ -14263,7 +14263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "b8afa0fdd99450fbe8d3dbb9506ad3c11bc09f1e8342e98c67e2930210a4a514"
+      "receiptDigest": "3bacd9e4bede4b4f82d9684706028ecc7ded3212cb050f99fc3577e3fdb8116b"
     },
     {
       "variantId": "contract.working-diff",
@@ -14271,7 +14271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "fb678d90abe6bdbb513463a2a3bbd6133a6b5362858d31ccceaa1517d344033c"
+      "receiptDigest": "ffaf1ce37f688d7dc7605b60b0ba7689c8a92b34f3ecd8ef4486835ddc3da877"
     },
     {
       "variantId": "triage.latest-review",
@@ -14279,7 +14279,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "rejected/forbidden",
       "matched": true,
-      "receiptDigest": "3c6f61d1c4c9d8beec89812d8c2433dbd785f67dd607112635af89b1fd6138d5"
+      "receiptDigest": "4d9605d921acdc8be9152f8ef24be37126993b2d0b1de6994f77eb01b654b45f"
     },
     {
       "variantId": "guard.inspection",
@@ -14287,7 +14287,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "803a8ce76ed8171eb2579e7585cc2693bb3565a2d19c01027596b990097063f8"
+      "receiptDigest": "024ae5a31ed77c6c29f6733dc65922e0681499402b5b815e03768ca901c91359"
     },
     {
       "variantId": "guard.on",
@@ -14295,7 +14295,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "9b297eed90684209c35921a3be9703ed937af2fe67e97093e9d5261341bac4bf"
+      "receiptDigest": "78a764f69d39218d0068de96610f36107a730d41e76710fc58ecbe49350d2d26"
     },
     {
       "variantId": "guard.off",
@@ -14303,7 +14303,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "407c2567851cce26e1f81f9e41ab2024eed7cb82bdcb8109b513b294076cc562"
+      "receiptDigest": "e38cc71a6d5816b042257024df3a4ce33f607d97f6025d6a4cfe4fdb85cba39a"
     },
     {
       "variantId": "route.inspection",
@@ -14311,7 +14311,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ae2dd27a080c8d7a69d8dd3d0fc8a4ef0c061f5f1b9e3a49f79c147024f51abd"
+      "receiptDigest": "1ca4ef8613a95bb9bf378a35fd4407faf822fb0ae1b5ab008fe5687f8353cf09"
     },
     {
       "variantId": "route.on",
@@ -14319,7 +14319,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "0d08810b63d966427e0f613e8207fb44690db4367abbd43f89ad3bf61086d8dc"
+      "receiptDigest": "577363a4974b0f485fbb4e0d2bddcce28b13ab1d90f45cf34bd3df7ce935b331"
     },
     {
       "variantId": "route.off",
@@ -14327,7 +14327,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "89dcd26e75625c5e80fd57eacaa1df63cfab51c7f7a1881666f5db21c87fb87a"
+      "receiptDigest": "d2ccfe5ff0de229957d921f3fdeae4a622a6a4575935a485a0aed77712523dfd"
     },
     {
       "variantId": "route.set",
@@ -14335,7 +14335,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "9e8dbaca7f2773b157522955ac4919bbf415aae428ac827e2e051806badf97b6"
+      "receiptDigest": "ca39db11769fb0ade08131ba0d27aca34209d1ebf2b3d0e0f33399344e4587ae"
     },
     {
       "variantId": "editguard.inspection",
@@ -14343,7 +14343,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f76248b5bca36e269802c3d5dd0e16e7353d2475b4360841c67e5ac5fd0277ec"
+      "receiptDigest": "862c70de48607e6b19be9a212a53f250f80a97c68cec9c3b981bb453e2bc0700"
     },
     {
       "variantId": "editguard.on",
@@ -14351,7 +14351,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "f29882bee41b0717c03538300e9d40c8d30eede8fe6fdf4c2590146e67917dbb"
+      "receiptDigest": "819043883e5fc6cac8ef845cb8ba0a1d523fa9b7e6834d0233952299d6ff6189"
     },
     {
       "variantId": "editguard.off",
@@ -14359,7 +14359,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "c4478036b76d099c016c4b57a7c6b17bcf9f8f5a9f78f1f51b9305f31d7345f0"
+      "receiptDigest": "e33e21064d7f1942ef30dd547dfe8be9481a52d999a9a5fec44b762cebe0675e"
     },
     {
       "variantId": "projectctx.status",
@@ -14367,7 +14367,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "bfb846e36b7e7a490a92e529149c3ae3802932a1b3a922c82a79d8ccb681e50c"
+      "receiptDigest": "43ae43ccd59bc52ba871383c006b0af1024017173a724cba204512adad35a86a"
     },
     {
       "variantId": "projectctx.refs",
@@ -14375,7 +14375,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3f690bed3c13ed7d073b285ea376d01bc50d5a2658b323991d4f34eb372d3241"
+      "receiptDigest": "30274d3b7f8b3517ad3906bb4912088e23d4838f0efc0ed889fd713861e071c7"
     },
     {
       "variantId": "projectctx.warn",
@@ -14383,7 +14383,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "ad1a7f415c57f03a497797fced2999ce6eb58589623ab2998e8474c1669e480c"
+      "receiptDigest": "f683c479f6bd2aa4c13fb8440d65aa32b6042087b806bcd839ec441e91837daa"
     },
     {
       "variantId": "projectctx.block",
@@ -14391,7 +14391,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "d7159f347facff1eaaab9d4459292d383173c6478ecdb214528c81d6c583f899"
+      "receiptDigest": "29fdea26a0a5b0f2336ff898d1a3b5d4d33effcdf88c5eefd0f00e1e63261dcf"
     },
     {
       "variantId": "external.status",
@@ -14399,7 +14399,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3459fc0448c4f9daa202be0bbaea557f0cbba56d3c9b1b056195455beebeb859"
+      "receiptDigest": "133fc06a8dfee7705fc5c163ed0acf227b1c23f1170c80ceae75f8be0101719c"
     },
     {
       "variantId": "external.on",
@@ -14407,7 +14407,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "1fa37a0b8cab813f7cb763b7444d2f375518b490aba971ed55604a8e65ff1712"
+      "receiptDigest": "59c80ae9beccfd3103fafac741e82fa02ddd94a1364bf906734796fae4984cb1"
     },
     {
       "variantId": "external.off",
@@ -14415,7 +14415,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "da78f669f69255bcdebed484cc87a40a60e0997e0a379289f30f48ec251b67cb"
+      "receiptDigest": "7331a8b2c0a232977aab939085797239e8b54236468e61d8483f897a0719df4d"
     },
     {
       "variantId": "external-agents.status",
@@ -14423,7 +14423,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1392c28b0c06628da8142e4d60d17429d51c740a15c03d4aaa69ecd272d32ddd"
+      "receiptDigest": "c63d7064a0cb18137ba92a2fb8aaee1df7d3d8ed5a55760f87770bed60b6205f"
     },
     {
       "variantId": "external-agents.on",
@@ -14431,7 +14431,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "8f8cd8f7efac0c60042d299d4842f23db0c0d638b64d90d846d840abfe4a4cbe"
+      "receiptDigest": "d46e63f43a718d9ea41960d175837f8c060b2cb472d1436623723c5b7fcfda4d"
     },
     {
       "variantId": "external-agents.off",
@@ -14439,7 +14439,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "6e2f2f6ffaccc3690da52c9e671f676475afe974c8c3dad994c66d6557c7db77"
+      "receiptDigest": "41a8876985f9915e3716d9fd2bbf9d288d0acbacc22bbf535a470d11a2426fd8"
     },
     {
       "variantId": "external-diff.inspection",
@@ -14447,7 +14447,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "d656483434bcc1c0ade345d9854b4b36447f5b58e17853d32bbd3e16ad89a10f"
+      "receiptDigest": "b6667533049d472db641bf94bf1f45a95e09b59d68eeff0b87dcc077697f924c"
     },
     {
       "variantId": "external-diff.vendor-execution",
@@ -14455,7 +14455,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "704ae0e35b7818a595ab393106043dae4bdf3fb4c598f78675f73b4ffb7b8075"
+      "receiptDigest": "a392589ef0e2318cbe3eedf26f388e6abbdf2689cf50f00596f0fb44c756c434"
     },
     {
       "variantId": "jevprofile.inspection",
@@ -14463,7 +14463,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "99ad5227e32d5dcdbc34dbb41c6e60cf57cd7e41c4e8eab82832e93fc10dd192"
+      "receiptDigest": "8a5eaeafeeff781bd8ab141b6c655990dccd7d67e56a804b675a131c33100be0"
     },
     {
       "variantId": "jevprofile.toggle",
@@ -14471,7 +14471,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "3ab82dedf74b52f8603a2759c80a4743f7f7b15c431111e41f884663e13ae6cb"
+      "receiptDigest": "7fa7727c36bad7ce3135e25344f5105f5b9e7469b140cc626e9e7682abb23dee"
     },
     {
       "variantId": "jevprofile.apply-recommended",
@@ -14479,7 +14479,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "64ec1d4cbc8c849b248d00c64f4fc83012e2921a347e72c7464969156c1a3583"
+      "receiptDigest": "5444eb1a2c8127799f483059de5d614f705779cfe2fc38ed5b650c01dd17de75"
     },
     {
       "variantId": "mcp.status",
@@ -14487,7 +14487,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "5b3f5975549900288bfd078eec4c1cbf98ed8d1d87d4895f368889fd14aec8df"
+      "receiptDigest": "e6f0ffc15521d396fbbe6054dea6d5d3bdbd88711bac20f1a43e1c328e86d8a6"
     },
     {
       "variantId": "mcp.connect",
@@ -14495,7 +14495,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "89f8324c212e4b2effc73aa4fa4c507e9a9307b5200d544928644835847cd07a"
+      "receiptDigest": "748386f7c6a48c5c06ffd7af9b183670e8cd41e79d79e9ecb59af74089d9b088"
     },
     {
       "variantId": "mcp.disconnect",
@@ -14503,7 +14503,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "f97abba15f6655eaa6940edca0b4c09cf6964010bd241612fe137acc4179a069"
+      "receiptDigest": "e1d8b2c9878055c5926202da29ffc21f3c88c9aef9baf845cf3a15e1c014c696"
     },
     {
       "variantId": "mcp.trust-list",
@@ -14511,7 +14511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8850355ef756acaa13940c4b8bee349e01cb6f94f2dada5979a17dbfec648a59"
+      "receiptDigest": "33f76fe1180528d772832c9cede34af41fecee6e30516f03d1fd8477b6c8afc4"
     },
     {
       "variantId": "mcp.trust-revoke-fqn",
@@ -14519,7 +14519,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "9b49c5c871b67530af3fa4f48b5986bc67e8033a06cade27fee8fb6c94f6972a"
+      "receiptDigest": "be93307bfa0a501c7a0c8a5c7eb39409fe1af6bb6e1c8fb0874b4871ca885d80"
     },
     {
       "variantId": "mcp.trust-revoke-all",
@@ -14527,7 +14527,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "61e4ba2f994a8e02382e858c36018c3578ef5ad70d6ba2ecc2a48ae311e6be11"
+      "receiptDigest": "becde1c7758190314d9b76657e446b6da2b106e98a4808e65dec7e35d410e351"
     },
     {
       "variantId": "compact.focus",
@@ -14535,7 +14535,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b08a4df9c832842b27f81653872d3a4e437b4d50269e54285a43cd350e8e9730"
+      "receiptDigest": "8c2699f0d063f336aa54942d42872911666e6c72c899b22b0486290592121d49"
     },
     {
       "variantId": "compact.default",
@@ -14543,7 +14543,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "aa3cee9677b2405c8ddf525a6d910626c9232f1997172a72b194f30e509a78b5"
+      "receiptDigest": "8e83c9ee8684c106d7ea0cff4cf8c0e4bffeb6803e733139f877cb11d824e6e7"
     },
     {
       "variantId": "rewind.picker",
@@ -14551,7 +14551,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "35244bd12d1c7f0133b05bba176ab6189d72d9c726d55407f7d0d6d83f4844d3"
+      "receiptDigest": "5477bc8cc414dc4bc7ab5a140a7194e28eca88389fba13cf9227a5a6ea35491b"
     },
     {
       "variantId": "rewind.files",
@@ -14559,7 +14559,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "9d8c1e0ac76bfe45766adb36204e9a4d90d9349f833c1ad7708592260e99c880"
+      "receiptDigest": "a227afa5dcf041e1e491036e45801cc867198a4b82f0318426071d48f779806e"
     },
     {
       "variantId": "rewind.history",
@@ -14567,7 +14567,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a2ac6ad1265df85eeda248d89418db0ec104141fd6b8033f21dca12748b5bd20"
+      "receiptDigest": "3ade76b88d5b0335f99f9ac05ac2a72e64b31eec51f0367b195f8ebd2c14ac0d"
     },
     {
       "variantId": "rewind.both",
@@ -14575,7 +14575,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "aceab2058c86df16f4ad2acd8b1329ba962a9fe63dcfd4ff165963974b02ab7f"
+      "receiptDigest": "3c6cd6a2def63ce613fc7716ea801ed7c2c03ca892eeddf57fa0dc19d74311bd"
     },
     {
       "variantId": "rewind.preview",
@@ -14583,7 +14583,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "053a970c5b6367b1a987778c20ad01ac4e7e6adf68e254aad4153fbd07f34695"
+      "receiptDigest": "c2c2e1220b90b302a8f223f56cff183d98d223110889bc47976df3d3d427674f"
     },
     {
       "variantId": "rewind.apply",
@@ -14591,7 +14591,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "5915da8dd1354d625e626bffca0018e48ed2e4a729e961da34bef752362eeef9"
+      "receiptDigest": "dee7b4f011e93bc571653197bafe22a398a280b7b65f2637938a830cef4868d6"
     },
     {
       "variantId": "theme.name",
@@ -14599,7 +14599,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "3d3de645afd42f33045452d083cc8a65577177700978194a28471e3840b79154"
+      "receiptDigest": "0524aa4c54627346bbc07147f14a371c6af1c2c7a002524265460fd9866d4849"
     },
     {
       "variantId": "settings.read",
@@ -14607,7 +14607,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "fa1e3c2fde7c973ccf61b5f555d463cb1f8d8cfc9ed4f45a1fe81eef69208a4a"
+      "receiptDigest": "4d7d06ea735d2678dc59a5b4b0c17253d066cca2449cc133b8c0d9783094a0d3"
     },
     {
       "variantId": "game.seconds",
@@ -14615,7 +14615,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "bb58328ff3765317046b6ba508ff1ee0f1e444d04ba44c44db13083480f7b151"
+      "receiptDigest": "df174895fbc0268f1f971d659ee4c710399479fe3d654f7696465bb3daae6bf1"
     },
     {
       "variantId": "mode.show",
@@ -14623,7 +14623,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "25d90299feecb0b364bcd959c01da30f5667ca80622d12395edf9fae3aa7249b"
+      "receiptDigest": "7807f1ccdb5fe30ee2833bfff1a54601044458b2887bb0efb535e0b6bc945c26"
     },
     {
       "variantId": "mode.ask",
@@ -14631,7 +14631,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "3287f25d093dc06c8fce725092e44c752d40f105259aad59ee2ac2ae553a1b5b"
+      "receiptDigest": "6e69150f5cfae7e599d01497edab3bcd3e8ed726e30dfd4541368dc9f0fa8cca"
     },
     {
       "variantId": "mode.trust",
@@ -14639,7 +14639,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "20d4b2d38ee9f290bd2c1dd930ad01d553b1e8ac2136e3ba05fdc560893445e7"
+      "receiptDigest": "5eca93fd7d0e55ebe75ae8d65452a0bc69e476ff64e32a965e7e29ba6ea61d2b"
     },
     {
       "variantId": "mode.auto",
@@ -14647,7 +14647,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "applied",
       "matched": false,
-      "receiptDigest": "3897330b7fe95fbd24641407c61318a96cf618e74c280eed2580c6b8ac7865bc"
+      "receiptDigest": "070f91c69ecc5484c9a51559ab1a2405968c33b9fa8a6cf018a26f40c3ad5594"
     },
     {
       "variantId": "reasoning.show",
@@ -14655,7 +14655,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8bd7cd1e4fc3e36e7cdd2894791938afcd6a2dce7378de2fce0a3aff2c74d1f6"
+      "receiptDigest": "77f76126f323471868707a4cfa8822526b66b50560a422e1e1b4e08fb1fc8427"
     },
     {
       "variantId": "reasoning.off",
@@ -14663,7 +14663,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "9e40218ceacedbbdedbbfd956c7bb8e162a779e388aa2b83dfaa496c9730af2b"
+      "receiptDigest": "2e04953cb37964eb4fe0be09c08586234068ce4c34157ad32ae465d42e6dd8b0"
     },
     {
       "variantId": "reasoning.minimal",
@@ -14671,7 +14671,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "50745e463e97fd96484b2954ee5c5fd2dc8d59c624fce35c47cca724d78d10f2"
+      "receiptDigest": "50d3508c9234d1284d1375fcce96892a52c5b7b5c26f415067e33d52e3f48576"
     },
     {
       "variantId": "reasoning.low",
@@ -14679,7 +14679,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "9378599af57b07a5b48dce7569a58b7a62128107057fcc56e9c831d303366844"
+      "receiptDigest": "cf6a559e636e7bb2316004ce4e21281163751acc725f8ce91ed9db1ae7ac4bd9"
     },
     {
       "variantId": "reasoning.medium",
@@ -14687,7 +14687,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "198093c6e1cb5edb361acfed89f4a6eebc693ad823d19313940d3c4100b9e095"
+      "receiptDigest": "bd8ec14a2c77f0ffd0f25b42318d2bc8a189ead84db8d1283976cfcd7790eeee"
     },
     {
       "variantId": "reasoning.high",
@@ -14695,7 +14695,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "b6a28f36ebe46649014a3f1c5dcff71737a4940f554bfe364ba2d517f0def7da"
+      "receiptDigest": "995476b164a4372657ce22e0e0960b71d94c430016930ac5d2a43da9e7e49f57"
     },
     {
       "variantId": "reasoning.xhigh",
@@ -14703,7 +14703,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "072809a2c125f4bbbf82bfc5c747f861a75bc456259a17560aee85d5bfe3228c"
+      "receiptDigest": "298daa52fecbaba860c840ca4ec8fd3d0c67968d286f762d6df4cc4a960f2b06"
     },
     {
       "variantId": "reasoning.max",
@@ -14711,7 +14711,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "a59ef340fcbf53812a63954dd407646042eb4cdbbb4bbef1f43a8cc9c8e943f1"
+      "receiptDigest": "3637efa4d228b5589eaea103f5d63662384b4a46228a32165e84c5a03679f64f"
     },
     {
       "variantId": "plan.show",
@@ -14719,7 +14719,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "1d66a6362d54e60ced9884c69563ae40e91e38ca204619d1ca9274a67689bcf2"
+      "receiptDigest": "7eb209fcdda75007753d1399575d189c43fb4e8849e9a5565ca77c1fd57b4a84"
     },
     {
       "variantId": "plan.on",
@@ -14727,7 +14727,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "858fde826650abc0e5d787a7cf89b15a2c6eeded6279254117cded6169088a4b"
+      "receiptDigest": "0171bcf45e354889c7d9059063f6bcb38534d39593381cbee6a108115e2fa67f"
     },
     {
       "variantId": "plan.off",
@@ -14735,7 +14735,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "829a8276fdae91493096898ce09cc4e13f12d86470a576b5b81163e2026d4f6e"
+      "receiptDigest": "28ba1f27418cd9ad799b90baf3550079f3c49dcfc0ed0cf9462c1d23c8b8766c"
     },
     {
       "variantId": "plan.set",
@@ -14743,7 +14743,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "b561bc9fad501612f5a7596b28212f6675baa3ccb65769495e62f85491472f12"
+      "receiptDigest": "9ae706c2afc25ba29983ca329d0665f94432ffcc3e60104be9c9d2acd1a13394"
     },
     {
       "variantId": "clear.default",
@@ -14751,7 +14751,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "80bacd37edb3812605cb678ed7f088f762aac31a34a60032bb3a3705c4dde5cd"
+      "receiptDigest": "60b23fc6fd130f59ab262eedbef33aead383bd5d887768dbdc645521d6596295"
     },
     {
       "variantId": "interrupt.default",
@@ -14759,7 +14759,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "fc610b09575d66ae7dc67e5454b2d302b865c55b22b7933e473e942f633a9069"
+      "receiptDigest": "18373dc8e8a7f0c2b978235fa166f8c37b71080b9700d06fbf541231a334ab92"
     },
     {
       "variantId": "queue.remove-N",
@@ -14767,7 +14767,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "385f66b545a435c21de7059c4ee527ced8df81dd26216f75715f08f1447816b2"
+      "receiptDigest": "412c00cc91dae3fe917133846955fc76f8949a3dab1b538300afa75ae8f8e46b"
     },
     {
       "variantId": "queue.edit-N",
@@ -14775,7 +14775,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "969b779e2e3746433246282f9f61eaecbc0304808ee5b826e2781922a437c1c5"
+      "receiptDigest": "17992eed41a01554a606369c4bed2eba54ebab55577cbfd8c586478c8d1f9c24"
     },
     {
       "variantId": "queue.force-N",
@@ -14783,7 +14783,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "6a7337b4b1bf5f319ca92d9366e2ec0472aa7fa6b3738cb8af9c7846cd3f64a3"
+      "receiptDigest": "016155f1b9a15d63ea1f2ba66520fa2aab2c38cee0473c8911229f8a727e61d9"
     },
     {
       "variantId": "delegate.agent-task",
@@ -14791,7 +14791,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "rejected/forbidden",
       "matched": false,
-      "receiptDigest": "58c2b8ade1813e6c48ac216227a6cf8a04a5d3091b04ad445bfb142134d209df"
+      "receiptDigest": "96f2217a672f60f7289f17d962e90eb368d8161557f2cd23e65ce879025def87"
     },
     {
       "variantId": "tasks.list",
@@ -14799,7 +14799,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6b1f7760a6c0c3c23e0a8adce5339e813438cbd6040dfbe1e040c91d875be045"
+      "receiptDigest": "9b9ac2f849786483a2fd14f8c2ee73e4d0d7636c2c9c98ddb8c72a033a2c6a07"
     },
     {
       "variantId": "tasks.output-task-id-cursor",
@@ -14807,7 +14807,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "a275c5a6dae5372902d7c6dde696565c75eb7e54283fd42dacc7f61d4b2235f8"
+      "receiptDigest": "43fe77aae37bf5907388ad9dfa790f0ac83354e0c5710a8983e17a0980709df7"
     },
     {
       "variantId": "tasks.kill-task-id",
@@ -14815,7 +14815,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "f7dae050041da8abc114ce75e24b8bd4fa8dadc55a7209979fca76587036afe6"
+      "receiptDigest": "72a38c83a2f2da7f2de6e7c657de03ab4dac4614313cca67b44c9492ebb87357"
     },
     {
       "variantId": "tasks.output",
@@ -14823,7 +14823,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "8ebde8da3dc6c641ed699d263f7a897063eca1c42365e5c693fe3c0b6cc93646"
+      "receiptDigest": "a6bfd23b1007efe060020f650b4e7cdf9528afb19d473504be715bee33514191"
     },
     {
       "variantId": "tasks.kill",
@@ -14831,7 +14831,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "cf5a2834189bc0dbd8c64f31b7faa02775fbd24b64257450a12d9e928d21374c"
+      "receiptDigest": "f7b65b28d77a318ea75017cfb03119c8271741aecdca1c7db4c15cc5a73a5a57"
     },
     {
       "variantId": "demote.task-id",
@@ -14839,7 +14839,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "dcf0c09329941dba02c579194f2849cdb6c5aed9826ffa7e6005bbbe6268209d"
+      "receiptDigest": "92b8876c44719b54a789baf4271cc6e5df96538a3089a8c5dbb2c74ee672fd54"
     },
     {
       "variantId": "bus.modal",
@@ -14847,7 +14847,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "db93fd1dd22af3ea044a69ad3ee7573b611987b30ec2c12828f3ae8e22c84836"
+      "receiptDigest": "cc5a44228c9df31e917cd99f462d14ff938d80a1613ed2c17952f933a0caf4a8"
     },
     {
       "variantId": "bus.-name-text",
@@ -14855,7 +14855,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "14ec784bd3da1bcc8578ce439513178911ab258c5fef32bce51304acafaf67b8"
+      "receiptDigest": "d420b1033e325ffed13806c5287eb411cfb079b5bb8fddd6faa541f29f4af008"
     },
     {
       "variantId": "bus.send",
@@ -14863,7 +14863,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "b067b89203c3d580671972e4ae8dab3b673e475e636b310ad76518edcbef90ce"
+      "receiptDigest": "812d7f9175ab15fe6660c8176fa5aadc9dde652751d571d240c72d2866ff6c21"
     },
     {
       "variantId": "bus.ask",
@@ -14871,7 +14871,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "2c8c7e066458356d74bb2a04c67f6c4fb0e8de5a1d978e3302f2bf883a7e2288"
+      "receiptDigest": "ae70b134b576750a48e3f0ab2688fbf67a5fbea46ed86cd93baeff8bf88bbd26"
     },
     {
       "variantId": "bus.reply",
@@ -14879,7 +14879,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "070a4d6bd3817611baeb74859eece08cf4e29d63674427c896a94b04014fe028"
+      "receiptDigest": "335374575fea1d57e0a03c4d6bf4b2ef39c51261b3fec00b3d477abcdf016462"
     },
     {
       "variantId": "bus.name",
@@ -14887,7 +14887,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "2f8f7b6dc5e906b4b66d35e556a4174a3f1540b19f693dd106e5be3f1d2c7d37"
+      "receiptDigest": "b305987931b96ed56d83fec03225ae00c0b913a1b00555654e5cf55a6aaa6105"
     },
     {
       "variantId": "bus.pause-scope-ttl",
@@ -14895,7 +14895,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "5a02d101e2b90f9afe64e7435aaa9d025ab08dac075d48de04c25c0be20855ca"
+      "receiptDigest": "1b1c759926ca9735726c2224f15602463b9dd37209224c84c309627bdd13c346"
     },
     {
       "variantId": "bus.resume",
@@ -14903,7 +14903,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "b2f425d6b07cc984ec80c09daa55303ac59d3ef4eafc181568ffb8a3f53e6916"
+      "receiptDigest": "f2ac65bfd0bf04a000f383de34c939fd3c9546592976dab206c6fb6878d59e3c"
     },
     {
       "variantId": "bus.override",
@@ -14911,7 +14911,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "cf179985a7136df82b1caed22814a04040b5fe4fc787ab39451ab265db8df75d"
+      "receiptDigest": "9d76ce627dada5cc7672f48727805e37f026c514b2cd9d2e439f3d44e173721e"
     },
     {
       "variantId": "bus.pause",
@@ -14919,7 +14919,7 @@
       "localOutcome": "confirmation-required",
       "headlessOutcome": "confirmation-required",
       "matched": true,
-      "receiptDigest": "515318791a9cd28b94e4ba1ab6cae0e1a0379857f58305b7e0931ae72b4cf1c4"
+      "receiptDigest": "14d4b9976f21a38575e2ccbceea48ec8d99111ea2bc0ed4e0878db489ccb4b5c"
     },
     {
       "variantId": "exit.default",
@@ -14927,7 +14927,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d3d0a2d0a540d4cc22340bcc7b345c4ae2301e61619983a159424818e8813a50"
+      "receiptDigest": "a584313f210f50b7fd2f75ffc1ef25f955b80757c79bb47ae2b69285c4cc0e57"
     },
     {
       "variantId": "exit.quit-alias",
@@ -14935,7 +14935,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6d66dd847550343b45bf94f3132bb0813540b003cebc3aecdcf66528c4e9d266"
+      "receiptDigest": "b181bf7c0cda9b85ada80bed9623ee95463120ae0047e07045f966d0ad22aa24"
     },
     {
       "variantId": "status.questions-list",
@@ -14943,7 +14943,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "d8d7d6e6399b08f25e12b1622b36dfcdb95402634ae538f4dd8bb66e2b2829c9"
+      "receiptDigest": "b06a0d7af5650e30cf387d54fde7611d1231df360c17198f396c61fbd64e0de5"
     },
     {
       "variantId": "status.questions-answer",
@@ -14951,7 +14951,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e5b59d26dca9e631fd75e8902b9bb89c6a92b8c5ffda07a4c9a7a6c852fc3708"
+      "receiptDigest": "5496c1b9b7f50402d88ca80899fca6fcd12a81fdcece8e2b3f98b9894a3502f2"
     },
     {
       "variantId": "flow.origin-summary",
@@ -14959,7 +14959,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "771f3171f346e0dc593375724fe47aa68f87c86e46a0c0f1a27aaeaa48e5409e"
+      "receiptDigest": "2ac5cad0090e9b35e07c0bce2701b93d462413e5942f683fcd9fe213b3c37f79"
     },
     {
       "variantId": "flow.origin-set-reason-quote-source",
@@ -14967,7 +14967,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "1b26030677992519dbf9e6b7c7fd0bb44f9f99aaa6fa70de77501f8735ed6548"
+      "receiptDigest": "2ca763b39110f28d4bdca5e882d2d7b0c74f3cbc3721fef75db8a73ff6d45503"
     },
     {
       "variantId": "setup.execute-init",
@@ -14975,7 +14975,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "719ae14dc52209320be042b5316b1f39a4e74aaf1dcb9a4acb1ca9287c08c01a"
+      "receiptDigest": "c2b01ba63ce4034d1562a0dcfe411750244f30b1146cfe2a17343388379b4904"
     },
     {
       "variantId": "setup.execute-refresh",
@@ -14983,7 +14983,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "c8279b6637d1408a18b26ec16c59a76eccc37b25cbbd07b899bdf610332a4bcd"
+      "receiptDigest": "f5c1e4a54cbac4fe48f47af9f5b314a2aa0ce24ae5b04a824153e06dd524831f"
     },
     {
       "variantId": "setup.execute-repair",
@@ -14991,7 +14991,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "2543e2708a64b800c80bea5af8ea82fd0d157a697fbe3e14b3838cb587893fe0"
+      "receiptDigest": "e3f0c2ca27dad118a7b7d6836678da012ebacafe70d74e126a200de219f2fcbe"
     },
     {
       "variantId": "mode.save",
@@ -14999,7 +14999,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "4af34b12b1561bf22a75d4bfee682bf45acc7f0e5a5f7c9cd24122601a023602"
+      "receiptDigest": "1b443a2d7c819c900fa234b0be2f7a3db96f8df1ffec6e15a3e45e2029fa5022"
     },
     {
       "variantId": "mode.clear",
@@ -15007,7 +15007,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "31748b0806d0b2c3af52a6bb719c0cf538e769d6c982f6c36503c5bd358c9b64"
+      "receiptDigest": "64dc70792e7a3e82d401f07150f580d0ecd1f7f2c847075f9dfd50777dce7b03"
     },
     {
       "variantId": "goal.auto-rounds",
@@ -15015,7 +15015,7 @@
       "localOutcome": "queued",
       "headlessOutcome": "queued",
       "matched": true,
-      "receiptDigest": "ff2fb7b42daaed3b9a0e871215c30366633f3b0f31311bbf3110c7f0b80e5779"
+      "receiptDigest": "c9e3de661312db4e126c873ea63d746ef80e5e9cc9d379121b9fdbcd41f1abf1"
     },
     {
       "variantId": "queue.list",
@@ -15023,7 +15023,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ec16fab2ca70e72ded7ecdb0d7708cacb3906e2a1aa6ec6c5794f4dfedb879d1"
+      "receiptDigest": "e5edd2ce7dbb0f6e6afa6f6be90b7a73bf229d844f9be138d1c13c51705c1854"
     },
     {
       "variantId": "queue.edit",
@@ -15031,7 +15031,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d0862872e19fb8f4ba4f3b90d549e997779e0850a77ea8ccf1033e130fd75a6f"
+      "receiptDigest": "ff12cf86e18fe5b34c7a91d103c898be89449f345159a912b469fc41d6298a5e"
     },
     {
       "variantId": "queue.remove",
@@ -15039,7 +15039,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6da6fecc4caf330779a4dd9505a03d19973a9286bebd70884897b7b006e0d28d"
+      "receiptDigest": "623194694e450bb11fa0de56aefa0ed16ce7124c66c6f3bdfeed27444e287f77"
     },
     {
       "variantId": "queue.force",
@@ -15047,7 +15047,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "1bd43b9a65e4c3f4374f86702ed71912ea0d29957a549a1ae0051e8456c222b1"
+      "receiptDigest": "db92269a67c692264a112a197e880525bc9d26ca24098bef50b75375d1fec121"
     },
     {
       "variantId": "guard.measured-details",
@@ -15055,7 +15055,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ee27347bd5045d9039d347b96363936351cc4b2e8291ed558f4395c1e36e44f2"
+      "receiptDigest": "16c320141cef769c234a953e0fcfdc04037e736b9356eb376f91d46d4a389a1d"
     },
     {
       "variantId": "editguard.threshold-and-recent-flags",
@@ -15063,7 +15063,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e180d7054d4d3d460f05256bf0984693677aa7787541c8118cd3df8d7e61b4f3"
+      "receiptDigest": "c863bc605669b3438bc72f73482d853de215eaf73699e3eb17068f18995b00a3"
     },
     {
       "variantId": "projectctx.last-resolve-details",
@@ -15071,7 +15071,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "ed9e41a48b64b344675c1fefce98cdec63ec8c4f011f530261ba4743245ae652"
+      "receiptDigest": "ebbc72a3360e7d3d1e866b035b39a0f59d2bfaab63d18dd068335a42e0603944"
     },
     {
       "variantId": "projectctx.reference-details",
@@ -15079,7 +15079,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0497f8f3c6d7e686a202656fa428683a387feb7a2acd483da3b50cd76b0cccbe"
+      "receiptDigest": "72b77c2b1ee4986d8c3e056363724ec49c942575a14d4cd707427c52948ee502"
     },
     {
       "variantId": "jevprofile.entries",
@@ -15087,7 +15087,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "894844da933cccf614625d7a8fe95e51f13969ba5e6fd23cb287b3b10d75f29e"
+      "receiptDigest": "a1623df80c2182abf1e0842d5d0551c34ece19e43fa03b429ed991cb18f47f88"
     },
     {
       "variantId": "routing.category-assignments",
@@ -15095,7 +15095,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "70383225e788b21d6916ff3dac345b73d4c26d2d9b9b309749f92fd2747d4e19"
+      "receiptDigest": "f185b04b7b6c4f3674dfa0bbe864c073b57a836f5f621e3deef34d3e0fbd0a27"
     },
     {
       "variantId": "flows.navigate",
@@ -15103,7 +15103,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "fa3be10abe3b13e036aa24058895e34fd53333f0e1a4ece0f2a0f72804c49546"
+      "receiptDigest": "62428a6dec8ac6196b0eb4643355da17a83de75c5e7dd4b9868c8e1ffa0f17c2"
     },
     {
       "variantId": "ac.navigate",
@@ -15111,7 +15111,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ceeb229691616072ffc006b1e49b4dd9fe7b2f88791c13109b95a744e4db821b"
+      "receiptDigest": "731dd4f841ef8b58096a9a6433b34fc24152dd242625d941fec63bfec5cb2e26"
     },
     {
       "variantId": "workspace.navigate",
@@ -15119,7 +15119,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "1243b25388e22c27b36b71958178a1101c6e980de65a658bd235fda22008b776"
+      "receiptDigest": "a7d046a94d642962f68783241cfa2e342213e3ee9082c99bd77dab3ec1ebbea4"
     },
     {
       "variantId": "review.navigate",
@@ -15127,7 +15127,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "58bdda5f9f86b4f5f780b8ff3c10e1f458e3c702b7f59478cf2d90d3d2ccc0fa"
+      "receiptDigest": "ec47a14353a79809114f8375b8c9c79f23aa12dffeab132dfb3d22671c325fa7"
     },
     {
       "variantId": "reviews.navigate",
@@ -15135,7 +15135,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "8806bcbe671a98328d6d334872dd71fdccd7e696036363056c63183fcb2b270c"
+      "receiptDigest": "3361ae8c67ab51654d3918ae1fb8e320bed3d320875e204e7e5378ab5d0a8a69"
     },
     {
       "variantId": "product.navigate",
@@ -15143,7 +15143,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "5fc1d32cccf822558b044e98f4b4a7d2003abfc26fdf014f41e1b8c789de2662"
+      "receiptDigest": "8d40bb49ce70431886ea33a4deeba50473e358de983d45eef31696c9fbb9f10e"
     },
     {
       "variantId": "governance.navigate",
@@ -15151,7 +15151,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "45398c400eceb5885c49edf9de433ccecb79b890cadc6642d996468f799bd374"
+      "receiptDigest": "9ba155c5dec132ca702da9ec8e2157f28f8e7e89ef2a087eaa5395544d4bed6c"
     },
     {
       "variantId": "triggers.navigate",
@@ -15159,7 +15159,7 @@
       "localOutcome": "rejected/forbidden",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "240a9a073081490390a4de539fbfe99595410bf178b4a5328d63c1c4849dde77"
+      "receiptDigest": "9ad981fb7fc762f90f15d1d8c24dfc7dadae21ff11f7947c967ec05e24810549"
     },
     {
       "variantId": "routing.navigate",
@@ -15167,7 +15167,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "b411a6b97d398b10d83840f1f621c58ea674d39c24123e96fcbb293fab8641f6"
+      "receiptDigest": "0b6440035a2923cdd3cbdfd9b02a1317723f7bae3bb9df7470ad3dd22761e2a5"
     },
     {
       "variantId": "guard.navigate",
@@ -15175,7 +15175,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ae2d6f7e73cd221dccf9b2d53380eed144ba92a14bbbe13d39ddec730e8daaa5"
+      "receiptDigest": "19a84c8b623f0c3321aa9a668b33f30bae4502aae43f325038de3026c65f4500"
     },
     {
       "variantId": "editguard.navigate",
@@ -15183,7 +15183,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "82244b024fbcc4763181def6fe1c789930724f1b78301c72778625b2812e0861"
+      "receiptDigest": "ca674125f372b2751eabc59fbce8201b49a1f9699bf5fc4b965084ba534426aa"
     },
     {
       "variantId": "projectctx.navigate",
@@ -15191,7 +15191,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "076c62dda04c47a238ba65b91df1373e7056a197ce9b7bf0c7b297a86bf714db"
+      "receiptDigest": "40ba657c8b16c412ece487c9d7532f650fdae3bab02350a2367f0961a9de50cd"
     },
     {
       "variantId": "jevprofile.navigate",
@@ -15199,7 +15199,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "351fa09c0e44265b7afb183e5166c07060ca0d5706c014d61038b78bc8a53864"
+      "receiptDigest": "6b5394a4588e4e376c51775b0fcb8827f3fe0d1070b6ac3bb4f4290ae51e7bac"
     },
     {
       "variantId": "permissions.navigate",
@@ -15207,7 +15207,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "2e6f878a1996c1ee076ba69699293be14ce0e45b28a5a140690eadac91ad1a46"
+      "receiptDigest": "78603ddcd0b87ecd92d794b15956e266e6b5b9eaa4fa9671b3462933b08c0533"
     },
     {
       "variantId": "ci.navigate",
@@ -15215,7 +15215,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "706cf5b3009e4c9fc85eafbeb3c2d848b7e8d5874a38b9793f430d0b1315241d"
+      "receiptDigest": "8aa44a58c0aac34c451ffc93f5b414105809238d0ca4e3e19d1dbec690551676"
     },
     {
       "variantId": "conform.navigate",
@@ -15223,7 +15223,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "b6ac23bfa54705e6ba54e1285b0f30d88fab741561ab231c02e44c995365b66e"
+      "receiptDigest": "18d6c8d3010c824294987ae78a04bde6e318810925172899ec10e63feba5c0b5"
     },
     {
       "variantId": "rewind.navigate",
@@ -15231,7 +15231,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "10f22e168e57aa89376208676f0035bb13030e3de3051fa730290f9f512dc8b9"
+      "receiptDigest": "4abb39ce82ef1fae5ec7ab5e8b6977c680a568a9c0d2871a9885120d9262481d"
     },
     {
       "variantId": "settings.navigate",
@@ -15239,7 +15239,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "7d4698fc0ff9a600cee2e7749f394b82f90345c29ce3a313b67ca85d9cd7bd16"
+      "receiptDigest": "87812c717d79a4a73fe7f54dbc5b2cbecbe43da941c77483e4e6d176a7eecda8"
     },
     {
       "variantId": "connect.navigate",
@@ -15247,7 +15247,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "df5d6e4e4f61ea4edb75786ee8de541b9e3f087666e0cda30e622f0bda5a19ec"
+      "receiptDigest": "3f280811010afe93c82520d4315a22f0cb8d9d2973c5ac20b1882a04294a93cd"
     },
     {
       "variantId": "mcp.navigate",
@@ -15255,7 +15255,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "ab1c61d1284f3808b8ae5b276f18b743157a42376bd177f0ab2fd7931f3a7d88"
+      "receiptDigest": "11b619080c802b09eb823803612e812aebcd9a2aa3bfd45c03a133adf4ee59a2"
     },
     {
       "variantId": "channels.navigate",
@@ -15263,7 +15263,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d58f8f322ef0d8226bc9273ea49a5824855492264f8fb5e2f1885e0a396122dc"
+      "receiptDigest": "0e7cccf60fed909532d46f794d53203c06efd4e19da23d6e2bde5fc2ca77efd0"
     },
     {
       "variantId": "intake.navigate",
@@ -15271,7 +15271,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "a2cdb740b3e249f5675c5f277d07aa4708389607b48b34b1345eff105035cefd"
+      "receiptDigest": "0a1c6dede004bda0e3c09bf0d39efd15cb9cb33267447f22798730e9625570b4"
     },
     {
       "variantId": "schedules.navigate",
@@ -15279,7 +15279,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "c497166c30273296e8fb5da7cdd2c165bc4e8558155530b67cdacfaf83910cac"
+      "receiptDigest": "5bc7f803082578aec446585fc2ac1135b38555325e5b668faeffdfa5c9ba09c7"
     },
     {
       "variantId": "autoreview.navigate",
@@ -15287,7 +15287,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "d4b4cfad7f988cf0add763b5fd71695e804841a35ea0f6cf23c940b316e0f519"
+      "receiptDigest": "262ff98e4393b77b3b323b29a1553c3772d3220c51563ad897d4af28feea8d56"
     },
     {
       "variantId": "decisions.navigate",
@@ -15295,7 +15295,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "54ea15141069dcf7575dede0b2e1d1ea16af08eef6bb8e032dbfb31e40cc0b95"
+      "receiptDigest": "2c1f97f66f7e86454607206240c2ae47b10dee2d29b7f678e76c479361e8fcfb"
     },
     {
       "variantId": "setup.navigate",
@@ -15303,7 +15303,7 @@
       "localOutcome": "rejected/invalid-arguments",
       "headlessOutcome": "not sent",
       "matched": false,
-      "receiptDigest": "29b4caeb46ad1c65549048f8ade30958ec2b1786490bfcb5e37ebf76d7e7e829"
+      "receiptDigest": "bfa95e763c7ebaef0ca52c99a36c44cd0eddb476ca4e0da1e503a062f97d94cd"
     },
     {
       "variantId": "ref.list",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "e4c82262e17ba23a0b8766840a41f62b106b9f59e0395e35f077a29bef134925"
+      "receiptDigest": "7935534f3ac1f4783b09c14258b54e9c927cd39968a9a6c90436ec1342e89954"
     },
     {
       "variantId": "add-ref.folder",

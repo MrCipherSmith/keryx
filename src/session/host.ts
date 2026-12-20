@@ -98,6 +98,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   const configCommandNames = new Map<string, string>();
   /**
+   * A reauthorized queued config change runs under a new operation id, yet it is still the command it replaces. Its name,
+   * read only by the reasoning choice rule: the replacement is still answered with a config receipt, as the Hub expects.
+   */
+  const reauthorizedCommandNames = new Map<string, string>();
+  const configCommandNameOf = (operationId: string) => configCommandNames.get(operationId) ?? reauthorizedCommandNames.get(operationId);
+  /**
    * Flow 550 (owner decision "only explicit"): the config's reasoning level was set by the session's `reasoning`
    * command, or changed by a config change. Only then does it outrank the model's own default; the level a
    * session starts with does not. Persisted, so a restart keeps the choice.
@@ -156,9 +162,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }
     if (saved.reasoningChosen !== undefined && typeof saved.reasoningChosen !== "boolean") throw new SessionHostError("invalid-local-reasoning-choice");
     reasoningChosen = saved.reasoningChosen === true;
-    if (Array.isArray(saved.configCommandNames)) for (const value of saved.configCommandNames) {
-      if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || !["reasoning", "model", "connect.select", "route.set", "routing.configure"].includes(value[1])) throw new SessionHostError("invalid-local-config-command");
-      configCommandNames.set(value[0], value[1]);
+    for (const [field, names] of [["configCommandNames", configCommandNames], ["reauthorizedCommandNames", reauthorizedCommandNames]] as const) {
+      const values = saved[field];
+      if (Array.isArray(values)) for (const value of values) {
+        if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || !["reasoning", "model", "connect.select", "route.set", "routing.configure"].includes(value[1])) throw new SessionHostError("invalid-local-config-command");
+        names.set(value[0], value[1]);
+      }
     }
     if (Array.isArray(saved.queue)) queueItems.push(...saved.queue.map((item) => checked("QueueItem", item)));
     if (Array.isArray(saved.queuedConfigurations)) for (const value of saved.queuedConfigurations) {
@@ -278,7 +287,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   let unwatchLease = opened.lease.onLost(onLeaseLost);
   const persist = () => {
-    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], reasoningChosen, queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
+    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], reauthorizedCommandNames: [...reauthorizedCommandNames], reasoningChosen, queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
       queuedMessages: [...queuedMessages].map(([queueItemId, request]) => ({ queueItemId, request })),
       controllerClaims: [...controllerClaims].map(([commandId, value]) => ({ commandId, ...value })),
       events: eventLog, receipts: [...receipts].map(([id, value]) => ({ id, ...value })) };
@@ -656,13 +665,17 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     let status: Control["ConfigReceipt"]["status"] = "applied"; let reason: Control["ConfigReceipt"]["reason"] = "none";
     let queuedItem: Control["QueueItem"] | undefined;
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
+    // Flow 550: the level the next turn sends under the current config (the model's own default unless the session chose),
+    // in the config's vocabulary. A change of level is measured against it, never against the config's stored starting level.
+    let inForce: Control["SessionConfig"]["reasoningEffort"] | undefined;
+    const levelInForce = () => { if (inForce === undefined) { const { effort } = options.runtime.reasoningEffort(record.config); inForce = effort === "off" ? "none" : effort; } return inForce; };
     const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
       reasoningEffort: proposed.reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
     if (request.expectedConfigVersion !== record.config.configVersion) { status = "rejected"; reason = "stale-version"; }
     else if (!routing.validate(config)) { status = "rejected"; reason = "candidate-unavailable"; }
     else if (!queued && request.busyPolicy === "queue-at-idle" && pendingQueueCount() >= LIMITS.pendingSessionItems) { status = "rejected"; reason = "busy"; publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null); }
     else if (!confirmedConfigurations.has(operation.operationId) && (request.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(request.routing) !== canonicalDigest(record.config.routing)
-      || (request.reasoningEffort !== record.config.reasoningEffort && routing.availability().candidates.some((candidate) => config.routing.candidateIds.includes(candidate.candidateId) && candidate.costClass === "metered")))) {
+      || (request.reasoningEffort !== levelInForce() && routing.availability().candidates.some((candidate) => config.routing.candidateIds.includes(candidate.candidateId) && candidate.costClass === "metered")))) {
       status = "confirmation-required"; reason = "confirmation-required";
     } else if ((active !== undefined || pendingQueueCount() > 0) && !queued) {
       if (request.busyPolicy === "queue-at-idle") { status = "queued"; queuedItem = addQueue(operation, "config", null, null); record.version++; }
@@ -670,10 +683,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     } else {
       if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
       const inheritedRestriction = restriction();
-      // The `reasoning` command always chooses, even the level in force. A direct config change (the Hub settings panel)
-      // chooses only when it changes the level; the model and routing commands carry the level over and never choose.
-      const choosesReasoning = configCommandNames.get(operation.operationId) === "reasoning"
-        || (!configCommandNames.has(operation.operationId) && config.reasoningEffort !== record.config.reasoningEffort);
+      // The `reasoning` command always chooses, even the level in force; the model and routing commands carry the level over
+      // and never choose. A direct config change (the Hub settings panel, which starts from the level in force) chooses only
+      // when it changes the level in force. One that also switches the model or routing and re-sends the stored level (the Hub
+      // header's model switch) carries the level over like the model command, so a save that re-sends the starting level never chooses.
+      const commandName = configCommandNameOf(operation.operationId);
+      const carriesStoredLevel = config.reasoningEffort === record.config.reasoningEffort
+        && (config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing));
+      const choosesReasoning = commandName === "reasoning" || (commandName === undefined && config.reasoningEffort !== levelInForce() && !carriesStoredLevel);
       const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
         commit: () => { record.config = config; if (choosesReasoning) reasoningChosen = true; } });
       if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
@@ -732,7 +749,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const commandContext = (operationId: string, effect?: SessionCommandEffect, inspection?: SessionCommandInspection): SessionCommandContext => ({ cwd: options.cwd, nativeSessionDir: handle.dir,
     inspectionMode: options.inspectionMode ?? "hub-remote", ...(options.projectContext === undefined ? {} : { projectContext: options.projectContext }),
     ...((options.configDir ?? options.dataDir) === undefined ? {} : { configDir: options.configDir ?? options.dataDir }), ...(effect === undefined ? {} : { effect, runId: effect.runId, turnId: effect.turnId }),
-    operationId, chooseReasoning: () => { reasoningChosen = true; }, questions, decisionJournal: { session: questionJournal.session, lastDecisionId: questionJournal.lastDecisionId }, restriction, ...(rewindPort === undefined ? {} : { rewind: rewindPort }), record, catalogue: catalogue(), runtime: options.runtime, contributions: contributions(), ...(inspection === undefined ? {} : { inspection }),
+    operationId, questions, decisionJournal: { session: questionJournal.session, lastDecisionId: questionJournal.lastDecisionId }, restriction, ...(rewindPort === undefined ? {} : { rewind: rewindPort }), record, catalogue: catalogue(), runtime: options.runtime, contributions: contributions(), ...(inspection === undefined ? {} : { inspection }),
     history: () => history, publicHistory: () => structuredClone(publicHistory), compact: (compaction) => { const result = compactMessages(history, compaction?.focus === undefined ? {} : { focus: compaction.focus });
       history.splice(0, history.length, ...result.context); archiveCursor = history.length; syncHistory(); return { removed: result.removed, noop: result.noop }; },
   });
@@ -1092,6 +1109,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         if (item.kind === "config") {
           const original = queuedConfigurations.get(item.queueItemId);
           if (original === undefined) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
+          // The replacement runs under the new operation id: it is still the command it was (a queued `reasoning` still chooses).
+          const commandName = configCommandNameOf(item.operationId);
+          if (commandName !== undefined) reauthorizedCommandNames.set(operation.operationId, commandName);
           queuedConfigurations.set(replacement.queueItemId, checked("ConfigChange", { ...original, expectedSessionVersion: record.version + 1,
             controller: operation.request.controller, expectedConfigVersion: record.config.configVersion, busyPolicy: "queue-at-idle" }));
         } else if (item.kind === "message" && item.text !== null) {

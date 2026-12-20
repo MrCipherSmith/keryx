@@ -106,4 +106,19 @@ describe("reasoningCommandReport", () => {
     expect(report.setLines("high", { saved: false })).toEqual(["p/m: no effort is sent — keryx knows no effort field for this model on its API"]);
     expect(loads).toBe(0);
   });
+
+  test("a model with no default of its own has none: `unknown` never poses as a level (mutant M-REP-3)", () => {
+    const report = reasoningCommandReport(reasoningCommandModelOf({ provider: answering({ high: { kind: "sent", level: "high" } }), providerId: "acme", modelId: "no-default", modelProfileDir: tempDir() }));
+    expect(report.ownDefault()).toBeUndefined();
+    expect(report.setLines("high", { saved: true })).toEqual(["acme/no-default gets high"]);
+  });
+
+  test("a profile that cannot be loaded gives no default rather than failing the command (mutant M-REP-1)", () => {
+    const failing: typeof loadModelCapabilityProfile = () => {
+      throw new Error("model-profiles.json unreadable");
+    };
+    const report = reasoningCommandReport(reasoningCommandModelOf({ provider: answering({ high: { kind: "sent", level: "high" } }), providerId: "acme", modelId: "m", modelProfileDir: tempDir() }), failing);
+    expect(report.ownDefault()).toBeUndefined();
+    expect(report.setLines("high", { saved: true })).toEqual(["acme/m gets high"]);
+  });
 });
