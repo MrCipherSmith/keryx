@@ -188,3 +188,35 @@ Operator decisions (verbatim answers):
 - 2026-12-20T19:03:08.143Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19) — the PR waits for the round-4 fix lanes
 - 2026-12-20T19:03:08.473Z - task-attempt: T20: started (attempt 1) — lane F dispatched
 - 2026-12-20T19:03:08.834Z - task-attempt: T21: started (attempt 1) — lane G dispatched
+- 2026-12-20T19:24:09.699Z - task-done: T20: Round-5 fix lane F: hub-web save chain always ends, touched pick always sent, offered levels mirror routing.validate, reasoning sent with reject, deterministic waits (review-highload-w1:F-001, review-logic-w1:F-001, review-architecture-w1:F-001, review-regression-w2:RR-201 panel side, review-testing-practices-w1:F-001 and hub-web minors)
+- 2026-12-20T19:54:08.278Z - task-done: T21: Round-5 fix lane G: forced level only for a fresh ConfigChange, refuse a level-only ConfigChange, refuse a disallowed busy policy and keep the Hub from stalling, shared rule and reader, host test gaps (review-highload-w2:F-001, review-logic-w2:F-002, review-regression-w2:RR-201 and slice-02 minors)
+
+## Review round 5
+
+Package reviews/2026-12-20-branch-origin-main-r05, delta 343ccb591..1a8ec58a9, 27 scope files.
+- 20 reviewer dispatches across 11 lenses: 45 findings (10 major, 22 minor, 13 info).
+- Tests at head (verify-run): bun tests-to-run 377/0, the 10 changed bun test files 247/0, hub-web 767 pass, AC9 checks exit 0.
+- Execution: raw/review-verifier-r5.txt confirms 9 findings (root A and root D), raw/review-verifier-r5b.txt confirms root B with a real Hub, bridge and host where the host is head minus the host.ts:1165 refusal.
+- Premises (raw/review-premise-r5.txt): all 32 major and minor upheld, none held for the owner. Hub at head with a machine on main is a supported pairing: one protocol version (v2), no minimum machine release, update order "Hub first".
+- Mutation, slice-01: 61 mutants, 36 killed, 25 survived (6 equivalent, 19 real test gaps). The round-4 survivors M4-HUB-14 and M4-HUB-15 are now killed.
+
+Roots:
+- A. The Hub panel save chain ends on a signal that does not prove the config change is dead, and the operator's pick is then never sent.
+  - A1: a transient refusal of the card answer (409 stale-version and 409 session-busy, both caused by the panel's own lease renewal, and 413 quota-exceeded) is treated as final.
+  - A2: the expiry timer fires after an accepted allow-once, because the Hub keeps the original operation at confirmation-required until the machine's receipt.
+  - The test fixture moves the operation to queued on confirm, which the real Hub never does.
+- B. Mixed versions wedge the queue. The Hub invoke route forwards a `reasoning`/`model`/routing invoke with queue-at-idle, an older machine queues it as a config item, and the Hub at head skips projecting it. The item can never be delivered or removed, and the session refuses every later turn and config change.
+- C. The save chain sees a suspension only when the config version moves (restart, admission refusal, close, re-claim leave it waiting).
+- D. A draft that fails validate for a reason other than the level (fallback outside the set, digests, profile, availability) is reported as "the models share no reasoning level".
+- E. One rule, several copies: level admission (panel, routing.validate, Hub candidates()), the busy-policy rule (host and Hub), lease liveness (panel and useController).
+- Test practice: the card-expiry case runs on the real clock (review-testing-practices-w1:F-001, major).
+
+Operator decisions (verbatim answers):
+- Scope: «Major + minor (Recommended)».
+- Root B: «Отклонять + показывать (Recommended)». The Hub refuses at its invoke route a queue-at-idle invoke whose catalogue entry does not allow it, through the same shared rule as host.ts:1165. An item an older machine already queued is shown in the Hub queue and can be removed.
+- UX-104: «Чинить в раунде 6 (Recommended)». In the forced case on a session without a `reasoning` command the selector stays active, because the level goes in the ConfigChange as the forced pick and the command is not needed.
+- 2026-12-20T20:40:37.533Z - task-added: T22: Round-6 fix lane H: Hub panel save chain ends only on proof the change is dead (transient confirm refusals, accepted allow-once), suspension outcome, real cause for non-level validate failures, one level-admission rule, UX-104, test gaps (review-highload-w1:F-001, review-frontend-w1:F-501, review-degradation-w1:F-001, review-testing-practices-w1:F-001 and hub-web minors)
+- 2026-12-20T20:40:37.887Z - task-added: T23: Round-6 fix lane I: Hub refuses a disallowed queue-at-idle invoke via one shared busy-policy rule, a misfiled older-machine queue item is shown and removable, host test gaps (review-highload-w2:F-001, review-architecture-w2:F-001, review-logic-w2:F-001, review-regression-w2:RR-301, review-degradation-w2:F-002 and slice-02 minors)
+- 2026-12-20T20:40:40.887Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21) — the PR waits for the round-5 fix lanes
+- 2026-12-20T20:40:41.249Z - task-attempt: T22: started (attempt 1) — lane H dispatched
+- 2026-12-20T20:41:35.108Z - task-attempt: T23: started (attempt 1) — lane I dispatched
