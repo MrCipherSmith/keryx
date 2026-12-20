@@ -139,6 +139,11 @@ export interface CallbackDeps {
   onEvent?: TelegramEventSink;
   /** Test seam: the process that turns a voice note into text (`kesha`). */
   voice?: VoiceDeps;
+  /**
+   * The assistant service owns the chat (ADR-0002): a message is queued for it even while its chat process restarts,
+   * instead of being refused as "not open in Keryx Desktop". Absent: only an open app chat takes messages.
+   */
+  chatService?: boolean;
 }
 
 export interface SweepReport {
@@ -682,9 +687,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       ...(project === undefined ? {} : { project: project.root }),
       ...(session === undefined ? {} : { session: session.id }),
     });
+    /** A chat takes the message: the service's (queued while its process restarts), else an app chat that is open now. */
+    const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
-      const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatListening(deps.dir) ? NOT_OPEN : undefined;
+      const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;
       if (refusal !== undefined) {
         await say(escapeHtml(refusal));
         return;
@@ -708,7 +715,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
       // Nothing is downloaded for a chat that is not there to take it.
-      if (!chatListening(deps.dir)) {
+      if (!chatTakesMessages()) {
         await say(escapeHtml(NOT_OPEN));
         return;
       }
