@@ -1465,7 +1465,10 @@ session state and still see recent context about the busy main turn.
   then the model's own default effort outranks the level the session started
   with, clamped to the nearest level the session's model publishes, and
   `reasoning`, `/settings` and the Hub panel show the level the next turn
-  sends.
+  sends. A default that reasons is clamped only to a level that reasons (a
+  `minimal` default on a model that publishes `none, low, …` sends `low`, never
+  off); on a tie it takes the lower level. A routed turn uses the default and
+  the levels of the model it was routed to.
 - Each native provider maps the requested level onto its own knob and clamps
   a level it does not support to the nearest one it does, rather than
   sending an unrecognized value:

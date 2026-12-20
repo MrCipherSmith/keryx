@@ -65,8 +65,10 @@ export interface SettingsSnapshot {
    * `envWinsOnRestart`: the session's own choice is in effect, but KERYX_REASONING_EFFORT
    * is set too and, below a session override only, wins again on the next start.
    * `modelWinsOnRestart`: the same, with the model's own default effort in its place.
+   * `keptWithSession`: a native or Hub session, whose `reasoning` choice is kept with the session across a restart
+   * and is never written to the saved default.
    */
-  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortTier; envWinsOnRestart?: boolean; modelWinsOnRestart?: boolean };
+  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortTier; envWinsOnRestart?: boolean; modelWinsOnRestart?: boolean; keptWithSession?: boolean };
   thinkDisplay: ThinkDisplayMode;
   theme: ThemeId;
   jevProfile: { on: number; total: number };
@@ -101,15 +103,18 @@ function neighbour(current: ThemeId, step: 1 | -1): ThemeId {
  * a turn ranks session > the model's own default > KERYX_REASONING_EFFORT > saved. So a
  * press is lasting only while neither the model's default nor the variable is set; with
  * either, it wins again after a restart and the row says so instead of claiming `saved`.
- * `config` is a native session's own starting level, which no ShellConfig holds.
+ * `config` is a native session's own starting level, which no ShellConfig holds. A native or Hub session
+ * (`keptWithSession`) keeps its `reasoning` choice across a restart and saves no default, so no restart claim applies.
  */
 function reasoningScope(reasoning: SettingsSnapshot["reasoning"]): { scope: SettingScope; detail?: string } {
   switch (reasoning.source) {
     case "session":
+      if (reasoning.keptWithSession === true) return { scope: "session", detail: "chosen for this session; kept with the session" };
       if (reasoning.envWinsOnRestart === true) return { scope: "session", detail: "set this session; KERYX_REASONING_EFFORT wins again after a restart" };
       if (reasoning.modelWinsOnRestart === true) return { scope: "session", detail: "set this session; this model's own default wins again after a restart" };
       return { scope: "saved", detail: "set this session and saved" };
     case "model":
+      if (reasoning.keptWithSession === true) return { scope: "session", detail: "this model's own default; the session's reasoning command overrides it and the choice is kept with the session" };
       return { scope: "session", detail: "this model's own default; a choice here lasts this session, the model's default wins again after a restart" };
     case "env":
       return { scope: "session", detail: "from KERYX_REASONING_EFFORT; a choice here lasts this session, the variable wins again after a restart" };

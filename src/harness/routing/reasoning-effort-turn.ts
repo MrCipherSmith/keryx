@@ -51,6 +51,9 @@ export function decideTurnReasoningEffort<E extends string | undefined, S extend
 /**
  * `level` itself when `allowed` has it (or names nothing), else the nearest level `allowed` has, the lower one on a
  * tie. `allowed` speaks the session protocol's vocabulary, where `none` is off.
+ *
+ * A level that reasons is clamped only among the published levels that reason (owner: «Вверх до low»): `minimal` over
+ * `none, low, …` is `low`, never off. It is off only when the candidate publishes no level that reasons.
  */
 export function nearestPublishedLevel(level: ReasoningEffortLevel, allowed: readonly string[] | undefined): ReasoningEffortLevel {
   if (allowed === undefined) return level;
@@ -58,8 +61,11 @@ export function nearestPublishedLevel(level: ReasoningEffortLevel, allowed: read
     .map((value) => REASONING_EFFORT_LEVELS.indexOf((value === "none" ? "off" : value) as ReasoningEffortLevel))
     .filter((rank) => rank >= 0);
   if (ranks.length === 0) return level;
+  const off = REASONING_EFFORT_LEVELS.indexOf("off");
+  const targets = level === "off" ? ranks : ranks.filter((rank) => rank !== off);
+  if (targets.length === 0) return "off";
   const wanted = REASONING_EFFORT_LEVELS.indexOf(level);
-  const best = ranks.reduce((closest, rank) => {
+  const best = targets.reduce((closest, rank) => {
     const distance = Math.abs(rank - wanted) - Math.abs(closest - wanted);
     return distance < 0 || (distance === 0 && rank < closest) ? rank : closest;
   });

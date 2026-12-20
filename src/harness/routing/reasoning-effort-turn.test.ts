@@ -151,6 +151,8 @@ describe("decideTurnReasoningEffort (the one rule: a level and its tier)", () =>
     const published = ["none", "low", "medium", "high"];
     expect(decideTurnReasoningEffort({ effort: "off", source: "config", modelDefault: "xhigh", allowed: published })).toEqual({ effort: "high", tier: "model" });
     expect(decideTurnReasoningEffort({ effort: "max", source: "session", modelDefault: "xhigh", allowed: published })).toEqual({ effort: "max", tier: "session" });
+    // «Вверх до low»: a `minimal` default on a candidate without `minimal` reasons at `low`; it never turns reasoning off.
+    expect(decideTurnReasoningEffort({ effort: "off", source: "config", modelDefault: "minimal", allowed: published })).toEqual({ effort: "low", tier: "model" });
   });
 
   test("resolveTurnReasoningEffort is the decision's level", () => {
@@ -169,9 +171,18 @@ describe("nearestPublishedLevel", () => {
     expect(nearestPublishedLevel("minimal", ["low", "high"])).toBe("low");
   });
 
-  test("`none` is off, and a tie goes to the lower, cheaper level", () => {
+  test("`none` is off, and a tie goes to the lower, cheaper level, whatever order the levels are published in", () => {
     expect(nearestPublishedLevel("high", ["none"])).toBe("off");
     expect(nearestPublishedLevel("medium", ["low", "high"])).toBe("low");
+    expect(nearestPublishedLevel("medium", ["high", "low"])).toBe("low");
+  });
+
+  test("a level that reasons never clamps to off while the candidate publishes one that reasons (owner: «Вверх до low»)", () => {
+    expect(nearestPublishedLevel("minimal", ["none", "low", "medium", "high"])).toBe("low");
+    expect(nearestPublishedLevel("minimal", ["high", "medium", "low", "none"])).toBe("low");
+    expect(nearestPublishedLevel("low", ["none", "high"])).toBe("high");
+    expect(nearestPublishedLevel("off", ["none", "low"])).toBe("off");
+    expect(nearestPublishedLevel("off", ["low", "high"])).toBe("low");
   });
 
   test("no published levels (or none keryx knows) leaves the level as it is", () => {

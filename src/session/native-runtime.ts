@@ -8,7 +8,8 @@ import type { ShadowGitRequest } from "../rewind/shadow";
 import type { BackgroundProcessHandle } from "../harness/tool/builtin/background-job-registry";
 import { randomUUID } from "node:crypto";
 import { buildAgentSystemInstruction, generateControlNonce, runAgentTurn, toolCallHash, type AgentDeps, type AgentIO, type RunAgentTurnOptions, type RunAgentTurnResult } from "../commands/agent";
-import { decideTurnReasoningEffort, loadModelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { decideTurnReasoningEffort, modelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { resolveSessionCapability } from "../harness/routing/session-capability";
 import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { NativeClassifierError, type NativeClassifierContext, type NativeRoutingClassifier } from "./native-classifier";
 import { applyRuntimeSwitchToSlate } from "./runtime-switch";
@@ -193,6 +194,18 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   let approvalForVersion: (version: number) => boolean = () => false;
   /** Flow 550: whether the level in the session config was set by the session's `reasoning` command (owner decision: only that outranks the model's own default). */
   let reasoningChosen: () => boolean = () => false;
+  /** One cache owner per model binding: `modelDefaultEffort` reads through `resolveSessionCapability`'s stamp-keyed cache. */
+  const modelDefaultOwners = new Map<string, object>();
+  /**
+   * The model's own default effort, from the store the turn's loop reads (native deps name no dir). Read on every turn and
+   * every config change, so it costs a stat of `model-profiles.json` while the store is unchanged, not a load of it.
+   */
+  const modelDefaultEffort = (binding: NativeModelBinding): ReasoningEffortLevel | undefined => {
+    const key = bindingKey(binding.actualProviderId, binding.actualModelId);
+    let owner = modelDefaultOwners.get(key);
+    if (owner === undefined) { owner = {}; modelDefaultOwners.set(key, owner); }
+    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId: binding.actualProviderId, modelId: binding.actualModelId }).profile);
+  };
   const children = new Map<Promise<unknown>, JobOwner | undefined>();
   const spawn = createSpawnSubagentTool({ cwd: options.cwd, nativeOnly: true,
     childTools: (cwd) => {
@@ -287,7 +300,8 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
       try {
         // The settings inspection shows the effort a turn sends, so it gets the same answer `reasoning.show` does. Only the
         // settings snapshot reads it: the bus heartbeat and the providers list read `sessionState` and load no profile.
-        const reasoning = () => this.reasoningEffort(context.sessionState().config);
+        // The host persists the session's choice and saves no default: the settings row makes no restart claim.
+        const reasoning = () => ({ ...this.reasoningEffort(context.sessionState().config), keptWithSession: true });
         services = await jobOwners.run({ kind: "session", identity: id }, () => (options.servicesFactory ?? createNativeSessionServices)({ ...context, reasoning, cwd: options.cwd, jobs, searchController, routingAvailability: () => this.routing(context.sessionState().config).availability() }));
         const extra = services.interactiveTools.filter(tool => options.allowedTools === undefined || options.allowedTools.includes(tool.definition.name));
         for (const tool of extra) { if (tools.some(existing => existing.definition.name === tool.definition.name)) throw new NativeRuntimeError("duplicate-service-tool"); const wrapped = wrapTool(tool); tools.push(wrapped); serviceTools.push(wrapped); }
@@ -311,14 +325,14 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
      * The one rule a request goes by (`decideTurnReasoningEffort`): a level the session's `reasoning` command set wins;
      * otherwise the model's own `reasoning.defaultEffort`, clamped to the levels the candidate publishes, outranks the
      * config's own starting level (tier `config`, often `none`). Read from the store the turn's loop reads (native deps name no dir).
+     * `chosen` is the host's choice record; the host passes it to ask what a config it has not committed yet would send.
      */
-    reasoningEffort(config: Control["SessionConfig"], candidateId: string = config.baselineCandidateId): { effort: ReasoningEffortLevel; source: ReasoningEffortTier } {
+    reasoningEffort(config: Control["SessionConfig"], candidateId: string = config.baselineCandidateId, chosen: boolean = reasoningChosen()): { effort: ReasoningEffortLevel; source: ReasoningEffortTier } {
       const level: ReasoningEffortLevel = config.reasoningEffort === "none" ? "off" : config.reasoningEffort;
-      if (reasoningChosen()) return { effort: level, source: "session" };
+      if (chosen) return { effort: level, source: "session" };
       const candidate = this.routing(config).availability().candidates.find((item) => item.candidateId === candidateId);
       const binding = candidate === undefined ? undefined : bindings.get(bindingKey(candidate.providerId, candidate.modelId));
-      const modelDefault = binding === undefined ? undefined
-        : loadModelOwnDefaultEffort({ providerId: binding.actualProviderId, modelId: binding.actualModelId });
+      const modelDefault = binding === undefined ? undefined : modelDefaultEffort(binding);
       const decided = decideTurnReasoningEffort({ effort: level, source: "config", modelDefault, allowed: candidate?.reasoningEfforts });
       return { effort: decided.effort, source: decided.tier };
     },

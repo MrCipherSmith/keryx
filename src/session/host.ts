@@ -665,34 +665,45 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     let status: Control["ConfigReceipt"]["status"] = "applied"; let reason: Control["ConfigReceipt"]["reason"] = "none";
     let queuedItem: Control["QueueItem"] | undefined;
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
+    const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
+      reasoningEffort: proposed.reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    const switchesModelOrRouting = config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing);
     // Flow 550: the level the next turn sends under the current config (the model's own default unless the session chose),
     // in the config's vocabulary. A change of level is measured against it, never against the config's stored starting level.
     let inForce: Control["SessionConfig"]["reasoningEffort"] | undefined;
     const levelInForce = () => { if (inForce === undefined) { const { effort } = options.runtime.reasoningEffort(record.config); inForce = effort === "off" ? "none" : effort; } return inForce; };
-    const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
-      reasoningEffort: proposed.reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    // The `reasoning` command always chooses, even the level in force; the model and routing commands carry the level over
+    // and never choose. A direct config change (the Hub settings panel, which starts from the level in force) chooses only
+    // when it changes the level in force. One that also switches the model or routing and re-sends the stored level (the Hub
+    // header's model switch) carries the level over like the model command, so a save that re-sends the starting level never chooses.
+    // The cheap conjuncts come first: the level in force reads the model's profile.
+    const commandName = configCommandNameOf(operation.operationId);
+    let chooses: boolean | undefined;
+    const choosesReasoning = () => chooses ??= commandName === "reasoning" || (commandName === undefined
+      && !(config.reasoningEffort === record.config.reasoningEffort && switchesModelOrRouting) && config.reasoningEffort !== levelInForce());
+    // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, the
+    // baseline and the routing set before or after the change, compared under the current config and under the changed one.
+    const meteredLevelChanges = () => {
+      const after = reasoningChosen || choosesReasoning();
+      const reachable = new Set([record.config.baselineCandidateId, ...record.config.routing.candidateIds, config.baselineCandidateId, ...config.routing.candidateIds]);
+      return routing.availability().candidates.some((candidate) => candidate.costClass === "metered" && reachable.has(candidate.candidateId)
+        && options.runtime.reasoningEffort(record.config, candidate.candidateId, reasoningChosen).effort !== options.runtime.reasoningEffort(config, candidate.candidateId, after).effort);
+    };
     if (request.expectedConfigVersion !== record.config.configVersion) { status = "rejected"; reason = "stale-version"; }
     else if (!routing.validate(config)) { status = "rejected"; reason = "candidate-unavailable"; }
     else if (!queued && request.busyPolicy === "queue-at-idle" && pendingQueueCount() >= LIMITS.pendingSessionItems) { status = "rejected"; reason = "busy"; publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null); }
-    else if (!confirmedConfigurations.has(operation.operationId) && (request.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(request.routing) !== canonicalDigest(record.config.routing)
-      || (request.reasoningEffort !== levelInForce() && routing.availability().candidates.some((candidate) => config.routing.candidateIds.includes(candidate.candidateId) && candidate.costClass === "metered")))) {
+    else if (!confirmedConfigurations.has(operation.operationId) && (switchesModelOrRouting || meteredLevelChanges())) {
       status = "confirmation-required"; reason = "confirmation-required";
     } else if ((active !== undefined || pendingQueueCount() > 0) && !queued) {
       if (request.busyPolicy === "queue-at-idle") { status = "queued"; queuedItem = addQueue(operation, "config", null, null); record.version++; }
       else { status = "rejected"; reason = "busy"; }
     } else {
+      // Decided before the model switch commits: the level in force is the one under the config this change replaces.
+      const choosesNow = choosesReasoning();
       if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
       const inheritedRestriction = restriction();
-      // The `reasoning` command always chooses, even the level in force; the model and routing commands carry the level over
-      // and never choose. A direct config change (the Hub settings panel, which starts from the level in force) chooses only
-      // when it changes the level in force. One that also switches the model or routing and re-sends the stored level (the Hub
-      // header's model switch) carries the level over like the model command, so a save that re-sends the starting level never chooses.
-      const commandName = configCommandNameOf(operation.operationId);
-      const carriesStoredLevel = config.reasoningEffort === record.config.reasoningEffort
-        && (config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing));
-      const choosesReasoning = commandName === "reasoning" || (commandName === undefined && config.reasoningEffort !== levelInForce() && !carriesStoredLevel);
       const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
-        commit: () => { record.config = config; if (choosesReasoning) reasoningChosen = true; } });
+        commit: () => { record.config = config; if (choosesNow) reasoningChosen = true; } });
       if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
       else { record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal }); }
     }

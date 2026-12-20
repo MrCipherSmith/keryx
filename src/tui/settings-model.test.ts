@@ -167,6 +167,12 @@ describe("buildSettingsRows", () => {
     const config = of({ effort: "low", source: "config" });
     expect(config.scope).toBe("session");
     expect(config.detail).toBe("this session's starting level; a model's own default outranks it");
+    // Review r3 logic-w2 F-002: a native or Hub session keeps its choice with the session and saves no default.
+    const kept = of({ effort: "high", source: "model", keptWithSession: true });
+    expect(kept.scope).toBe("session");
+    expect(kept.detail).not.toContain("restart");
+    expect(kept.detail).toContain("kept with the session");
+    expect(of({ effort: "low", source: "session", keptWithSession: true })).toMatchObject({ scope: "session", detail: "chosen for this session; kept with the session" });
   });
 
   test("reasoning display: one button per mode", () => {
