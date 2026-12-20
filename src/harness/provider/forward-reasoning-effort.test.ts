@@ -10,9 +10,11 @@ import { guardUsage } from "../../commands/trigger-dispatch";
 import { observeReviewProvider } from "../../commands/shell-events";
 import { guardReviewRequests } from "../../review/request-budget";
 import { boundedProbeProvider } from "../probe/native-turn";
+import { createMeteredRoutingProvider, createRoutingExecutionProvider } from "../routing/routing-provider";
+import { observedNativeProvider } from "../../session/native-runtime";
 import { withReasoningEffortSentOf } from "./forward-reasoning-effort";
 import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
-import type { ProviderPort } from "./types";
+import type { NormalizedRequest, ProviderPort, StreamOptions } from "./types";
 
 const ANSWER: ReasoningEffortSupport = { kind: "sent", level: "high", clampedFrom: "max", accepted: ["low", "high"] };
 
@@ -35,7 +37,37 @@ function inner(report: boolean): { port: ProviderPort; asked: [string, string][]
   return { port, asked };
 }
 
-const decorators: { name: string; wrap: (port: ProviderPort, dir: string) => ProviderPort }[] = [
+/** A fixed-target routing wrapper: every request goes to `target-model`, whatever the request names. */
+function metered(port: ProviderPort): ProviderPort {
+  return createMeteredRoutingProvider({
+    provider: port,
+    target: { providerId: "p", modelId: "target-model" },
+    receipt: {} as never,
+    budget: {} as never,
+    selectionTimeoutMs: 1_000,
+    beforeIo: async () => ({ ok: true }),
+    estimatedCostUsd: () => null,
+  });
+}
+
+/** An inner provider whose `reasoningEffortSent` lives on its class's prototype, as the shipped adapters' does. */
+class ClassProvider implements ProviderPort {
+  readonly asked: [string, string][] = [];
+  describe(): ReturnType<ProviderPort["describe"]> {
+    return { providerId: "p", providerRevision: "r", models: [] } as unknown as ReturnType<ProviderPort["describe"]>;
+  }
+  async *stream(_request: NormalizedRequest, _options: StreamOptions): AsyncIterable<never> {
+    return;
+  }
+  reasoningEffortSent(modelId: string, requested: string): ReasoningEffortSupport {
+    this.asked.push([modelId, requested]);
+    return ANSWER;
+  }
+}
+
+const decorators: { name: string; wrap: (port: ProviderPort, dir: string) => ProviderPort; asks?: string }[] = [
+  { name: "createMeteredRoutingProvider (TUI and native routed turns)", wrap: (port) => metered(port), asks: "target-model" },
+  { name: "observedNativeProvider (native session turn)", wrap: (port) => observedNativeProvider(port, (r, o) => port.stream(r, o)) },
   { name: "withReasoningEffortSentOf", wrap: (port) => withReasoningEffortSentOf(port, { describe: () => port.describe(), stream: (r, o) => port.stream(r, o) }) },
   { name: "guardReviewRequests (readline, autonomous review profile)", wrap: (port) => guardReviewRequests(port, "/nonexistent/budget.db") },
   { name: "observeReviewProvider (readline, autonomous review profile)", wrap: (port, dir) => observeReviewProvider(port, { emit: () => undefined } as never, { participant: "coordinator" }, "p", "m", dir) },
@@ -44,14 +76,14 @@ const decorators: { name: string; wrap: (port: ProviderPort, dir: string) => Pro
 ];
 
 describe("a ProviderPort decorator keeps reasoningEffortSent", () => {
-  for (const { name, wrap } of decorators) {
+  for (const { name, wrap, asks } of decorators) {
     test(`${name}: forwards the inner provider's answer, from the inner provider`, () => {
       const dir = mkdtempSync(join(tmpdir(), "keryx-forward-effort-"));
       try {
         const { port, asked } = inner(true);
         const wrapped = wrap(port, dir);
         expect(wrapped.reasoningEffortSent?.("model-x", "max")).toEqual(ANSWER);
-        expect(asked).toEqual([["model-x", "max"]]);
+        expect(asked).toEqual([[asks ?? "model-x", "max"]]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -66,4 +98,27 @@ describe("a ProviderPort decorator keeps reasoningEffortSent", () => {
       }
     });
   }
+});
+
+describe("a ProviderPort decorator over a provider class", () => {
+  test("observedNativeProvider keeps a reasoningEffortSent that sits on the inner provider's prototype", () => {
+    const port = new ClassProvider();
+    expect(observedNativeProvider(port, (r, o) => port.stream(r, o)).reasoningEffortSent?.("model-x", "high")).toEqual(ANSWER);
+    expect(port.asked).toEqual([["model-x", "high"]]);
+  });
+});
+
+// The routed provider picks its inner provider per request, after the request exists, so no single provider can say
+// what the next request sends: it reports nothing rather than one candidate's answer.
+test("createRoutingExecutionProvider has no reasoningEffortSent, even over providers that have one", () => {
+  const { port } = inner(true);
+  const routed = createRoutingExecutionProvider({
+    description: port.describe(),
+    config: {} as never,
+    budget: {} as never,
+    routeFor: async () => { throw new Error("not routed in this test"); },
+    providerFor: () => port,
+    beforeIo: async () => ({ ok: true }),
+  });
+  expect(routed.reasoningEffortSent).toBeUndefined();
 });

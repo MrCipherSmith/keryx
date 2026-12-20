@@ -23,6 +23,7 @@ import type { PolicyProfile } from "../harness/policy/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
+import { withReasoningEffortSentOf } from "../harness/provider/forward-reasoning-effort";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { createSessionRouting } from "./routing";
 import type { SessionWorkspacePort } from "./host-types";
@@ -88,6 +89,14 @@ export interface NativeRuntimeOptions {
  * pid, or `failed` when the spawn provably created none. A listener that throws on `intent` refuses the spawn.
  */
 export interface NativeOwnedProcessEvent { phase: "intent" | "started" | "failed"; intentId: string; pid?: number }
+/**
+ * The provider a native turn's loop sends with: `inner` described as itself, streamed through `stream` (the turn's
+ * outcome observer), and keeping `inner`'s `reasoningEffortSent` (flow 550). A spread would drop it from a provider
+ * class, whose method sits on the prototype.
+ */
+export function observedNativeProvider(inner: ProviderPort, stream: ProviderPort["stream"]): ProviderPort {
+  return withReasoningEffortSentOf(inner, { describe: () => inner.describe(), stream });
+}
 export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   const jobOwners = new AsyncLocalStorage<JobOwner>();
   // One marker per session: the history outlives a turn, and so do the harness notes a request carries with it.
@@ -406,9 +415,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
         journal: routingExecution.journal,
       });
       let providerOutcome: "incomplete" | "complete" | "error" = "incomplete"; let providerFailed = false;
-      const observedProvider: ProviderPort = {
-        ...executionProvider, describe: () => executionProvider.describe(),
-        stream: (request, streamOptions) => (async function* () {
+      const observedProvider = observedNativeProvider(executionProvider, (request, streamOptions) => (async function* () {
           providerOutcome = "incomplete"; let failed = false;
           try {
             if (workspaceConflict) throw new NativeRuntimeError("workspace-conflict");
@@ -418,8 +425,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
               yield event;
             }
           } catch (cause) { providerOutcome = "error"; providerFailed = true; throw cause; }
-        })(),
-      };
+        })());
       const liveTools = tools.filter((tool) => inspectionMode !== "hub-remote" || !tool.definition.name.startsWith("flow_"));
       const deps: AgentDeps = { ...options.deps, cwd: options.cwd, provider: observedProvider, ...selected,
         ...(onContextCompaction === undefined ? {} : { onContextCompaction }),

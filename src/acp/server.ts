@@ -36,8 +36,6 @@ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSess
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
-  describeReasoningEffortSource,
-  ENV_REASONING_EFFORT,
   generateControlNonce,
   harnessEnvelopePrefix,
   isReasoningEffortLevel,
@@ -215,6 +213,8 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
+import { decideTurnReasoningEffort, modelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { resolveSessionCapability } from "../harness/routing/session-capability";
 import { reasoningCommandModelOf, reasoningCommandReport, type ReasoningCommandReport } from "../commands/reasoning-report";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
@@ -2661,32 +2661,59 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
-  /** The reasoning effort a turn of `sessionId` runs with: the session's `/reasoning`, else the shell's resolution. */
-  function reasoningFor(sessionId: string, model: SessionModel): string | undefined {
-    return reasoningOverrides.get(sessionId) ?? model.binding.turnSettings.reasoningEffort;
+  /**
+   * Flow 550: the host's effort and tier a turn of `sessionId` hands its loop: this session's `/reasoning` (tier
+   * `session`), else the shell's resolution as given. The loop places the model's own default over it
+   * (`resolveTurnReasoningEffort`); {@link shownReasoning} decides from this same pair with the same rule.
+   */
+  function turnReasoning(sessionId: string, model: SessionModel): Pick<AgentDeps, "reasoningEffort" | "reasoningEffortSource"> {
+    const override = reasoningOverrides.get(sessionId);
+    if (override !== undefined) return { reasoningEffort: override, reasoningEffortSource: "session" };
+    const { reasoningEffort, reasoningEffortSource } = model.binding.turnSettings;
+    return {
+      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
+      ...(reasoningEffortSource !== undefined ? { reasoningEffortSource } : {}),
+    };
   }
 
-  /** What `/reasoning` and the views speak about: the provider, model and profile store the session's turns use (see `depsWith`). */
+  /** One cache owner per model (`modelDefaultEffort`): a launch-model session gets a fresh binding on every read. */
+  const modelDefaultOwners = new Map<string, object>();
+
+  /**
+   * The model's own default effort, from the store the session's turns read (`modelProfileDir`, see `depsWith`). It is
+   * read through `resolveSessionCapability`'s cache, kept per model and keyed on the store's stamp: config options are
+   * built for every session on each provider change, and that costs a stat, not a `model-profiles.json` load, while the
+   * store is unchanged.
+   */
+  function modelDefaultEffort(model: SessionModel): ReasoningEffortLevel | undefined {
+    const { providerId, modelId } = model.binding;
+    const key = JSON.stringify([providerId, modelId]);
+    let owner = modelDefaultOwners.get(key);
+    if (owner === undefined) {
+      owner = {};
+      modelDefaultOwners.set(key, owner);
+    }
+    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId, modelId, dir: options.shellConfigDir }).profile);
+  }
+
+  /** What `/reasoning` speaks about: the provider, model and profile store the session's turns use (see `depsWith`). */
   function reasoningReport(model: SessionModel): ReasoningCommandReport {
     const { provider, providerId, modelId } = model.binding;
     return reasoningCommandReport(reasoningCommandModelOf({ provider, providerId, modelId, modelProfileDir: options.shellConfigDir }));
   }
 
   /**
-   * Flow 550: the level a turn of `sessionId` sends and its tier, in the loop's precedence: this session's
-   * `/reasoning`, else the model's own default, else the shell's resolution (env, saved, off). `/reasoning`,
-   * `/status` and the model option's `_meta` all read it, so no view names a level the turn does not send.
+   * Flow 550: the level the next turn of `sessionId` sends and its tier, decided by the rule the turn's request goes by
+   * (`decideTurnReasoningEffort`) over the pair the turn hands its loop ({@link turnReasoning}). `/reasoning`, `/status`
+   * and the model option's `_meta` all read it, so no view names a level the turn does not send. A turn that names no
+   * level sends none: `off`.
    */
-  function shownReasoning(sessionId: string, model: SessionModel, report: ReasoningCommandReport = reasoningReport(model)) {
-    const { reasoningEffort: resolved, reasoningEffortSource: tier } = model.binding.turnSettings;
-    const sessionOverride = reasoningOverrides.get(sessionId) ?? (tier === "session" ? resolved : undefined);
-    return describeReasoningEffortSource({
-      sessionOverride,
-      modelDefault: sessionOverride === undefined ? report.ownDefault() : undefined,
-      // The shell's resolution, handed back to the tier it came from.
-      env: tier === "env" && resolved !== undefined ? { [ENV_REASONING_EFFORT]: resolved } : {},
-      globalEffort: tier === "env" || tier === "default" ? undefined : resolved,
-    });
+  function shownReasoning(sessionId: string, model: SessionModel): { effort: ReasoningEffortLevel; source: ReasoningEffortTier } {
+    const { reasoningEffort, reasoningEffortSource } = turnReasoning(sessionId, model);
+    const decided = decideTurnReasoningEffort({ effort: reasoningEffort, source: reasoningEffortSource, modelDefault: modelDefaultEffort(model) });
+    return decided.effort !== undefined && isReasoningEffortLevel(decided.effort)
+      ? { effort: decided.effort, source: decided.tier ?? "default" }
+      : { effort: "off", source: "default" };
   }
 
   /** Tell the client which commands keryx handles, once the reply creating/loading the session is out. */
@@ -3235,7 +3262,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Flow 550: the provider, model and profile store the session's turns use (see `depsWith`).
         const report = reasoningReport(model);
         if (args.length === 0) {
-          const { effort, source: tier } = shownReasoning(sessionId, model, report);
+          const { effort, source: tier } = shownReasoning(sessionId, model);
           const source =
             tier === "session"
               ? "set for this session"
@@ -3893,15 +3920,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const tools = sessionTools(sessionId, state);
     const toolNames = tools.map((tool) => tool.definition.name);
     const { provider, providerId, modelId, turnSettings } = model.binding;
-    const reasoningEffort = reasoningFor(sessionId, model);
+    // The pair the views decide from too (`shownReasoning`): a `/reasoning` level of this session is tier `session`, so it
+    // outranks the model's own default; the shell's resolution does not.
+    const reasoning = turnReasoning(sessionId, model);
     const shellHooks = shellHooksBySession.get(sessionId);
     const depsWith = (linkedProjects: string): AgentDeps => ({
       ...turnSettings,
       cwd: state.resolvedRoot,
-      ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
-      // A `/reasoning` level of this session outranks the model's own default; the shell's resolution does not.
-      ...(reasoningOverrides.has(sessionId) ? { reasoningEffortSource: "session" as const } : {}),
-      // The store the model's own default is read from: the same one `/reasoning` names it from.
+      ...reasoning,
+      // The store the model's own default is read from: the same one the views name it from.
       ...(options.shellConfigDir !== undefined ? { modelProfileDir: options.shellConfigDir } : {}),
       provider,
       providerId,

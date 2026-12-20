@@ -256,6 +256,8 @@ export function routedUnattendedProvider(
     ...(execution.config.execution.maxEstimatedCostUsd === undefined ? {} : { configUsd: execution.config.execution.maxEstimatedCostUsd }),
     unknownCost: execution.config.execution.unknownCost,
   });
+  // No `reasoningEffortSent` (flow 550): each request is routed after it exists, so no one candidate can say what the
+  // next request sends (see `createRoutingExecutionProvider`). Without routing the baseline itself is returned, with its own.
   return createRoutingExecutionProvider({
     description: baseline.describe(),
     config: execution.config,
