@@ -16,10 +16,14 @@ import { startWorld, type World } from "./harness";
 let world: World | undefined;
 const flagBefore = process.env[ADDRESS_BOOK_ENV];
 afterEach(async () => {
-  await world?.stop();
-  world = undefined;
-  if (flagBefore === undefined) delete process.env[ADDRESS_BOOK_ENV];
-  else process.env[ADDRESS_BOOK_ENV] = flagBefore;
+  try {
+    await world?.stop();
+  } finally {
+    // Restored even when stop() throws (a drifted recording), so the flag never leaks into the next scenario file.
+    world = undefined;
+    if (flagBefore === undefined) delete process.env[ADDRESS_BOOK_ENV];
+    else process.env[ADDRESS_BOOK_ENV] = flagBefore;
+  }
 });
 
 function keryxProject(folder: string): string {

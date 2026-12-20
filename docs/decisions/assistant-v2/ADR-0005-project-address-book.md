@@ -47,6 +47,17 @@ named.
   is not affected. A project only the session registry or a configured root names is in the book but not yet in
   `projects_list`, because `project_session_send` sends only to what `projects_list` shows. Slice 2 widens both
   together, when a send learns to take a handle.
+- **Mentions (slice 2).** With the flag on, the chat server reads the operator's own prompt (not a wake, a terminal
+  result, a project's reply or a Hub line) for `@handles` (`src/assistant/mentions.ts`). It resolves each one in code
+  against the stored book: an exact handle, else the one qualified handle that ends in it; several are ambiguous. An
+  unknown handle rebuilds the book once, at most every 30 seconds, before it is called unknown. One injected note,
+  in keryx's words, goes before the operator's line. It names each project and its live sessions by id and source
+  (never a session's own name), and it says what the chat may do (decision 4). It also says when the client cannot send.
+  The tools' project rows fold in the book (`src/acp/assistant-address-book.ts`): a matching row takes its `handle`,
+  and a project only the book holds becomes its own row marked `addressBook`. `projects_list`, `project_session_send`,
+  `keryx_query` and `project_session_set_model` therefore all accept `@handle`. With the flag on, a send with
+  `newSession: true` asks the operator on a card, "Open a new session in <project> and send this?", in every mode. It
+  sends only the exact project, text and model the card showed, and only once.
 - **Where the files live.** The chat server uses the assistant's broker folder (`options.assistant.dir`) for
   `desktop-projects.json` and `address-book.json`, the folder the daemon shares with it. Without one it uses
   `shellConfigDir`. In the product both are `<config>/assistant/`.
@@ -174,4 +185,19 @@ named.
   a folder that is not a keryx project. `keryx assistant projects --json` prints the same book.
 - Not verified live: a real daemon under launchd, a real Desktop sending its list, a hung network mount, and roots on
   a large disk.
-- Slices 2 and 3 add their own tests here when they land.
+- Slice 2 unit tests:
+  - `src/assistant/mentions.test.ts`: finding handles (not in an e-mail address or a path), the cap, exact, suffix,
+    ambiguous and unknown resolution, and the note for a live session, no session, a client that cannot send, and
+    sanitized names.
+  - `src/acp/assistant-address-book.test.ts`: rows take handles, book-only projects are added, and a stale one stays stale.
+  - `src/acp/assistant-tools.test.ts`: `@handle` addressing; the new-session card (the exact text only, once, refused
+    without the operator's confirmation, and no card with the flag off).
+  - `src/acp/assistant-mentions.server.test.ts`: over the wire, the note sits right before the operator's line and
+    leaves out a session's name. A client that cannot send gets no send offer. There is no note with the flag off, with
+    no mention, or in the shell profile.
+- Slice 2 scenario: `test/scenarios/assistant/project-mention.scenario.test.ts`. The owner writes `@alpha …` in
+  Telegram, and the model sees keryx's note. In trust mode, the send with `newSession: true` still shows the card.
+  Confirmed, Desktop gets the exact text. Declined, nothing is sent.
+- Not verified live (slice 2): a real model choosing between `keryx_query` and the card from the note, and a real
+  Desktop showing the card.
+- Slice 3 adds its own tests here when it lands.

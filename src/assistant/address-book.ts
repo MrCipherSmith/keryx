@@ -242,12 +242,6 @@ export function readAddressBook(dir?: string): ReadAddressBookResult {
   return { ok: true, book: { schemaVersion: 1, refreshedAt: doc["refreshedAt"], projects, skipped, warnings } };
 }
 
-/** The stored book's handles by resolved folder; empty when no book can be read. */
-export function storedProjectHandles(dir?: string): ReadonlyMap<string, string> {
-  const read = readAddressBook(dir);
-  return new Map(read.ok ? read.book.projects.map((entry) => [path.resolve(entry.path), entry.handle]) : []);
-}
-
 export function writeAddressBook(dir: string | undefined, book: AddressBook): void {
   ensureAssistantDir(dir);
   writeOwnerOnlyFileAtomic(addressBookPath(dir), `${JSON.stringify(book, null, 2)}\n`);

@@ -188,10 +188,11 @@ export interface AcpAssistantToolsInput {
   readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProject[]>;
   readonly listSessions: () => Promise<SessionFeed>;
   /**
-   * The project address book's handles, by resolved folder (ADR-0005, `KERYX_ASSISTANT_ADDRESS_BOOK=1`): what the owner
-   * types after `@`. Absent: `projects_list` shows no handle.
+   * The project address book is on (ADR-0005, `KERYX_ASSISTANT_ADDRESS_BOOK=1`): the rows carry `handle`, and a send that
+   * opens a new session takes the operator's card "Open a new session in <project> and send this?" in every mode
+   * (decision 4: the chat never opens a session on its own).
    */
-  readonly projectHandles?: () => ReadonlyMap<string, string>;
+  readonly addressBook?: boolean;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
   /**
@@ -328,8 +329,15 @@ export function resolveProject(
   // The stored path, its identity and the projectId are exact addresses. A path shown with its control characters
   // stripped is only a candidate: it counts when nothing matched exactly, and two such candidates are ambiguous.
   const resolved = path.isAbsolute(requested) ? path.resolve(requested) : undefined;
+  // An address book handle (ADR-0005), typed with or without its `@`.
+  const handle = requested.replace(/^@/u, "").toLowerCase();
   const exact = projects.filter(
-    (entry) => entry.path === requested || entry.path === identity || entry.projectId === requested || (resolved !== undefined && path.resolve(entry.path) === resolved),
+    (entry) =>
+      entry.path === requested ||
+      entry.path === identity ||
+      entry.projectId === requested ||
+      (resolved !== undefined && path.resolve(entry.path) === resolved) ||
+      (entry.handle !== undefined && entry.handle === handle),
   );
   const byAddress = exact.length > 0 ? exact : projects.filter((entry) => sanitizeForDisplay(entry.path) === requested);
   const wanted = requested.toLowerCase();
@@ -492,8 +500,9 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "`warnings` says when a source could not be read whole. Name a project by its path in project_session_send. " +
         `At most ${LIST_ROWS_MAX} projects are returned: \`total\` counts all that match and \`truncated: true\` says some were left out; ` +
         "pass `filter` (part of a name or path) to find one that was." +
-        (deps.projectHandles !== undefined
-          ? " A project in the address book carries `handle`: the short name the operator types as `@handle` to mean that project."
+        (deps.addressBook === true
+          ? " A project in the address book carries `handle`: the short name the operator types as `@handle` to mean that project; " +
+            "name it as `@handle` in project_session_send and keryx_query. `addressBook: true` marks one only the address book knows."
           : ""),
       inputSchema: { type: "object", properties: { filter: FILTER_PROPERTY }, additionalProperties: false },
       risk: "read",
@@ -501,20 +510,19 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
     invoke: async (input) => {
       const filter = listFilter(input);
       if (!filter.ok) return failure(`projects_list refused: ${filter.error}`);
-      const handles = deps.projectHandles?.() ?? new Map<string, string>();
-      const handleOf = (entry: AssistantProject): string | undefined => handles.get(path.resolve(entry.path));
       const warnings: string[] = [];
       const rows: readonly AssistantProject[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
         warnings.push(message),
       );
       const missingFolders = rows.filter((entry) => entry.gone === true).length;
       const projects = rows
-        .filter((entry) => entry.gone !== true && matches(filter.value, entry.displayName, entry.path, entry.projectId, handleOf(entry)))
+        .filter((entry) => entry.gone !== true && matches(filter.value, entry.displayName, entry.path, entry.projectId, entry.handle))
         .sort((a, b) => a.path.localeCompare(b.path))
         .map((entry) => ({
           name: sanitizeForDisplay(entry.displayName),
           path: sanitizeForDisplay(entry.path),
-          ...(handleOf(entry) !== undefined ? { handle: handleOf(entry) } : {}),
+          ...(entry.handle !== undefined ? { handle: entry.handle } : {}),
+          ...(entry.addressBook === true ? { addressBook: true } : {}),
           ...(entry.projectId !== undefined ? { projectId: entry.projectId } : {}),
           registered: entry.registered,
           desktop: entry.desktop,
@@ -557,8 +565,16 @@ function sessionsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
   };
 }
 
-function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
+/** The new-session card's key: the folder, the exact text and the model the operator is shown. */
+function newSessionKey(entry: AssistantProject, request: SendInput): string {
+  return JSON.stringify([path.resolve(entry.path), request.text, request.model ?? null]);
+}
+
+function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
   const waitMs = deps.sendTimeoutMs ?? SEND_TO_PROJECT_DEFAULT_WAIT_MS;
+  const tokens = confirmationTokens(now);
+  /** ADR-0005 decision 4: with the address book on, a new session opens only on the operator's card, in every mode. */
+  const needsCard = (input: Record<string, unknown>): boolean => deps.addressBook === true && input["newSession"] === true;
   return {
     definition: {
       name: "project_session_send",
@@ -583,7 +599,13 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       inputSchema: {
         type: "object",
         properties: {
-          project: { type: "string", description: "The project's path, name or projectId, as projects_list shows it." },
+          project: {
+            type: "string",
+            description:
+              deps.addressBook === true
+                ? "The project's path, name, projectId or @handle, as projects_list shows it."
+                : "The project's path, name or projectId, as projects_list shows it.",
+          },
           text: { type: "string", description: "The message the project's session receives as a prompt." },
           newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
           model: {
@@ -605,6 +627,30 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
       return prepared.ok ? undefined : failure(prepared.error);
     },
+    confirmationApplies: needsCard,
+    confirmation: async (input) => {
+      if (!needsCard(input)) return { error: "this send needs no confirmation; nothing was sent" };
+      const prepared = prepareSend(deps.listProjects(() => undefined), input);
+      if (!prepared.ok) return { error: prepared.error.replace(/^project_session_send refused: /u, "") };
+      const { entry, send: request } = prepared.value;
+      const token = randomBytes(12).toString("hex");
+      tokens.issue(token, newSessionKey(entry, request));
+      const title = `Open a new session in ${display(entry.displayName)} and send this?`;
+      return {
+        title,
+        token,
+        card: [
+          title,
+          `Project: ${display(entry.path)}`,
+          `Message: ${cardText(request.text, DETAIL_SHOWN_MAX)}`,
+          ...(request.model !== undefined ? [`Model: ${display(request.model)}`] : []),
+          "Nothing is opened until you confirm.",
+        ],
+      };
+    },
+    confirmationDeclined: (token) => {
+      tokens.drop(token);
+    },
     invoke: async (input, ctx) => {
       const send = deps.sendToProject;
       if (send === undefined) return failure(NO_CAPABILITY);
@@ -613,6 +659,15 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput): InteractiveTool {
       const prepared = prepareSend(projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, send: request } = prepared.value;
+      if (needsCard(input)) {
+        // Only the exact project, text and model the operator confirmed on the card are sent.
+        const token = ctx?.confirmationToken;
+        const shown = token === undefined ? undefined : tokens.redeem(token);
+        const via = ctx?.confirmationVia;
+        if (shown === undefined || shown !== newSessionKey(entry, request) || (via !== "local" && via !== "remote")) {
+          return failure("project_session_send refused: opening a new session needs the operator's confirmation on its card, and it was not confirmed; nothing was sent");
+        }
+      }
       // A session blocked on a card would only queue the text behind it: say so, and send nothing, unless forced.
       const blocking = request.newSession || request.force ? [] : (deps.projectRequests?.pendingForProject?.(entry.path) ?? []);
       if (blocking.length > 0) return blockedResult(entry, blocking);
@@ -733,25 +788,40 @@ export const CONFIRMATION_TOKEN_TTL_MS = 30 * 60_000;
 /** The most tokens kept at once; the oldest goes first. */
 export const CONFIRMATION_TOKENS_MAX = 64;
 
-function projectRequestAnswerTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
-  /** Cards issued and not yet used or declined: token → the request and answer the operator was shown, and when. */
-  const issued = new Map<string, { readonly key: string; readonly at: number }>();
-  const issue = (token: string, key: string): void => {
-    const at = now();
-    for (const [old, entry] of issued) if (at - entry.at > CONFIRMATION_TOKEN_TTL_MS) issued.delete(old);
-    issued.set(token, { key, at });
-    while (issued.size > CONFIRMATION_TOKENS_MAX) {
-      const oldest = issued.keys().next().value;
-      if (oldest === undefined) break;
-      issued.delete(oldest);
-    }
-  };
+/** The confirmation cards a tool issued and that are not yet used or declined: token → what the operator was shown. */
+function confirmationTokens(now: () => number): {
+  issue(token: string, key: string): void;
   /** The key a token was issued for, once: a used, unknown or expired token gives undefined. */
-  const redeem = (token: string): string | undefined => {
-    const entry = issued.get(token);
-    issued.delete(token);
-    return entry !== undefined && now() - entry.at <= CONFIRMATION_TOKEN_TTL_MS ? entry.key : undefined;
+  redeem(token: string): string | undefined;
+  drop(token: string): void;
+} {
+  const issued = new Map<string, { readonly key: string; readonly at: number }>();
+  return {
+    issue(token, key) {
+      const at = now();
+      for (const [old, entry] of issued) if (at - entry.at > CONFIRMATION_TOKEN_TTL_MS) issued.delete(old);
+      issued.set(token, { key, at });
+      while (issued.size > CONFIRMATION_TOKENS_MAX) {
+        const oldest = issued.keys().next().value;
+        if (oldest === undefined) break;
+        issued.delete(oldest);
+      }
+    },
+    redeem(token) {
+      const entry = issued.get(token);
+      issued.delete(token);
+      return entry !== undefined && now() - entry.at <= CONFIRMATION_TOKEN_TTL_MS ? entry.key : undefined;
+    },
+    drop(token) {
+      issued.delete(token);
+    },
   };
+}
+
+function projectRequestAnswerTool(deps: AcpAssistantToolsInput, now: () => number = Date.now): InteractiveTool {
+  const tokens = confirmationTokens(now);
+  const issue = tokens.issue;
+  const redeem = tokens.redeem;
   const routeOf = (input: Record<string, unknown>): { ok: true; requestId: string; answer: AnswerInput; route: Exclude<ProjectRequestRoute, { ok: false }> } | { ok: false; result: InteractiveToolResult } => {
     const requests = deps.projectRequests;
     if (requests === undefined) return { ok: false, result: failure(NO_PROJECT_REQUESTS) };
@@ -819,7 +889,7 @@ function projectRequestAnswerTool(deps: AcpAssistantToolsInput, now: () => numbe
       };
     },
     confirmationDeclined: (token) => {
-      issued.delete(token);
+      tokens.drop(token);
     },
     approvalSummary: (input) => {
       const parsed = parseAnswerInput(input);
@@ -1070,7 +1140,7 @@ export function assistantTools(deps: AcpAssistantToolsInput): InteractiveTool[] 
   return [
     budgeted(projectsListTool(deps)),
     budgeted(sessionsListTool(deps)),
-    projectSessionSendTool(deps),
+    projectSessionSendTool(deps, deps.now),
     projectSessionSetModelTool(deps),
     budgeted(projectRequestsListTool(deps)),
     projectRequestAnswerTool(deps, deps.now),
