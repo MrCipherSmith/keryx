@@ -9598,6 +9598,8 @@ export async function launchTuiAgentShell(opts: {
           routing: routingEnabled,
           thinkDisplay: thinkDisplayMode,
           reasoningOverride,
+          // Flow 550: the row shows what the next turn sends, the model's own default included.
+          reasoningModel: reasoningCommandModelOf(deps),
           ...(() => {
             const running = runningTelegramPolicy();
             const inForce = telegramModeInForce();

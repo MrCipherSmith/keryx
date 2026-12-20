@@ -1418,6 +1418,37 @@ test("/reasoning: the model tier from the session's store, the provider's answer
   expect(again.result?.["text"]).toContain("Reasoning effort: max (set for this session).");
 });
 
+// Flow 550 (review regression RR-002, testing-practices F-002): every ACP view of the level says what the next turn
+// sends, and a session `/reasoning` is marked as the session's own choice, so it outranks the model's default on the wire.
+test("/status, the model option's _meta and /settings show the level the turn sends; a session /reasoning outranks the model default", async () => {
+  const savedEnv = process.env.KERYX_REASONING_EFFORT;
+  delete process.env.KERYX_REASONING_EFFORT;
+  try {
+    shellConfigModule.saveShellConfig({ reasoningEffort: "low" }, configDir);
+    await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+    const recording = recordingProvider([textRound("ok"), textRound("ok")]);
+    const h = await start({ provider: recording.provider, turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } });
+    const created = await h.newSession();
+    const { sessionId } = created;
+    const text = async (name: string, args = ""): Promise<string> => String((await call(h, M.command, { sessionId, name, args })).result?.["text"]);
+
+    expect(created.result["configOptions"]).toContainEqual(expect.objectContaining({ id: "model", _meta: { keryx: { reasoningEffort: "high" } } }));
+    expect(await text("status")).toContain("Reasoning effort: high (this model's own default)");
+    const settingsRow = (await text("settings")).split("\n").find((line) => line.includes("/reasoning"));
+    expect(settingsRow).toContain("high");
+    expect(settingsRow).toContain("this model's own default");
+    await driveTurn(h, sessionId, "hello");
+
+    expect(await text("reasoning", "low")).toContain("Reasoning effort: low, from the next turn");
+    expect(await text("status")).toContain("Reasoning effort: low\n");
+    await driveTurn(h, sessionId, "again");
+    expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["high", "low"]);
+  } finally {
+    if (savedEnv === undefined) delete process.env.KERYX_REASONING_EFFORT;
+    else process.env.KERYX_REASONING_EFFORT = savedEnv;
+  }
+});
+
 test("reasoning updates only its session while provider discovery is pending, superseded, or unavailable", async () => {
   const initial = [acpModelChoice("test", "test-model"), acpModelChoice("test", "first")];
   const fresh = [acpModelChoice("test", "test-model"), acpModelChoice("test", "latest")];

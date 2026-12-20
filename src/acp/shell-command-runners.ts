@@ -11,6 +11,7 @@
 // reaches into `server.ts` state and the table stays testable without a connection.
 
 import type { AcpModelChoice } from "./models";
+import type { ReasoningCommandModel } from "../commands/reasoning-report";
 import { parseDemoteCommand } from "../commands/agent-commands";
 import { runRefSlashLine } from "../commands/ref";
 import { buildDoctorReport, formatDoctorReport } from "../commands/doctor";
@@ -121,6 +122,8 @@ export interface ShellCommandHost {
   sessionDir(): string | undefined;
   permissionMode(): PermissionMode;
   reasoningOverride(): string | undefined;
+  /** Flow 550: the model the session's turns run, so `/settings` shows its own default effort when a turn sends it. */
+  reasoningModel?(): ReasoningCommandModel | undefined;
   readOnly(): boolean;
   setReadOnly(on: boolean): void;
   jobs(): JobRegistry;
@@ -290,7 +293,7 @@ async function settingsText(host: ShellCommandHost): Promise<string> {
   const rows = buildSettingsRows(
     await loadSettingsSnapshot(
       host.cwd,
-      { permissionMode: host.permissionMode(), plan: host.readOnly(), reasoningOverride: host.reasoningOverride() },
+      { permissionMode: host.permissionMode(), plan: host.readOnly(), reasoningOverride: host.reasoningOverride(), reasoningModel: host.reasoningModel?.() },
       host.configDir,
     ),
   );

@@ -21,6 +21,9 @@ import { normalizeRoutingConfig } from "../harness/routing/config";
 import { RoutingBudgetLedger } from "../harness/routing/routing-budget";
 import { resolveRoutingForRuntime } from "../harness/routing/routing-runtime";
 import { buildCatalogRoutingSnapshot } from "../harness/routing/snapshot-adapter";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
+import { saveShellConfig } from "../lib/shell-config";
+import type { SessionCommandContext } from "./commands/handlers";
 
 const digest = "a".repeat(64);
 const roots: string[] = [];
@@ -433,6 +436,86 @@ test("remote reasoning command requires the same one-use metered configuration c
     expect((await host.apply({ kind: "confirm-command", operationId: "confirm-command-effort", payloadDigest: canonicalDigest(confirmation), actorId: "human", request: confirmation })).status).toBe("applied");
     expect((await host.inspect()).config.reasoningEffort).toBe("high");
   } finally { await host.dispose("test"); }
+});
+
+/** Runs `body` with the default profile store (the one a native turn reads) in a fresh directory of its own. */
+async function withOwnProfileStore(body: () => Promise<void>): Promise<void> {
+  const saved = process.env.XDG_DATA_HOME;
+  const store = await mkdtemp(join(tmpdir(), "keryx-native-effort-")); roots.push(store);
+  process.env.XDG_DATA_HOME = store;
+  try { await body(); } finally { if (saved === undefined) delete process.env.XDG_DATA_HOME; else process.env.XDG_DATA_HOME = saved; }
+}
+
+test("flow 550: a native session's own reasoning command outranks the model's default; the level it starts with does not", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const { host, provider, root } = await fixture([okReply, okReply]);
+    try {
+      const controller = { controllerLeaseId: "controller", expectedControllerVersion: 1 };
+      const command = async (operationId: string, commandName: string, args: Control["CommandInvoke"]["arguments"]) => {
+        const current = await host.inspect(); const catalogue = await host.catalogue();
+        const request: Control["CommandInvoke"] = { expectedSessionVersion: current.version, controller, expectedConfigVersion: current.config.configVersion,
+          catalogueDigest: catalogue.catalogueDigest, commandName, arguments: args, busyPolicy: "reject" };
+        return { request, outcome: await host.apply({ kind: "command", operationId, payloadDigest: canonicalDigest(request), actorId: "human", request }) };
+      };
+      const shown = async (operationId: string) => ((await command(operationId, "reasoning.show", {})).outcome as Control["CommandOutcome"]).result;
+      // Untouched: the config's starting `none` follows the precedence, so the model's own default is what the turn sends.
+      expect(await shown("show-untouched")).toMatchObject({ effort: "high" });
+      await message(host, "untouched", "Say ok"); await idle(host);
+      expect(provider.requests[0]?.options?.reasoning).toBe("high");
+      // An explicit `low` from the session's reasoning command (after its metered-change confirmation) goes out as `low`.
+      const { request, outcome } = await command("reasoning-low", "reasoning", { effort: "low" });
+      if (!("confirmation" in outcome) || outcome.confirmation === null) throw new Error("missing exact confirmation");
+      const current = await host.inspect();
+      const confirmation: Control["CommandConfirmation"] = { expectedSessionVersion: current.version, controller, confirmationId: outcome.confirmation.confirmationId,
+        operationDigest: canonicalDigest(request), policyDigest: digest, decision: "allow-once" };
+      expect((await host.apply({ kind: "confirm-command", operationId: "confirm-low", payloadDigest: canonicalDigest(confirmation), actorId: "human", request: confirmation })).status).toBe("applied");
+      expect(await shown("show-chosen")).toMatchObject({ effort: "low" });
+      await message(host, "chosen", "Say ok"); await idle(host);
+      expect(provider.requests[1]?.options?.reasoning).toBe("low");
+      // The choice is part of the session's durable state, so a restarted host keeps it.
+      expect(JSON.parse(await readFile(join(root, "state", "remote-sessions", "session-test.json"), "utf8")).reasoningChosen).toBe(true);
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: the Hub settings inspection shows the level a native turn sends: the model's default until the session chooses", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const cwd = await mkdtemp(join(tmpdir(), "keryx-native-settings-")); roots.push(cwd);
+    const configDir = join(cwd, "config"); await mkdir(configDir);
+    // A saved global `low`: the native turn does not read it, and the model's own default outranks it anyway.
+    saveShellConfig({ reasoningEffort: "low" }, configDir);
+    const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m" });
+    let chosen = false; runtime.bindReasoningChoice(() => chosen);
+    let config = record().config;
+    await runtime.attachServices({ configDir, identity: () => ({ nativeSessionId: "10000000-0000-4000-8000-00000000000b", projectId: "project-test", checkoutId: "checkout-test" }),
+      sessionState: () => ({ config, restriction: { enabled: false, configVersion: 1, effectiveFromTurnOrdinal: 1, restrictionDigest: "c".repeat(64) }, permissionMode: "ask", status: "idle" }) });
+    try {
+      const settings = runtime.commandContributions().find((row) => row.entry.commandName === "settings")!;
+      const observed = async () => ((await settings.execute({ cwd, record: { config } } as SessionCommandContext, { arguments: {} } as Control["CommandInvoke"])) as { data: { observed: { reasoning: unknown } } }).data.observed.reasoning;
+      expect(await observed()).toEqual({ effort: "high", source: "model", envWinsOnRestart: false });
+      // The session's reasoning command chose `low`: that is the level shown, as it is the level sent.
+      config = { ...config, reasoningEffort: "low" }; chosen = true;
+      expect(await observed()).toEqual({ effort: "low", source: "session", envWinsOnRestart: false });
+    } finally { await runtime.closeServices(); await runtime.stop(); }
+  });
+});
+
+test("flow 550: a native session's explicit `none` turns effort off over the model's default", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const { host, provider } = await fixture([okReply]);
+    try {
+      // The level in force is already `none`, so the command applies without a metered-change confirmation; it still chooses.
+      const current = await host.inspect(); const catalogue = await host.catalogue();
+      const request: Control["CommandInvoke"] = { expectedSessionVersion: current.version, controller: { controllerLeaseId: "controller", expectedControllerVersion: 1 },
+        expectedConfigVersion: 1, catalogueDigest: catalogue.catalogueDigest, commandName: "reasoning", arguments: { effort: "none" }, busyPolicy: "reject" };
+      expect((await host.apply({ kind: "command", operationId: "reasoning-none", payloadDigest: canonicalDigest(request), actorId: "human", request })).status).toBe("applied");
+      await message(host, "explicit-none", "Say ok"); await idle(host);
+      expect(provider.requests[0]?.options?.reasoning).toBeUndefined();
+    } finally { await host.dispose("test"); }
+  });
 });
 
 test("close and resume retain native identity and history while releasing and reacquiring its actual lease", async () => {

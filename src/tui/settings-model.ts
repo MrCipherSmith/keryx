@@ -64,7 +64,7 @@ export interface SettingsSnapshot {
    * `envWinsOnRestart`: the session's own choice is in effect, but KERYX_REASONING_EFFORT
    * is set too and, below a session override only, wins again on the next start.
    */
-  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortSource; envWinsOnRestart?: boolean };
+  reasoning: { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model"; envWinsOnRestart?: boolean };
   thinkDisplay: ThinkDisplayMode;
   theme: ThemeId;
   jevProfile: { on: number; total: number };
@@ -106,6 +106,8 @@ function reasoningScope(reasoning: SettingsSnapshot["reasoning"]): { scope: Sett
       return reasoning.envWinsOnRestart === true
         ? { scope: "session", detail: "set this session; KERYX_REASONING_EFFORT wins again after a restart" }
         : { scope: "saved", detail: "set this session and saved" };
+    case "model":
+      return { scope: "session", detail: "this model's own default; a choice here lasts this session, the model's default wins again after a restart" };
     case "env":
       return { scope: "session", detail: "from KERYX_REASONING_EFFORT; a choice here lasts this session, the variable wins again after a restart" };
     case "default":

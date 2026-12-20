@@ -1,5 +1,11 @@
-import { describe, expect, test } from "bun:test";
-import { resolveModelCapability } from "./model-capability-resolve";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { loadModelCapabilityProfile, resolveModelCapability } from "./model-capability-resolve";
+import { setModelCapabilityField } from "./model-profile";
+import { resolveSessionCapability } from "./session-capability";
+import { saveShellConfig } from "../../lib/shell-config";
 import type { ModelCapabilityProfile } from "./model-capability";
 import { resolveTurnReasoningEffort } from "./reasoning-effort-turn";
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
@@ -77,10 +83,50 @@ describe("resolveTurnReasoningEffort", () => {
     expect(resolveTurnReasoningEffort({ effort: "low", source: "env", profile: operator })).toBe("max");
   });
 
-  test("a global effort handed to the resolver is not a model default: loading without it leaves the default unknown", () => {
-    // The loop loads the profile without `globalEffort`; a profile built WITH it must not be mistaken for the model's own.
-    const unknown = resolveModelCapability({ providerId: "acme", modelId: "m-global" });
-    expect(unknown.reasoning.defaultEffort.source).toBe("unknown");
-    expect(resolveTurnReasoningEffort({ effort: "high", source: "global", profile: unknown })).toBe("high");
+  describe("a saved global level never poses as, or outranks, the model's own default (review F-006)", () => {
+    const dirs: string[] = [];
+    afterEach(() => {
+      for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    });
+    /** A config dir whose saved global effort is `low`: what `ShellConfig.reasoningEffort` holds for the session. */
+    const storeWithSavedLow = (): string => {
+      const dir = mkdtempSync(path.join(tmpdir(), "keryx-turn-effort-"));
+      dirs.push(dir);
+      saveShellConfig({ reasoningEffort: "low" }, dir);
+      return dir;
+    };
+    /** The profile the loop reads (`resolveSessionCapability`, as `agentCapability` calls it), with every load's options kept. */
+    const loopProfile = (modelId: string, dir: string) => {
+      const loads: object[] = [];
+      const { profile } = resolveSessionCapability({}, { providerId: "acme", modelId, dir }, (providerId, id, options) => {
+        loads.push(options ?? {});
+        return loadModelCapabilityProfile(providerId, id, options);
+      });
+      return { profile, loads };
+    };
+
+    test("handed to the resolver, a global level is tagged `operator`, the tag of a model's own default", () => {
+      // Why the loop must never pass it: the profile could no longer tell the two apart.
+      expect(resolveModelCapability({ providerId: "acme", modelId: "m-global", globalEffort: "low" }).reasoning.defaultEffort).toMatchObject({
+        value: "low",
+        source: "operator",
+      });
+    });
+
+    test("the loop's profile load never passes the global level, so a model with no default keeps the global level at its own tier", () => {
+      const { profile, loads } = loopProfile("m-global", storeWithSavedLow());
+      expect(loads).toHaveLength(1);
+      expect(loads[0]).not.toHaveProperty("globalEffort");
+      expect(profile?.reasoning.defaultEffort.source).toBe("unknown");
+      expect(resolveTurnReasoningEffort({ effort: "low", source: "global", profile })).toBe("low");
+    });
+
+    test("over a model's own default the saved global level loses, and the default is the model's, not the global level", async () => {
+      const dir = storeWithSavedLow();
+      await setModelCapabilityField("acme", "m-own", { path: "reasoning.defaultEffort", value: "high" }, dir);
+      const { profile } = loopProfile("m-own", dir);
+      expect(profile?.reasoning.defaultEffort).toMatchObject({ value: "high", source: "operator" });
+      expect(resolveTurnReasoningEffort({ effort: "low", source: "global", profile })).toBe("high");
+    });
   });
 });

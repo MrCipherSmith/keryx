@@ -7,7 +7,7 @@ import { setModelCapabilityField } from "../harness/routing/model-profile";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { busLeasesFromClient, readlineAgentHelpText, runAgentRepl } from "./shell";
 import { waitForRecovery, type AgentDeps, type InteractiveRecovery } from "./agent";
-import { scriptedProvider as recoveryProvider } from "./agent.test-helpers";
+import { makeDeps, okReply, scriptedProvider as recoveryProvider } from "./agent.test-helpers";
 import type { ShellEvent, ShellEventSink } from "./shell-events";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import type { ShellSessionOpts } from "./shell-types";
@@ -1363,6 +1363,25 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
       expect(output).toContain("Reasoning effort: low (model)");
       expect(output).toContain("saved as the global default; after a restart this model's own default (low) applies");
     });
+  });
+
+  // Flow 550 (review regression RR-002, testing-practices F-002): `/settings` names the level the next turn sends,
+  // and `/reasoning <level>` marks it as the session's own, so the next request carries it over the model's default.
+  test("the settings row shows the model's own default the turn sends, and /reasoning low outranks it on the wire", async () => {
+    const configDir = path.join(root, "config");
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+    const scripted = recoveryProvider([okReply, okReply]);
+    const deps = makeDeps(scripted.provider, { modelProfileDir: configDir, reasoningEffort: "low", reasoningEffortSource: "global" });
+    const before = process.env.KERYX_REASONING_EFFORT;
+    delete process.env.KERYX_REASONING_EFFORT;
+    try {
+      const output = await repl(["/settings", "hello", "/reasoning low", "again", "/exit"], { deps, configDir });
+      expect(output.split("\n").find((line) => line.includes("Reasoning effort"))).toMatch(/Reasoning effort\s+high\s+\[session\].*this model's own default/);
+      expect(scripted.requests.map((request) => request.options?.reasoning)).toEqual(["high", "low"]);
+    } finally {
+      if (before === undefined) delete process.env.KERYX_REASONING_EFFORT;
+      else process.env.KERYX_REASONING_EFFORT = before;
+    }
   });
 
   test("BOUNDARY — a valid level and an invalid one take different paths", async () => {

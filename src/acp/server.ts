@@ -36,6 +36,8 @@ import { ACP_TELEGRAM_SESSION_METHOD, TelegramSessionBindings, parseTelegramSess
 import {
   agentContextWindow,
   buildAgentSystemInstruction,
+  describeReasoningEffortSource,
+  ENV_REASONING_EFFORT,
   generateControlNonce,
   harnessEnvelopePrefix,
   isReasoningEffortLevel,
@@ -213,7 +215,7 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { reasoningCommandModelOf, reasoningCommandReport } from "../commands/reasoning-report";
+import { reasoningCommandModelOf, reasoningCommandReport, type ReasoningCommandReport } from "../commands/reasoning-report";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
@@ -2513,7 +2515,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const model = sessionModel(sessionId, method);
     const option = acpModelConfigOption(choices, model.choice);
     return shellProfile
-      ? [{ ...option, _meta: { keryx: { reasoningEffort: reasoningFor(sessionId, model) ?? "off" } } }]
+      ? [{ ...option, _meta: { keryx: { reasoningEffort: shownReasoning(sessionId, model).effort } } }]
       : [option];
   }
 
@@ -2662,6 +2664,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** The reasoning effort a turn of `sessionId` runs with: the session's `/reasoning`, else the shell's resolution. */
   function reasoningFor(sessionId: string, model: SessionModel): string | undefined {
     return reasoningOverrides.get(sessionId) ?? model.binding.turnSettings.reasoningEffort;
+  }
+
+  /** What `/reasoning` and the views speak about: the provider, model and profile store the session's turns use (see `depsWith`). */
+  function reasoningReport(model: SessionModel): ReasoningCommandReport {
+    const { provider, providerId, modelId } = model.binding;
+    return reasoningCommandReport(reasoningCommandModelOf({ provider, providerId, modelId, modelProfileDir: options.shellConfigDir }));
+  }
+
+  /**
+   * Flow 550: the level a turn of `sessionId` sends and its tier, in the loop's precedence: this session's
+   * `/reasoning`, else the model's own default, else the shell's resolution (env, saved, off). `/reasoning`,
+   * `/status` and the model option's `_meta` all read it, so no view names a level the turn does not send.
+   */
+  function shownReasoning(sessionId: string, model: SessionModel, report: ReasoningCommandReport = reasoningReport(model)) {
+    const { reasoningEffort: resolved, reasoningEffortSource: tier } = model.binding.turnSettings;
+    const sessionOverride = reasoningOverrides.get(sessionId) ?? (tier === "session" ? resolved : undefined);
+    return describeReasoningEffortSource({
+      sessionOverride,
+      modelDefault: sessionOverride === undefined ? report.ownDefault() : undefined,
+      // The shell's resolution, handed back to the tier it came from.
+      env: tier === "env" && resolved !== undefined ? { [ENV_REASONING_EFFORT]: resolved } : {},
+      globalEffort: tier === "env" || tier === "default" ? undefined : resolved,
+    });
   }
 
   /** Tell the client which commands keryx handles, once the reply creating/loading the session is out. */
@@ -3207,20 +3232,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
       case "reasoning": {
         const model = sessionModel(sessionId, method);
-        const { provider, providerId, modelId } = model.binding;
         // Flow 550: the provider, model and profile store the session's turns use (see `depsWith`).
-        const report = reasoningCommandReport(reasoningCommandModelOf({ provider, providerId, modelId, modelProfileDir: options.shellConfigDir }));
+        const report = reasoningReport(model);
         if (args.length === 0) {
-          const override = reasoningOverrides.get(sessionId);
-          const own = override === undefined ? report.ownDefault() : undefined;
-          const effort = override ?? own ?? reasoningFor(sessionId, model) ?? "off";
+          const { effort, source: tier } = shownReasoning(sessionId, model, report);
           const source =
-            override !== undefined
+            tier === "session"
               ? "set for this session"
-              : own !== undefined
+              : tier === "model"
                 ? "this model's own default"
                 : "keryx shell's saved setting or KERYX_REASONING_EFFORT";
-          const support = isReasoningEffortLevel(effort) ? report.supportLine(effort) : undefined;
+          const support = report.supportLine(effort);
           return `Reasoning effort: ${effort} (${source}). ${support !== undefined ? `${support}. ` : ""}Set with /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>.`;
         }
         if (!isReasoningEffortLevel(args)) {
@@ -3236,11 +3258,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const tools = statusToolNames(sessionId, state);
         const mcp = sessionMcp.get(sessionId)?.mcp;
         const problems = mcp === undefined ? [] : [...mcp.refused, ...mcp.failed()];
+        const reasoning = shownReasoning(sessionId, model);
         return [
           `Session: ${sessionId}`,
           `Project: ${state.resolvedRoot}`,
           `Model: ${model.choice.value}`,
-          `Reasoning effort: ${reasoningFor(sessionId, model) ?? "off"}`,
+          `Reasoning effort: ${reasoning.effort}${reasoning.source === "model" ? " (this model's own default)" : ""}`,
           ...(shellProfile ? [`Permission mode: ${modeOf(sessionId)}`] : []),
           `Tools (${tools.length}): ${tools.join(", ")}`,
           `Client MCP servers: ${
@@ -3584,6 +3607,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       sessionDir: () => registry.get(sessionId)?.handle.dir,
       permissionMode: () => modeOf(sessionId),
       reasoningOverride: () => reasoningOverrides.get(sessionId),
+      reasoningModel: () => {
+        const { provider, providerId, modelId } = sessionModel(sessionId, method).binding;
+        return reasoningCommandModelOf({ provider, providerId, modelId, modelProfileDir: options.shellConfigDir });
+      },
       readOnly: () => sessionReadOnly.get(sessionId) === true,
       setReadOnly: (on) => {
         sessionReadOnly.set(sessionId, on);

@@ -47,6 +47,8 @@ export interface SessionCommandContext {
   projectContext?: SessionProjectReadPort;
   inspectionMode?: "hub-remote" | "local-native";
   operationId: string;
+  /** Flow 550: records that the session's `reasoning` command set the config's level, so it outranks the model's own default. */
+  chooseReasoning?(): void;
   record: Control["SessionRecord"];
   catalogue: Control["CommandCatalogue"];
   runtime: NativeSessionRuntime;
@@ -88,7 +90,7 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
       const config = validateControl("SessionConfig", { ...context.record.config, reasoningEffort: args.effort, configVersion: context.record.config.configVersion + 1 });
       if (!config.ok || !context.runtime.routing(config.value).validate(config.value)) errorCode = "forbidden";
       else { const applied = executeReasoningCommand(args.effort === "none" ? "off" : args.effort, { current: context.record.config.reasoningEffort,
-        commit: () => { context.record.config = config.value; context.record.version++; } });
+        commit: () => { context.record.config = config.value; context.record.version++; context.chooseReasoning?.(); } });
         if (!applied.ok) errorCode = applied.error === "invalid-arguments" ? "invalid-arguments" : "forbidden";
         else result = args.effort;
       }

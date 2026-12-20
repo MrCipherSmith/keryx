@@ -625,15 +625,40 @@ describe("api: the profile names the endpoint makeProvider's adapter calls", () 
 // --- Nothing is invented --------------------------------------------------------
 
 describe("providers the code holds no facts about stay unknown", () => {
-  // The effort providers hold published rows for named models (see "effort on
-  // Chat Completions"); only an id no row names is checked for them.
-  const EFFORT_PROVIDERS = new Set(["zai", "zai-coding", "moonshot", "groq", "cerebras"]);
-  test.each(["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"])("%s", (providerId) => {
-    const models = EFFORT_PROVIDERS.has(providerId) ? [] : (OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? []);
-    for (const modelId of [...models, "some-model", "claude-sonnet-4-5", "gemini-3"]) {
+  // The built-in registry ids a curated effort row names (see "effort on Chat Completions"), and the levels that
+  // row states. Every other registry id of these providers keeps the full all-unknown check (review F-001).
+  const GPT_OSS: readonly ReasoningEffortLevel[] = ["low", "medium", "high"];
+  const GLM_5_2: readonly ReasoningEffortLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const EFFORT_ROW_IDS: Readonly<Record<string, readonly ReasoningEffortLevel[]>> = {
+    "zai/glm-5.2": GLM_5_2,
+    "zai-coding/glm-5.2": GLM_5_2,
+    "groq/gpt-oss-120b": GPT_OSS,
+    "cerebras/gpt-oss-120b": GPT_OSS,
+  };
+  const PROVIDERS = ["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"];
+  const registryModels = (providerId: string): readonly string[] => OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
+  const unknown = { value: "unknown", source: "unknown" } as const;
+
+  test("every id the table names is a built-in registry model, so the table cannot drift from the registry", () => {
+    for (const id of Object.keys(EFFORT_ROW_IDS)) {
+      const [providerId, ...model] = id.split("/");
+      expect({ id, inRegistry: registryModels(providerId!).includes(model.join("/")) }).toEqual({ id, inRegistry: true });
+    }
+  });
+
+  test.each(PROVIDERS)("%s", (providerId) => {
+    for (const modelId of [...registryModels(providerId), "some-model", "claude-sonnet-4-5", "gemini-3"]) {
       const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
-      const unknown = { value: "unknown", source: "unknown" } as const;
-      expect({ modelId, ...reasoning }).toEqual({ modelId, levels: unknown, defaultEffort: unknown, clamp: unknown, wire: unknown, replay: unknown });
+      const levels = EFFORT_ROW_IDS[`${providerId}/${modelId}`];
+      if (levels === undefined) {
+        expect({ modelId, levels: reasoning.levels, clamp: reasoning.clamp, wire: reasoning.wire }).toEqual({ modelId, levels: unknown, clamp: unknown, wire: unknown });
+      } else {
+        // A curated row gives the model its stated levels and the field they go in, and nothing else.
+        expect({ modelId, levels: reasoning.levels.source, wire: reasoning.wire.source }).toEqual({ modelId, levels: "curated", wire: "curated" });
+        expect({ modelId, levels: known(reasoning.levels), wire: known(reasoning.wire) }).toEqual({ modelId, levels, wire: { kind: "field", path: "reasoning_effort" } });
+        expect({ modelId, clamp: reasoning.clamp }).toEqual({ modelId, clamp: unknown });
+      }
+      expect({ modelId, defaultEffort: reasoning.defaultEffort, replay: reasoning.replay }).toEqual({ modelId, defaultEffort: unknown, replay: unknown });
       expect({ modelId, ...cache }).toEqual({
         modelId,
         mode: unknown,
@@ -642,7 +667,7 @@ describe("providers the code holds no facts about stay unknown", () => {
         writeRatio: unknown,
         rewriteReadRatio: unknown,
       });
-      expect(quirks).toEqual(unknown);
+      expect({ modelId, quirks }).toEqual({ modelId, quirks: unknown });
     }
   });
 });

@@ -4422,6 +4422,18 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("deps.reasoningEffort = effort;");
   });
 
+  // Flow 550 (review testing-practices F-002): only a level marked `session` outranks the model's own default in the
+  // next request. There is no headless TUI harness, so the mark is pinned here; the readline shell and ACP pin the
+  // same mark through the request the next turn sends (shell-agent-repl.test.ts, shell-providers.test.ts).
+  test("a valid level is marked as the session's own, so it outranks the model's own default", () => {
+    expect(commitBlock).toContain('deps.reasoningEffortSource = "session";');
+  });
+
+  test("the /settings row reads the model the next turn runs, so it shows that model's own default when it wins", () => {
+    const loader = fnBodyReasoning.slice(fnBodyReasoning.indexOf("const loadSettingsRows = async (): Promise<SettingRow[]> =>"));
+    expect(loader.slice(0, 1_200)).toContain("reasoningModel: reasoningCommandModelOf(deps),");
+  });
+
   test("a valid level is threaded to commands/shell.ts via opts.setReasoningOverride, for a later /model rebuild", () => {
     expect(commitBlock).toContain("opts.setReasoningOverride?.(effort);");
   });

@@ -3593,7 +3593,12 @@ export async function runAgentRepl(
         // Flow 374: the same rows the TUI modal shows, as a table. The ones whose
         // command this REPL does not have are marked "(TUI only)".
         const rows = buildSettingsRows(
-          await loadSettingsSnapshot(sessionCwd, { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride }, configDir),
+          await loadSettingsSnapshot(
+            sessionCwd,
+            // Flow 550: the row shows what the next turn sends, the model's own default included.
+            { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride, reasoningModel: reasoningCommandModelOf(deps) },
+            configDir,
+          ),
         );
         agentIo.onSystem?.(formatSettingsTable(rows, { available: new Set(READLINE_AGENT_COMMANDS) }));
       } else {

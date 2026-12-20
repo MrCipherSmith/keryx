@@ -155,6 +155,11 @@ describe("buildSettingsRows", () => {
     expect(of({ effort: "medium", source: "global" })).toMatchObject({ scope: "saved" });
     expect(of({ effort: "medium", source: "global" }).detail).toBeUndefined();
     expect(of({ effort: "off", source: "default" })).toMatchObject({ scope: "saved", detail: "default" });
+    // Flow 550: the model's own default sits above env and saved; a press lasts this session, the default comes back after a restart.
+    const model = of({ effort: "high", source: "model" });
+    expect(model).toMatchObject({ value: "high", scope: "session" });
+    expect(model.detail).toContain("this model's own default");
+    expect(model.actions.find((action) => action.active)?.label).toBe("high");
   });
 
   test("reasoning display: one button per mode", () => {

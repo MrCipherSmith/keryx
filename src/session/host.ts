@@ -97,6 +97,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     throw new SessionHostError("restriction-version-unavailable");
   };
   const configCommandNames = new Map<string, string>();
+  /**
+   * Flow 550 (owner decision "only explicit"): the config's reasoning level was set by the session's `reasoning`
+   * command, or changed by a config change. Only then does it outrank the model's own default; the level a
+   * session starts with does not. Persisted, so a restart keeps the choice.
+   */
+  let reasoningChosen = false;
   const confirmedConfigurations = new Set<string>();
   const controllerClaims = new Map<string, { commandDigest: string; receipt: Control["ControllerReceipt"] }>();
   /** The run a serve crash left in flight, once a human resolved it lost; persisted until an explicit resume clears it. */
@@ -148,6 +154,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       restrictions.set(Number(value.configVersion), { enabled: value.enabled, configVersion: Number(value.configVersion), effectiveFromTurnOrdinal: Number(value.effectiveFromTurnOrdinal), restrictionDigest: String(value.restrictionDigest),
         ...(value.approvalMode === "ask" ? { approvalMode: "ask" as const } : {}) });
     }
+    if (saved.reasoningChosen !== undefined && typeof saved.reasoningChosen !== "boolean") throw new SessionHostError("invalid-local-reasoning-choice");
+    reasoningChosen = saved.reasoningChosen === true;
     if (Array.isArray(saved.configCommandNames)) for (const value of saved.configCommandNames) {
       if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || !["reasoning", "model", "connect.select", "route.set", "routing.configure"].includes(value[1])) throw new SessionHostError("invalid-local-config-command");
       configCommandNames.set(value[0], value[1]);
@@ -217,6 +225,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   let archiveCursor = history.length;
   options.runtime.bindSessionDir(handle.dir);
   options.runtime.bindRestrictions((version) => restriction(version).enabled, (version) => restriction(version).approvalMode === "ask");
+  options.runtime.bindReasoningChoice(() => reasoningChosen);
   options.runtime.bindWorkspace(options.workspace);
   options.runtime.bindProjectContext(options.projectContext, options.inspectionMode ?? "hub-remote");
   const routing = options.runtime.routing(record.config);
@@ -269,7 +278,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   let unwatchLease = opened.lease.onLost(onLeaseLost);
   const persist = () => {
-    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
+    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], reasoningChosen, queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
       queuedMessages: [...queuedMessages].map(([queueItemId, request]) => ({ queueItemId, request })),
       controllerClaims: [...controllerClaims].map(([commandId, value]) => ({ commandId, ...value })),
       events: eventLog, receipts: [...receipts].map(([id, value]) => ({ id, ...value })) };
@@ -661,8 +670,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     } else {
       if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
       const inheritedRestriction = restriction();
+      // The `reasoning` command always chooses, even the level in force. A direct config change (the Hub settings panel)
+      // chooses only when it changes the level; the model and routing commands carry the level over and never choose.
+      const choosesReasoning = configCommandNames.get(operation.operationId) === "reasoning"
+        || (!configCommandNames.has(operation.operationId) && config.reasoningEffort !== record.config.reasoningEffort);
       const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
-        commit: () => { record.config = config; } });
+        commit: () => { record.config = config; if (choosesReasoning) reasoningChosen = true; } });
       if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
       else { record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal }); }
     }
@@ -719,7 +732,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const commandContext = (operationId: string, effect?: SessionCommandEffect, inspection?: SessionCommandInspection): SessionCommandContext => ({ cwd: options.cwd, nativeSessionDir: handle.dir,
     inspectionMode: options.inspectionMode ?? "hub-remote", ...(options.projectContext === undefined ? {} : { projectContext: options.projectContext }),
     ...((options.configDir ?? options.dataDir) === undefined ? {} : { configDir: options.configDir ?? options.dataDir }), ...(effect === undefined ? {} : { effect, runId: effect.runId, turnId: effect.turnId }),
-    operationId, questions, decisionJournal: { session: questionJournal.session, lastDecisionId: questionJournal.lastDecisionId }, restriction, ...(rewindPort === undefined ? {} : { rewind: rewindPort }), record, catalogue: catalogue(), runtime: options.runtime, contributions: contributions(), ...(inspection === undefined ? {} : { inspection }),
+    operationId, chooseReasoning: () => { reasoningChosen = true; }, questions, decisionJournal: { session: questionJournal.session, lastDecisionId: questionJournal.lastDecisionId }, restriction, ...(rewindPort === undefined ? {} : { rewind: rewindPort }), record, catalogue: catalogue(), runtime: options.runtime, contributions: contributions(), ...(inspection === undefined ? {} : { inspection }),
     history: () => history, publicHistory: () => structuredClone(publicHistory), compact: (compaction) => { const result = compactMessages(history, compaction?.focus === undefined ? {} : { focus: compaction.focus });
       history.splice(0, history.length, ...result.context); archiveCursor = history.length; syncHistory(); return { removed: result.removed, noop: result.noop }; },
   });
