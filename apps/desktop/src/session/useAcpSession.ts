@@ -10,7 +10,7 @@ import { isUnknownSession } from "./nextToCheck";
 import { CLIENT_INFO, isBusyRefusal, isProfileUsageExit, stopReasonNotice } from "./clientRules";
 import { refusalReason, writeSessionFlags, type SessionFlagsChange } from "./sessionFlagsWrite";
 import { COMMAND_METHOD, hasCommandExtension } from "../acp/commands";
-import { settledRegistryRequest } from "../acp/requestRegistry";
+import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
 import {
   extensionsOf,
   PROVIDERS_LOGIN_CHALLENGE,
@@ -744,6 +744,17 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
    * results and queued prompts wait until a turn takes the slot or the caller ends the hold (`releaseHold`).
    * Any other load of the session ends a hold an earlier load placed.
    */
+  /**
+   * Slice 5: a card the window holds for a session it just loaded may stand for a request keryx settled while the window
+   * did not hear the session (its `_keryx/request` update was dropped or never came). keryx is asked what became of the
+   * session's open cards; a settled one goes, exactly as on a live `_keryx/request`.
+   */
+  const catchUpRequests = useCallback(async (client: AcpClient, gen: number, sessionId: string) => {
+    const settled = await settledRequestsAfterAttach(client, sessionId, dialogs.requestIds(sessionId));
+    if (live.current.gen !== gen || live.current.client !== client) return;
+    for (const requestId of settled) dialogs.dropRequest(sessionId, requestId);
+  }, [dialogs]);
+
   const openLoad = useCallback(
     async (client: AcpClient, gen: number, sessionId: string, opts: {
       issueScope?: AbortSignal;
@@ -783,6 +794,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         // they take the slot first. A caller that starts a turn itself (a review) holds the slot from the
         // load's start (`holdForCaller`): the results go after its turn, or once it gives up (`releaseHold`).
         terminalRuns.resume(sessionId);
+        void catchUpRequests(client, gen, sessionId);
         if (!issueScope?.aborted && r?._meta?.keryx?.pendingIssueQuestions) {
           const resumed = resumeIssueQuestions(sessionId);
           onIssueQuestions?.(resumed);
@@ -803,7 +815,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
         return false;
       }
     },
-    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold, showLocal],
+    [cwd, identity, remote, dispatch, resumeIssueQuestions, terminalRuns, releaseHold, showLocal, catchUpRequests],
   );
 
   /** session/new. The new session is added and shown unless the user switched elsewhere meanwhile; a failure changes nothing on screen. */

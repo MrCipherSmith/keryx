@@ -24,6 +24,7 @@ partitions, which run on every PR) pick them up too.
 | `model-switch` | 6 – a session started on a chosen model is switched to another between turns |
 | `keryx-query` | 7 – a read answers directly; a changing command is refused as a query and asks on a card, which does nothing until confirmed |
 | `request-registry` | 3 and 4 with the request registry (ADR-0001): Desktop and Telegram close the card from one registry record; a late press is refused naming the state and place |
+| `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 
 Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
 scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and

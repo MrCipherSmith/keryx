@@ -272,6 +272,55 @@ describe("the bridge", () => {
     expect(sent).toHaveLength(3);
   });
 
+  test("slice 5: a permission answer is recorded with what its option decided, from Desktop or from a remote answer", () => {
+    const sent: AcpSessionUpdate[] = [];
+    const b = startClientRequestBridge({ store: memoryRequestStore(), sourceKind: "project-session", sendUpdate: (_s, u) => sent.push(u), refused: () => undefined, logError: () => undefined });
+    const options = [
+      { optionId: "allow_once", kind: "allow_once" as const },
+      { optionId: "always", kind: "allow_always" as const },
+      { optionId: "reject_once", kind: "reject_once" as const },
+    ];
+    b.openedPermission("s", "p1", "shell_exec", undefined, options);
+    b.openedPermission("s", "p2", "shell_exec", undefined, options);
+    b.openedPermission("s", "p3", "shell_exec", undefined, options);
+    b.openedPermission("s", "p4", "shell_exec", undefined, options);
+    b.openedPermission("s", "p5", "shell_exec");
+    b.settleFromOutcome("p1", { kind: "result", result: { outcome: { outcome: "selected", optionId: "always" } } });
+    b.settleFromOutcome("p2", { kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+    // A remote answer (Telegram, the Hub) names the option it picked; the bridge turns it into the decision.
+    b.settle("p3", "answered", { by: "owner", where: "telegram", optionId: "reject_once" });
+    // An unused Desktop answer is not an answer: no decision is recorded on its withdrawal.
+    b.settleFromOutcome("p4", { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } }, { by: "keryx", where: "session", reason: "not used" });
+    // No options were given (an older caller): still answered, with no decision.
+    b.settleFromOutcome("p5", { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+    expect(b.registry.list().map((r) => [r.state, r.history.at(-1)?.where, r.history.at(-1)?.decision])).toEqual([
+      ["answered", "desktop", "allow"],
+      ["answered", "desktop", "deny"],
+      ["answered", "telegram", "deny"],
+      ["withdrawn", "session", undefined],
+      ["answered", "desktop", undefined],
+    ]);
+    expect(sent[0]).toMatchObject({ sessionUpdate: KERYX_REQUEST_UPDATE, requestId: "p1", request: { state: "answered", settled: { decision: "allow" } } });
+  });
+
+  test("slice 5: `states` answers this process's records of one session by client request id, open ones too", () => {
+    const store = memoryRequestStore();
+    // An earlier process used the same client request id: that is another request and is never answered for.
+    RequestRegistry.load(store, { owner: `${process.pid}/earlier` }).registry.open({ source: { kind: "project-session", sessionId: "s", clientRequestId: "p1" }, kind: "permission" });
+    const b = startClientRequestBridge({ store, sourceKind: "project-session", sendUpdate: () => undefined, refused: () => undefined, logError: () => undefined });
+    b.openedPermission("s", "p1", "shell_exec", undefined, [{ optionId: "allow_once", kind: "allow_once" }]);
+    b.openedPermission("s", "p2", "write_file");
+    b.openedPermission("other", "p3", "write_file");
+    b.settleFromOutcome("p1", { kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+    const answer = b.states("s", ["p1", "p2", "p3", "nope"]);
+    expect(answer.map((entry) => [entry.requestId, entry.request.state, entry.request.settled?.where, entry.request.settled?.decision])).toEqual([
+      ["p1", "answered", "desktop", "allow"],
+      ["p2", "open", undefined, undefined],
+    ]);
+    expect(answer[1]?.request.settled).toBeUndefined();
+    expect(b.states("s", [])).toEqual([]);
+  });
+
   test("a project-session bridge expires a dead process's chat and project requests alike, and announces only its own kind", () => {
     const store = memoryRequestStore();
     const dead = RequestRegistry.load(store, { owner: "999999999/gone" }).registry;

@@ -51,7 +51,7 @@ import {
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
-import { settledRegistryRequest } from "../acp/requestRegistry";
+import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
 
 /** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
 export interface DesktopProjectSource {
@@ -248,6 +248,18 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }
   }, [dispatch, applyDefaultMode]);
 
+  /**
+   * Slice 5: the cards this view holds for the chat's session may stand for requests keryx settled while no view was
+   * attached (a request replayed from the start answer's snapshot after its close, or one this view held across a
+   * reload). keryx is asked what became of them; a settled one's card goes, exactly as on a live `_keryx/request`.
+   */
+  const catchUpRequests = useCallback(async (client: AcpClient, gen: number, sessionId: string) => {
+    const settled = await settledRequestsAfterAttach(client, sessionId, dialogs.requestIds(sessionId));
+    const l = live.current;
+    if (l.gen !== gen || l.client !== client) return;
+    for (const requestId of settled) dialogs.dropRequest(sessionId, requestId);
+  }, [dialogs]);
+
   const scheduleReload = useCallback((client: AcpClient, gen: number, sessionId: string) => {
     const l = live.current;
     window.clearTimeout(l.retry);
@@ -256,13 +268,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (l.gen !== gen || l.client !== client) return;
       void loadSession(client, gen, sessionId).then((outcome) => {
         if (l.gen !== gen || l.client !== client) return;
+        if (outcome === "loaded") void catchUpRequests(client, gen, sessionId);
         if (outcome === "busy") scheduleReload(client, gen, sessionId);
         // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
         else if (outcome === "gone") void connectRef.current?.();
         else if (outcome === "failed") dispatch({ t: "banner", level: "error", text: `The assistant chat could not be reloaded (${loadError.current}). Restart to try again.` });
       });
     }, busyRetryMs);
-  }, [busyRetryMs, loadSession, dispatch]);
+  }, [busyRetryMs, loadSession, dispatch, catchUpRequests]);
 
   /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
   /**
@@ -460,6 +473,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       for (const line of start.pendingRequests) client.handleLine(line);
       dedupe = false;
       seenRequests.clear();
+      // The cards just raised (and any that arrived live during the attach) may be for requests keryx settled while no
+      // view listened: ask, and drop the settled ones (slice 5).
+      void catchUpRequests(client, gen, sessionId);
       dispatch({ t: "phase", phase: "ready" });
       setStatus({ kind: "ready" });
     } catch (e) {
@@ -467,7 +483,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       drop(client);
       setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
     }
-  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects]);
+  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects, catchUpRequests]);
   connectRef.current = connect;
 
   useEffect(() => {

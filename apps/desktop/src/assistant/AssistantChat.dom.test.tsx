@@ -99,6 +99,12 @@ class FakeAssistant {
   beforeAttach: (() => void) | null = null;
   /** Every send the host was handed, answered or not (the host drops a repeat of an id it already ran). */
   forwardCalls = 0;
+  /** keryx's request registry, by client request id, as `_keryx/requests` answers it (slice 5). */
+  registryStates = new Map<string, "open" | "answered" | "withdrawn" | "expired">();
+  /** A keryx with the registry off (or older): `_keryx/requests` is not served. */
+  registryOff = false;
+  /** Every `_keryx/requests` query a view sent. */
+  registryQueries: Json[] = [];
   /** The session of every prompt keryx received, in order. */
   promptSessions: string[] = [];
   /** Everything a view sent to keryx, rejected sends included (a view that lost the chat may still try). */
@@ -201,6 +207,7 @@ class FakeAssistant {
   /** keryx's request registry settled one of its requests (`KERYX_REQUEST_REGISTRY=1`): only the registry event, no cancel. */
   settleRequest(sessionId: string, requestId: string, state: "answered" | "withdrawn" | "expired" | "open") {
     if (state !== "open") this.pending.delete(requestId);
+    this.registryStates.set(requestId, state);
     this.update(sessionId, { sessionUpdate: "_keryx/request", requestId, request: { id: "reg-1", kind: "question", state, settled: { to: state, by: "keryx", where: "keryx", at: "2026-12-19T10:00:00.000Z" } } });
   }
 
@@ -345,6 +352,16 @@ class FakeAssistant {
       case "_keryx/assistant/incoming_undelivered":
         this.undelivered.push(p);
         return;
+      case "_keryx/requests": {
+        this.registryQueries.push(p);
+        if (this.registryOff) break;
+        const ids = (p.requestIds as string[] | undefined) ?? [];
+        const requests = ids.flatMap((requestId) => {
+          const state = this.registryStates.get(requestId);
+          return state === undefined ? [] : [{ requestId, request: { id: `reg-${requestId}`, kind: "permission", state } }];
+        });
+        return this.reply(msg.id, { requests });
+      }
       default:
         return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
     }
@@ -587,6 +604,52 @@ test("registry: an answered event after the operator answered changes nothing", 
   await settle();
   expect(fake.answers).toHaveLength(1);
   expect(fake.answers[0]).toMatchObject({ id, result: { outcome: { outcome: "selected", optionId: "allow" } } });
+});
+
+test("slice 5: a card handed to the next view for a request keryx settled while no view listened is dropped after the attach", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  fake.registryStates.set(id, "open");
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+
+  // Another view takes the chat. The host hands it the request from its snapshot, but keryx settled the request (Telegram
+  // allowed it) while the new view was still initializing: its `_keryx/request` update came before the card existed.
+  fake.afterInitialize = () => fake.settleRequest("chat-1", id, "answered");
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => fake.registryQueries.length === 1);
+  expect(fake.registryQueries[0]).toEqual({ sessionId: "chat-1", requestIds: [id] });
+  await waitFor(() => document.body.querySelector(".permission-overlay") === null);
+  await settle();
+  // The card went as on a live close: its own cancel is the only word back, never an option.
+  expect(fake.answers).toHaveLength(1);
+  expect(fake.answers[0]).toMatchObject({ id, result: { outcome: { outcome: "cancelled" } } });
+});
+
+test("slice 5: a card whose request is still open stays after the attach, and so does one a keryx without the registry cannot say", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const id = fake.request("session/request_permission", permissionParams("chat-1"));
+  fake.registryStates.set(id, "open");
+  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  const b = await mount(fake, "project-2");
+  await waitFor(ready(b));
+  await waitFor(() => fake.registryQueries.length === 1);
+  await settle();
+  expect(document.body.querySelector(".permission-overlay")).not.toBeNull();
+  expect(fake.answers).toHaveLength(0);
+
+  // The registry off: the query is refused (-32601) and the card stays; the live updates still close it.
+  fake.registryOff = true;
+  const c = await mount(fake, "project-3");
+  await waitFor(ready(c));
+  await waitFor(() => fake.registryQueries.length === 2);
+  await settle();
+  expect(document.body.querySelector(".permission-overlay")).not.toBeNull();
+  expect(text(c.el)).not.toContain("Could not");
 });
 
 test("send_to_project is answered through Desktop's forward", async () => {

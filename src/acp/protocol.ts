@@ -946,7 +946,28 @@ export interface AcpRequestRegistryState {
   readonly id: string;
   readonly kind: "question" | "permission";
   readonly state: "open" | "answered" | "withdrawn" | "expired";
-  readonly settled?: { readonly to: string; readonly by: string; readonly where: string; readonly at: string; readonly reason?: string };
+  readonly settled?: {
+    readonly to: string;
+    readonly by: string;
+    readonly where: string;
+    readonly at: string;
+    readonly reason?: string;
+    /** An answered permission: what the answer decided (slice 5). */
+    readonly decision?: "allow" | "deny";
+  };
+}
+
+/**
+ * Any profile with the request registry on (slice 5): client → agent request for the registry state of requests this
+ * connection raised on one session, by client request id. A view that was not attached when a request settled (and so
+ * missed its `_keryx/request` update) asks after an attach or a load and drops the cards whose state is not `open`.
+ * Params `{ sessionId, requestIds }`; result `{ requests: [{ requestId, request }] }`, each entry shaped as the
+ * `_keryx/request` update's, for the ids this process knows (unknown ids are left out). With the registry off the
+ * method is not served (-32601): the client keeps its cards and goes by the live updates, as before.
+ */
+export const KERYX_REQUESTS_METHOD = "_keryx/requests";
+export interface AcpRequestsResult {
+  readonly requests: readonly { readonly requestId: string; readonly request: AcpRequestRegistryState }[];
 }
 
 export type AcpSessionUpdate =

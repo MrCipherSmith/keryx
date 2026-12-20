@@ -5,12 +5,13 @@
 // answer wins for its rows); the record says where it was settled. With a linked record, the assistant process reads
 // it here instead of guessing from the row's own resolution, so the card can never disagree with Desktop or the chat:
 //
-//   answered in Telegram / Keryx Desktop / the assistant chat / the Hub, closed without an answer, expired.
+//   answered in Telegram / Keryx Desktop / the assistant chat / the Hub, closed without an answer, expired;
+//   a permission says what the answer decided: allowed / denied in Keryx Desktop (slice 5).
 //
 // A late press on a record settled elsewhere is refused with a notice that names the state and the place (AV-2.4).
 // The journal is read, never written, from this process: the record is the session's, not the assistant's.
 
-import { fileRequestStore, RequestRegistry, type RequestRecord, type RequestStore } from "./request-registry";
+import { fileRequestStore, RequestRegistry, type RequestDecision, type RequestRecord, type RequestStore } from "./request-registry";
 import type { SessionClosure } from "./escalation";
 import type { AssistantRequest, AssistantResolution } from "./types";
 
@@ -71,10 +72,17 @@ function shownWhere(record: RequestRecord, where: string): string {
   return record.source.kind === "assistant-chat" && where === "desktop" ? "assistant-chat" : where;
 }
 
-function answeredLabel(where: string): string {
+/** The verb of an answered record: what a permission decided, else "answered" (a question, or no decision recorded). */
+function answeredVerb(decision: RequestDecision | undefined): "allowed" | "denied" | "answered" {
+  return decision === "allow" ? "allowed" : decision === "deny" ? "denied" : "answered";
+}
+
+function answeredLabel(where: string, decision: RequestDecision | undefined): string {
+  const verb = answeredVerb(decision);
+  const word = `${verb[0]?.toUpperCase() ?? ""}${verb.slice(1)}`;
   return where === "telegram" || where === "desktop" || where === "assistant" || where === "assistant-chat" || where === "hub"
-    ? `Answered in ${placeName(where)}`
-    : "Answered in the app";
+    ? `${word} in ${placeName(where)}`
+    : `${word} in the app`;
 }
 
 /**
@@ -88,14 +96,19 @@ export function registryClosure(record: RequestRecord, legacy?: SessionClosure):
   const place = placeName(settled.where);
   if (record.state === "answered") {
     const byChat = settled.where === "assistant" || settled.where === "assistant-chat";
+    const verb = answeredVerb(record.kind === "permission" ? settled.decision : undefined);
+    // The row's own words name the decision too ("allowed by you in Keryx Desktop"); they stand only where they agree
+    // with the record, so a row answered one way never labels a record decided the other.
+    const legacyAgrees = verb === "answered" || legacy?.closing.startsWith(verb) === true;
     const legacyFits =
       legacy?.label === "Answered" &&
+      legacyAgrees &&
       ((settled.where === "desktop" && legacy.closing.endsWith("in Keryx Desktop")) || (byChat && /assistant/.test(legacy.closing)));
     const who = settled.by === "assistant" ? "the assistant" : settled.by === "owner" ? "you" : settled.by;
     return {
-      label: answeredLabel(settled.where),
-      closing: legacyFits ? legacy.closing : `answered by ${who} in ${place}`,
-      notice: `Already answered in ${place}.`,
+      label: answeredLabel(settled.where, record.kind === "permission" ? settled.decision : undefined),
+      closing: legacyFits ? legacy.closing : `${verb} by ${who} in ${place}`,
+      notice: `Already ${verb} in ${place}.`,
     };
   }
   if (record.state === "expired") {
@@ -109,7 +122,8 @@ export function registryClosure(record: RequestRecord, legacy?: SessionClosure):
 export function lateAnswerNotice(record: RequestRecord): string {
   const settled = record.history.at(-1);
   if (settled === undefined || record.state === "open") return "This request is still open.";
-  return `Already ${record.state} ${placePhrase(shownWhere(record, settled.where))}${clock(settled.at)}. Your answer was not delivered.`;
+  const state = record.state === "answered" ? answeredVerb(record.kind === "permission" ? settled.decision : undefined) : record.state;
+  return `Already ${state} ${placePhrase(shownWhere(record, settled.where))}${clock(settled.at)}. Your answer was not delivered.`;
 }
 
 export type LinkedClosure =

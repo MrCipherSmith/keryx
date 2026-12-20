@@ -1,0 +1,26 @@
+# Flow Journal
+
+- 2026-12-20T13:59:49.934Z - flow created
+- 2026-12-20T14:00:23.402Z - frozen: 5 criteria; checksum recorded
+- 2026-12-20T14:00:23.848Z - started
+- 2026-12-20T14:13:57.501Z - task-added: T5: Registry decision on answered permissions; bridge maps options
+- 2026-12-20T14:13:57.863Z - task-added: T6: Race reports the Desktop outcome after its claim
+- 2026-12-20T14:13:58.232Z - task-added: T7: Telegram card Allowed/Denied; late press corrected by the sweep
+- 2026-12-20T14:13:58.631Z - task-added: T8: _keryx/requests query and Desktop catch-up in both views
+- 2026-12-20T14:13:59.029Z - task-added: T9: ADR-0001 slice 5 and CHANGELOG
+- 2026-12-20T14:13:59.438Z - task-added: T10: Full checks: src/acp src/remote src/assistant, scenarios, Desktop tests, tsc
+- 2026-12-20T14:14:06.948Z - task-done: T1: Collect remaining context
+- 2026-12-20T14:14:07.293Z - task-done: T2: Implement per plan
+- 2026-12-20T14:14:07.672Z - task-done: T5: Registry decision on answered permissions; bridge maps options
+- 2026-12-20T14:14:08.030Z - task-done: T6: Race reports the Desktop outcome after its claim
+- 2026-12-20T14:14:08.396Z - task-done: T7: Telegram card Allowed/Denied; late press corrected by the sweep
+- 2026-12-20T14:14:08.768Z - task-done: T8: _keryx/requests query and Desktop catch-up in both views
+- 2026-12-20T14:14:09.144Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-20T14:14:09.520Z - task-done: T9: ADR-0001 slice 5 and CHANGELOG
+- 2026-12-20T14:14:09.888Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-20T14:18:03.628Z - task-done: T10: Full checks: src/acp src/remote src/assistant, scenarios, Desktop tests, tsc
+- 2026-12-20T14:18:03.993Z - ac-confirmed: AC1: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T14:18:04.364Z - ac-confirmed: AC2: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T14:18:04.734Z - ac-confirmed: AC3: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T14:18:05.103Z - ac-confirmed: AC4: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T14:18:05.478Z - ac-confirmed: AC5: judged: suites green (3303/20/275/858), tsc clean, ADR-0001 slice 5 + CHANGELOG in d70b97bb2 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])

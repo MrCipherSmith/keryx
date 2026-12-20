@@ -33,6 +33,9 @@ export interface RequestQuestion {
   readonly options: readonly { readonly id: string; readonly label: string }[];
 }
 
+/** What a permission answer decided: the kind of the option picked (`allow_*` or `reject_*`). Questions carry none. */
+export type RequestDecision = "allow" | "deny";
+
 /** One step of a record's life: who moved it, where, when, and why. The first step is always `open`. */
 export interface RequestHistoryEntry {
   readonly to: RequestState;
@@ -40,6 +43,8 @@ export interface RequestHistoryEntry {
   readonly where: string;
   readonly at: string;
   readonly reason?: string;
+  /** An `answered` permission: whether the answer allowed the call or denied it (slice 5). */
+  readonly decision?: RequestDecision;
 }
 
 export interface RequestRecord {
@@ -68,6 +73,8 @@ export interface SettleActor {
   readonly by: string;
   readonly where: string;
   readonly reason?: string;
+  /** An answered permission's decision; recorded on `answered` only. */
+  readonly decision?: RequestDecision;
 }
 
 export type SettleResult =
@@ -128,7 +135,15 @@ function cloneRecord(record: RequestRecord): RequestRecord {
 function entryOf(value: unknown): RequestHistoryEntry | undefined {
   if (!isRecord(value) || !isState(value["to"]) || !isString(value["by"]) || !isString(value["where"]) || !isString(value["at"])) return undefined;
   const reason = value["reason"];
-  return { to: value["to"], by: value["by"], where: value["where"], at: value["at"], ...(typeof reason === "string" ? { reason } : {}) };
+  const decision = value["decision"];
+  return {
+    to: value["to"],
+    by: value["by"],
+    where: value["where"],
+    at: value["at"],
+    ...(typeof reason === "string" ? { reason } : {}),
+    ...(decision === "allow" || decision === "deny" ? { decision } : {}),
+  };
 }
 
 function sourceOf(value: unknown): RequestSource | undefined {
@@ -223,6 +238,7 @@ export class RequestRegistry {
       where: clip(actor.where, FIELD_MAX),
       at: this.now().toISOString(),
       ...(actor.reason !== undefined ? { reason: clean(actor.reason, REASON_MAX) } : {}),
+      ...(to === "answered" && actor.decision !== undefined ? { decision: actor.decision } : {}),
     };
     this.write({ v: JOURNAL_VERSION, type: "settle", id, entry });
     const settled: RequestRecord = { ...record, state: to, history: [...record.history, entry] };
