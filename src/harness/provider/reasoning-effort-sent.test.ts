@@ -18,11 +18,11 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-function configDir(customProviders: Record<string, { baseUrl: string; models: string[] }> = {}): string {
+function configDir(customProviders: Record<string, { baseUrl: string; models: string[]; reasoning?: Record<string, unknown> }> = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "keryx-effort-sent-"));
   dirs.push(dir);
   const providers = Object.fromEntries(
-    Object.entries(customProviders).map(([name, p]) => [name, { name, label: name, baseUrl: p.baseUrl, models: p.models, requiresApiKey: false }]),
+    Object.entries(customProviders).map(([name, p]) => [name, { name, label: name, baseUrl: p.baseUrl, models: p.models, requiresApiKey: false, ...(p.reasoning === undefined ? {} : { reasoning: p.reasoning }) }]),
   );
   writeFileSync(join(dir, "llm-providers.json"), JSON.stringify({ schemaVersion: 1, providers }));
   return dir;
@@ -80,7 +80,10 @@ describe("custom compat providers (review F-001: base URL and API)", () => {
     await send(elsewhere.provider, "my-gw", "MiniMax-M4", "high");
     await send(atMiniMax.provider, "my-gw", "MiniMax-M4", "high");
     expect(elsewhere.provider.reasoningEffortSent?.("MiniMax-M4", "high")).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(elsewhere.bodies).toHaveLength(1);
+    expect(elsewhere.bodies[0]).toMatchObject({ model: "MiniMax-M4", stream: true });
     expect(elsewhere.bodies[0]?.reasoning_effort).toBeUndefined();
+    expect(atMiniMax.bodies).toHaveLength(1);
     expect(levelOf(atMiniMax.provider.reasoningEffortSent?.("MiniMax-M4", "high"))).toBe("high");
     expect(atMiniMax.bodies[0]?.reasoning_effort).toBe("high");
   });
@@ -103,7 +106,22 @@ describe("custom compat providers (review F-001: base URL and API)", () => {
     const { provider, bodies } = capturing("ollama", "llama3", { configDir: dir, env: {} });
     await send(provider, "ollama", "llama3", "high");
     expect(provider.reasoningEffortSent?.("llama3", "high")).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ model: "llama3", stream: true });
     expect(bodies[0]?.reasoning_effort).toBeUndefined();
+  });
+});
+
+describe("a requestParams effort on a model with no wire (review F-001 architecture / F-002 logic)", () => {
+  test("the report says it is overridden, and every request carries the operator's value", async () => {
+    const dir = configDir({ "my-gw": { baseUrl: "https://gw.example.com/v1", models: ["m1"], reasoning: { requestParams: { reasoning_effort: "max" } } } });
+    const { provider, bodies } = capturing("my-gw", "m1", { configDir: dir, env: {} });
+    for (const level of ["low", "off"] as const) await send(provider, "my-gw", "m1", level);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual(["max", "max"]);
+    for (const level of ["low", "off"] as const) {
+      expect(provider.reasoningEffortSent?.("m1", level)).toEqual({ kind: "overridden", key: "reasoning_effort" });
+    }
   });
 });
 
@@ -128,6 +146,20 @@ describe("one provider instance follows the store (review F-001 highload: the pr
     await send(provider, "my-minimax", "other-model", "high");
     expect(bodies.map((body) => body.reasoning_effort)).toEqual([undefined, "high"]);
     expect(levelOf(provider.reasoningEffortSent?.("other-model", "high"))).toBe("high");
+  });
+});
+
+describe("native adapters name the levels they accept (the report's `accepted`)", () => {
+  test("anthropic: 4.6 adaptive has no xhigh, 4.7 has it", () => {
+    const sonnet = makeProvider("anthropic", "claude-sonnet-4-6", { configDir: configDir(), env: { ANTHROPIC_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
+    const opus = makeProvider("anthropic", "claude-opus-4-7", { configDir: configDir(), env: { ANTHROPIC_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
+    expect(sonnet.reasoningEffortSent?.("claude-sonnet-4-6", "high")).toMatchObject({ accepted: ["low", "medium", "high", "max"] });
+    expect(opus.reasoningEffortSent?.("claude-opus-4-7", "high")).toMatchObject({ accepted: ["low", "medium", "high", "xhigh", "max"] });
+  });
+
+  test("gemini: a thinkingLevel model accepts low and high only", () => {
+    const gemini = makeProvider("gemini", "gemini-3-pro", { configDir: configDir(), env: { GEMINI_API_KEY: "test-placeholder" }, fetch: (async () => new Response("")) as unknown as typeof fetch });
+    expect(gemini.reasoningEffortSent?.("gemini-3-pro", "high")).toMatchObject({ accepted: ["low", "high"] });
   });
 });
 

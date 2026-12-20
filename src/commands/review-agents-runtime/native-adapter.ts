@@ -11,6 +11,7 @@ import {
 import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
+import { withReasoningEffortSentOf } from "../../harness/provider/forward-reasoning-effort";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,
@@ -158,7 +159,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
             : { requestApproval: (tool, input, meta) => options.requestApproval!(request, tool, input, meta) }),
           ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
         };
-        const countedProvider: ProviderPort = {
+        const countedProvider: ProviderPort = withReasoningEffortSentOf(binding.provider, {
           describe: () => binding.provider.describe(),
           async *stream(providerRequest, streamOptions) {
             modelRounds += 1;
@@ -174,7 +175,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
               lastProviderAttemptCompleted = sawModelEnd && !sawProviderError;
             }
           },
-        };
+        });
         const history: NormalizedMessage[] = [];
         const outcome = await runAgentTurn(
           io,

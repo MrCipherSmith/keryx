@@ -5,6 +5,7 @@ import type { ProbeTask } from "../../learning/probe-schema";
 import { builtinReadOnlyTools } from "../tool/builtin/interactive-tools";
 import { makeProvider } from "../provider/make-provider";
 import type { NormalizedMessage, ProviderPort } from "../provider/types";
+import { withReasoningEffortSentOf } from "../provider/forward-reasoning-effort";
 import { loadModelProfiles, profileKey } from "../routing/model-profile";
 import { createProbeGitPort } from "./git-port";
 import { executeProbe, type ProbeTurnInput, type ProbeTurnResult } from "./runner";
@@ -32,7 +33,7 @@ export class ProbeTurnLimitError extends Error {
 /** Count attempts, including retries, at the last boundary before network I/O. */
 export function boundedProbeProvider(provider: ProviderPort): ProviderPort {
   let requests = 0;
-  return {
+  return withReasoningEffortSentOf(provider, {
     describe: () => provider.describe(),
     async *stream(request, options) {
       if (++requests > REQUEST_LIMIT || Buffer.byteLength(JSON.stringify(request), "utf8") > INPUT_BYTES
@@ -40,7 +41,7 @@ export function boundedProbeProvider(provider: ProviderPort): ProviderPort {
         throw new ProbeTurnLimitError("Probe request exceeded its reserved bounds");
       yield* provider.stream(request, options);
     },
-  };
+  });
 }
 export const PROBE_TURN_TIMEOUT_MS = 120_000;
 export class ProbeTurnFailedError extends Error {
@@ -63,7 +64,7 @@ export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string,
     const bounded = boundedProbeProvider(options.provider ?? makeProvider(providerId, modelId, { fetch }));
     let terminalSeen = false;
     let streamFailed = false;
-    const provider: ProviderPort = {
+    const provider: ProviderPort = withReasoningEffortSentOf(bounded, {
       describe: () => bounded.describe(),
       async *stream(request, streamOptions) {
         terminalSeen = false;
@@ -76,7 +77,7 @@ export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string,
         } catch (error) { streamFailed = true; throw error; }
         finally { if (!terminalSeen) streamFailed = true; }
       },
-    };
+    });
     const events: unknown[] = [];
     const history: NormalizedMessage[] = [];
     let sequence = 0;

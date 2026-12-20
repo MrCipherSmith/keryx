@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { runAgentTurn, type AgentIO } from "../agent";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
+import { withReasoningEffortSentOf } from "../../harness/provider/forward-reasoning-effort";
 import type { ReviewAgentAdapterRequest, ReviewAgentRequestObservation, ReviewAgentSpawnInput } from "../../review/agents/types";
 import type { ExternalBridgeRequest, ExternalBridgeResponse } from "../../review/agents/external-adapter";
 
@@ -148,8 +149,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
   let measured: ReviewUsageCounts | undefined;
   let partial = false;
   let requestNumber = 0;
-  const monitoredProvider: ProviderPort = {
-    ...input.provider,
+  const monitoredProvider: ProviderPort = withReasoningEffortSentOf(input.provider, {
     describe: () => input.provider.describe(),
     stream: (request, options) => (async function* () {
       lastAttemptEnded = false;
@@ -171,7 +171,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
         yield event;
       }
     })(),
-  };
+  });
   const result = await runAgentTurn(io, {
     provider: guardReviewRequests(monitoredProvider, input.budgetFile),
     providerId: input.providerId,

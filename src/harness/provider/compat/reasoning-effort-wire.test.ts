@@ -55,6 +55,12 @@ describe("curated rows", () => {
     expect(compatReasoningEffortOnWire(undefined, "high").support).toEqual({ kind: "not-sent", reason: "no-wire" });
   });
 
+  test("a level that resolves to off is never written", () => {
+    // `off` among the accepted levels is what a request below the model's lowest real level falls to.
+    const profile = fixture({ "reasoning.levels": ["off", "high"], "reasoning.clamp": {}, "reasoning.wire": { kind: "field", path: "reasoning_effort" } });
+    expect(compatReasoningEffortOnWire(profile, "low")).toEqual({ kind: "skip", support: { kind: "not-sent", reason: "no-levels" } });
+  });
+
   test("off writes nothing", () => {
     expect(compatReasoningEffortOnWire(curated("deepseek", "deepseek-v4-pro"), "off").support).toEqual({ kind: "not-sent", reason: "off" });
     expect(compatReasoningEffortOnWire(undefined, "off").support).toEqual({ kind: "not-sent", reason: "off" });
@@ -90,6 +96,30 @@ describe("a requestParams key at the wire's head overrides the level", () => {
     const nested = fixture({ "reasoning.wire": { kind: "field", path: "reasoning.effort" } });
     expect(compatReasoningEffortOnWire(nested, "high", { reasoning: { effort: "low" } }).support).toEqual({ kind: "overridden", key: "reasoning" });
     expect(compatReasoningEffortOnWire(nested, "off", { reasoning: {} }).support).toEqual({ kind: "overridden", key: "reasoning" });
+  });
+
+  test("a model with no wire still reports an effort the provider's requestParams sets", () => {
+    const params = { reasoning_effort: "max" };
+    expect(compatReasoningEffortOnWire(fixture({}), "low", params)).toEqual({ kind: "skip", support: { kind: "overridden", key: "reasoning_effort" } });
+    expect(compatReasoningEffortOnWire(fixture({}), "off", params).support).toEqual({ kind: "overridden", key: "reasoning_effort" });
+    expect(compatReasoningEffortOnWire(undefined, "high", { reasoning: { effort: "low" } }).support).toEqual({ kind: "overridden", key: "reasoning" });
+    // A reasoning object without its own effort sets no level: nothing is reported as sent.
+    expect(compatReasoningEffortOnWire(undefined, "high", { reasoning: { enabled: true } }).support).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(compatReasoningEffortOnWire(curated("grok", "grok-4.7"), "high", params).support).toEqual({ kind: "overridden", key: "reasoning_effort" });
+  });
+
+  test("a refused or non-field wire still reports it", () => {
+    const refused = fixture({ ...FIELD, "reasoning.wire": { kind: "field", path: "messages.0" } });
+    expect(compatReasoningEffortOnWire(refused, "high", { reasoning_effort: "max" }).support).toEqual({ kind: "overridden", key: "reasoning_effort" });
+    expect(compatReasoningEffortOnWire(fixture({ ...FIELD, "reasoning.wire": { kind: "adaptive" } }), "high", { reasoning_effort: "max" }).support).toEqual({
+      kind: "overridden",
+      key: "reasoning_effort",
+    });
+  });
+
+  test("a key that is no effort field changes nothing when there is no wire", () => {
+    expect(compatReasoningEffortOnWire(fixture({}), "high", { reasoning_split: true, max_tokens: 7 }).support).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(compatReasoningEffortOnWire(undefined, "high", {}).support).toEqual({ kind: "not-sent", reason: "no-wire" });
   });
 
   test("an unrelated key changes nothing", () => {

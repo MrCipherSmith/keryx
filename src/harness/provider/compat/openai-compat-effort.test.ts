@@ -175,6 +175,30 @@ describe("reasoningEffortSent reports what the payload carries", () => {
     { name: "no levels", grant: { ...baseGrant, reasoningProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, level: "high", field: (b) => b.reasoning_effort },
     { name: "no resolver", grant: baseGrant, level: "high", field: (b) => b.reasoning_effort },
     {
+      name: "requestParams effort, no resolver",
+      grant: { ...baseGrant, reasoning: { requestParams: { reasoning_effort: "max" } } },
+      level: "low",
+      field: (b) => b.reasoning_effort,
+    },
+    {
+      name: "requestParams effort, resolver without a profile",
+      grant: { ...baseGrant, reasoningProfile: () => undefined, reasoning: { requestParams: { reasoning_effort: "max" } } },
+      level: "off",
+      field: (b) => b.reasoning_effort,
+    },
+    {
+      name: "requestParams effort, refused wire path",
+      grant: { ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "messages.0" } }), reasoning: { requestParams: { reasoning_effort: "max" } } },
+      level: "high",
+      field: (b) => b.reasoning_effort,
+    },
+    {
+      name: "requestParams nested effort, no wire",
+      grant: { ...baseGrant, reasoningProfile: profileOf({ "reasoning.levels": ["low", "high"] }), reasoning: { requestParams: { reasoning: { effort: "low" } } } },
+      level: "high",
+      field: (b) => b.reasoning,
+    },
+    {
       name: "requestParams override",
       grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
       level: "low",
@@ -187,7 +211,7 @@ describe("reasoningEffortSent reports what the payload carries", () => {
       const support = engine.reasoningEffortSent(identity.defaultModel.modelId, level);
       const onWire = field(await sentBody(grant, level));
       if (support.kind === "sent") expect(onWire).toBe(support.level);
-      else if (support.kind === "overridden") expect(onWire).toBe(grant.reasoning?.requestParams?.[support.key]);
+      else if (support.kind === "overridden") expect(onWire).toEqual(grant.reasoning?.requestParams?.[support.key]);
       else expect(onWire).toBeUndefined();
     });
   }
