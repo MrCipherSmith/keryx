@@ -51,6 +51,7 @@ import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { selfEntryArgs } from "../lib/self-invocation";
 import path from "node:path";
 import { saveAssistantBotToken } from "../assistant/telegram-config";
+import { ADDRESS_BOOK_ENV, addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
 
 const HIDDEN_DIR_FLAG = "--dir";
 const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
@@ -114,6 +115,41 @@ function positionals(args: readonly string[], valueFlags: readonly string[]): st
 function dirOf(args: string[]): string | undefined {
   const value = optionValue(args, HIDDEN_DIR_FLAG);
   return value === undefined || value.length === 0 ? undefined : value;
+}
+
+/** The plain-text address book: one line per project, then what was left out and the warnings. */
+export function renderAddressBookText(book: AddressBook, file: string, flagOn: boolean): string {
+  const lines = [`Address book: ${book.projects.length} project${book.projects.length === 1 ? "" : "s"}, refreshed ${book.refreshedAt} (${file})`];
+  const width = Math.max(0, ...book.projects.map((entry) => entry.handle.length + 1));
+  for (const entry of book.projects) {
+    const marks = [entry.sources.join(","), ...(entry.alias === true ? ["alias"] : []), ...(entry.worktree === true ? ["worktree"] : []), ...(entry.stale === true ? ["stale"] : [])];
+    lines.push(`  ${`@${entry.handle}`.padEnd(width)}  ${entry.path}  [${marks.join(", ")}]`);
+  }
+  if (book.projects.length === 0) lines.push("  (no keryx projects found)");
+  if (book.skipped > 0) lines.push(`Left out: ${book.skipped} folder${book.skipped === 1 ? "" : "s"} without .metaproject/index.md, or that did not answer.`);
+  for (const warning of book.warnings) lines.push(`Warning: ${warning}`);
+  if (!flagOn) lines.push(`The assistant keeps this book up to date only with ${ADDRESS_BOOK_ENV}=1; run with --refresh to rebuild it by hand.`);
+  return `${lines.join("\n")}\n`;
+}
+
+async function runProjects(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, [...JSON_FLAGS, "--refresh"], "assistant projects", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const dir = dirOf(args);
+  let stored = readAddressBook(dir);
+  // No book yet, or one asked for afresh: discover it here and write it, without the daemon.
+  if (args.includes("--refresh") || (!stored.ok && stored.reason === "absent")) {
+    await refreshAddressBook(dir === undefined ? {} : { dir });
+    stored = readAddressBook(dir);
+  }
+  if (!stored.ok) {
+    fail(`The address book cannot be used: ${stored.detail}. Run keryx assistant projects --refresh to rebuild it.`);
+    return;
+  }
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(stored.book, null, 2));
+    return;
+  }
+  console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled()).trimEnd());
 }
 
 async function runStart(args: string[]): Promise<void> {
@@ -874,6 +910,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "rights") return runRights(rest, deps);
   if (command === "run") return runForeground(rest, deps);
   if (command === "attach") return runAttach(rest);
+  if (command === "projects") return runProjects(rest);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
   process.exitCode = 1;
@@ -906,6 +943,7 @@ Usage:
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
   keryx assistant attach
+  keryx assistant projects [--refresh] [--json]
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
@@ -971,5 +1009,12 @@ nothing when the file is at another revision. The running assistant reads it on 
 attach connects standard input and output to the assistant chat the assistant service runs
 (KERYX_ASSISTANT_SERVICE=1), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
 while the service is on. Ending it leaves the chat running. It fails when no service runs.
+
+projects prints the assistant's address book: the keryx projects on this machine (folders holding
+.metaproject/index.md) found in the project registry, Keryx Desktop's project list, the remote session
+registry and the roots in <config dir>/assistant/projects.json, each with the @handle the chat knows it
+by. Two projects with the same name get handles with their parent folder (goodea/keryx); an alias in
+projects.json pins one. --refresh rebuilds the book here and now, without the assistant; with
+${ADDRESS_BOOK_ENV}=1 the running assistant keeps it up to date. --json prints the stored book.
 `);
 }

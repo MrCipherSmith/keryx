@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ADDRESS_BOOK_ENV, readStoredDesktopProjects, refreshAddressBook } from "../assistant/address-book";
 import { listMirror } from "../assistant/chat-mailbox";
 import type { FeedCandidate, SessionFeed, SessionFeedDeps } from "../assistant/session-feed";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -1657,4 +1658,75 @@ describe("project_request_answer's confirmation tokens expire (A-F14)", () => {
     expect(ok.isError).toBe(false);
     expect(answered).toEqual(["r1"]);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The project address book (ADR-0005, KERYX_ASSISTANT_ADDRESS_BOOK=1)
+// ---------------------------------------------------------------------------
+
+describe("projects_list shows each project's @handle from the address book", () => {
+  const DESKTOP_PROJECTS = KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects;
+  const flagBefore = process.env[ADDRESS_BOOK_ENV];
+  afterEach(() => {
+    if (flagBefore === undefined) delete process.env[ADDRESS_BOOK_ENV];
+    else process.env[ADDRESS_BOOK_ENV] = flagBefore;
+  });
+
+  test("a row whose folder is in the book carries its handle, and the filter matches it", async () => {
+    const tools = Object.fromEntries(
+      assistantTools({
+        listProjects: () => [registered("keryx", "/work/keryx"), registered("vfe", "/work/vfe")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        projectHandles: () => new Map([["/work/keryx", "goodea/keryx"]]),
+      }).map((tool) => [tool.definition.name, tool]),
+    );
+    expect(tools["projects_list"]!.definition.description).toContain("`handle`");
+    const listed = JSON.parse((await tools["projects_list"]!.invoke({})).output) as { projects: Record<string, unknown>[] };
+    expect(listed.projects.map((row) => [row["path"], row["handle"]])).toEqual([
+      ["/work/keryx", "goodea/keryx"],
+      ["/work/vfe", undefined],
+    ]);
+    const filtered = JSON.parse((await tools["projects_list"]!.invoke({ filter: "goodea/" })).output) as { projects: Record<string, unknown>[] };
+    expect(filtered.projects.map((row) => row["path"])).toEqual(["/work/keryx"]);
+  });
+
+  test("wire, flag on: Desktop's list is kept on disk and the listed rows carry the stored handles", async () => {
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const { configDir, alpha } = machine();
+    const goodea = path.join(tempDir("keryx-desktop-project-"), "goodea");
+    mkdirSync(path.join(goodea, ".metaproject"), { recursive: true });
+    await Bun.write(path.join(goodea, ".metaproject", "index.md"), "# index\n");
+    await Bun.write(path.join(alpha, ".metaproject", "index.md"), "# index\n");
+    const h = assistantHarness({ configDir, rounds: [toolRound("c1", "projects_list", {}), textRound("listed")] });
+    try {
+      await h.initialize();
+      h.notify(DESKTOP_PROJECTS, { projects: [{ path: goodea, name: "Goodea App" }] });
+      const { sessionId } = await h.newSession();
+      expect(readStoredDesktopProjects(configDir).projects).toEqual([{ path: goodea, name: "Goodea App" }]);
+      await refreshAddressBook({ dir: configDir, seams: { sessionProjects: () => [] } });
+      await drive(h, sessionId, "which projects?", NEVER_ASKED, NEVER_SENT);
+      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: Record<string, unknown>[] };
+      const byPath = Object.fromEntries(listed.projects.map((row) => [String(row["path"]), row["handle"]]));
+      expect(byPath).toEqual({ [alpha]: "alpha", [goodea]: "goodea-app" });
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("wire, flag off: nothing is kept and no handle is shown", async () => {
+    delete process.env[ADDRESS_BOOK_ENV];
+    const { configDir, alpha } = machine();
+    const h = assistantHarness({ configDir, rounds: [toolRound("c1", "projects_list", {}), textRound("listed")] });
+    try {
+      await h.initialize();
+      h.notify(DESKTOP_PROJECTS, { projects: [{ path: alpha }] });
+      const { sessionId } = await h.newSession();
+      await drive(h, sessionId, "which projects?", NEVER_ASKED, NEVER_SENT);
+      expect(readStoredDesktopProjects(configDir).projects).toEqual([]);
+      const listed = JSON.parse(resultOf(h, "projects_list").output) as { projects: Record<string, unknown>[] };
+      expect(listed.projects.every((row) => row["handle"] === undefined)).toBe(true);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
 });

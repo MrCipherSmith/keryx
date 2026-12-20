@@ -211,6 +211,7 @@ import {
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { addressBookEnabled, storedProjectHandles, storeDesktopProjects } from "../assistant/address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
@@ -1616,12 +1617,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects}: ${parsed.dropped} entries were not absolute local paths or over the limit, and were dropped`);
     }
     desktopProjects = parsed.projects;
+    // Kept for the address book (ADR-0005), so the daemon still knows Desktop's projects after Desktop closes.
+    if (addressBookEnabled()) {
+      try {
+        storeDesktopProjects(options.assistant?.dir ?? options.shellConfigDir, parsed.projects);
+      } catch (error) {
+        options.logError(`acp: Desktop's project list could not be kept for the address book: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
     listProjects: (onWarn) => lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn),
     refreshProjects: (onWarn) => listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh),
+    ...(addressBookEnabled() ? { projectHandles: () => storedProjectHandles(options.assistant?.dir ?? options.shellConfigDir) } : {}),
     listSessions: () =>
       listLiveSessions({
         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),

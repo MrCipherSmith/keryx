@@ -26,6 +26,7 @@ import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BotApi } from "../remote/types";
+import { addressBookEnabled, startAddressBookRefresher } from "./address-book";
 import { createAssistantProvider, type AnswerProvider } from "./answer-provider";
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
@@ -197,6 +198,11 @@ export interface RunAssistantOptions {
    * so this module imports no ACP code. Absent: the chat is Keryx Desktop's, as before.
    */
   chatHost?: () => { stop(): Promise<void> };
+  /**
+   * The project address book (ADR-0005), kept fresh while this process runs. Started once the lock is held, stopped on
+   * the way out. Absent: started when `KERYX_ASSISTANT_ADDRESS_BOOK=1`, else not at all. A test passes its own.
+   */
+  addressBook?: () => { stop(): Promise<void> };
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -236,9 +242,13 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   let telegramBase: TelegramTick = { state: "not-configured" };
   let reportedState: TelegramTick["state"] | undefined;
   let chat: { stop(): Promise<void> } | undefined;
+  let addressBook: { stop(): Promise<void> } | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
     chat = options.chatHost?.();
+    addressBook =
+      options.addressBook?.() ??
+      (addressBookEnabled() ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
@@ -429,6 +439,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   } finally {
     // The hosted chat first: a turn it ends may still mirror a line, which the next run posts.
     await chat?.stop().catch(() => undefined);
+    await addressBook?.stop().catch(() => undefined);
     // Then the Telegram loop: it holds its own lock, and no press may land after this process is gone.
     await telegram?.started.stop();
     removeTelegramRuntimeIfOwnedBy(options.dir, pid);
