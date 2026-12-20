@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import * as agentModule from "../../commands/agent";
 import { callRound, okReply, scriptedProvider } from "../../commands/agent.test-helpers";
 import type { ReviewAgentAdapterRequest } from "./types";
 import type { ExternalBridgeRequest } from "./external-adapter";
@@ -141,4 +142,33 @@ test("worker projects only the selected provider credential from auth storage", 
   } finally {
     rmSync(configDir, { recursive: true, force: true });
   }
+});
+
+// Flow 550 (review testing-practices-w1 F-003, mutant M3-DEC-1): the provider the worker's turn runs on still says what
+// `/reasoning` would ask of it. The turn is stopped at its start, since only the provider it is handed matters here.
+test("the provider the worker hands its turn keeps the inner provider's reasoningEffortSent", async () => {
+  const asked: [string, string][] = [];
+  const inner = {
+    ...scriptedProvider([]).provider,
+    reasoningEffortSent: (modelId: string, level: string) => {
+      asked.push([modelId, level]);
+      return { kind: "sent" as const, level: "high" as const };
+    },
+  };
+  let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
+  const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+    handed = deps;
+    throw new Error("stopped at the turn's start");
+  });
+  try {
+    const signal = new AbortController().signal;
+    await expect(runKeryxExternalWorker({
+      request: request(signal), provider: inner, providerId: "scripted", modelId: "test", signal,
+      bridge: { invoke: async () => ({ ok: true, value: {} }) },
+    })).rejects.toThrow("stopped at the turn's start");
+  } finally {
+    turn.mockRestore();
+  }
+  expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
+  expect(asked).toEqual([["model-x", "max"]]);
 });

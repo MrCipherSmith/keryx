@@ -1453,13 +1453,14 @@ test("/status, the model option's _meta and /settings show the level the turn se
 // Flow 550 (review architecture-w2 F-002, testing-practices-w1 F-002): ACP decides the level its views name with the rule
 // the turn's request goes by (`decideTurnReasoningEffort`), from the pair the turn hands its loop. For each tier the
 // shell's resolution can carry, with and without a model default, `/reasoning`, `/status` and the model option's
-// `_meta` name what the next request sends.
+// `_meta` name what the next request sends. The rows are what `commands/acp.ts` can produce (env, global, default, or
+// nothing named: `{}`); ACP's own session tier is `/reasoning <level>`, driven by the test after the table.
 const REASONING_TIERS = [
-  { tier: "session", turnSettings: { reasoningEffort: "low", reasoningEffortSource: "session" } },
+  { tier: "unnamed", turnSettings: {} },
   { tier: "env", turnSettings: { reasoningEffort: "medium", reasoningEffortSource: "env" } },
   { tier: "global", turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } },
   { tier: "default", turnSettings: { reasoningEffort: "off", reasoningEffortSource: "default" } },
-] as const;
+] as const satisfies readonly { tier: string; turnSettings: { reasoningEffort?: string; reasoningEffortSource?: string } }[];
 
 for (const { tier, turnSettings } of REASONING_TIERS) {
   for (const modelDefault of [undefined, "high"] as const) {
@@ -1480,17 +1481,38 @@ for (const { tier, turnSettings } of REASONING_TIERS) {
       await driveTurn(h, sessionId, "hello");
       const sent = recording.requests[0]?.options?.reasoning ?? "off";
 
-      expect(sent).toBe(tier === "session" || modelDefault === undefined ? turnSettings.reasoningEffort : modelDefault);
+      const named: string | undefined = "reasoningEffort" in turnSettings ? turnSettings.reasoningEffort : undefined;
+      expect(sent).toBe(modelDefault ?? named ?? "off");
       expect({ meta, status, reasoning: reasoning?.[1] }).toEqual({ meta: sent, status: sent, reasoning: sent });
-      expect(reasoning?.[2]).toBe(
-        tier === "session"
-          ? "set for this session"
-          : modelDefault !== undefined
-            ? "this model's own default"
-            : "keryx shell's saved setting or KERYX_REASONING_EFFORT",
-      );
+      expect(reasoning?.[2]).toBe(modelDefault !== undefined ? "this model's own default" : "keryx shell's saved setting or KERYX_REASONING_EFFORT");
     });
   }
+}
+
+// Flow 550 (review testing-practices-w1 F-002): ACP's session tier is `/reasoning <level>` (`reasoningOverrides`), the
+// only way a session choice reaches turnSettings here. Driven through the ACP path with and without a model default,
+// then the views and the level sent agree on the choice, which outranks the model's default.
+for (const modelDefault of [undefined, "high"] as const) {
+  test(`/reasoning medium through ACP: views and the level sent agree, ${modelDefault === undefined ? "no model default" : `model default ${modelDefault}`}`, async () => {
+    if (modelDefault !== undefined) {
+      await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: modelDefault }, configDir);
+    }
+    const recording = recordingProvider([textRound("ok")]);
+    const h = await start({ provider: recording.provider, turnSettings: {} });
+    const { sessionId } = await h.newSession();
+    const text = async (name: string, args = ""): Promise<string> => String((await call(h, M.command, { sessionId, name, args })).result?.["text"]);
+
+    expect(await text("reasoning", "medium")).toContain("Reasoning effort: medium, from the next turn (this session only).");
+    const metaUpdate = h.frames
+      .map((frame) => frame.params?.update as { _meta?: { keryx?: { reasoningEffort?: string } } } | undefined)
+      .filter((update) => update?._meta?.keryx?.reasoningEffort !== undefined)
+      .at(-1);
+    expect(metaUpdate?._meta?.keryx?.reasoningEffort).toBe("medium");
+    expect(await text("status")).toContain("Reasoning effort: medium\n");
+    expect(await text("reasoning")).toContain("Reasoning effort: medium (set for this session).");
+    await driveTurn(h, sessionId, "hello");
+    expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["medium"]);
+  });
 }
 
 // Flow 550 (review performance-w1 F-001): config options are built for every session on each provider change. The

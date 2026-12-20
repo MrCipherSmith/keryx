@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import { nativeProbeTurn, probeReservationUsd } from "./native-turn";
+import { expect, spyOn, test } from "bun:test";
+import * as agentModule from "../../commands/agent";
+import { boundedProbeProvider, nativeProbeTurn, probeReservationUsd } from "./native-turn";
 
 test("unknown or invalid pricing cannot authorize a provider request", () => {
   expect(probeReservationUsd(undefined)).toBe(Infinity);
@@ -56,4 +57,30 @@ test("operator cancellation cannot start a request", async () => {
   const { provider, requests } = scriptedProvider([[answerEvent, { kind: "model_end" }]]);
   await expect(nativeProbeTurn({ ...turnInput, signal: controller.signal }, "fixture", "fixture", { provider })).rejects.toThrow();
   expect(requests).toHaveLength(0);
+});
+
+// Flow 550 (review testing-practices-w1 F-003, mutant M3-DEC-3): the provider a probe turn runs on, wrapped twice (the
+// bound, then the terminal-event tracker), still says what `/reasoning` would ask of the inner provider.
+test("the provider a probe turn runs on keeps the inner provider's reasoningEffortSent", async () => {
+  const asked: [string, string][] = [];
+  const inner = {
+    ...scriptedProvider([]).provider,
+    reasoningEffortSent: (modelId: string, level: string) => {
+      asked.push([modelId, level]);
+      return { kind: "sent" as const, level: "high" as const };
+    },
+  };
+  let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
+  const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+    handed = deps;
+    throw new Error("stopped at the turn's start");
+  });
+  try {
+    await expect(nativeProbeTurn(turnInput, "fixture", "fixture", { provider: inner })).rejects.toThrow("stopped at the turn's start");
+  } finally {
+    turn.mockRestore();
+  }
+  expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
+  expect(asked).toEqual([["model-x", "max"]]);
+  expect(boundedProbeProvider(inner).reasoningEffortSent?.("model-y", "low")).toEqual({ kind: "sent", level: "high" });
 });

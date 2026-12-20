@@ -1,7 +1,10 @@
 // Flow 550 (ADR-0001 P3): `ProviderPort.reasoningEffortSent` is optional, so a wrapper
 // that builds a fresh `{ describe, stream }` object silently drops it, and `/reasoning`
-// then reports nothing for a provider that can say. Every wrapper around a ProviderPort
-// forwards it through here.
+// then reports nothing for a provider that can say. Every wrapper on a path to a host
+// forwards it through here. Two wrappers do not, because no host reads effort through
+// them: the turn-local provider `runAgentTurn` builds for its `beforeAction` boundary
+// (`commands/agent.ts`) and the one-shot classifier provider (`session/native-classifier.ts`);
+// both spread the inner provider, so they keep an own-property method and drop a prototype one.
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { ProviderPort } from "./types";
 

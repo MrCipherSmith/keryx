@@ -1,4 +1,5 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as agentModule from "../../commands/agent";
 import { callRound, okReply, scriptedProvider } from "../../commands/agent.test-helpers";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { ReviewAgentAdapterContext, ReviewAgentAdapterRequest, ReviewAgentTerminalResult } from "./types";
@@ -52,6 +53,36 @@ function tool(name: string, risk: string): InteractiveTool {
 }
 
 describe("Review agents native adapter", () => {
+  // Flow 550 (review testing-practices-w1 F-003, mutant M3-DEC-2): the provider the adapter hands its turn keeps the
+  // inner provider's reasoningEffortSent. The turn is stopped at its start; only the provider it is handed matters.
+  test("the provider the adapter hands its turn keeps the inner provider's reasoningEffortSent", async () => {
+    const asked: [string, string][] = [];
+    const inner = {
+      ...scriptedProvider([]).provider,
+      reasoningEffortSent: (modelId: string, level: string) => {
+        asked.push([modelId, level]);
+        return { kind: "sent" as const, level: "high" as const };
+      },
+    };
+    let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
+    const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+      handed = deps;
+      throw new Error("stopped at the turn's start");
+    });
+    try {
+      const adapter = createReviewAgentNativeAdapter({
+        cwd: process.cwd(),
+        providerFor: () => ({ provider: inner, providerId: "scripted", modelId: "test" }),
+        entityInstructions: () => "Worker instructions",
+      });
+      await adapter.execute(request(), context()).catch(() => undefined);
+    } finally {
+      turn.mockRestore();
+    }
+    expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
+    expect(asked).toEqual([["model-x", "max"]]);
+  });
+
   test("inherits only read tools and returns the complete native result with usage", async () => {
     const scripted = scriptedProvider([[{ kind: "text_delta", text: "x".repeat(40_000) }, { kind: "model_end" }]]);
     let clock = 10;
