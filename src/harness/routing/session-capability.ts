@@ -30,8 +30,11 @@ export interface SessionCapability {
 // store file included: `keryx routing profile set` may write it mid-session.
 const cache = new WeakMap<object, { readonly key: string; readonly value: SessionCapability }>();
 
-/** Modification time and size of `model-profiles.json`; `null` when it cannot be read, missing included. */
-function storeStamp(dir: string | undefined): readonly [number, number] | null {
+/**
+ * Modification time and size of `model-profiles.json`; `null` when it cannot be read,
+ * missing included. A cache of a profile keys on it, so a mid-session write is read.
+ */
+export function modelProfilesStoreStamp(dir: string | undefined): readonly [number, number] | null {
   try {
     const stat = statSync(modelProfilesFilePath(dir), { throwIfNoEntry: false });
     return stat === undefined ? null : [stat.mtimeMs, stat.size];
@@ -46,7 +49,7 @@ export function resolveSessionCapability(
   load: typeof loadModelCapabilityProfile = loadModelCapabilityProfile,
 ): SessionCapability {
   const { providerId, modelId, liveWindow, dir } = input;
-  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null, storeStamp(dir)]);
+  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null, modelProfilesStoreStamp(dir)]);
   const cached = cache.get(owner);
   if (cached?.key === key) return cached.value;
 

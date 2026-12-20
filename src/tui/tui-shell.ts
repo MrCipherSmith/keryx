@@ -378,7 +378,7 @@ import {
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
 import { withContextWindow } from "../harness/routing/session-capability";
-import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
+import { reasoningCommandModelOf, reasoningCommandReport } from "../commands/reasoning-report";
 import { loadModelProfileStatusRows } from "../commands/model-probe-hint";
 import {
   describeCatalogStatus,
@@ -9543,14 +9543,15 @@ export async function launchTuiAgentShell(opts: {
       }
     };
     const runReasoningCommand = (wanted: string): void => {
-      const model = reasoningModelOf({ providerId: currentSel.provider, modelId: currentSel.model, modelProfileDir: deps.modelProfileDir });
+      // Flow 550: the model, store and provider the next turn uses (`deps` is rebuilt on `/model` and `/connect`).
+      const report = reasoningCommandReport(reasoningCommandModelOf(deps));
       if (wanted.length === 0) {
         const described = describeReasoningEffortSource({
           sessionOverride: reasoningOverride,
           globalEffort: loadShellConfig().reasoningEffort,
-          modelDefault: modelOwnDefaultEffort(model),
+          modelDefault: report.ownDefault(),
         });
-        const support = reasoningSupportLine(model, described.effort);
+        const support = report.supportLine(described.effort);
         io.onSystem?.(
           `Reasoning effort: ${described.effort} (${described.source})\n` +
             (support !== undefined ? `${support}\n` : "") +
@@ -9567,7 +9568,7 @@ export async function launchTuiAgentShell(opts: {
           saveShellConfig({ reasoningEffort: effort });
         } });
         io.onSystem?.(`Reasoning effort: ${wanted}\n`);
-        for (const line of reasoningSetLines(model, wanted, { saved: true })) io.onSystem?.(`${line}\n`);
+        for (const line of report.setLines(wanted, { saved: true })) io.onSystem?.(`${line}\n`);
       }
     };
     const applyTheme = (id: ThemeId): void => {

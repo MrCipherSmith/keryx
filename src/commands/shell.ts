@@ -168,7 +168,7 @@ import {
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
 import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
-import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
+import { reasoningCommandModelOf, reasoningCommandReport } from "./reasoning-report";
 import { loadModelProfileStatusRows } from "./model-probe-hint";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
@@ -3418,14 +3418,15 @@ export async function runAgentRepl(
         // "session + persisted" shape as `/mode ... save`, minus the opt-in
         // flag, since there is no per-project default to distinguish here.
         const wanted = rest.trim();
+        // Flow 550: what the model gets comes from the provider the turns go through.
+        const report = reasoningCommandReport(reasoningCommandModelOf(deps));
         if (wanted.length === 0) {
-          const model = reasoningModelOf(deps);
           const described = describeReasoningEffortSource({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(configDir).reasoningEffort,
-            modelDefault: modelOwnDefaultEffort(model),
+            modelDefault: report.ownDefault(),
           });
-          const support = reasoningSupportLine(model, described.effort);
+          const support = report.supportLine(described.effort);
           agentIo.onSystem?.(
             `Reasoning effort: ${described.effort} (${described.source})\n` +
               (support !== undefined ? `${support}\n` : "") +
@@ -3447,7 +3448,7 @@ export async function runAgentRepl(
           saveShellConfig({ reasoningEffort: effort }, configDir);
           } });
           agentIo.onSystem?.(`Reasoning effort: ${wanted}\n`);
-          for (const line of reasoningSetLines(reasoningModelOf(deps), wanted, { saved: true })) agentIo.onSystem?.(`${line}\n`);
+          for (const line of report.setLines(wanted, { saved: true })) agentIo.onSystem?.(`${line}\n`);
         }
       } else if (command === "/plan") {
         const planArgs = rest.split(/\s+/).filter((p) => p.length > 0);

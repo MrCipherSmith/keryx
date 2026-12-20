@@ -138,6 +138,61 @@ describe("nothing is sent", () => {
   });
 });
 
+describe("a wire at a reserved or prototype key writes nothing (review F-002 / F-005)", () => {
+  test("a prototype path pollutes nothing and sends no effort", async () => {
+    for (const path of ["__proto__.polluted", "constructor.polluted", "__proto__"]) {
+      const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
+      expect(body).toEqual(await sentBody(baseGrant, undefined));
+      expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+      expect(Object.prototype).not.toHaveProperty("polluted");
+    }
+  });
+
+  test("a reserved key keeps the request's own field", async () => {
+    for (const path of ["model", "messages", "stream", "tools"]) {
+      const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
+      expect(body).toEqual(await sentBody(baseGrant, undefined));
+      expect(body.model).toBe(identity.defaultModel.modelId);
+    }
+  });
+
+  test("requestParams refuses the same keys", async () => {
+    const body = await sentBody({ ...baseGrant, reasoning: { requestParams: JSON.parse('{"model":"x","stream":false,"__proto__":{"polluted":1},"max_tokens":7}') } }, undefined);
+    expect(body.model).toBe(identity.defaultModel.modelId);
+    expect(body.stream).toBe(true);
+    expect(body.max_tokens).toBe(7);
+    expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
+  });
+});
+
+describe("reasoningEffortSent reports what the payload carries", () => {
+  const nested = { ...TOP_LEVEL, "reasoning.wire": { kind: "field" as const, path: "reasoning.effort" } };
+  const cases: { name: string; grant: OpenAiCompatCapabilityGrant; level: ReasoningEffortLevel; field: (body: Record<string, unknown>) => unknown }[] = [
+    { name: "accepted level", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "high", field: (b) => b.reasoning_effort },
+    { name: "clamped level", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "medium", field: (b) => b.reasoning_effort },
+    { name: "nested path", grant: { ...baseGrant, reasoningProfile: profileOf(nested) }, level: "max", field: (b) => (b.reasoning as Record<string, unknown> | undefined)?.effort },
+    { name: "off", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "off", field: (b) => b.reasoning_effort },
+    { name: "no levels", grant: { ...baseGrant, reasoningProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, level: "high", field: (b) => b.reasoning_effort },
+    { name: "no resolver", grant: baseGrant, level: "high", field: (b) => b.reasoning_effort },
+    {
+      name: "requestParams override",
+      grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
+      level: "low",
+      field: (b) => b.reasoning_effort,
+    },
+  ];
+  for (const { name, grant, level, field } of cases) {
+    test(name, async () => {
+      const engine = new OpenAiCompatEngine({ fetch: (async () => new Response(SSE)) as unknown as typeof fetch, grant }, identity);
+      const support = engine.reasoningEffortSent(identity.defaultModel.modelId, level);
+      const onWire = field(await sentBody(grant, level));
+      if (support.kind === "sent") expect(onWire).toBe(support.level);
+      else if (support.kind === "overridden") expect(onWire).toBe(grant.reasoning?.requestParams?.[support.key]);
+      else expect(onWire).toBeUndefined();
+    });
+  }
+});
+
 describe("an explicit requestParams value wins", () => {
   test("same top-level key", async () => {
     const body = await sentBody(

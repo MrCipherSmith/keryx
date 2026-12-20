@@ -213,7 +213,7 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
+import { reasoningCommandModelOf, reasoningCommandReport } from "../commands/reasoning-report";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
@@ -3207,11 +3207,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
       case "reasoning": {
         const model = sessionModel(sessionId, method);
-        const { providerId, modelId } = model.binding;
-        const modelRef = reasoningModelOf({ providerId, modelId });
+        const { provider, providerId, modelId } = model.binding;
+        // Flow 550: the provider, model and profile store the session's turns use (see `depsWith`).
+        const report = reasoningCommandReport(reasoningCommandModelOf({ provider, providerId, modelId, modelProfileDir: options.shellConfigDir }));
         if (args.length === 0) {
           const override = reasoningOverrides.get(sessionId);
-          const own = override === undefined ? modelOwnDefaultEffort(modelRef) : undefined;
+          const own = override === undefined ? report.ownDefault() : undefined;
           const effort = override ?? own ?? reasoningFor(sessionId, model) ?? "off";
           const source =
             override !== undefined
@@ -3219,7 +3220,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               : own !== undefined
                 ? "this model's own default"
                 : "keryx shell's saved setting or KERYX_REASONING_EFFORT";
-          const support = isReasoningEffortLevel(effort) ? reasoningSupportLine(modelRef, effort) : undefined;
+          const support = isReasoningEffortLevel(effort) ? report.supportLine(effort) : undefined;
           return `Reasoning effort: ${effort} (${source}). ${support !== undefined ? `${support}. ` : ""}Set with /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>.`;
         }
         if (!isReasoningEffortLevel(args)) {
@@ -3227,7 +3228,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         }
         reasoningOverrides.set(sessionId, args);
         if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: args } } });
-        const support = reasoningSetLines(modelRef, args, { saved: false });
+        const support = report.setLines(args, { saved: false });
         return `Reasoning effort: ${args}, from the next turn (this session only).${support.length > 0 ? ` ${support.join(". ")}.` : ""}`;
       }
       case "status": {
@@ -3873,6 +3874,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       // A `/reasoning` level of this session outranks the model's own default; the shell's resolution does not.
       ...(reasoningOverrides.has(sessionId) ? { reasoningEffortSource: "session" as const } : {}),
+      // The store the model's own default is read from: the same one `/reasoning` names it from.
+      ...(options.shellConfigDir !== undefined ? { modelProfileDir: options.shellConfigDir } : {}),
       provider,
       providerId,
       modelId,

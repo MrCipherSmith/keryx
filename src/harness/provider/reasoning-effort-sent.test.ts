@@ -1,0 +1,182 @@
+// Flow 550 (ADR-0001 P3), review round 1: `/reasoning` asks the provider the session
+// sends with (`ProviderPort.reasoningEffortSent`), so its answer must equal the request
+// body that provider builds. Every case builds the provider through `makeProvider`,
+// streams one request into a capturing fetch, and compares the two. A private config
+// dir per test: no real store is read or written.
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
+import { setModelCapabilityField } from "../routing/model-profile";
+import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
+import { makeProvider, type MakeProviderOpts } from "./make-provider";
+import type { NormalizedRequest, ProviderPort } from "./types";
+
+const dirs: string[] = [];
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function configDir(customProviders: Record<string, { baseUrl: string; models: string[] }> = {}): string {
+  const dir = mkdtempSync(join(tmpdir(), "keryx-effort-sent-"));
+  dirs.push(dir);
+  const providers = Object.fromEntries(
+    Object.entries(customProviders).map(([name, p]) => [name, { name, label: name, baseUrl: p.baseUrl, models: p.models, requiresApiKey: false }]),
+  );
+  writeFileSync(join(dir, "llm-providers.json"), JSON.stringify({ schemaVersion: 1, providers }));
+  return dir;
+}
+
+const SSE = 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n';
+
+/** A provider over a fetch that keeps every request body; the reply is a finished compat stream (native adapters fail on it, after the body is kept). */
+function capturing(name: string, modelId: string, opts: Omit<MakeProviderOpts, "fetch">): { provider: ProviderPort; bodies: Record<string, unknown>[] } {
+  const bodies: Record<string, unknown>[] = [];
+  const fetchMock = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(SSE, { status: 200, headers: { "content-type": "text/event-stream" } });
+  }) as unknown as typeof fetch;
+  return { provider: makeProvider(name, modelId, { ...opts, fetch: fetchMock }), bodies };
+}
+
+async function send(provider: ProviderPort, providerId: string, modelId: string, reasoning: ReasoningEffortLevel): Promise<void> {
+  const request: NormalizedRequest = {
+    providerId,
+    modelId,
+    systemInstruction: "x",
+    messages: [{ role: "user", content: "hello" }],
+    budget: { maxOutputTokens: 4096, runReservation: 4096 },
+    stream: true,
+    requestId: "r",
+    parentRunId: "r",
+    options: { reasoning },
+  };
+  try {
+    for await (const _event of provider.stream(request, { attemptId: "a" })) {
+      // drain
+    }
+  } catch {
+    // A native adapter may reject the compat-shaped reply; the body is already kept.
+  }
+}
+
+const levelOf = (support: ReasoningEffortSupport | undefined): string | undefined => (support?.kind === "sent" ? support.level : undefined);
+
+describe("custom compat providers (review F-001: base URL and API)", () => {
+  test("a custom provider at api.minimax.io: the report and the body both carry the effort", async () => {
+    const dir = configDir({ "my-minimax": { baseUrl: "https://api.minimax.io/v1", models: ["MiniMax-M4"] } });
+    const { provider, bodies } = capturing("my-minimax", "MiniMax-M4", { configDir: dir, env: {} });
+    const support = provider.reasoningEffortSent?.("MiniMax-M4", "high");
+    await send(provider, "my-minimax", "MiniMax-M4", "high");
+    expect(support).toMatchObject({ kind: "sent", level: "high" });
+    expect(bodies[0]?.reasoning_effort).toBe("high");
+  });
+
+  test("the caller's baseUrl reaches the profile load: a host-gated row applies only at its host", async () => {
+    const dir = configDir({ "my-gw": { baseUrl: "https://gw.example.com/v1", models: ["MiniMax-M4"] } });
+    const elsewhere = capturing("my-gw", "MiniMax-M4", { configDir: dir, env: {} });
+    const atMiniMax = capturing("my-gw", "MiniMax-M4", { configDir: dir, env: {}, baseUrl: "https://api.minimax.io/v1" });
+    await send(elsewhere.provider, "my-gw", "MiniMax-M4", "high");
+    await send(atMiniMax.provider, "my-gw", "MiniMax-M4", "high");
+    expect(elsewhere.provider.reasoningEffortSent?.("MiniMax-M4", "high")).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(elsewhere.bodies[0]?.reasoning_effort).toBeUndefined();
+    expect(levelOf(atMiniMax.provider.reasoningEffortSent?.("MiniMax-M4", "high"))).toBe("high");
+    expect(atMiniMax.bodies[0]?.reasoning_effort).toBe("high");
+  });
+
+  test("a wire and levels stored by `keryx model probe` in the config dir reach both, with no api stored", async () => {
+    const dir = configDir({ "my-gw": { baseUrl: "https://gw.example.com/v1", models: ["probed-1"] } });
+    await setModelCapabilityField("my-gw", "probed-1", { path: "reasoning.levels", value: ["low", "high"], source: "measured" }, dir);
+    await setModelCapabilityField("my-gw", "probed-1", { path: "reasoning.wire", value: { kind: "field", path: "reasoning_effort" }, source: "measured" }, dir);
+    const { provider, bodies } = capturing("my-gw", "probed-1", { configDir: dir, env: {} });
+    const support = provider.reasoningEffortSent?.("probed-1", "medium");
+    await send(provider, "my-gw", "probed-1", "medium");
+    expect(support).toEqual({ kind: "sent", level: "low", clampedFrom: "medium", accepted: ["low", "high"] });
+    expect(bodies[0]?.reasoning_effort).toBe("low");
+  });
+
+  test("Ollama with a stored wire sends nothing, and says so", async () => {
+    const dir = configDir();
+    await setModelCapabilityField("ollama", "llama3", { path: "reasoning.levels", value: ["low", "high"] }, dir);
+    await setModelCapabilityField("ollama", "llama3", { path: "reasoning.wire", value: { kind: "field", path: "reasoning_effort" } }, dir);
+    const { provider, bodies } = capturing("ollama", "llama3", { configDir: dir, env: {} });
+    await send(provider, "ollama", "llama3", "high");
+    expect(provider.reasoningEffortSent?.("llama3", "high")).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(bodies[0]?.reasoning_effort).toBeUndefined();
+  });
+});
+
+describe("one provider instance follows the store (review F-001 highload: the profile cache)", () => {
+  test("levels emptied between two requests: the second request and the report stop sending", async () => {
+    const dir = configDir({ "my-minimax": { baseUrl: "https://api.minimax.io/v1", models: ["MiniMax-M4"] } });
+    const { provider, bodies } = capturing("my-minimax", "MiniMax-M4", { configDir: dir, env: {} });
+    await send(provider, "my-minimax", "MiniMax-M4", "high");
+    await setModelCapabilityField("my-minimax", "MiniMax-M4", { path: "reasoning.levels", value: [] }, dir);
+    await send(provider, "my-minimax", "MiniMax-M4", "high");
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual(["high", undefined]);
+    expect(provider.reasoningEffortSent?.("MiniMax-M4", "high")).toEqual({ kind: "not-sent", reason: "no-levels" });
+  });
+
+  test("a wire written between two requests: the second request and the report start sending", async () => {
+    const dir = configDir({ "my-minimax": { baseUrl: "https://api.minimax.io/v1", models: ["other-model"] } });
+    const { provider, bodies } = capturing("my-minimax", "other-model", { configDir: dir, env: {} });
+    await send(provider, "my-minimax", "other-model", "high");
+    expect(provider.reasoningEffortSent?.("other-model", "high")).toEqual({ kind: "not-sent", reason: "no-wire" });
+    await setModelCapabilityField("my-minimax", "other-model", { path: "reasoning.levels", value: ["low", "high"] }, dir);
+    await setModelCapabilityField("my-minimax", "other-model", { path: "reasoning.wire", value: { kind: "field", path: "reasoning_effort" } }, dir);
+    await send(provider, "my-minimax", "other-model", "high");
+    expect(bodies.map((body) => body.reasoning_effort)).toEqual([undefined, "high"]);
+    expect(levelOf(provider.reasoningEffortSent?.("other-model", "high"))).toBe("high");
+  });
+});
+
+describe("native adapters report their own clamp, not the profile's (review F-001 architecture / F-003 logic)", () => {
+  const native: { name: string; providerId: string; modelId: string; env: Record<string, string>; onWire: (body: Record<string, unknown>) => unknown }[] = [
+    {
+      name: "anthropic adaptive",
+      providerId: "anthropic",
+      modelId: "claude-opus-4-7",
+      env: { ANTHROPIC_API_KEY: "test-placeholder" },
+      onWire: (b) => (b.output_config as Record<string, unknown> | undefined)?.effort,
+    },
+    {
+      name: "anthropic 4.6 (no xhigh)",
+      providerId: "anthropic",
+      modelId: "claude-sonnet-4-6",
+      env: { ANTHROPIC_API_KEY: "test-placeholder" },
+      onWire: (b) => (b.output_config as Record<string, unknown> | undefined)?.effort,
+    },
+    {
+      name: "openai responses",
+      providerId: "openai",
+      modelId: "gpt-5.2",
+      env: { OPENAI_API_KEY: "test-placeholder" },
+      onWire: (b) => (b.reasoning as Record<string, unknown> | undefined)?.effort,
+    },
+    {
+      name: "gemini thinkingLevel",
+      providerId: "gemini",
+      modelId: "gemini-3-pro",
+      env: { GEMINI_API_KEY: "test-placeholder" },
+      onWire: (b) => ((b.generationConfig as Record<string, unknown> | undefined)?.thinkingConfig as Record<string, unknown> | undefined)?.thinkingLevel,
+    },
+  ];
+  for (const { name, providerId, modelId, env, onWire } of native) {
+    test(`${name}: an operator levels write changes neither the body nor the report`, async () => {
+      const dir = configDir();
+      const levels: ReasoningEffortLevel[] = ["minimal", "medium", "xhigh", "max"];
+      const before = capturing(providerId, modelId, { configDir: dir, env });
+      for (const level of levels) await send(before.provider, providerId, modelId, level);
+      const reportBefore = levels.map((level) => before.provider.reasoningEffortSent?.(modelId, level));
+      await setModelCapabilityField(providerId, modelId, { path: "reasoning.levels", value: ["low", "high"] }, dir);
+      const after = capturing(providerId, modelId, { configDir: dir, env });
+      for (const level of levels) await send(after.provider, providerId, modelId, level);
+      const reportAfter = levels.map((level) => after.provider.reasoningEffortSent?.(modelId, level));
+      expect(after.bodies.map(onWire)).toEqual(before.bodies.map(onWire));
+      expect(reportAfter).toEqual(reportBefore);
+      expect(reportAfter.map(levelOf) as unknown[]).toEqual(after.bodies.map(onWire));
+      expect(after.provider.reasoningEffortSent?.(modelId, "off")).toEqual({ kind: "not-sent", reason: "off" });
+    });
+  }
+});

@@ -12,7 +12,9 @@
 // scrubbed of the credential before it leaves this module, and nothing is ever
 // persisted (storage-off).
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
+import { sentReasoningEffort, type ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
@@ -210,8 +212,32 @@ interface ThinkingRequestParams {
  * have no `xhigh`) stays a SEPARATE, later step (see `NO_XHIGH_PATTERN`
  * below), not folded into this one.
  */
-function clampAnthropicEffort(effort: string): string {
+function clampAnthropicEffort<T extends string>(effort: T): T | "low" {
   return effort === "minimal" ? "low" : effort;
+}
+
+/**
+ * The effort level this adapter maps `effort` to for `modelId` before turning it into
+ * a `thinking` shape: "minimal" goes up to "low" ({@link clampAnthropicEffort}), and an
+ * adaptive-family Opus/Sonnet 4.6 has no `xhigh`, so it gets "high". Exported so the
+ * request builder and `reasoningEffortSent` share one clamp.
+ */
+export function anthropicReasoningEffortLevel<T extends string>(modelId: string, effort: T): T | "low" | "high" {
+  const clamped = clampAnthropicEffort(effort);
+  return anthropicModelFamily(modelId) === "adaptive" && clamped === "xhigh" && NO_XHIGH_PATTERN.test(modelId.toLowerCase()) ? "high" : clamped;
+}
+
+/** The levels this adapter sends for `modelId`, lowest first (see {@link anthropicReasoningEffortLevel}). */
+function anthropicAcceptedEfforts(modelId: string): readonly ReasoningEffortLevel[] {
+  return anthropicModelFamily(modelId) === "adaptive" && NO_XHIGH_PATTERN.test(modelId.toLowerCase())
+    ? ["low", "medium", "high", "max"]
+    : ["low", "medium", "high", "xhigh", "max"];
+}
+
+/** What this adapter sends for `requested` on `modelId` (flow 550): nothing for `off`, else {@link anthropicReasoningEffortLevel}'s level. */
+export function anthropicReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+  if (requested === "off") return { kind: "not-sent", reason: "off" };
+  return sentReasoningEffort(requested, anthropicReasoningEffortLevel(modelId, requested), anthropicAcceptedEfforts(modelId));
 }
 
 /**
@@ -234,10 +260,8 @@ function buildThinkingParams(
     // off before its tool call. The budget family does not think unasked: no room needed.
     return { maxTokens: family === "adaptive" ? adaptiveMaxTokens(maxOutputTokens, DEFAULT_BUDGET_TOKENS) : maxOutputTokens };
   }
-  const clampedEffort = clampAnthropicEffort(effort);
+  const resolvedEffort = anthropicReasoningEffortLevel(modelId, effort);
   if (family === "adaptive") {
-    const resolvedEffort =
-      clampedEffort === "xhigh" && NO_XHIGH_PATTERN.test(modelId.toLowerCase()) ? "high" : clampedEffort;
     return {
       // "summarized" display is REQUIRED: these models default to "omitted",
       // which arrives with an EMPTY thinking text (the round is still valid
@@ -251,7 +275,7 @@ function buildThinkingParams(
       maxTokens: adaptiveMaxTokens(maxOutputTokens, BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS),
     };
   }
-  const budgetTokens = BUDGET_TOKENS_BY_EFFORT[clampedEffort] ?? DEFAULT_BUDGET_TOKENS;
+  const budgetTokens = BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS;
   return {
     thinking: { type: "enabled", budget_tokens: budgetTokens },
     // budget_tokens must be < max_tokens; raise max_tokens to make room for
@@ -616,6 +640,11 @@ export class AnthropicProvider implements ProviderPort {
 
   constructor(deps: AnthropicProviderDeps) {
     this.deps = deps;
+  }
+
+  /** See {@link anthropicReasoningEffortSent}: the level `stream`'s `thinking` shape is built from. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return anthropicReasoningEffortSent(modelId, requested);
   }
 
   describe(): ProviderDescription {

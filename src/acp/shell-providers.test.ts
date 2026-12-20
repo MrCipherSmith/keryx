@@ -25,7 +25,8 @@ import { acpModelChoice, type AcpModelChoice } from "./models";
 import { createProvidersHandlers } from "./providers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import { ACP_CLIENT_METHODS } from "./protocol";
-import { shellHarness, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
+import { driveTurn, recordingProvider, shellHarness, textRound, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
 import type { Frame } from "./server-harness.test-helpers";
 
 const KEY = "sk-secret-KEY-0123456789-abcdef";
@@ -1390,6 +1391,33 @@ test("a request before initialize is refused", async () => {
   expect(reply.error?.code).toBe(-32600);
 });
 
+// Flow 550 (review testing-practices F-007): `/reasoning` with no argument names the model's own default, read from
+// the store this session was given (`shellConfigDir`, a temp dir here — never the real one), the store the turn reads
+// too; what the model gets comes from the session's provider; and an ACP level is never said to be saved globally.
+test("/reasoning: the model tier from the session's store, the provider's answer, and no 'saved' line", async () => {
+  await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+  const recording = recordingProvider([textRound("ok")]);
+  const provider: ProviderPort = {
+    ...recording.provider,
+    reasoningEffortSent: (_modelId, level) => (level === "off" ? { kind: "not-sent", reason: "off" } : { kind: "sent", level }),
+  };
+  const h = await start({ provider, turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } });
+  const { sessionId } = await h.newSession();
+
+  const shown = await call(h, M.command, { sessionId, name: "reasoning", args: "" });
+  expect(shown.result?.["text"]).toBe(
+    "Reasoning effort: high (this model's own default). test/test-model gets high. Set with /reasoning <off|minimal|low|medium|high|xhigh|max>.\n",
+  );
+  await driveTurn(h, sessionId, "hello");
+  expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["high"]);
+
+  const set = await call(h, M.command, { sessionId, name: "reasoning", args: "max" });
+  expect(set.result?.["text"]).toBe("Reasoning effort: max, from the next turn (this session only). test/test-model gets max.\n");
+  expect(set.result?.["text"]).not.toContain("saved as the global default");
+  const again = await call(h, M.command, { sessionId, name: "reasoning", args: "" });
+  expect(again.result?.["text"]).toContain("Reasoning effort: max (set for this session).");
+});
+
 test("reasoning updates only its session while provider discovery is pending, superseded, or unavailable", async () => {
   const initial = [acpModelChoice("test", "test-model"), acpModelChoice("test", "first")];
   const fresh = [acpModelChoice("test", "test-model"), acpModelChoice("test", "latest")];
@@ -1421,9 +1449,8 @@ test("reasoning updates only its session while provider discovery is pending, su
     expect(listings).toBe(2);
     const update = { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: "high" } } };
     const changed = await call(h, M.command, { sessionId: first.sessionId, name: "reasoning", args: "high" });
-    expect(changed.result?.["text"]).toContain("Reasoning effort: high");
-    // Flow 550 (AC7): the reply also says what this model gets; a model no profile knows is sent no effort.
-    expect(changed.result?.["text"]).toContain("test/test-model: no effort is sent \u2014 keryx does not know which API this model uses");
+    // Flow 550 (AC7): the fixture provider cannot say what it sends, so the reply adds no support line.
+    expect(changed.result?.["text"]).toBe("Reasoning effort: high, from the next turn (this session only).\n");
     expect(h.frames.filter(frame => updateOf(frame)._meta?.keryx?.["reasoningEffort"]).map(frame => frame.params))
       .toEqual([{ sessionId: first.sessionId, update }]);
     expect(configUpdates(h)).toEqual([]);

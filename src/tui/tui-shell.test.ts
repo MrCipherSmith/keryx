@@ -4431,17 +4431,18 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
   });
 
   // Flow 550 (AC7): the stale "configured in llm-providers.json ... no effect" note is gone; the line comes from the
-  // shared helper the readline shell and ACP also use, for the model the session is on.
-  test("a set level reports what the current model gets, through the shared helper, not the stale note", () => {
-    expect(branchBlock).toContain("reasoningSetLines(model, wanted, { saved: true })");
-    expect(branchBlock).toContain("modelId: currentSel.model");
+  // shared report the readline shell and ACP also use, built from the live deps: the provider, model and profile
+  // store the next turn uses, so the line is what that provider sends.
+  test("a set level reports what the current model gets, through the shared report, not the stale note", () => {
+    expect(branchBlock).toContain("reasoningCommandReport(reasoningCommandModelOf(deps))");
+    expect(branchBlock).toContain("report.setLines(wanted, { saved: true })");
     expect(branchBlock).not.toMatch(/no effect for it/);
     expect(branchBlock).not.toContain("llm-providers.json");
   });
 
   test("with no argument the model's own default is offered as the model tier, then the support line follows", () => {
-    expect(branchBlock).toContain("modelDefault: modelOwnDefaultEffort(model)");
-    expect(branchBlock).toContain("reasoningSupportLine(model, described.effort)");
+    expect(branchBlock).toContain("modelDefault: report.ownDefault()");
+    expect(branchBlock).toContain("report.supportLine(described.effort)");
   });
 
   test("/reasoning is registered AGENT_ONLY in the shared slash-command registry", () => {

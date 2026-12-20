@@ -20,7 +20,9 @@
 // event/error is scrubbed of the credential before it leaves this module, and
 // nothing is ever persisted (storage-off).
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
+import { sentReasoningEffort, type ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
@@ -138,8 +140,21 @@ function asNumber(value: unknown): number | undefined {
  * caller-requested level (`minimal`/`low`/`medium`/`high`) is already
  * OpenAI's own vocabulary and passes through unclamped.
  */
-function clampOpenAiReasoningEffort(effort: string): string {
+function clampOpenAiReasoningEffort<T extends string>(effort: T): T | "high" {
   return effort === "xhigh" || effort === "max" ? "high" : effort;
+}
+
+/** The Responses API's own `reasoning.effort` vocabulary, lowest first (see {@link clampOpenAiReasoningEffort}). */
+const OPENAI_REASONING_EFFORTS: readonly ReasoningEffortLevel[] = ["minimal", "low", "medium", "high"];
+
+/**
+ * What this adapter sends as `reasoning.effort` for `requested` (flow 550): nothing for
+ * `off`, else {@link clampOpenAiReasoningEffort}'s level, the one `stream` sends. The
+ * Codex subscription provider builds its request here too, so it answers the same.
+ */
+export function openAiReasoningEffortSent(requested: ReasoningEffortLevel): ReasoningEffortSupport {
+  if (requested === "off") return { kind: "not-sent", reason: "off" };
+  return sentReasoningEffort(requested, clampOpenAiReasoningEffort(requested), OPENAI_REASONING_EFFORTS);
 }
 
 /**
@@ -430,6 +445,11 @@ export class OpenAiProvider implements ProviderPort {
 
   constructor(deps: OpenAiProviderDeps) {
     this.deps = deps;
+  }
+
+  /** See {@link openAiReasoningEffortSent}: the level `stream` sends, the same for every model. */
+  reasoningEffortSent(_modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return openAiReasoningEffortSent(requested);
   }
 
   describe(): ProviderDescription {

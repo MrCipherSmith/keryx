@@ -32,6 +32,7 @@ import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import type { ModelCapabilityProfile } from "../routing/model-capability";
 import { loadModelCapabilityProfile } from "../routing/model-capability-resolve";
+import { modelProfilesStoreStamp } from "../routing/session-capability";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
@@ -211,22 +212,28 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     // no EXPLICIT `reasoning` config of its own — see
     // `resolveCompatReasoningPreset`'s doc comment for why.
     const reasoning = resolveCompatReasoningPreset(compat.reasoning, resolvedBaseUrl);
-    // The profile of a model on this provider, for the effort wire (flow 550).
-    // Cached per model id: the engine asks on every round. A throw reads as no profile.
-    const profiles = new Map<string, ModelCapabilityProfile | undefined>();
+    // The profile of a model on this provider, for the effort wire (flow 550). The
+    // engine asks on every round and `/reasoning` asks through the same engine, so one
+    // answer is kept per model id until `model-profiles.json` changes (its mtime and
+    // size, as `resolveSessionCapability` keys it): `keryx routing profile set` or
+    // `keryx model probe` may write it mid-session. A throw reads as no profile and is
+    // never kept, so the next round tries again.
+    const profiles = new Map<string, { readonly stamp: string; readonly profile: ModelCapabilityProfile }>();
     const reasoningProfile = (modelId: string): ModelCapabilityProfile | undefined => {
-      if (profiles.has(modelId)) return profiles.get(modelId);
-      let profile: ModelCapabilityProfile | undefined;
+      const stamp = JSON.stringify(modelProfilesStoreStamp(opts.configDir));
+      const cached = profiles.get(modelId);
+      if (cached?.stamp === stamp) return cached.profile;
+      profiles.delete(modelId);
       try {
-        profile = loadModelCapabilityProfile(name, modelId, {
+        const profile = loadModelCapabilityProfile(name, modelId, {
           baseUrl: resolvedBaseUrl,
           ...(opts.configDir === undefined ? {} : { dir: opts.configDir }),
         });
+        profiles.set(modelId, { stamp, profile });
+        return profile;
       } catch {
-        profile = undefined;
+        return undefined;
       }
-      profiles.set(modelId, profile);
-      return profile;
     };
     const grant: {
       network: true;

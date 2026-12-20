@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { makeProvider } from "../harness/provider/make-provider";
 import { setModelCapabilityField } from "../harness/routing/model-profile";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { busLeasesFromClient, readlineAgentHelpText, runAgentRepl } from "./shell";
@@ -1296,11 +1297,25 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
     expect(output).toContain("Reasoning effort: off (default)");
   });
 
-  // Flow 550 (AC7): after a level is set, the line says what the current model gets, from its profile.
+  // Flow 550 (AC7): after a level is set, the line says what the current model gets — asked of the provider the
+  // session's turns go through (`deps.provider`), so it is what that provider puts in the request body
+  // (`src/harness/provider/reasoning-effort-sent.test.ts` pins provider answer == body).
   describe("what the current model gets (flow 550)", () => {
-    const onModel = (providerId: string, modelId: string): { deps: AgentDeps } => ({
-      deps: fakeDeps({ providerId, modelId, modelProfileDir: path.join(root, "config") }),
-    });
+    const ENV = { DEEPSEEK_API_KEY: "test-placeholder", XAI_API_KEY: "test-placeholder", ANTHROPIC_API_KEY: "test-placeholder" };
+    const neverFetch = (() => {
+      throw new Error("a slash command must not reach the network");
+    }) as unknown as typeof fetch;
+    const onModel = (providerId: string, modelId: string): { deps: AgentDeps } => {
+      const configDir = path.join(root, "config");
+      return {
+        deps: fakeDeps({
+          providerId,
+          modelId,
+          modelProfileDir: configDir,
+          provider: makeProvider(providerId, modelId, { fetch: neverFetch, configDir, env: ENV }),
+        }),
+      };
+    };
 
     test("a compat model that clamps the level says what it gets, what was asked and what it accepts", async () => {
       const output = await repl(["/reasoning medium", "/exit"], onModel("deepseek", "deepseek-v4-pro"));
@@ -1313,9 +1328,27 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
       expect(output).toContain("grok/grok-4.7: no effort is sent \u2014 keryx knows no effort field for this model on its API");
     });
 
-    test("a native model reports the level it gets", async () => {
+    test("a native model reports the level its adapter sends", async () => {
       const output = await repl(["/reasoning high", "/exit"], onModel("anthropic", "claude-opus-4-5"));
       expect(output).toContain("anthropic/claude-opus-4-5 gets high\n");
+    });
+
+    test("a custom provider at api.minimax.io gets the level its requests carry (review F-001)", async () => {
+      const configDir = path.join(root, "config");
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(
+        path.join(configDir, "llm-providers.json"),
+        JSON.stringify({ schemaVersion: 1, providers: { mm: { name: "my-minimax", label: "my-minimax", baseUrl: "https://api.minimax.io/v1", models: ["MiniMax-M4"], requiresApiKey: false } } }),
+      );
+      const output = await repl(["/reasoning high", "/exit"], onModel("my-minimax", "MiniMax-M4"));
+      expect(output).toContain("my-minimax/MiniMax-M4 gets high");
+      expect(output).not.toContain("no effort is sent");
+    });
+
+    test("a provider that cannot say what it sends gets no line", async () => {
+      const output = await repl(["/reasoning high", "/exit"], { deps: fakeDeps({ providerId: "scripted", modelId: "m", modelProfileDir: path.join(root, "config") }) });
+      expect(output).toContain("Reasoning effort: high\n");
+      expect(output).not.toContain("scripted/m");
     });
 
     test("with no argument the support line follows the effective level", async () => {

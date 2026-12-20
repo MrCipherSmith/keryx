@@ -37,9 +37,10 @@
 // failure `malformed`.
 
 import { redactSensitiveText } from "../../../security/service";
-import { isReasoningEffortLevel } from "../../../lib/reasoning-effort";
+import { isReasoningEffortLevel, type ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import type { ModelCapabilityProfile } from "../../routing/model-capability";
-import { effectiveReasoningEffort } from "../../routing/model-capability-resolve";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import { compatReasoningEffortOnWire, isWritableCompatPayloadKey } from "./reasoning-effort-wire";
 import { isLoopbackHost, isPrivateEgressHost, isPrivateLanHost } from "../../mutation/guard";
 import { AnthropicSSEParser } from "../anthropic/sse";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
@@ -218,27 +219,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Writes the requested reasoning effort into `payload` at the model's `field`
- * wire path. Nothing is written for no request or `off`, no resolver, an unknown
- * or non-`field` wire, or levels the profile does not know. A dotted path
- * (`reasoning.effort`) nests, merging into an object already at its head.
+ * Writes the requested reasoning effort into `payload` where
+ * `compatReasoningEffortOnWire` says (the same decision `reasoningEffortSent`
+ * reports). Nothing is written for a skip. A dotted path (`reasoning.effort`) nests,
+ * merging into an object already at its head.
  */
 function writeReasoningEffort(
   payload: Record<string, unknown>,
-  requested: string | undefined,
-  modelId: string,
-  resolve: ((modelId: string) => ModelCapabilityProfile | undefined) | undefined,
+  requested: ReasoningEffortLevel,
+  profile: ModelCapabilityProfile | undefined,
+  requestParams: Readonly<Record<string, unknown>> | undefined,
 ): void {
-  if (resolve === undefined || requested === undefined || requested === "off" || !isReasoningEffortLevel(requested)) return;
-  const profile = resolve(modelId);
-  if (profile === undefined) return;
-  const wire = profile.reasoning.wire.value;
-  if (wire === "unknown" || wire.kind !== "field") return;
-  const level = effectiveReasoningEffort(profile, requested);
-  if (level === undefined || level === "off") return;
-  const keys = wire.path.split(".");
+  const decision = compatReasoningEffortOnWire(profile, requested, requestParams);
+  if (decision.kind === "skip") return;
+  const keys = [...decision.path];
   const last = keys.pop();
-  if (last === undefined || [...keys, last].some((key) => key === "__proto__" || key === "constructor" || key === "prototype")) return;
+  if (last === undefined) return;
   let target = payload;
   for (const key of keys) {
     const existing = target[key];
@@ -246,7 +242,7 @@ function writeReasoningEffort(
     target[key] = next;
     target = next;
   }
-  target[last] = level;
+  target[last] = decision.support.level;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -662,6 +658,16 @@ export class OpenAiCompatEngine implements ProviderPort {
     };
   }
 
+  /**
+   * What a request for `modelId` asking `requested` carries as its effort (flow 550):
+   * the decision `stream` writes the payload from, read with the same profile and the
+   * same `requestParams`. No resolver (the loopback Ollama path) means no wire.
+   */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    const grant = this.deps.grant;
+    return compatReasoningEffortOnWire(grant?.reasoningProfile?.(modelId), requested, grant?.reasoning?.requestParams).support;
+  }
+
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
     let sequence = 0;
     const stamp = (body: EventBody): NormalizedEvent => ({ ...body, sequence: sequence++, attemptId: opts.attemptId });
@@ -824,19 +830,24 @@ export class OpenAiCompatEngine implements ProviderPort {
           }
         : {}),
     };
-    // Effort (flow 550): written before `requestParams`, so an explicit operator
-    // value for the same key still wins.
-    writeReasoningEffort(payload, request.options?.reasoning, request.modelId, grant.reasoningProfile);
-    // Custom-provider `reasoning.requestParams` (AC5), shallow-merged AFTER
-    // every base field above. `model`/`messages`/`stream`/`tools` are the
-    // fields the request's own shape and tool wiring depend on — silently
-    // dropped from the merge rather than allowed to override them. Every
-    // other key (e.g. MiniMax's `reasoning_split`, or an override of
-    // `max_tokens`) passes through.
+    // Effort (flow 550): the one rule `reasoningEffortSent` reports. A
+    // `requestParams` key at the wire's head is left to the merge below, so an
+    // explicit operator value still wins.
     const requestParams = grant.reasoning?.requestParams;
+    const requested = request.options?.reasoning;
+    if (requested !== undefined && requested !== "off" && isReasoningEffortLevel(requested)) {
+      writeReasoningEffort(payload, requested, grant.reasoningProfile?.(request.modelId), requestParams);
+    }
+    // Custom-provider `reasoning.requestParams` (AC5), shallow-merged AFTER
+    // every base field above. The reserved keys (`model`/`messages`/`stream`/
+    // `tools`, shared with the effort writer) are the fields the request's own
+    // shape and tool wiring depend on — silently dropped from the merge rather
+    // than allowed to override them, as are prototype keys. Every other key
+    // (e.g. MiniMax's `reasoning_split`, or an override of `max_tokens`) passes
+    // through.
     if (requestParams !== undefined) {
       for (const [key, value] of Object.entries(requestParams)) {
-        if (key === "model" || key === "messages" || key === "stream" || key === "tools") continue;
+        if (!isWritableCompatPayloadKey(key)) continue;
         payload[key] = value;
       }
     }
