@@ -16,7 +16,8 @@ afterEach(async () => {
 
 /** Drives the scenario up to the withdrawn card: returns Desktop's question frame id and the Telegram card's message id. */
 async function questionTimesOut(): Promise<{ desktopCardId: unknown; cardId: number }> {
-  world = await startWorld({ scenario: "question-timeout", askUser: true, projects: true, permissionWaitMs: 400 });
+  // The v1 close paths (`KERYX_REQUEST_REGISTRY=0`); request-registry.scenario.test.ts covers the same case with the registry on.
+  world = await startWorld({ scenario: "question-timeout", askUser: true, projects: true, permissionWaitMs: 400, requestRegistry: false });
   const { chat, sessionId } = world;
 
   const mode = chat.request("session/set_mode", { sessionId, modeId: "trust" });

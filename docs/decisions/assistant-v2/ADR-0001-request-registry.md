@@ -1,6 +1,6 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
-- **Status:** Accepted for slices 1 (2026-12-19), 2 and 3 (2026-12-20); behind `KERYX_REQUEST_REGISTRY=1`
+- **Status:** Accepted for slices 1 (2026-12-19), 2 and 3 (2026-12-20); on by default since slice 4 (2026-12-20), `KERYX_REQUEST_REGISTRY=0` turns it off
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
   `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
@@ -102,9 +102,21 @@ restart and remain answerable.
 
 ## Migration
 
-`KERYX_REQUEST_REGISTRY=1` (read from the assistant options' env, else `process.env`) turns the registry on for the
-`assistant` profile (slice 1) and every other profile (slice 2). With it off nothing is constructed and every existing path is byte-identical. Both paths live
-side by side until all P1 scenarios pass with the flag on; AV-2.6 then removes the v1 close paths.
+`KERYX_REQUEST_REGISTRY` (read from the assistant options' env, else `process.env`) switches the registry for the
+`assistant` profile (slice 1) and every other profile (slice 2). Slices 1–3 shipped it off unless the value was `1`.
+Since slice 4 it is **on by default**: only the exact value `0` turns it off, and with it off nothing is constructed and
+every v1 path is byte-identical. `0` is the way back while both paths live side by side; AV-2.6 removes the v1 close
+paths once a release has shipped with the registry on.
+
+### Slice 4: on by default
+
+`requestRegistryEnabled` returns true unless the value is `0`. With the registry on, a closed client request reaches the
+client as the registry's `_keryx/request` update and ACP's `$/cancel_request`; the v1 `_keryx/telegram/decision`
+`closed` update is no longer sent, so a standard ACP client still closes its dialog. Tests that assert v1 wiring pass
+`KERYX_REQUEST_REGISTRY=0` (the scenario harness: `requestRegistry: false`); tests that assert product behavior (the
+card closes once, recorded where it was answered) assert the `_keryx/request` update. A Team Hub answer to a permission
+is one transition, `answered` by the owner where `hub`; a Desktop answer that wins the race is `answered` where
+`desktop`, and the late Hub answer adds no transition.
 
 ### Slice 1 (this ADR's PR)
 

@@ -451,7 +451,7 @@ function harnessFor(rounds: readonly Round[], extra: { permissionWaitMs?: number
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { env: extra.registry === true ? { KERYX_REQUEST_REGISTRY: "1" } : {}, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
+      assistant: { env: { KERYX_REQUEST_REGISTRY: extra.registry === true ? "1" : "0" }, dir: brokerDir, relayAvailable: () => true, followUpGraceMs: 0, ...(extra.permissionWaitMs === undefined ? {} : { permissionWaitMs: extra.permissionWaitMs }) },
     },
   });
   return { h, alpha, brokerDir, requests: recorded.requests };

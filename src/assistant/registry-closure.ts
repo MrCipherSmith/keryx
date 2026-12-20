@@ -1,6 +1,6 @@
 // The Telegram card's closing words, from the request registry (assistant v2 P2 slice 3; ADR-0001).
 //
-// A broker row a session posts with `KERYX_REQUEST_REGISTRY=1` carries `registryId`: the registry record of the owner's
+// A broker row a session posts with the request registry on (the default) carries `registryId`: the registry record of the owner's
 // question the row is one projection of. The session's process settles that record (the broker still judges which
 // answer wins for its rows); the record says where it was settled. With a linked record, the assistant process reads
 // it here instead of guessing from the row's own resolution, so the card can never disagree with Desktop or the chat:

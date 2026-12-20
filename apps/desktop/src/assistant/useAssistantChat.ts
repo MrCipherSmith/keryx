@@ -322,7 +322,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
           // A question or permission keryx settled elsewhere (Telegram, the assistant, its wait running out): its card goes.
           if (p.update.sessionUpdate === "_keryx/telegram/decision" && p.update.phase === "closed" &&
             typeof p.update.requestId === "string") dialogs.dropRequest(p.sessionId, p.update.requestId);
-          // Behind KERYX_REQUEST_REGISTRY=1: the request registry settled one of the chat's requests; its card goes.
+          // With the request registry on (the default): the request registry settled one of the chat's requests; its card goes.
           const settled = settledRegistryRequest(p.update);
           if (settled !== null) dialogs.dropRequest(p.sessionId, settled);
           enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });

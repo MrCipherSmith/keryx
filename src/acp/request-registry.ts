@@ -1,7 +1,7 @@
 // Owner-facing client requests through the request registry (assistant v2 P2;
 // docs/decisions/assistant-v2/ADR-0001-request-registry.md).
 //
-// Behind `KERYX_REQUEST_REGISTRY=1`. Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
+// On by default (`KERYX_REQUEST_REGISTRY=0` turns it off). Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
 // `_keryx/ask_user` and `session/request_permission`: the assistant chat's records are `assistant-chat`, every other
 // profile's (a project session in Keryx Desktop) are `project-session`. The server tells this bridge when it mints a
 // request id (`opened`, `openedPermission`), how the client request ended (`settleFromOutcome`), and when it closes the
@@ -16,11 +16,14 @@ import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-reque
 import { KERYX_REQUEST_UPDATE, type AcpSessionUpdate } from "./protocol";
 import { fileRequestStore, RequestRegistry, type RequestStore, type SettleActor, type SettledState } from "../assistant/request-registry";
 
-/** The flag that turns the registry on (ADR-0001, migration). Only the exact value `1` counts. */
+/**
+ * The registry's switch (ADR-0001, migration). On by default; only the exact value `0` turns it off, the way back to
+ * the v1 close paths while they still exist.
+ */
 export const REQUEST_REGISTRY_ENV = "KERYX_REQUEST_REGISTRY";
 
 export function requestRegistryEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env[REQUEST_REGISTRY_ENV]?.trim() === "1";
+  return env[REQUEST_REGISTRY_ENV]?.trim() !== "0";
 }
 
 /** Whether the process named by an owner `<pid>/<instance>` is still running. */

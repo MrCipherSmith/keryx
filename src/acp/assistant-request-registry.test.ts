@@ -59,7 +59,7 @@ function harnessFor(rounds: readonly Round[], options: { registry: boolean; perm
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: options.registry ? { KERYX_REQUEST_REGISTRY: "1" } : {},
+        env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0" },
         dir: assistantDir,
         relayAvailable: () => false,
         followUpGraceMs: 0,
@@ -196,11 +196,13 @@ describe("the bridge", () => {
     return { b, sent, refused };
   }
 
-  test("the flag is read only as exactly 1", () => {
+  test("the registry is on unless the switch is exactly 0", () => {
     expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "1" })).toBe(true);
     expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: " 1 " })).toBe(true);
-    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "true" })).toBe(false);
-    expect(requestRegistryEnabled({})).toBe(false);
+    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "0" })).toBe(false);
+    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: " 0 " })).toBe(false);
+    expect(requestRegistryEnabled({ KERYX_REQUEST_REGISTRY: "true" })).toBe(true);
+    expect(requestRegistryEnabled({})).toBe(true);
   });
 
   test("each client outcome is one transition; a settled request is no longer tracked", () => {

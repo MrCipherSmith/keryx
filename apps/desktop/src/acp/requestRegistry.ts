@@ -1,5 +1,5 @@
 // keryx's request registry as Desktop hears it (assistant v2 P2; keryx
-// docs/decisions/assistant-v2/ADR-0001-request-registry.md). Behind `KERYX_REQUEST_REGISTRY=1` keryx announces each
+// docs/decisions/assistant-v2/ADR-0001-request-registry.md). With the request registry on (the default) keryx announces each
 // settled question or permission request once as a `_keryx/request` session update; the view that raised the card
 // (the assistant chat since slice 1, a project session's view since slice 2) drops it.
 

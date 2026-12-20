@@ -936,7 +936,7 @@ export interface AcpSessionSyncState {
 }
 
 /**
- * Assistant profile behind `KERYX_REQUEST_REGISTRY=1` (src/acp/request-registry.ts): a request keryx raised on this
+ * Assistant profile with the request registry on (the default) (src/acp/request-registry.ts): a request keryx raised on this
  * session was settled in the request registry. `requestId` is the client request id its card was raised with;
  * `request.settled` says how, by whom, where and when. Surfaces drop the card on any state but `open`.
  */

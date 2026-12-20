@@ -467,7 +467,9 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain("was not answered within 1 s, so it was denied. A project's reply cannot keep the chat waiting longer.");
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The card closes on the registry's one update: the record expired at the wait's deadline.
+      expect(updates(h.frames, "_keryx/request").filter((u) => u["requestId"] === ask.id).map((u) => u["request"]))
+        .toMatchObject([{ kind: "permission", state: "expired", settled: { to: "expired", by: "keryx", where: "deadline" } }]);
       expect(withdrawn(h, ask.id)).toBe(true);
       const next = h.prompt(sessionId, "still there?");
       expect(((await h.waitFor((f) => f.id === next)) as { error?: unknown }).error).toBeUndefined();
@@ -499,7 +501,9 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The card closes on the registry's one update: the record expired at the wait's deadline.
+      expect(updates(h.frames, "_keryx/request").filter((u) => u["requestId"] === ask.id).map((u) => u["request"]))
+        .toMatchObject([{ kind: "question", state: "expired", settled: { to: "expired", by: "keryx", where: "deadline" } }]);
       // The assistant chat in Desktop closes its card on ACP's own cancel, not only on the decision update.
       expect(withdrawn(h, ask.id)).toBe(true);
     } finally {
