@@ -25,6 +25,7 @@ CLI 0.6.10 with Keryx Desktop 0.4.9. The request registry is now on by default: 
 
 ### Added
 
+- Keryx Desktop can start the assistant at launch: a Settings -> Assistant switch, "Start the assistant when Keryx Desktop opens" (off by default), runs the bundled `keryx assistant start` once when the app opens; nothing happens when the assistant already runs, and a failure never delays start-up (ADR-0005 decision 7).
 - Live check before a release (assistant v2, AV-1.4): `docs/release/assistant-live-check.md` lists five steps against a real bot, group and Desktop; every version's CHANGELOG section, which is the release notes, records who ran them, on which build, and the result. `bun run release:tag <version>` refuses a CLI tag while that block is missing, unfilled or failed, or skipped without a reason.
 - `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
 - Assistant scenario gate (`bun run scenarios:assistant`): end-to-end scenarios of the operator assistant (fake Telegram Bot API, real ACP chat, replayed model) in `test/scenarios/assistant/`; they also run in the full suite on every PR.
