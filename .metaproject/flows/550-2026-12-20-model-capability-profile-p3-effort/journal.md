@@ -148,3 +148,15 @@ Operator decision (host question, verbatim answer): «Командой reasoning
 - A ConfigChange always keeps the stored level and never chooses.
 - Only the `reasoning` command chooses.
 - Cost, accepted: a save that changes the model and the level is two operations, not atomic.
+- 2026-12-20T16:38:18.062Z - task-attempt: T18: started (attempt 1)
+- 2026-12-20T16:38:18.419Z - task-attempt: T17: started (attempt 2)
+- 2026-12-20T16:56:11.630Z - task-done: T18: Round-4 fix lane E: hub-web panel sends the marker only when touched, Save not gated on reasoning.show, retry and separate states, draft-baseline level, real tests (review-regression-w1:RR-102 and hub-web minors)
+
+Lane E (T18) is committed as 5a60449ea. Side effect it reported: the Hub's `candidates()` refuses a ConfigChange whose carried level is not published by every new candidate. That check is pre-existing (src/hub/remote-v2/config.ts). Because the panel now always carries the stored level, a switch to a model without that level was blocked.
+
+Operator decision (host question, verbatim answer): «Вынужденная смена (Recommended)».
+- When the stored level is not published by the new candidate set, the ConfigChange carries the operator's pick.
+- The host accepts that level change without making it a choice.
+- If the operator touched the selector, the `reasoning` command then makes the choice.
+- Otherwise a ConfigChange never changes the stored level.
+- Protocol and Hub unchanged.
