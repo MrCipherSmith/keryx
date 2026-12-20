@@ -29,7 +29,9 @@ agent operators in the field:
 1. [retrospective.md](retrospective.md) — what went wrong in v1 and what each lesson changes.
 2. [prd.md](prd.md) — user stories and numbered, testable acceptance criteria (AV-*).
 3. [specification.md](specification.md) — target architecture, phases P0–P6, migration, verification.
-4. [open-questions.md](open-questions.md) — decisions the owner has to make before P3 and P4 start.
+4. [open-questions.md](open-questions.md) — decisions the owner has to make before P3 and P4 start (Q1–Q5 decided).
+5. [competitor-comparison.md](competitor-comparison.md) — dated feature-by-feature comparison (Q3); proposes moving AV-6.2 into P5.
+6. [spike-a-daemon-agent.md](spike-a-daemon-agent.md), [spike-b-daemon-session.md](spike-b-daemon-session.md) — Q1 spikes; B′ picked.
 
 ## Phases at a glance
 
