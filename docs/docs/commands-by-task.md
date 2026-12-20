@@ -28,6 +28,7 @@ Generated. Do not hand-edit: regenerate with `bun scripts/generate-commands-by-t
 | `keryx auth` | Subscription login (SuperGrok, ChatGPT Plus/Pro, GitHub Copilot) and API-key status. |
 | `keryx providers` | Providers this operator has configured, the live model/balance catalog (status), and cross-family review eligibility. |
 | `keryx routing` | Category -> model routing table (list, set, unset, trust), the model-profile catalogue (profile list, profile set), and real measured task cost (stats). |
+| `keryx model` | One model's capability profile with sources (show), and an explicit on-the-wire probe of an OpenAI-compatible model (probe). |
 | `keryx external` | Keep private work in-house: block Jev/TypeSafe and other listed providers/models (on\|off\|status\|list). |
 
 | Shell command | Summary |

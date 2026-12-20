@@ -157,6 +157,12 @@ export const HELP_GROUPS: readonly HelpEntry[] = [
     group: "Connect a model provider",
     summary: "Category -> model routing table (list, set, unset, trust), the model-profile catalogue (profile list, profile set), and real measured task cost (stats).",
   },
+  {
+    kind: "cli",
+    name: "model",
+    group: "Connect a model provider",
+    summary: "One model's capability profile with sources (show), and an explicit on-the-wire probe of an OpenAI-compatible model (probe).",
+  },
   { kind: "slash", name: "/connect", group: "Connect a model provider", summary: "Providers dialog: switch, test or disconnect a connected provider, or add one (Connected / Add provider tabs)." },
   {
     kind: "slash",

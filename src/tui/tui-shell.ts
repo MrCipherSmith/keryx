@@ -378,6 +378,7 @@ import {
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
 import { withContextWindow } from "../harness/routing/session-capability";
+import { loadModelProfileStatusRows } from "../commands/model-probe-hint";
 import {
   describeCatalogStatus,
   formatCatalogAge,
@@ -8750,6 +8751,8 @@ export async function launchTuiAgentShell(opts: {
           model: currentSel.model,
           ...(currentSel.baseUrl !== undefined ? { baseUrl: currentSel.baseUrl } : {}),
         });
+        // The probe above is for the rate limit and balance; the window is the loop's own.
+        const shownLimits = withContextWindow(limits, agentContextWindow(deps));
         const snapshot = buildSessionInfoSnapshot({
           usageTable: formatUsageTable(usageTracker.snapshot()),
           summary: liveSession.summary,
@@ -8757,8 +8760,12 @@ export async function launchTuiAgentShell(opts: {
           version: packageJson.version,
           usage: lastUsage,
           estimateTokens: estimateContextTokens(history),
-          // The probe above is for the rate limit and balance; the window is the loop's own.
-          limits: withContextWindow(limits, agentContextWindow(deps)),
+          limits: shownLimits,
+          modelProfileRows: loadModelProfileStatusRows({
+            providerId: currentSel.provider,
+            modelId: currentSel.model,
+            contextWindow: shownLimits.contextWindow,
+          }),
           sessionText: history.map((message) => message.content).join("\n"),
           workspaces,
           flows,
