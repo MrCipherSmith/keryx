@@ -2641,6 +2641,11 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
        * (deadline, abort) is refused unseen, and one answered after that is ignored; a call in another
        * folder than the parent's root carries `foreignRoot`, so no rule granted for the parent's
        * project answers it and the answer is never remembered.
+       *
+       * An approval is handed back as the parent's approver gave it: an "allow always" answer is
+       * `{approved: true, fingerprint}`, which the child's own gate (`isApprovalFor`) accepts only for
+       * THIS call's fingerprint, exactly as the parent's gate does for the parent's calls. Collapsing it
+       * to `=== true` refused every "allow always" a person gave a child's call.
        */
       const childApprove: NonNullable<AgentIO["requestApproval"]> = async (tool, preview, meta) => {
         if (parentApprove === undefined || closed || composed.signal.aborted) return false;
@@ -2650,7 +2655,8 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         if (pendingApprovals === 1) for (const listener of approvalWaitListeners) listener(true);
         try {
           const answer = await parentApprove(tool, preview, childMeta);
-          return answer === true && !closed && !composed.signal.aborted;
+          if (closed || composed.signal.aborted) return false;
+          return answer === true || (typeof answer === "object" && answer !== null && answer.approved === true) ? answer : false;
         } finally {
           pendingApprovals -= 1;
           if (pendingApprovals === 0) for (const listener of approvalWaitListeners) listener(false);

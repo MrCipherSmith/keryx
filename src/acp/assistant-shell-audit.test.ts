@@ -5,7 +5,8 @@
 //   - a refused card is one record ending `refused`; a command left running names its task;
 //   - a project session (the `shell` profile) writes nothing; a journal that cannot be written never fails the command;
 //   - P4 slice 2: a `general` subagent's command, run under the chat's gate, is recorded the same way, naming the
-//     subagent and the spawning call; every record carries the chat turn's id; a project session's subagent writes nothing.
+//     subagent and the spawning call; every record carries the chat turn's id; a project session's subagent writes nothing;
+//   - flow 555: "allow always" on a subagent's card runs the command and is recorded allowed.
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -304,6 +305,34 @@ describe("a subagent's shell_exec is audited (P4 slice 2)", () => {
         end: { status: "refused", isError: true, outputBytes: 0 },
       });
       expect(records[1]?.turnId).not.toBe(records[0]?.turnId);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("allow always on a subagent's card (flow 555)", () => {
+  test("runs the child's command, as it runs the chat's own, and the journal records it allowed", async () => {
+    const { h, assistantDir, workspace } = chat(subagentRounds("touch always-child && echo ran"), { subagents: true });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const { asks } = await driveTurn(h, sessionId, "delegate", (ask) =>
+        (ask.params as { toolCall?: { name?: string } } | undefined)?.toolCall?.name === "shell_exec" ? ACP_PERMISSION_OPTION_IDS.allowAlways : "allow_once");
+      const shellAsks = asks.filter((ask) => (ask.params as { toolCall?: { name?: string } } | undefined)?.toolCall?.name === "shell_exec");
+      expect(shellAsks).toHaveLength(1);
+      // The card offered "always" for the child's call, and taking it ran the command.
+      const offered = ((shellAsks[0]!.params as { options?: { optionId: string }[] }).options ?? []).map((option) => option.optionId);
+      expect(offered).toContain(ACP_PERMISSION_OPTION_IDS.allowAlways);
+      expect(existsSync(path.join(workspace, "always-child"))).toBe(true);
+      const { records } = audit(assistantDir);
+      expect(records).toHaveLength(1);
+      expect(records[0]).toMatchObject({
+        command: "touch always-child && echo ran",
+        subagent: { label: "fixer" },
+        approval: { via: "card", requestId: shellAsks[0]!.id, where: "desktop", decision: "allow" },
+        end: { status: "exited", exitCode: 0, isError: false, outputTail: "ran" },
+      });
     } finally {
       await h.end();
     }

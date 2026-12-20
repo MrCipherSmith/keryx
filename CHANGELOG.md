@@ -41,6 +41,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- Subagent "allow always": a `general` subagent's call that the person answered with "allow always" (Keryx Desktop's `allow_always`, or any approver that echoes the call's fingerprint) was treated as a refusal and did not run. It now runs as the same answer does for the chat's own call: the subagent's gate still checks that the answer names this call, and an answer that arrives after the subagent was abandoned is still refused. The assistant chat's shell audit journal records it as allowed (ADR-0003).
 - Assistant Telegram card: a permission answered in Keryx Desktop, Telegram, the Hub or through the assistant now reads "Allowed in Keryx Desktop" / "Denied in Telegram" (the registry record keeps the decision) instead of "Answered in Keryx Desktop", and a late press is told "Already denied in Keryx Desktop". A Telegram press that wins the card after the session settled the request another way (a Desktop deny it heard first, a cancel) no longer leaves "Allowed" on the card: the next sweep puts the record's words there.
 - A Desktop permission answer that the Telegram/Hub/assistant race could not use (the turn ended between the answer and its claim) is recorded `withdrawn`, not `answered`.
 - `/status` shows the context window the running agent session uses, and the remote topic's `/status` shows it too.

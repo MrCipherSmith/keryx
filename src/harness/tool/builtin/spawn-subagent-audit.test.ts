@@ -2,11 +2,15 @@
 // slice 2, ADR-0003): the host that audits its gate (the assistant chat) hears what the child ran, with who the child
 // is, and the child names itself on the approvals it asks through that gate. The observer only listens: a throwing
 // one never reaches the child, and a child without the parent's gate reports nothing.
+//
+// Flow 555: an "allow always" answer (`{approved: true, fingerprint}`) the parent's approver gives a child's call runs
+// it, as it runs the parent's own; a fingerprint of another call, or an answer after the child was abandoned, does not.
 import { afterEach, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { ApprovalMeta } from "../../../commands/agent";
+import type { ApprovalMeta, ApprovalResponse } from "../../../commands/agent";
 import type { PermissionMode } from "../../../commands/permission-mode";
 import type { NormalizedEvent, ProviderPort, StreamOptions } from "../../provider/types";
 import type { InteractiveToolResult, SubagentIdentity, SubagentToolObserver } from "./interactive-tools";
@@ -152,4 +156,47 @@ test("a read_only child reports nothing: it is not under the parent's gate", asy
   await spawnTool(cwd, childProvider("echo nope")).invoke({ task: "look", mode: "read_only" }, { parentGate });
   expect(heard.calls).toEqual([]);
   expect(heard.results).toEqual([]);
+});
+
+/** A gate whose approver answers with `answer(meta)`, for the "allow always" shape. */
+function answering(answer: (meta: ApprovalMeta | undefined) => ApprovalResponse | Promise<ApprovalResponse>) {
+  const asks: Array<ApprovalMeta | undefined> = [];
+  return {
+    asks,
+    parentGate: {
+      requestApproval: async (_tool: string, _input: string, meta?: ApprovalMeta) => {
+        asks.push(meta);
+        return answer(meta);
+      },
+      permissionMode: () => "ask" as PermissionMode,
+    },
+  };
+}
+
+test("allow always for the child's call runs it, as it runs the parent's own (flow 555)", async () => {
+  const cwd = await home();
+  const { asks, parentGate } = answering((meta) => ({ approved: true, fingerprint: meta!.fingerprint }));
+  const result = await spawnTool(cwd, childProvider("touch always-ran")).invoke({ task: "run it", mode: "general" }, { parentGate });
+  expect(result.isError).toBe(false);
+  expect(asks).toHaveLength(1);
+  expect(existsSync(path.join(cwd, "always-ran"))).toBe(true);
+});
+
+test("allow always carrying another call's fingerprint is still refused", async () => {
+  const cwd = await home();
+  const { parentGate } = answering(() => ({ approved: true, fingerprint: "fp-of-some-other-call" }));
+  await spawnTool(cwd, childProvider("touch mismatched")).invoke({ task: "run it", mode: "general" }, { parentGate });
+  expect(existsSync(path.join(cwd, "mismatched"))).toBe(false);
+});
+
+test("allow always that arrives after the parent turn was interrupted does not run the child's call", async () => {
+  const cwd = await home();
+  const controller = new AbortController();
+  const { asks, parentGate } = answering((meta) => {
+    controller.abort();
+    return { approved: true, fingerprint: meta!.fingerprint };
+  });
+  await spawnTool(cwd, childProvider("touch too-late")).invoke({ task: "run it", mode: "general" }, { parentGate, signal: controller.signal });
+  expect(asks).toHaveLength(1);
+  expect(existsSync(path.join(cwd, "too-late"))).toBe(false);
 });

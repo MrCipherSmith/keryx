@@ -232,8 +232,8 @@ export function createShellAuditTap(options: ShellAuditTapOptions): ShellAuditTa
           if (requestId !== undefined) entry.requestId = requestId;
           entry.approval = cardApproval(requestId, requestId === undefined ? undefined : options.cardRecord(requestId));
           entry.auditId = start(entry, entry.approval);
-          // A child runs its call only on a plain yes (spawn-subagent-tool.ts, `childApprove`).
-          if (subagent ? response !== true : !approvedOf(response)) {
+          // A child's answer is judged like the chat's own: "allow always" runs it too (`childApprove`).
+          if (!approvedOf(response)) {
             // Nothing runs: the record is complete now, and the refusal the loop reports next is dropped.
             entry.refused = true;
             options.journal.end(entry.auditId, { status: "refused", isError: true, output: "" });
