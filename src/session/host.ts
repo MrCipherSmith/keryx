@@ -22,6 +22,7 @@ import { executeReasoningCommand } from "./commands/reasoning";
 import { createTurnObservationLog, utf8Bounded } from "./host-turn-log";
 import { fetchBoundedAnalysis } from "./native-analysis-transport";
 import { OWNED_CONTROL_COMMANDS, type OwnedControlCommand } from "../remote-control/owned-controls";
+import { entryAdmitsBusyPolicy } from "../remote-control/busy-policy";
 import { lifecycleCommands, lifecycleMutationCommands, type SessionLifecycleInput } from "./host-lifecycle";
 import { createSessionUserQuestions } from "./user-questions";
 import { createNativeQuestionJournal } from "./question-journal";
@@ -29,6 +30,13 @@ import { hiddenInCard } from "../lib/card-safe";
 import { createSessionApprovalService, type SessionApprovalQuestion, type SessionApprovalOutcome } from "./question-service";
 import type { NativeCheckObservation, NativeTurnObservation, NativeTurnObservationPayload, QueuedAdmissionAuthority, SessionHostOptions, SessionHostOperation, SessionHostPort, SessionHostReceipt, SessionOwnedResource, SessionPageQuery } from "./host-types";
 export type * from "./host-types";
+/**
+ * The error code of a command lowered to a config change. A busy refusal precedes every effect, so it keeps its own code, which the
+ * bridge reports as a known non-application the Hub settles. Reported as `forbidden`, the bridge answered recovery-required and the
+ * Hub's session kept its pending operation, refusing every later mutation as busy (review r5 verifier observation).
+ */
+const loweredCommandErrorCode = (receipt: Control["ConfigReceipt"]): Control["CommandOutcome"]["errorCode"] =>
+  receipt.status !== "rejected" ? null : receipt.reason === "busy" ? "busy" : "forbidden";
 
 export class SessionHostError extends Error { constructor(readonly code: string, options?: ErrorOptions) { super(code, options); this.name = "SessionHostError"; } }
 function checked<K extends keyof Control>(name: K, value: unknown): Control[K] {
@@ -675,6 +683,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     // sent it. A reauthorized replay (its queue item replaces another) and a change lowered from the `model`, `connect.select`,
     // `route.set` or `routing.configure` command keep the stored level, so routing.validate refuses them (`candidate-unavailable`)
     // when the changed candidates do not publish it, as before flow 550; the operator re-issues the change from the panel.
+    // Every lowered body copies the stored level today, so the command-name term decides nothing yet (review r5 mutant M5-HOST-3,
+    // equivalent); it keeps a future command whose lowered body carries a level of its own from forcing it.
     const replayed = queueItems.some((item) => item.operationId === operation.operationId && item.replacesOperationId !== null);
     const direct = commandName === undefined && !replayed;
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
@@ -683,18 +693,20 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     // «Вынужденная смена»: whether the changed candidates publish the stored level is decided by routing.validate, the same check
     // that refuses a config (review r4 architecture F-001), so «forced» and «refused» cannot drift apart.
     const keepingStored = withLevel(record.config.reasoningEffort);
-    const forced = direct && !choosesReasoning && !routing.validate(keepingStored);
+    // `direct` excludes every command, `reasoning` included, so a forced level never comes from a command.
+    const forced = direct && !routing.validate(keepingStored);
     const config = choosesReasoning || forced ? withLevel(proposed.reasoningEffort) : keepingStored;
     const switchesModelOrRouting = config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing);
     // «Отклонять» (review r4 root 6): a change of the level alone, with baseline and routing as they are, is not a choice, and keeping
     // the stored level would answer `applied` for a change that did nothing. It is refused with `policy-changed`: setting a level is
     // now the `reasoning` command's, a policy an older Hub panel does not know. No config version moves and no queued item is touched.
     const levelOnly = !choosesReasoning && !switchesModelOrRouting && request.reasoningEffort !== record.config.reasoningEffort;
-    // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, the
-    // baseline and the routing set before or after the change, compared under the current config and under the changed one.
+    // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, compared
+    // under the current config and under the changed one. It is asked only when the change keeps the baseline and the routing
+    // (a switch always asks), so the candidates the session can run are the same before and after (review r4 testing F-005).
     const meteredLevelChanges = () => {
       const after = reasoningChosen || choosesReasoning;
-      const reachable = new Set([record.config.baselineCandidateId, ...record.config.routing.candidateIds, config.baselineCandidateId, ...config.routing.candidateIds]);
+      const reachable = new Set([record.config.baselineCandidateId, ...record.config.routing.candidateIds]);
       return routing.availability().candidates.some((candidate) => candidate.costClass === "metered" && reachable.has(candidate.candidateId)
         && options.runtime.reasoningEffort(record.config, candidate.candidateId, reasoningChosen).effort !== options.runtime.reasoningEffort(config, candidate.candidateId, after).effort);
     };
@@ -739,7 +751,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (configCommandName === undefined) emit({ kind: "config-receipt", receipt });
     else {
       const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: configCommandName, status: receipt.status,
-        sessionVersion: record.version, result: receipt.status === "applied" ? sessionConfigCommandResult(configCommandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: receipt.confirmation?.confirmationId ?? null, errorCode: receipt.status === "rejected" ? "forbidden" : null,
+        sessionVersion: record.version, result: receipt.status === "applied" ? sessionConfigCommandResult(configCommandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: receipt.confirmation?.confirmationId ?? null, errorCode: loweredCommandErrorCode(receipt),
         confirmation: receipt.confirmation, runId: null, turnId: null });
       remember(operation, outcome); emit({ kind: "command-outcome", outcome });
     }
@@ -1161,8 +1173,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const entry = catalogue().entries.find((item) => item.commandName === request.commandName);
       // Review r4 RR-201: a command waits for the idle boundary only when its catalogue entry says it may (`queue-at-idle`,
       // today only `goal` and contributed workspace commands). Any other entry is refused here, busy or idle, so no client can
-      // queue a `reasoning`, `model` or routing command: the host would queue it as a config item the Hub cannot project.
-      if (entry !== undefined && request.busyPolicy === "queue-at-idle" && entry.busyPolicy !== "queue-at-idle") return remember(operation, opReceipt(operation, "rejected", "busy"));
+      // queue a `reasoning`, `model` or routing command as a config item. The Hub's invoke route applies the same rule.
+      if (entry !== undefined && !entryAdmitsBusyPolicy(entry, request.busyPolicy)) return remember(operation, opReceipt(operation, "rejected", "busy"));
       const lifecycleInput: SessionLifecycleInput = { operationId: operation.operationId, payloadDigest: operation.payloadDigest, actorId: operation.actorId, command: request,
         source: structuredClone(record), readonlyRestriction: restriction(),
         resumeSource: async () => {
@@ -1228,13 +1240,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
           routing: proposedConfig?.routing ?? record.config.routing, busyPolicy: request.busyPolicy === "queue-at-idle" ? "queue-at-idle" : "reject" } });
         const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: request.commandName,
           status: configReceipt.status, sessionVersion: record.version, result: configReceipt.status === "applied" ? sessionConfigCommandResult(request.commandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: configReceipt.confirmation?.confirmationId ?? null,
-          errorCode: configReceipt.status === "rejected" ? "forbidden" : null, confirmation: configReceipt.confirmation, runId: null, turnId: null });
+          errorCode: loweredCommandErrorCode(configReceipt), confirmation: configReceipt.confirmation, runId: null, turnId: null });
         return outcome;
       }
       if (entry?.mutationClass === "workspace" && entry.availability === "available" && request.catalogueDigest === catalogue().catalogueDigest
         && request.expectedConfigVersion === record.config.configVersion && validateArguments(entry.inputSchema, request.arguments).ok) {
         if (active !== undefined || pendingQueueCount() > 0 || operation.runId === undefined || operation.turnId === undefined) {
-          if (request.busyPolicy !== "queue-at-idle" || entry.busyPolicy !== "queue-at-idle" || pendingQueueCount() >= LIMITS.pendingSessionItems) return remember(operation, opReceipt(operation, "rejected", "busy"));
+          // The entry's leave to wait was decided with every command above (entryAdmitsBusyPolicy); here only the request asks.
+          if (request.busyPolicy !== "queue-at-idle" || pendingQueueCount() >= LIMITS.pendingSessionItems) return remember(operation, opReceipt(operation, "rejected", "busy"));
           const item = addQueue(operation, "command", null, request.commandName); record.version++;
           const outcome = checked("CommandOutcome", { operationId: operation.operationId, sessionId: record.sessionId, commandName: request.commandName, status: "queued", sessionVersion: record.version,
             result: null, confirmationId: null, errorCode: null, confirmation: null, runId: null, turnId: null });
@@ -1295,8 +1308,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       receipt = await applyConfig({ kind: "config", operationId, payloadDigest, actorId: authority.actorId, request: config }, true);
     } else if (item.kind === "command") {
       const command = queuedCommands.get(item.queueItemId); const entry = catalogue().entries.find((entry) => entry.commandName === command?.commandName);
+      // A queued command is waiting for the idle boundary, whatever it was sent with: its entry must still let it wait.
       if (command === undefined || authority.runId === undefined || authority.turnId === undefined || authority.association === undefined || entry?.availability !== "available"
-        || entry.busyPolicy !== "queue-at-idle" || command.catalogueDigest !== catalogue().catalogueDigest || !validateArguments(entry.inputSchema, command.arguments).ok) return rejected();
+        || !entryAdmitsBusyPolicy(entry, "queue-at-idle") || command.catalogueDigest !== catalogue().catalogueDigest || !validateArguments(entry.inputSchema, command.arguments).ok) return rejected();
       const operation: Extract<SessionHostOperation, { kind: "command" }> = { kind: "command", operationId, payloadDigest, actorId: authority.actorId, request: command,
         runId: authority.runId, turnId: authority.turnId, association: authority.association };
       receipt = entry.confirmation === "human" ? executionConfirmation(operation) : await admitCommand(operation);

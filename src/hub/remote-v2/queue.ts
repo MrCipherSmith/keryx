@@ -1,5 +1,6 @@
 import { readOnlyAdmissionState } from "./admission-state";
 import {validateControl} from '../../remote-control/protocol';
+import { entryAdmitsBusyPolicy } from "../../remote-control/busy-policy";
 import { fail, HubFailure } from "../domain";
 import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
@@ -46,6 +47,8 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
     if (head.association) checkAssociation(admissionState, head.association,head.projectId);
     if (!operation) fail(409, "recovery-required", "Queued operation identity missing");
     head.admissionReceipt??=structuredClone(operation.response);
+    // Each kind reads the head's request as its own shape. A misfiled item (review r5 root B, misfiledQueueRow) fails that read,
+    // so it is never delivered: it fences the queue, as it does on the machine, until the operator removes it.
     if (head.item.kind === "message") {
       const request = control("MessageSubmit", head.request);
       const receipt = admitMessage(admissionState, repo, {auth:head.authority, row, body:{ ...request, expectedSessionVersion: row.record.version, expectedConfigVersion: row.record.config.configVersion, controller: head.controller }, operationId:head.item.operationId, originalMessageId:head.item.operationId, deps});
@@ -56,7 +59,7 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
     } else {
       const request = control("CommandInvoke", head.request);
       const projection = completeProjection(repo, row);
-      if (projection.catalogueDigest !== request.catalogueDigest || !projection.catalogue.some((entry) => entry.commandName === request.commandName && entry.availability === "available" && entry.mutationClass === "workspace" && entry.busyPolicy === "queue-at-idle")) fail(409, "stale-catalogue", "Queued command catalogue changed");
+      if (projection.catalogueDigest !== request.catalogueDigest || !projection.catalogue.some((entry) => entry.commandName === request.commandName && entry.availability === "available" && entry.mutationClass === "workspace" && entryAdmitsBusyPolicy(entry, "queue-at-idle"))) fail(409, "stale-catalogue", "Queued command catalogue changed");
       operation.response = admitCommand(admissionState, repo, head.authority, row, { ...request, expectedSessionVersion: row.record.version }, head.item.operationId);
     }
     repo.put("remote_operation", operation.id, operation, { projectId: row.record.projectId, sessionId });

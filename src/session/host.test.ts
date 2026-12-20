@@ -939,6 +939,64 @@ test("flow 550 (review r4 root 5): a queued `model n` carrying `none` that an ol
   });
 });
 
+// Review r5 testing F-001: `replayed` must tell a reauthorized replacement from the original item of a direct change. The
+// original queued item is the operator's fresh change, admitted under its own operation id, so it still forces.
+test("flow 550 (review r5 testing F-001): an original queued switch that needs the forced level, admitted at idle with no reauthorization, forces the carried `low`", async () => {
+  await withOwnProfileStore(async () => {
+    const onN = scriptedProvider([okReply]);
+    const { host, root, provider: onM } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN, { m: upToXhigh, n: upToHigh }), reasoningEffort: "xhigh" });
+    const release = holdTurns(onM);
+    try {
+      const steps = flow550Steps(host);
+      await message(host, "busy", "Say ok");
+      // The panel's save at idle of a switch to `n`, which does not publish the stored `xhigh`, carrying the `low` it picked.
+      expect((await steps.config("switch-n-low", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "low", busyPolicy: "queue-at-idle" }, "confirm")).status).toBe("queued");
+      release(); await idle(host);
+      // Delivered as it was queued: it replaces nothing, so the forced `low` applies.
+      expect(await admitQueuedItem(host, "switch-n-low", steps.digestOf("switch-n-low"))).toMatchObject({ status: "applied", configVersion: 2 });
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "low", configVersion: 2 });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests[0]?.options?.reasoning).toBe("low");
+    } finally { release(); await host.dispose("test"); }
+  });
+});
+
+// Review r5 root B: a config item an older host queued from a lowered command is never delivered by the Hub, and a serve restart
+// suspends it. The host refuses to remove a suspended item, so the operator reauthorizes it (the replacement is queued, and the
+// Hub never delivers that either) and removes the replacement. The session then takes changes and turns.
+test("review r5 root B: a suspended config item an older host queued from `reasoning` is cleared by reauthorizing and removing it", async () => {
+  await withOwnProfileStore(async () => {
+    const { host, root, cwd, provider: busy } = await fixture([okReply]);
+    const release = holdTurns(busy);
+    let current = host;
+    try {
+      const steps = flow550Steps(host);
+      await message(host, "busy", "Say ok");
+      expect((await steps.config("queued-none", { busyPolicy: "queue-at-idle" })).status).toBe("queued");
+      release(); await idle(host);
+      const sent = scriptedProvider([okReply]);
+      current = await restartHost(host, { root, cwd }, sent, {}, persistedAs("queued-none", "reasoning"));
+      const remove = async (operationId: string, itemOperationId: string) => {
+        const queue = await current.queue(); const item = queue.items.find((entry) => entry.operationId === itemOperationId)!;
+        const request: Control["QueueRemove"] = { expectedSessionVersion: (await current.inspect()).version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version, queueItemId: item.queueItemId };
+        return current.apply({ kind: "remove-queue", operationId, payloadDigest: canonicalDigest(request), actorId: "human", request });
+      };
+      expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["queued-none", "suspended"]]);
+      expect(await remove("remove-suspended", "queued-none")).toMatchObject({ status: "rejected", reason: "forbidden" });
+      // While it is suspended a config change waits behind it.
+      expect(await flow550Steps(current).config("held", {})).toMatchObject({ status: "rejected", reason: "busy" });
+      await reauthorizeQueuedItem(current, "queued-none", "reauthorized-none");
+      expect(await remove("remove-replacement", "reauthorized-none")).toMatchObject({ status: "applied" });
+      expect((await current.queue()).items.filter((item) => item.state === "queued" || item.state === "suspended")).toEqual([]);
+      expect(await flow550Steps(current).config("after", {})).toMatchObject({ status: "applied", configVersion: 2 });
+      await message(current, "after-clear", "Say ok"); await idle(current);
+      expect(sent.requests).toHaveLength(1);
+      expect(persistedReasoningChosen(root)).toBe(false);
+    } finally { release(); await current.dispose("test"); }
+  });
+});
+
 // «Отклонять» (review r4 root 6): a ConfigChange that changes only the level is refused with `policy-changed`.
 test("flow 550 (review r4 root 6): a level-only ConfigChange is refused without moving the config version or touching queued items; an unchanged one still applies", async () => {
   await withOwnProfileStore(async () => {

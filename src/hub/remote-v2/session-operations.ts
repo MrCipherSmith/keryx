@@ -1,4 +1,6 @@
 import {isOwnedControlCommand} from '../../remote-control/owned-controls';
+import { entryAdmitsBusyPolicy } from "../../remote-control/busy-policy";
+import { misfiledQueueRow } from "./queue-request";
 import { createLifecycleOperations } from "./lifecycle";
 import { validateOwnedControl } from "./owned-control";
 import { canonicalDigest, validateArguments, type Control } from "../../remote-control/protocol";
@@ -23,7 +25,8 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
       version(row.record.config.configVersion, request.expectedConfigVersion);
     } else {
       if (q.item.state !== "queued" || q.admissionCommandId) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
-      if (method === "PATCH" && q.item.kind !== "message") fail(409, "invalid-arguments", "Only literal queued messages may be edited");
+      // A misfiled item (review r5 root B) holds no literal message to edit: it can only be removed.
+      if (method === "PATCH" && (q.item.kind !== "message" || misfiledQueueRow(q))) fail(409, "invalid-arguments", "Only literal queued messages may be edited");
     }
     const kind = suffix === "reauthorize" ? "reauthorize-queue" : method === "PATCH" ? "edit-queue" : "remove-queue";
     sessionCommand(store.remote, machine(store.remote, row.record.machineId), row, auth, operationId, kind, input);
@@ -60,8 +63,11 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
     if(row.closing&&entry.mutationClass!=='read'&&!isOwnedControlCommand(b.commandName))fail(409,'session-closed','Session queue is sealed for close');
     if (entry.availability !== "available" || entry.confirmation === "local-only" || entry.mutationClass === "sensitive-setup") fail(403, "forbidden", "Command requires permitted local setup");
     const validation = validateArguments(entry.inputSchema, b.arguments).ok; if (!validation) fail(400, "invalid-arguments", "Arguments violate selected command schema");
+    // Review r5 root B: the host's rule, refused here for every command and every machine release. A machine before the RR-201
+    // host fix queued a `reasoning`, `model` or routing command sent to wait as a config item that no delivery can admit.
+    if (!entryAdmitsBusyPolicy(entry, b.busyPolicy)) fail(409, "session-busy", "Command catalogue entry does not let it wait for the idle boundary");
     const backlog = store.remote.all<QueueRow>("remote_queue", {sessionId:row.record.sessionId}).filter((q) => q.item.state === "queued" || q.item.state === "suspended");
-    const queuedWorkspace = entry.mutationClass === "workspace" && (row.record.state === "busy" || !!row.record.activeRunId || backlog.length > 0) && b.busyPolicy === "queue-at-idle" && entry.busyPolicy === "queue-at-idle" && entry.states.includes("idle");
+    const queuedWorkspace = entry.mutationClass === "workspace" && (row.record.state === "busy" || !!row.record.activeRunId || backlog.length > 0) && b.busyPolicy === "queue-at-idle" && entry.states.includes("idle");
     if (!queuedWorkspace && !entry.states.includes(row.record.state === "opening" || row.record.state === "recovery-required" ? "paused" : row.record.state)) fail(409, "session-busy", "Command not applicable to session state");
     const derived = lifecycleOps.fromCommand(row, auth, b, operationId); if (derived) return derived;
     validateOwnedControl(store.remote, row, b);
