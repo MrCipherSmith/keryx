@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "558",
+  "slug": "av2-project-mentions",
+  "title": "Assistant @project mentions in the chat (address book slice 2)",
+  "status": "in-progress",
+  "createdAt": "2026-12-20T20:12:26.555Z",
+  "updatedAt": "2026-12-20T20:34:55.929Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T20:34:54.086Z",
+      "note": "passes locally 2026-12-21"
+    },
+    "AC2": {
+      "at": "2026-12-20T20:34:54.472Z",
+      "note": "passes locally 2026-12-21"
+    },
+    "AC3": {
+      "at": "2026-12-20T20:34:54.841Z",
+      "note": "passes locally 2026-12-21"
+    },
+    "AC4": {
+      "at": "2026-12-20T20:34:55.209Z",
+      "note": "passes locally 2026-12-21"
+    },
+    "AC5": {
+      "at": "2026-12-20T20:34:55.573Z",
+      "note": "tsc clean; scenarios:assistant 32/32; ADR-0005, scenario README and CHANGELOG [Unreleased] updated"
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T20:12:26.555Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T20:23:11.152Z",
+      "event": "frozen",
+      "detail": "5 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T20:23:11.558Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T20:23:14.696Z",
+      "event": "origin-set",
+      "detail": "unknown -> human-request; quote: \"continue with slices 2 and 3 and the autostart PR\"; source: parent session (owner decisions 2026-12-20) (owner accepted ADR-0005 decisions and asked for slice 2)"
+    },
+    {
+      "at": "2026-12-20T20:23:15.041Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T20:23:15.378Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T20:23:15.720Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T20:34:54.086Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: passes locally 2026-12-21 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:34:54.472Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: passes locally 2026-12-21 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:34:54.841Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: passes locally 2026-12-21 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:34:55.209Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: passes locally 2026-12-21 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:34:55.573Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: tsc clean; scenarios:assistant 32/32; ADR-0005, scenario README and CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:34:55.929Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/mentions.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-address-book.test.ts src/acp/assistant-tools.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-mentions.server.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test test/scenarios/assistant/project-mention.scenario.test.ts"
+    },
+    "AC5": {
+      "kind": "judged"
+    }
+  },
+  "origin": {
+    "kind": "human-request",
+    "quote": "continue with slices 2 and 3 and the autostart PR",
+    "source": "parent session (owner decisions 2026-12-20)"
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T20:34:54.086Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774"
+    },
+    {
+      "at": "2026-12-20T20:34:54.472Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774"
+    },
+    {
+      "at": "2026-12-20T20:34:54.841Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774"
+    },
+    {
+      "at": "2026-12-20T20:34:55.209Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774"
+    },
+    {
+      "at": "2026-12-20T20:34:55.573Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:db93789f7f0b1782a7929c3915134b89fc4df09a9dd0fd2d692e816fa8619774"
+    }
+  ]
+}
