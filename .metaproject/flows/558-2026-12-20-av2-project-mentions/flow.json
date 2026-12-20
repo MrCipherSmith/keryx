@@ -9,9 +9,9 @@
   "id": "558",
   "slug": "av2-project-mentions",
   "title": "Assistant @project mentions in the chat (address book slice 2)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T20:12:26.555Z",
-  "updatedAt": "2026-12-20T20:34:55.929Z",
+  "updatedAt": "2026-12-20T20:36:01.837Z",
   "source": {
     "type": "description",
     "ref": null
@@ -40,7 +40,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1675"
   },
   "baseBranch": "main",
   "owner": {
@@ -178,6 +178,11 @@
       "at": "2026-12-20T20:34:55.929Z",
       "event": "task-done",
       "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T20:36:01.837Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1675 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {

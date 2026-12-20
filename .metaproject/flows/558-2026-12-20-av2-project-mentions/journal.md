@@ -13,3 +13,4 @@
 - 2026-12-20T20:34:55.209Z - ac-confirmed: AC4: passes locally 2026-12-21 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T20:34:55.573Z - ac-confirmed: AC5: tsc clean; scenarios:assistant 32/32; ADR-0005, scenario README and CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T20:34:55.929Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-20T20:36:01.837Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1675 (warning: PR is not a draft)
