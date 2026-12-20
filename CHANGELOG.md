@@ -13,6 +13,18 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+## [0.6.10] - 2026-12-20
+
+CLI 0.6.10 with Keryx Desktop 0.4.9. The request registry is now on by default: a question or approval card closes through one record, wherever it was answered (`KERYX_REQUEST_REGISTRY=0` restores the old close paths). The assistant service (`KERYX_ASSISTANT_SERVICE=1`) is still off by default.
+
+### Live check
+
+Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
+
+- Run by: <name>
+- Build: <keryx version and commit, Desktop version>
+- Result: <pass | fail: step N, what happened | skipped: why>
+
 ### Added
 
 - Live check before a release (assistant v2, AV-1.4): `docs/release/assistant-live-check.md` lists five steps against a real bot, group and Desktop; every version's CHANGELOG section, which is the release notes, records who ran them, on which build, and the result. `bun run release:tag <version>` refuses a CLI tag while that block is missing, unfilled or failed, or skipped without a reason.

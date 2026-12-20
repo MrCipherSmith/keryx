@@ -637,6 +637,12 @@ closes its card in the chat, a failed send can be edited and sent again, the
 reply draft survives New chat, and Run on a code block switches to the
 terminal tab it opened.
 
+Since Desktop 0.4.9 a card settled while the app was closed or detached is
+dropped when the app comes back (it asks keryx which of its open cards are
+already settled), and with `KERYX_ASSISTANT_SERVICE=1` in its login
+environment the app attaches to the assistant chat the daemon runs instead of
+starting its own.
+
 ### From Hub
 
 When your project is connected to a Team Hub and the keryx the app runs serves
