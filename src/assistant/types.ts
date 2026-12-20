@@ -128,7 +128,7 @@ export interface AssistantRequest {
   askerPid?: number;
   /**
    * The request registry record (ADR-0001) this row is one projection of, stamped by a session that runs with
-   * `KERYX_REQUEST_REGISTRY=1`. The row stays the broker's to resolve; the record says where the owner's question was
+   * the request registry on (the default). The row stays the broker's to resolve; the record says where the owner's question was
    * settled, so the Telegram card and a late press read it (`registry-closure.ts`). Absent otherwise.
    */
   registryId?: string;

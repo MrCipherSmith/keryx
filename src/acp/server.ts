@@ -702,9 +702,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   });
 
   /**
-   * Assistant v2 P2 (`request-registry.ts`): with `KERYX_REQUEST_REGISTRY=1` every `_keryx/ask_user` and
+   * Assistant v2 P2 (`request-registry.ts`): unless `KERYX_REQUEST_REGISTRY=0`, every `_keryx/ask_user` and
    * `session/request_permission` this connection raises opens, settles and closes through the request registry: the
-   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined otherwise: every path is unchanged.
+   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined with `0`: the v1 paths, unchanged.
    */
   const requestBridge = requestRegistryEnabled(options.assistant?.env ?? process.env)
     ? startClientRequestBridge({

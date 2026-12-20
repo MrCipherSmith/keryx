@@ -694,8 +694,8 @@ describe("AC3 — one decision between the desktop and the Hub", () => {
 
       const first = operationId();
       s.hub.send({ id: first, kind: "answer-approval", approvalId: approval?.id ?? "", decision: "allow" });
-      const closed = await s.h.waitFor((f) => isUpdate("_keryx/telegram/decision")(f) && updateOf(f)["requestId"] === ask.id);
-      expect(updateOf(closed)["phase"]).toBe("closed");
+      const closed = await s.h.waitFor((f) => isUpdate("_keryx/request")(f) && updateOf(f)["requestId"] === ask.id);
+      expect(updateOf(closed)["request"]).toMatchObject({ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "hub" } });
       s.h.respond(ask.id, answer(ACP_PERMISSION_OPTION_IDS.rejectOnce));
       const reply = await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(reply.result).toEqual({ stopReason: "end_turn" });
@@ -719,7 +719,8 @@ describe("AC3 — one decision between the desktop and the Hub", () => {
     try {
       const id = operationId();
       s.hub.send({ id, kind: "answer-approval", approvalId: approvalOf(s.hub)?.id ?? "", decision: "deny" });
-      await s.h.waitFor((f) => isUpdate("_keryx/telegram/decision")(f) && updateOf(f)["requestId"] === ask.id);
+      const closed = await s.h.waitFor((f) => isUpdate("_keryx/request")(f) && updateOf(f)["requestId"] === ask.id);
+      expect(updateOf(closed)["request"]).toMatchObject({ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "hub" } });
       await s.h.waitFor((f) => f.id === promptId && f.method === undefined);
       expect(existsSync(runLog(s))).toBe(false);
       await s.hub.until(() => ackOf(s.hub, id) !== undefined);
@@ -743,6 +744,9 @@ describe("AC3 — one decision between the desktop and the Hub", () => {
       expect(approvalOf(s.hub)).toBeUndefined();
       expect(existsSync(runLog(s))).toBe(false);
       expect(updates(s.h.frames, "_keryx/telegram/decision")).toEqual([]);
+      // One record, settled once, where the answer was given; the late Hub answer adds no transition.
+      expect(updates(s.h.frames, "_keryx/request").filter((update) => update["requestId"] === ask.id).map((update) => update["request"]))
+        .toMatchObject([{ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "desktop" } }]);
     } finally {
       await s.close();
     }

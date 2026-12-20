@@ -464,7 +464,7 @@ export function useAcpSession(cwd: string, sshHost?: string, referenceFolders?: 
       }
       if (u.update.sessionUpdate === "_keryx/telegram/decision" && u.update.phase === "closed" &&
         typeof u.update.requestId === "string") dialogs.dropRequest(u.sessionId, u.update.requestId);
-      // Behind KERYX_REQUEST_REGISTRY=1: the request registry settled one of this session's requests; its card goes.
+      // With the request registry on (the default): the request registry settled one of this session's requests; its card goes.
       const settledRequest = settledRegistryRequest(u.update);
       if (settledRequest !== null) dialogs.dropRequest(u.sessionId, settledRequest);
       if (u.update.sessionUpdate === "_keryx/telegram/delivery" && u.update.status === "unconfirmed") {

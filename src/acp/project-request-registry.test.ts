@@ -40,7 +40,7 @@ function harnessFor(rounds: readonly Round[], options: { registry: boolean; dir?
     rounds,
     clientCapabilities: { _meta: { keryx: { askUser: true } } },
     serverOptions: {
-      assistant: { env: options.registry ? { KERYX_REQUEST_REGISTRY: "1" } : {}, dir, relayAvailable: () => false },
+      assistant: { env: { KERYX_REQUEST_REGISTRY: options.registry ? "1" : "0" }, dir, relayAvailable: () => false },
     },
   });
   return { h, dir };

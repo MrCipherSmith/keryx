@@ -299,8 +299,9 @@ test("Desktop opt-in projects only the vetted question and Telegram resolves the
     expect(claim(1, 42)).toBe(true);
     expect(await answer).toBe("long");
     expect(claim(0, 42)).toBe(false);
-    const close = await h.waitFor((f) => f.method === "session/update" && f.params?.update?.sessionUpdate === "_keryx/telegram/decision");
-    expect((close.params?.update as { requestId?: string }).requestId).toBe(String(question.id));
+    // The Desktop card closes on the registry's one update: answered by the owner in Telegram.
+    const close = await h.waitFor((f) => f.method === "session/update" && f.params?.update?.sessionUpdate === "_keryx/request");
+    expect(close.params?.update).toMatchObject({ requestId: String(question.id), request: { kind: "question", state: "answered", settled: { to: "answered", by: "owner", where: "telegram" } } });
     h.respond(question.id, { result: { outcome: "answered", answers: ["Concise"] } });
     const secondAnswer = ask({ question: "Which response format do you prefer?", options: [{ id: "brief", label: "Concise", description: "" }, { id: "long", label: "Detailed", description: "" }] });
     const second = await h.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id);
