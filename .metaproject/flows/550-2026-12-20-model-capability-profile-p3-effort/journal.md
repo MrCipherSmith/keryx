@@ -160,3 +160,31 @@ Operator decision (host question, verbatim answer): «Вынужденная с�
 - If the operator touched the selector, the `reasoning` command then makes the choice.
 - Otherwise a ConfigChange never changes the stored level.
 - Protocol and Hub unchanged.
+- 2026-12-20T17:00:23.114Z - task-attempt: T17: started (attempt 3)
+- 2026-12-20T17:28:14.607Z - task-done: T17: Round-4 fix lane D: explicit reasoning-choice marker on ConfigChange (protocol, host), metered gate over every metered candidate, clamp up to a reasoning level, cached native default, TUI wording, session test gaps (review-architecture-w1:F-001, review-security-code-w2:F-001, review-highload-w2:F-001, review-degradation-w2:F-001 and slice-02 minors)
+
+## Review round 4
+
+Package reviews/2026-12-20-branch-origin-main-r04, delta 921876592..343ccb591, 27 scope files.
+- 20 reviewer dispatches across 11 lenses: 45 findings (17 major, 18 minor, 10 info).
+- Majors collapse to 7 roots. All 7 are confirmed by execution (raw/review-verifier-r4.txt and raw/review-verifier-r4b.txt).
+- Premises: 33 upheld, 2 held as owner-decision (root 6).
+
+Roots:
+1. The Hub panel save chain hangs on an expired or unanswered config card.
+2. A touched pick equal to the stored level and the level in force is dropped.
+3. The selector offers levels that routing.validate refuses.
+4. Hub-web tests use fixed 50 ms negative waits.
+5. The forced branch stores a stale level from a replayed or lowered body.
+6. A level-only ConfigChange is dropped but answered `applied`.
+7. RR-201: the panel sends `reasoning` with queue-at-idle, and the Hub projection of the session stalls.
+
+Operator decisions (verbatim answers):
+- Root 6: «Отклонять (Recommended)». The host refuses a ConfigChange whose only change is the level, with an existing reason and no version bump.
+- Root 5: «Только свежий ConfigChange (Recommended)». The forced branch applies only to a direct ConfigChange. A reauthorized replay, or a lowered `model`/`route.set`/`routing.configure`, that would need it is refused as before this branch (candidate-unavailable).
+- Scope: «Major + minor (Recommended)».
+- 2026-12-20T19:03:04.359Z - task-added: T20: Round-5 fix lane F: hub-web save chain always ends, touched pick always sent, offered levels mirror routing.validate, reasoning sent with reject, deterministic waits (review-highload-w1:F-001, review-logic-w1:F-001, review-architecture-w1:F-001, review-regression-w2:RR-201 panel side, review-testing-practices-w1:F-001 and hub-web minors)
+- 2026-12-20T19:03:04.726Z - task-added: T21: Round-5 fix lane G: forced level only for a fresh ConfigChange, refuse a level-only ConfigChange, refuse a disallowed busy policy and keep the Hub from stalling, shared rule and reader, host test gaps (review-highload-w2:F-001, review-logic-w2:F-002, review-regression-w2:RR-201 and slice-02 minors)
+- 2026-12-20T19:03:08.143Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19) — the PR waits for the round-4 fix lanes
+- 2026-12-20T19:03:08.473Z - task-attempt: T20: started (attempt 1) — lane F dispatched
+- 2026-12-20T19:03:08.834Z - task-attempt: T21: started (attempt 1) — lane G dispatched

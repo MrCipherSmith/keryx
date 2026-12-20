@@ -11,7 +11,7 @@
   "title": "Model capability profile P3: reasoning effort through the profile",
   "status": "in-progress",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-20T16:09:45.957Z",
+  "updatedAt": "2026-12-20T19:03:08.834Z",
   "source": {
     "type": "description",
     "ref": null
@@ -96,7 +96,9 @@
         "T16",
         "T17",
         "T18",
-        "T19"
+        "T19",
+        "T20",
+        "T21"
       ],
       "attempts": {
         "count": 0,
@@ -375,41 +377,107 @@
       "id": "T17",
       "title": "Round-4 fix lane D: explicit reasoning-choice marker on ConfigChange (protocol, host), metered gate over every metered candidate, clamp up to a reasoning level, cached native default, TUI wording, session test gaps (review-architecture-w1:F-001, review-security-code-w2:F-001, review-highload-w2:F-001, review-degradation-w2:F-001 and slice-02 minors)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 3,
+        "log": [
+          {
+            "at": "2026-12-20T16:10:08.102Z",
+            "outcome": "started"
+          },
+          {
+            "at": "2026-12-20T16:38:18.419Z",
+            "outcome": "started"
+          },
+          {
+            "at": "2026-12-20T17:00:23.113Z",
+            "outcome": "started"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T18",
       "title": "Round-4 fix lane E: hub-web panel sends the marker only when touched, Save not gated on reasoning.show, retry and separate states, draft-baseline level, real tests (review-regression-w1:RR-102 and hub-web minors)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T17"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T16:38:18.062Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T16:10:08.475Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Round-5 fix lane F: hub-web save chain always ends, touched pick always sent, offered levels mirror routing.validate, reasoning sent with reject, deterministic waits (review-highload-w1:F-001, review-logic-w1:F-001, review-architecture-w1:F-001, review-regression-w2:RR-201 panel side, review-testing-practices-w1:F-001 and hub-web minors)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T19:03:08.473Z",
+            "outcome": "started",
+            "detail": "lane F dispatched"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
     },
     {
-      "id": "T19",
-      "title": "Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)",
-      "kind": "test",
+      "id": "T21",
+      "title": "Round-5 fix lane G: forced level only for a fresh ConfigChange, refuse a level-only ConfigChange, refuse a disallowed busy policy and keep the Hub from stalling, shared rule and reader, host test gaps (review-highload-w2:F-001, review-logic-w2:F-002, review-regression-w2:RR-201 and slice-02 minors)",
+      "kind": "implement",
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T19:03:08.834Z",
+            "outcome": "started",
+            "detail": "lane G dispatched"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -669,6 +737,71 @@
       "at": "2026-12-20T16:09:45.957Z",
       "event": "task-depends-set",
       "detail": "T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19 (was T9, T11, T12, T13, T14, T15, T16) — round-4 fixes must land before review round 4 and the PR"
+    },
+    {
+      "at": "2026-12-20T16:10:08.102Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-20T16:10:08.475Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-20T16:14:26.635Z",
+      "event": "task-done",
+      "detail": "T19: Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)"
+    },
+    {
+      "at": "2026-12-20T16:38:18.062Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-20T16:38:18.419Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 2)"
+    },
+    {
+      "at": "2026-12-20T16:56:11.630Z",
+      "event": "task-done",
+      "detail": "T18: Round-4 fix lane E: hub-web panel sends the marker only when touched, Save not gated on reasoning.show, retry and separate states, draft-baseline level, real tests (review-regression-w1:RR-102 and hub-web minors)"
+    },
+    {
+      "at": "2026-12-20T17:00:23.114Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 3)"
+    },
+    {
+      "at": "2026-12-20T17:28:14.607Z",
+      "event": "task-done",
+      "detail": "T17: Round-4 fix lane D: explicit reasoning-choice marker on ConfigChange (protocol, host), metered gate over every metered candidate, clamp up to a reasoning level, cached native default, TUI wording, session test gaps (review-architecture-w1:F-001, review-security-code-w2:F-001, review-highload-w2:F-001, review-degradation-w2:F-001 and slice-02 minors)"
+    },
+    {
+      "at": "2026-12-20T19:03:04.359Z",
+      "event": "task-added",
+      "detail": "T20: Round-5 fix lane F: hub-web save chain always ends, touched pick always sent, offered levels mirror routing.validate, reasoning sent with reject, deterministic waits (review-highload-w1:F-001, review-logic-w1:F-001, review-architecture-w1:F-001, review-regression-w2:RR-201 panel side, review-testing-practices-w1:F-001 and hub-web minors)"
+    },
+    {
+      "at": "2026-12-20T19:03:04.726Z",
+      "event": "task-added",
+      "detail": "T21: Round-5 fix lane G: forced level only for a fresh ConfigChange, refuse a level-only ConfigChange, refuse a disallowed busy policy and keep the Hub from stalling, shared rule and reader, host test gaps (review-highload-w2:F-001, review-logic-w2:F-002, review-regression-w2:RR-201 and slice-02 minors)"
+    },
+    {
+      "at": "2026-12-20T19:03:08.143Z",
+      "event": "task-depends-set",
+      "detail": "T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19) — the PR waits for the round-4 fix lanes"
+    },
+    {
+      "at": "2026-12-20T19:03:08.473Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — lane F dispatched"
+    },
+    {
+      "at": "2026-12-20T19:03:08.834Z",
+      "event": "task-attempt",
+      "detail": "T21: started (attempt 1) — lane G dispatched"
     }
   ],
   "acKinds": {
