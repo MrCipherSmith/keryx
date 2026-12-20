@@ -1,7 +1,33 @@
 import { describe, expect, test } from "bun:test";
-import { CI_JOB, DEFAULT_REPO, parseArgs, releaseTag, type ReleaseTagDeps } from "./release-tag";
+import { changelogSection, checkLiveCheck, CI_JOB, DEFAULT_REPO, parseArgs, releaseTag, type ReleaseTagDeps } from "./release-tag";
 
 const SHA = "a".repeat(40);
+
+function changelogWith(liveCheck: string | null, version = "0.6.10"): string {
+  return [
+    "# Changelog",
+    "",
+    "## [Unreleased]",
+    "",
+    `## [${version}] - 2026-12-21`,
+    "",
+    "### Added",
+    "",
+    "- something",
+    ...(liveCheck === null ? [] : ["", "### Live check", "", liveCheck]),
+    "",
+    "## [0.6.9] - 2026-12-19",
+    "",
+    "### Live check",
+    "",
+    "- Run by: someone",
+    "- Build: 0.6.9",
+    "- Result: pass",
+    "",
+  ].join("\n");
+}
+
+const PASSED = "- Run by: Aleksandr\n- Build: v0.6.10 (abc123), Keryx Desktop 0.4.9\n- Result: pass";
 
 interface Setup {
   head?: string;
@@ -10,6 +36,7 @@ interface Setup {
   job?: { status: string; conclusion: string | null } | null;
   existingTag?: string;
   remoteTag?: boolean;
+  changelog?: string;
 }
 
 function fake(s: Setup = {}) {
@@ -26,6 +53,7 @@ function fake(s: Setup = {}) {
       if (cmd === "rev-parse") return args[1] === "HEAD" ? (s.head ?? SHA) : SHA;
       if (cmd === "show") {
         const path = args[1]!.split(":")[1]!;
+        if (path === "CHANGELOG.md") return s.changelog ?? changelogWith(PASSED);
         return versions[path] ? JSON.stringify({ version: versions[path] }) : "{}";
       }
       if (cmd === "tag" && args[1] === "--list") return s.existingTag === args[2] ? args[2]! : "";
@@ -132,6 +160,36 @@ describe("release-tag", () => {
   test("bad input refuses", () => {
     expect(releaseTag({ ...base }, fake().deps).ok).toBe(false);
     expect(releaseTag({ ...base, version: "v0.6" }, fake().deps).ok).toBe(false);
+  });
+
+  test("a CLI version without a recorded live check refuses before any CI lookup", () => {
+    const { deps, calls } = fake({ changelog: changelogWith(null) });
+    const r = releaseTag({ ...base, version: "0.6.10" }, deps);
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('no "### Live check" block');
+    expect(r.message).toContain("docs/release/assistant-live-check.md");
+    expect(calls.some((c) => c[0] === "tag" && c[1] === "-a")).toBe(false);
+  });
+
+  test("a desktop-only release does not need the CLI live check", () => {
+    const { deps } = fake({ changelog: changelogWith(null) });
+    expect(releaseTag({ ...base, desktop: "0.4.9" }, deps).ok).toBe(true);
+  });
+
+  test("checkLiveCheck: placeholders, a failure and a reasonless skip refuse; pass and a reasoned skip pass", () => {
+    expect(checkLiveCheck(changelogWith(PASSED), "0.6.10")).toBeUndefined();
+    expect(checkLiveCheck(changelogWith("- Run by: Aleksandr\n- Build: v0.6.10\n- Result: skipped: no Telegram group reachable from the release machine"), "0.6.10")).toBeUndefined();
+    expect(checkLiveCheck(changelogWith("- Run by: <name>\n- Build: <version>\n- Result: <pass | fail: … | skipped: …>"), "0.6.10")).toContain("has no Run by, Build, Result");
+    expect(checkLiveCheck(changelogWith("- Run by: Aleksandr\n- Build: v0.6.10\n- Result: fail: step 3, the card kept its buttons"), "0.6.10")).toContain("failed");
+    expect(checkLiveCheck(changelogWith("- Run by: Aleksandr\n- Build: v0.6.10\n- Result: skipped"), "0.6.10")).toContain("without a reason");
+    expect(checkLiveCheck(changelogWith("- Run by: Aleksandr\n- Build: v0.6.10\n- Result: looks fine"), "0.6.10")).toContain("must start with");
+    expect(checkLiveCheck(changelogWith(PASSED, "0.6.11"), "0.6.10")).toContain("no section for [0.6.10]");
+  });
+
+  test("changelogSection stops at the next version and ignores a later version's live check", () => {
+    const section = changelogSection(changelogWith(null), "0.6.10");
+    expect(section).toContain("- something");
+    expect(section).not.toContain("Live check");
   });
 
   test("parseArgs reads version, --desktop, --push and --sha", () => {

@@ -5,8 +5,17 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Live check
+
+Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
+
+- Run by: <name>
+- Build: <keryx version and commit, Desktop version>
+- Result: <pass | fail: step N, what happened | skipped: why>
+
 ### Added
 
+- Live check before a release (assistant v2, AV-1.4): `docs/release/assistant-live-check.md` lists five steps against a real bot, group and Desktop; every version's CHANGELOG section, which is the release notes, records who ran them, on which build, and the result. `bun run release:tag <version>` refuses a CLI tag while that block is missing, unfilled or failed, or skipped without a reason.
 - `bun run release:tag <version> [--desktop <x.y.z>] [--push]` creates release tags only for a commit on `main` whose `ci.yml` `typecheck-and-tests` run is green, and refuses with the run URL otherwise.
 - Assistant scenario gate (`bun run scenarios:assistant`): end-to-end scenarios of the operator assistant (fake Telegram Bot API, real ACP chat, replayed model) in `test/scenarios/assistant/`; they also run in the full suite on every PR.
 - Assistant scenarios 5–7 (relayed answer with its confirmation card, model switch between turns, `keryx_query` reads vs. confirmation cards) and `bun run scenarios:assistant --record <scenario>`, which re-records a scenario's model rounds from the live provider; a recording that no longer fits the prompts fails naming the scenario and that command.
