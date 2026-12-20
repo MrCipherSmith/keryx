@@ -60,6 +60,8 @@ export interface ReviewAgentNativeAdapterOptions {
   readonly nowMs?: () => number;
   /** How long cancel waits for the in-process turn to actually settle before failing unconfirmed. */
   readonly cancellationGraceMs?: number;
+  /** Test seam: the agent loop a dispatch runs its turn on (`runAgentTurn` by default). */
+  readonly runTurn?: typeof runAgentTurn;
 }
 
 export class ReviewAgentNativeAdapterError extends Error {
@@ -177,7 +179,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
           },
         });
         const history: NormalizedMessage[] = [];
-        const outcome = await runAgentTurn(
+        const outcome = await (options.runTurn ?? runAgentTurn)(
           io,
           {
             cwd: options.cwd,

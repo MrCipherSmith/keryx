@@ -1,8 +1,8 @@
-import { expect, spyOn, test } from "bun:test";
+import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import * as agentModule from "../../commands/agent";
+import type { runAgentTurn } from "../../commands/agent";
 import { callRound, okReply, scriptedProvider } from "../../commands/agent.test-helpers";
 import type { ReviewAgentAdapterRequest } from "./types";
 import type { ExternalBridgeRequest } from "./external-adapter";
@@ -155,20 +155,17 @@ test("the provider the worker hands its turn keeps the inner provider's reasonin
       return { kind: "sent" as const, level: "high" as const };
     },
   };
-  let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
-  const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+  let handed: Parameters<typeof runAgentTurn>[1] | undefined;
+  // The worker's own turn seam: the turn is stopped at its start, after it was handed its provider.
+  const runTurn: typeof runAgentTurn = async (_io, deps) => {
     handed = deps;
     throw new Error("stopped at the turn's start");
-  });
-  try {
-    const signal = new AbortController().signal;
-    await expect(runKeryxExternalWorker({
-      request: request(signal), provider: inner, providerId: "scripted", modelId: "test", signal,
-      bridge: { invoke: async () => ({ ok: true, value: {} }) },
-    })).rejects.toThrow("stopped at the turn's start");
-  } finally {
-    turn.mockRestore();
-  }
+  };
+  const signal = new AbortController().signal;
+  await expect(runKeryxExternalWorker({
+    request: request(signal), provider: inner, providerId: "scripted", modelId: "test", signal,
+    bridge: { invoke: async () => ({ ok: true, value: {} }) }, runTurn,
+  })).rejects.toThrow("stopped at the turn's start");
   expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
   expect(asked).toEqual([["model-x", "max"]]);
 });

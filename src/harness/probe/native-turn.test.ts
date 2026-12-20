@@ -1,5 +1,5 @@
-import { expect, spyOn, test } from "bun:test";
-import * as agentModule from "../../commands/agent";
+import { expect, test } from "bun:test";
+import type { runAgentTurn } from "../../commands/agent";
 import { boundedProbeProvider, nativeProbeTurn, probeReservationUsd } from "./native-turn";
 
 test("unknown or invalid pricing cannot authorize a provider request", () => {
@@ -70,16 +70,13 @@ test("the provider a probe turn runs on keeps the inner provider's reasoningEffo
       return { kind: "sent" as const, level: "high" as const };
     },
   };
-  let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
-  const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+  let handed: Parameters<typeof runAgentTurn>[1] | undefined;
+  // The probe's own turn seam: the turn is stopped at its start, after it was handed its provider.
+  const runTurn: typeof runAgentTurn = async (_io, deps) => {
     handed = deps;
     throw new Error("stopped at the turn's start");
-  });
-  try {
-    await expect(nativeProbeTurn(turnInput, "fixture", "fixture", { provider: inner })).rejects.toThrow("stopped at the turn's start");
-  } finally {
-    turn.mockRestore();
-  }
+  };
+  await expect(nativeProbeTurn(turnInput, "fixture", "fixture", { provider: inner, runTurn })).rejects.toThrow("stopped at the turn's start");
   expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
   expect(asked).toEqual([["model-x", "max"]]);
   expect(boundedProbeProvider(inner).reasoningEffortSent?.("model-y", "low")).toEqual({ kind: "sent", level: "high" });

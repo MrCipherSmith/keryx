@@ -666,20 +666,30 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     let queuedItem: Control["QueueItem"] | undefined;
     // Flow 550 («Командой reasoning»): only the session's `reasoning` command chooses the level, whether it comes from the CLI,
     // the TUI or the Hub's command invocation; the host never infers a choice from the level a change carries. Every other
-    // change (a direct ConfigChange from the Hub panel or header, the model and routing commands) never chooses and keeps the
-    // stored level, whatever level it carries, so an untouched save or a model switch can never choose or move it.
-    // «Вынужденная смена»: when a candidate of the changed config (baseline, routing set and fallback, the set the Hub checks)
-    // does not publish the stored level, the change may carry another one. It is stored without becoming the session's choice,
-    // and the metered gate below still compares what each metered candidate sends before and after.
-    const choosesReasoning = configCommandNameOf(operation.operationId) === "reasoning";
+    // change (a direct ConfigChange from the Hub panel or header, the model and routing commands) never chooses. It keeps the
+    // stored level unless the changed candidates do not publish it: the forced level below, which a direct ConfigChange alone
+    // may carry and which is stored without becoming the session's choice.
+    const commandName = configCommandNameOf(operation.operationId);
+    const choosesReasoning = commandName === "reasoning";
+    // «Только свежий ConfigChange» (review r4 root 5): the forced level is taken only from a direct ConfigChange as the operator
+    // sent it. A reauthorized replay (its queue item replaces another) and a change lowered from the `model`, `connect.select`,
+    // `route.set` or `routing.configure` command keep the stored level, so routing.validate refuses them (`candidate-unavailable`)
+    // when the changed candidates do not publish it, as before flow 550; the operator re-issues the change from the panel.
+    const replayed = queueItems.some((item) => item.operationId === operation.operationId && item.replacesOperationId !== null);
+    const direct = commandName === undefined && !replayed;
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
-    const publishesStoredLevel = () => { const candidates = routing.availability().candidates;
-      return [proposed.baselineCandidateId, ...proposed.routing.candidateIds, proposed.routing.fallbackCandidateId]
-        .every((id) => candidates.find((candidate) => candidate.candidateId === id)?.reasoningEfforts.includes(record.config.reasoningEffort) === true); };
-    const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
-      reasoningEffort: choosesReasoning || !publishesStoredLevel() ? proposed.reasoningEffort : record.config.reasoningEffort, routing: proposed.routing,
-      policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    const withLevel = (reasoningEffort: Control["SessionConfig"]["reasoningEffort"]) => checked("SessionConfig", { configVersion: proposed.configVersion,
+      baselineCandidateId: proposed.baselineCandidateId, reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    // «Вынужденная смена»: whether the changed candidates publish the stored level is decided by routing.validate, the same check
+    // that refuses a config (review r4 architecture F-001), so «forced» and «refused» cannot drift apart.
+    const keepingStored = withLevel(record.config.reasoningEffort);
+    const forced = direct && !choosesReasoning && !routing.validate(keepingStored);
+    const config = choosesReasoning || forced ? withLevel(proposed.reasoningEffort) : keepingStored;
     const switchesModelOrRouting = config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing);
+    // «Отклонять» (review r4 root 6): a change of the level alone, with baseline and routing as they are, is not a choice, and keeping
+    // the stored level would answer `applied` for a change that did nothing. It is refused with `policy-changed`: setting a level is
+    // now the `reasoning` command's, a policy an older Hub panel does not know. No config version moves and no queued item is touched.
+    const levelOnly = !choosesReasoning && !switchesModelOrRouting && request.reasoningEffort !== record.config.reasoningEffort;
     // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, the
     // baseline and the routing set before or after the change, compared under the current config and under the changed one.
     const meteredLevelChanges = () => {
@@ -689,6 +699,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         && options.runtime.reasoningEffort(record.config, candidate.candidateId, reasoningChosen).effort !== options.runtime.reasoningEffort(config, candidate.candidateId, after).effort);
     };
     if (request.expectedConfigVersion !== record.config.configVersion) { status = "rejected"; reason = "stale-version"; }
+    else if (levelOnly) { status = "rejected"; reason = "policy-changed"; }
     else if (!routing.validate(config)) { status = "rejected"; reason = "candidate-unavailable"; }
     else if (!queued && request.busyPolicy === "queue-at-idle" && pendingQueueCount() >= LIMITS.pendingSessionItems) { status = "rejected"; reason = "busy"; publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null); }
     else if (!confirmedConfigurations.has(operation.operationId) && (switchesModelOrRouting || meteredLevelChanges())) {
@@ -1148,6 +1159,10 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (operation.kind === "command") {
       const request = checked("CommandInvoke", operation.request);
       const entry = catalogue().entries.find((item) => item.commandName === request.commandName);
+      // Review r4 RR-201: a command waits for the idle boundary only when its catalogue entry says it may (`queue-at-idle`,
+      // today only `goal` and contributed workspace commands). Any other entry is refused here, busy or idle, so no client can
+      // queue a `reasoning`, `model` or routing command: the host would queue it as a config item the Hub cannot project.
+      if (entry !== undefined && request.busyPolicy === "queue-at-idle" && entry.busyPolicy !== "queue-at-idle") return remember(operation, opReceipt(operation, "rejected", "busy"));
       const lifecycleInput: SessionLifecycleInput = { operationId: operation.operationId, payloadDigest: operation.payloadDigest, actorId: operation.actorId, command: request,
         source: structuredClone(record), readonlyRestriction: restriction(),
         resumeSource: async () => {

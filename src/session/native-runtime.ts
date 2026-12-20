@@ -8,8 +8,9 @@ import type { ShadowGitRequest } from "../rewind/shadow";
 import type { BackgroundProcessHandle } from "../harness/tool/builtin/background-job-registry";
 import { randomUUID } from "node:crypto";
 import { buildAgentSystemInstruction, generateControlNonce, runAgentTurn, toolCallHash, type AgentDeps, type AgentIO, type RunAgentTurnOptions, type RunAgentTurnResult } from "../commands/agent";
-import { decideTurnReasoningEffort, modelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
-import { resolveSessionCapability } from "../harness/routing/session-capability";
+import { decideTurnReasoningEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { createModelDefaultEffortReader } from "../harness/routing/session-capability";
+import type { loadModelCapabilityProfile } from "../harness/routing/model-capability-resolve";
 import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { NativeClassifierError, type NativeClassifierContext, type NativeRoutingClassifier } from "./native-classifier";
 import { applyRuntimeSwitchToSlate } from "./runtime-switch";
@@ -84,6 +85,8 @@ export interface NativeRuntimeOptions {
   analysis?: Omit<NativeAnalysisPort, "readDiff">;
   integrations?: TasksIntegrationsPort;
   modelBindings?: readonly Pick<NativeModelBinding, "actualProviderId" | "actualModelId">[];
+  /** Test seam: the capability-profile loader behind a model's own default effort (the real one by default). */
+  loadModelCapabilityProfile?: typeof loadModelCapabilityProfile;
 }
 /**
  * One owned process spawn, in order: `intent` before the process may exist, then `started` with its
@@ -194,18 +197,13 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   let approvalForVersion: (version: number) => boolean = () => false;
   /** Flow 550: whether the level in the session config was set by the session's `reasoning` command (owner decision: only that outranks the model's own default). */
   let reasoningChosen: () => boolean = () => false;
-  /** One cache owner per model binding: `modelDefaultEffort` reads through `resolveSessionCapability`'s stamp-keyed cache. */
-  const modelDefaultOwners = new Map<string, object>();
   /**
    * The model's own default effort, from the store the turn's loop reads (native deps name no dir). Read on every turn and
-   * every config change, so it costs a stat of `model-profiles.json` while the store is unchanged, not a load of it.
+   * every config change through the shared cached reader, so it costs a stat of `model-profiles.json` while the store is
+   * unchanged, not a load of it.
    */
-  const modelDefaultEffort = (binding: NativeModelBinding): ReasoningEffortLevel | undefined => {
-    const key = bindingKey(binding.actualProviderId, binding.actualModelId);
-    let owner = modelDefaultOwners.get(key);
-    if (owner === undefined) { owner = {}; modelDefaultOwners.set(key, owner); }
-    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId: binding.actualProviderId, modelId: binding.actualModelId }).profile);
-  };
+  const modelDefaultEffortOf = createModelDefaultEffortReader({ load: options.loadModelCapabilityProfile });
+  const modelDefaultEffort = (binding: NativeModelBinding): ReasoningEffortLevel | undefined => modelDefaultEffortOf(binding.actualProviderId, binding.actualModelId);
   const children = new Map<Promise<unknown>, JobOwner | undefined>();
   const spawn = createSpawnSubagentTool({ cwd: options.cwd, nativeOnly: true,
     childTools: (cwd) => {

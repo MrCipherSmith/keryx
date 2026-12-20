@@ -1,5 +1,5 @@
-import { describe, expect, spyOn, test } from "bun:test";
-import * as agentModule from "../../commands/agent";
+import { describe, expect, test } from "bun:test";
+import type { runAgentTurn } from "../../commands/agent";
 import { callRound, okReply, scriptedProvider } from "../../commands/agent.test-helpers";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { ReviewAgentAdapterContext, ReviewAgentAdapterRequest, ReviewAgentTerminalResult } from "./types";
@@ -64,21 +64,19 @@ describe("Review agents native adapter", () => {
         return { kind: "sent" as const, level: "high" as const };
       },
     };
-    let handed: Parameters<typeof agentModule.runAgentTurn>[1] | undefined;
-    const turn = spyOn(agentModule, "runAgentTurn").mockImplementation(async (_io, deps) => {
+    let handed: Parameters<typeof runAgentTurn>[1] | undefined;
+    // The adapter's own turn seam: the turn is stopped at its start, after it was handed its provider.
+    const runTurn: typeof runAgentTurn = async (_io, deps) => {
       handed = deps;
       throw new Error("stopped at the turn's start");
+    };
+    const adapter = createReviewAgentNativeAdapter({
+      cwd: process.cwd(),
+      providerFor: () => ({ provider: inner, providerId: "scripted", modelId: "test" }),
+      entityInstructions: () => "Worker instructions",
+      runTurn,
     });
-    try {
-      const adapter = createReviewAgentNativeAdapter({
-        cwd: process.cwd(),
-        providerFor: () => ({ provider: inner, providerId: "scripted", modelId: "test" }),
-        entityInstructions: () => "Worker instructions",
-      });
-      await adapter.execute(request(), context()).catch(() => undefined);
-    } finally {
-      turn.mockRestore();
-    }
+    await adapter.execute(request(), context()).catch(() => undefined);
     expect(handed?.provider.reasoningEffortSent?.("model-x", "max")).toEqual({ kind: "sent", level: "high" });
     expect(asked).toEqual([["model-x", "max"]]);
   });

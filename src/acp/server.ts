@@ -213,8 +213,8 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
-import { decideTurnReasoningEffort, modelOwnDefaultEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
-import { resolveSessionCapability } from "../harness/routing/session-capability";
+import { decideTurnReasoningEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { createModelDefaultEffortReader } from "../harness/routing/session-capability";
 import { reasoningCommandModelOf, reasoningCommandReport, type ReasoningCommandReport } from "../commands/reasoning-report";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
@@ -2676,24 +2676,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
   }
 
-  /** One cache owner per model (`modelDefaultEffort`): a launch-model session gets a fresh binding on every read. */
-  const modelDefaultOwners = new Map<string, object>();
-
   /**
-   * The model's own default effort, from the store the session's turns read (`modelProfileDir`, see `depsWith`). It is
-   * read through `resolveSessionCapability`'s cache, kept per model and keyed on the store's stamp: config options are
-   * built for every session on each provider change, and that costs a stat, not a `model-profiles.json` load, while the
-   * store is unchanged.
+   * The model's own default effort, from the store the session's turns read (`modelProfileDir`, see `depsWith`), through
+   * the shared reader that keeps one cache owner per model (a launch-model session gets a fresh binding on every read):
+   * config options are built for every session on each provider change, and that costs a stat, not a
+   * `model-profiles.json` load, while the store is unchanged.
    */
+  const modelDefaultEffortOf = createModelDefaultEffortReader({ dir: options.shellConfigDir });
   function modelDefaultEffort(model: SessionModel): ReasoningEffortLevel | undefined {
-    const { providerId, modelId } = model.binding;
-    const key = JSON.stringify([providerId, modelId]);
-    let owner = modelDefaultOwners.get(key);
-    if (owner === undefined) {
-      owner = {};
-      modelDefaultOwners.set(key, owner);
-    }
-    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId, modelId, dir: options.shellConfigDir }).profile);
+    return modelDefaultEffortOf(model.binding.providerId, model.binding.modelId);
   }
 
   /** What `/reasoning` speaks about: the provider, model and profile store the session's turns use (see `depsWith`). */

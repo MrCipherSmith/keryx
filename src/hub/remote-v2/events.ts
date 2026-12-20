@@ -132,7 +132,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
     if (existing && (existing.sessionId !== event.sessionId || existing.item.version > item.version)) fail(409, "stale-version", "Queue projection regressed");
     if (event.queueVersion < row.record.queueVersion) fail(409, "stale-version", "Queue revision regressed");
     const replacement = validateControl("QueueReauthorize", operation.request);
-    let request: QueueRow["request"];
+    let request: QueueRow["request"] | undefined;
     if (replacement.ok) {
       const source = repo.get<QueueRow>("remote_queue", replacement.value.queueItemId);
       if (!source || source.item.operationId !== replacement.value.originalOperationId || item.replacesOperationId !== source.item.operationId || item.position !== source.item.position || item.text !== source.item.text || item.kind !== source.item.kind) fail(409, "stale-reference", "Replacement queue lineage differs from original owned item");
@@ -145,11 +145,22 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
         const source = repo.get<QueueRow>("remote_queue", edit.value.queueItemId);
         if (!source || source.sessionId !== event.sessionId || source.projectId !== event.projectId || source.machineId !== m.machineId || source.item.kind !== "message" || item.kind !== "message" || item.position !== source.item.position || item.text !== edit.value.text || item.replacesOperationId !== source.item.operationId) fail(409,"stale-reference","Edited queue lineage differs from original owned item");
         request = {...control("MessageSubmit",source.request),text:edit.value.text,controller:edit.value.controller,expectedSessionVersion:edit.value.expectedSessionVersion};
-      } else request = existing?.request ?? (item.kind === "message" ? control("MessageSubmit", operation.request) : item.kind === "config" ? control("ConfigChange", operation.request) : control("CommandInvoke", operation.request));
+      } else if (existing) request = existing.request;
+      else {
+        // Review r4 RR-201: the Hub projects a new item only from a request of the item's own kind. A machine before that fix
+        // queued a `reasoning` (or model or routing) CommandInvoke as a `config` item, which no ConfigChange check accepts.
+        // Such an item is not projected, so no Hub admission or reauthorization reads it as a ConfigChange. Its event is still
+        // stored and the cursor still moves, so the session's later events (its run's end, the next config) keep arriving.
+        const own = item.kind === "message" ? validateControl("MessageSubmit", operation.request) : item.kind === "config" ? validateControl("ConfigChange", operation.request) : validateControl("CommandInvoke", operation.request);
+        if (own.ok) request = own.value;
+      }
     }
-    if (item.kind === "message") request = { ...control("MessageSubmit", request), text: item.text ?? "" };
-    const queued: QueueRow = { item, sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, authority: { actor: { id: operation.actorId, kind: "human", role: "operator" }, sessionDigest: operation.sessionDigest }, controller: request.controller, request, payloadDigest: operation.payloadDigest, ...(existing?.admissionCommandId ? { admissionCommandId: existing.admissionCommandId } : {}), ...(existing&&existing.item.operationId===operation.id?{...(existing.admissionReceipt!==undefined?{admissionReceipt:existing.admissionReceipt}:{}),...(existing.retryAfter!==undefined?{retryAfter:existing.retryAfter,retryAfterSessionCursor:existing.retryAfterSessionCursor}:{})}:{}), ...("association" in request && request.association ? { association: request.association } : {}) };
-    repo.put("remote_queue", item.queueItemId, queued, { sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, seq: item.position }); row.record.queueVersion = event.queueVersion;
+    if (request !== undefined) {
+      if (item.kind === "message") request = { ...control("MessageSubmit", request), text: item.text ?? "" };
+      const queued: QueueRow = { item, sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, authority: { actor: { id: operation.actorId, kind: "human", role: "operator" }, sessionDigest: operation.sessionDigest }, controller: request.controller, request, payloadDigest: operation.payloadDigest, ...(existing?.admissionCommandId ? { admissionCommandId: existing.admissionCommandId } : {}), ...(existing&&existing.item.operationId===operation.id?{...(existing.admissionReceipt!==undefined?{admissionReceipt:existing.admissionReceipt}:{}),...(existing.retryAfter!==undefined?{retryAfter:existing.retryAfter,retryAfterSessionCursor:existing.retryAfterSessionCursor}:{})}:{}), ...("association" in request && request.association ? { association: request.association } : {}) };
+      repo.put("remote_queue", item.queueItemId, queued, { sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, seq: item.position });
+    }
+    row.record.queueVersion = event.queueVersion;
   } else if (event.kind === "message") {
     if (event.message.sessionId !== event.sessionId) fail(400, "invalid-frame", "History session mismatch");
     if (event.message.historyCursor !== row.record.historyCursor + 1) fail(409, "replay-gap", "History must be contiguous");

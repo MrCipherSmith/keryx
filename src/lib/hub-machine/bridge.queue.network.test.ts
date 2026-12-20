@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test';
 import path from 'node:path';
-import {bridgeHarness,wait,newFilePatch,type Session} from './bridge.test-support';
+import {bridgeHarness,gated,wait,newFilePatch,type Session} from './bridge.test-support';
 import {okReply,callRound} from '../../commands/agent.test-helpers';
 import {success,hubSessionPending} from '../../hub/remote-v2/fixture.test-support';
 import type {Control} from '../../remote-control/protocol';
@@ -146,4 +146,29 @@ test('R2.3 an answer after the confirmation card naturally expired is refused an
 test('R2.3 without a composition override a native confirmation card stays answerable for the frozen 120 s',async()=>{
  const m=await h.machine({candidates:[localCandidate,metered],scripts:[okReply]});const s=m.session;const lease=(await s.claim()).lease;const before=Date.now();const {card:shown}=await card(s,lease);
  const window=Date.parse(shown!.confirmation!.expiresAt)-before;expect(window).toBeGreaterThan(115_000);expect(window).toBeLessThanOrEqual(120_000+5_000);
+});
+
+// Review r4 RR-201 (testing-practices-w2 F-004, degradation-w2 F-002): `reasoning`'s catalogue entry allows only `reject`. Sent
+// to wait for the idle boundary while a turn runs, it is refused as busy: the machine queues nothing the Hub cannot project,
+// so no session event is refused and the session goes on taking turns and commands.
+test('review r4 RR-201: a reasoning command sent to wait for idle on a busy session is refused and the session stays healthy',async()=>{
+ const m=await h.machine({scripts:[okReply,okReply]});const s=m.session;const release=gated(m.provider);
+ const lease=(await s.claim()).lease;const turn=await s.turn(lease,'Busy until the test releases it');await s.waitRun(turn.runId!,v=>v.state==='running');
+ try{
+  const invoked=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'},{busyPolicy:'queue-at-idle'})));
+  const refused=await wait(()=>s.operation<Control['CommandOutcome']>(invoked.operationId),v=>v.status==='rejected');
+  expect(refused).toMatchObject({status:'rejected',errorCode:'busy'});
+  expect(await states(s)).toEqual([]);
+  release();
+  await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  // The Hub took every later event: the run's end and the idle state arrived, and the session takes the command as its entry allows.
+  const chosen=await success<Control['CommandOutcome']>(await settled(()=>s.invoke(lease,'reasoning',{effort:'low'})));
+  expect((await wait(()=>s.operation<Control['CommandOutcome']>(chosen.operationId),v=>v.status!=='queued')).status).toBe('applied');
+  expect((await wait(s.read,v=>v.config.reasoningEffort==='low')).config.configVersion).toBe(2);
+  await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
+  const next=await s.turn(lease,'After the refused command');await s.waitRun(next.runId!,v=>v.state==='succeeded');
+  expect(m.provider.requests.at(-1)?.options?.reasoning).toBe('low');
+  expect(await states(s)).toEqual([]);
+ } finally {release();}
 });

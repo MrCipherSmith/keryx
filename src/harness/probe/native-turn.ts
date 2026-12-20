@@ -47,7 +47,9 @@ export const PROBE_TURN_TIMEOUT_MS = 120_000;
 export class ProbeTurnFailedError extends Error {
   readonly code = "PROBE_TURN_FAILED";
 }
-export interface NativeProbeTurnOptions { provider?: ProviderPort; timeoutMs?: number }
+export interface NativeProbeTurnOptions { provider?: ProviderPort; timeoutMs?: number;
+  /** Test seam: the agent loop the probe runs its turn on (`runAgentTurn` by default). */
+  runTurn?: typeof runAgentTurn }
 export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string, modelId: string,
   options: NativeProbeTurnOptions = {}): Promise<ProbeTurnResult> {
   const timeoutMs = options.timeoutMs ?? PROBE_TURN_TIMEOUT_MS;
@@ -86,7 +88,7 @@ export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string,
       idSeq: () => `probe-${input.arm}-${input.seed}-${++sequence}`,
       maxRounds: REQUEST_LIMIT, maxToolCalls: 12, maxOutputTokens: OUTPUT_TOKENS,
       unattended: true, planFollowThrough: false };
-    const result = await runAgentTurn({ write: () => undefined,
+    const result = await (options.runTurn ?? runAgentTurn)({ write: () => undefined,
       onUsage: (usage) => events.push({ type: "usage", usage }),
       onToolCall: (name, args) => events.push({ type: "tool-call", name, args }),
       onToolResult: (name, result) => events.push({ type: "tool-result", name, result }),

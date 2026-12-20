@@ -35,6 +35,8 @@ export interface KeryxExternalWorkerInput {
   readonly id?: () => string;
   readonly observeRequest?: ReviewAgentRequestObservation;
   readonly budgetFile?: string;
+  /** Test seam: the agent loop the worker runs its turn on (`runAgentTurn` by default). */
+  readonly runTurn?: typeof runAgentTurn;
 }
 
 export interface KeryxExternalWorkerResult {
@@ -172,7 +174,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
       }
     })(),
   });
-  const result = await runAgentTurn(io, {
+  const result = await (input.runTurn ?? runAgentTurn)(io, {
     provider: guardReviewRequests(monitoredProvider, input.budgetFile),
     providerId: input.providerId,
     modelId: input.modelId,

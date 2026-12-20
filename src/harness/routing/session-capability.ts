@@ -7,6 +7,8 @@ import { DEFAULT_COMPACT_AT } from "../provider/context-guard";
 import type { ModelCapabilityProfile } from "./model-capability";
 import { loadModelCapabilityProfile } from "./model-capability-resolve";
 import { modelProfilesFilePath } from "./model-profile";
+import { modelOwnDefaultEffort } from "./reasoning-effort-turn";
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 
 export interface SessionCapabilityInput {
   readonly providerId: string;
@@ -70,6 +72,24 @@ export function resolveSessionCapability(
   }
   cache.set(owner, { key, value });
   return value;
+}
+
+/**
+ * Flow 550 (review r4 architecture F-002): the one reader of a model's own `reasoning.defaultEffort` that a host keeps for the
+ * life of its sessions. It reads the store at `dir` (the one the host's turns read) through {@link resolveSessionCapability}'s
+ * stamp-keyed cache, with one owner per model, so a read costs a stat of `model-profiles.json` while the store is unchanged,
+ * not a load of it. The native runtime and ACP each build one; `load` is a test seam.
+ */
+export function createModelDefaultEffortReader(
+  options: { readonly dir?: string | undefined; readonly load?: typeof loadModelCapabilityProfile | undefined } = {},
+): (providerId: string, modelId: string) => ReasoningEffortLevel | undefined {
+  const owners = new Map<string, object>();
+  return (providerId, modelId) => {
+    const key = JSON.stringify([providerId, modelId]);
+    let owner = owners.get(key);
+    if (owner === undefined) { owner = {}; owners.set(key, owner); }
+    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId, modelId, dir: options.dir }, options.load).profile);
+  };
 }
 
 type WindowLimits = { contextWindow?: number; contextSource?: unknown };

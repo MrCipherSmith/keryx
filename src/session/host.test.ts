@@ -571,8 +571,9 @@ function flow550Steps(host: Awaited<ReturnType<typeof createSessionHost>>) {
 }
 
 // Flow 550 («Командой reasoning»): only the session's `reasoning` command chooses. A ConfigChange (the Hub settings panel, the
-// header's model switch) never chooses and never moves the stored level, whatever level it carries; the Hub sets a level by
-// invoking the `reasoning` command, which is a catalogued session command.
+// header's model switch) never chooses. It keeps the stored level unless the changed candidates do not publish it (the forced
+// level, «Вынужденная смена», tested below), and one that changes only the level is refused (review r4 root 6, «Отклонять»).
+// The Hub sets a level by invoking the `reasoning` command, which is a catalogued session command.
 test("flow 550: a ConfigChange carrying `none` with a model switch chooses nothing and keeps the stored level; the Hub's `reasoning none` command chooses", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
@@ -598,7 +599,7 @@ test("flow 550: a ConfigChange carrying `none` with a model switch chooses nothi
   });
 });
 
-test("flow 550: an untouched save carrying another level neither chooses nor moves the stored level, so a model with no default then sends nothing", async () => {
+test("flow 550: a save carrying another level alone is refused and moves nothing, so a model with no default then sends nothing", async () => {
   await withOwnProfileStore(async () => {
     // `m` has a default of its own; `n` has none, so on `n` the stored starting level decides.
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
@@ -606,10 +607,10 @@ test("flow 550: an untouched save carrying another level neither chooses nor mov
     const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(onN));
     try {
       const steps = flow550Steps(host);
-      // The panel starts from the level in force (`high`) and is saved untouched: no level moves, so nothing asks.
-      expect((await steps.config("panel-untouched-high", { reasoningEffort: "high" })).status).toBe("applied");
+      // The panel starts from the level in force (`high`) and sends it alone: refused, not answered `applied` for a change that did nothing.
+      expect(await steps.config("panel-untouched-high", { reasoningEffort: "high" })).toMatchObject({ status: "rejected", reason: "policy-changed", configVersion: null });
       expect(persistedReasoningChosen(root)).toBe(false);
-      expect((await host.inspect()).config.reasoningEffort).toBe("none");
+      expect((await host.inspect()).config).toMatchObject({ configVersion: 1, reasoningEffort: "none" });
       expect((await steps.config("header-to-n", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n") }, "confirm")).status).toBe("applied");
       await message(host, "on-n", "Say ok"); await idle(host);
       expect(onN.requests).toHaveLength(1);
@@ -627,7 +628,7 @@ test("flow 550: a stale panel save after the model's default was edited does not
       expect(await steps.shown("panel-loaded")).toMatchObject({ effort: "high" });
       // The operator edits the model's default while the panel still shows `high`; the panel is then saved as loaded.
       await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "low" });
-      expect((await steps.config("stale-save", { reasoningEffort: "high" })).status).toBe("applied");
+      expect(await steps.config("stale-save", { reasoningEffort: "high" })).toMatchObject({ status: "rejected", reason: "policy-changed" });
       expect(persistedReasoningChosen(root)).toBe(false);
       expect((await host.inspect()).config.reasoningEffort).toBe("none");
       await message(host, "after-stale", "Say ok"); await idle(host);
@@ -658,8 +659,8 @@ test("flow 550 (RR-003): a panel save that re-sends the level in force chooses n
     const { host, provider, root } = await fixture([okReply, okReply]);
     try {
       const steps = flow550Steps(host);
-      // No change of the level a turn sends, so no metered-change card either.
-      expect((await steps.config("panel-untouched", { reasoningEffort: "high" })).status).toBe("applied");
+      // The level in force differs from the stored `none`, so this is a change of the level alone: refused, without a card.
+      expect(await steps.config("panel-untouched", { reasoningEffort: "high" })).toMatchObject({ status: "rejected", reason: "policy-changed" });
       expect(persistedReasoningChosen(root)).toBe(false);
       await message(host, "kept", "Say ok"); await idle(host);
       expect(provider.requests[0]?.options?.reasoning).toBe("high");
@@ -753,40 +754,76 @@ test("flow 550: a model switch carries the stored level over and never chooses, 
   });
 });
 
-test("flow 550: a reauthorized queued `reasoning none` is still the reasoning command, so the explicit off is sent", async () => {
+/** Admits the queued item `operationId` as the Hub's queue delivery does, pinned to the session as it is now. */
+async function admitQueuedItem(host: Awaited<ReturnType<typeof createSessionHost>>, operationId: string, payloadDigest: string) {
+  const current = await host.inspect();
+  return host.admitQueued(operationId, payloadDigest, { actorId: "human", commandId: `deliver-${operationId}`, commandDigest: digest, expectedSessionVersion: current.version,
+    controller, expectedConfigVersion: current.config.configVersion, expiresAt: new Date(Date.now() + 5000).toISOString() });
+}
+/** Reauthorizes the suspended item `originalOperationId` under `operationId`; returns the payload digest its admission names. */
+async function reauthorizeQueuedItem(host: Awaited<ReturnType<typeof createSessionHost>>, originalOperationId: string, operationId: string) {
+  const queue = await host.queue(); const item = queue.items.find((entry) => entry.operationId === originalOperationId)!;
+  expect(item.state).toBe("suspended");
+  const current = await host.inspect();
+  const authorization: Control["QueueReauthorize"] = { expectedSessionVersion: current.version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version,
+    originalOperationId, expectedConfigVersion: current.config.configVersion, association: { mode: "ad-hoc", profileConsentVersion: 1 }, queueItemId: item.queueItemId };
+  expect((await host.apply({ kind: "reauthorize-queue", operationId, actorId: "human", payloadDigest: canonicalDigest(authorization), request: authorization })).status).toBe("applied");
+  return canonicalDigest(authorization);
+}
+/** Answers the confirmation card `receipt` carries with allow-once. */
+async function allowCard(host: Awaited<ReturnType<typeof createSessionHost>>, receipt: Awaited<ReturnType<typeof host.apply>>, operationId: string) {
+  expect(receipt.status).toBe("confirmation-required");
+  if (!("confirmation" in receipt) || receipt.confirmation === null) throw new Error("missing exact confirmation");
+  const answer: Control["CommandConfirmation"] = { expectedSessionVersion: (await host.inspect()).version, controller, confirmationId: receipt.confirmation.confirmationId,
+    operationDigest: receipt.confirmation.operationDigest, policyDigest: digest, decision: "allow-once" };
+  return host.apply({ kind: "confirm-command", operationId, payloadDigest: canonicalDigest(answer), actorId: "human", request: answer });
+}
+/** Holds every model round of `provider` until the returned release: the first turn keeps the session busy. */
+function holdTurns(provider: ReturnType<typeof scriptedProvider>): () => void {
+  let release!: () => void; const blocked = new Promise<void>((resolve) => { release = resolve; });
+  const original = provider.provider.stream;
+  provider.provider.stream = (request, options) => (async function* () { await blocked; yield* original(request, options); })();
+  return release;
+}
+/** Disposes `host` and opens the session again on the same state, as a serve restart does; `edit` rewrites the saved state in between. */
+async function restartHost(host: Awaited<ReturnType<typeof createSessionHost>>, at: { root: string; cwd: string }, sent: ReturnType<typeof scriptedProvider>,
+  candidates: Pick<NativeRuntimeOptions, "availability" | "resolveProvider">, edit?: (state: Record<string, unknown>) => Record<string, unknown>) {
+  const saved = await host.inspect();
+  await host.dispose("test");
+  if (edit !== undefined) {
+    const statePath = join(at.root, "state", "remote-sessions", "session-test.json");
+    await writeFile(statePath, JSON.stringify(edit(JSON.parse(await readFile(statePath, "utf8")) as Record<string, unknown>)));
+  }
+  return createSessionHost({ cwd: at.cwd, dataDir: join(at.root, "state"), record: saved,
+    runtime: createNativeSessionRuntime({ cwd: at.cwd, provider: sent.provider, providerId: "scripted", modelId: "m", ...candidates,
+      approve: async (_name: string, _input: string, meta?: { fingerprint: string }) => ({ approved: true, ...(meta === undefined ? {} : { fingerprint: meta.fingerprint }) }) }),
+    workspace: { verify: async () => ({ ok: true, baseline: digest }), checkpoint: async () => ({ ok: true, baseline: digest }) },
+    authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true, authorizeSelection: async () => true });
+}
+/** A queued config change an older host persisted as `name`: such a host could queue the `reasoning`, `model` and routing commands. */
+const persistedAs = (operationId: string, name: string) => (state: Record<string, unknown>) =>
+  ({ ...state, configCommandNames: [...(state.configCommandNames as [string, string][]), [operationId, name]] });
+
+test("flow 550 (review r4 RR-201): a `reasoning`, `model` or routing command sent to wait for idle is refused, busy or idle, and nothing is queued", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
     const { host, root, provider: sent } = await fixture([okReply, okReply], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([])));
-    let release!: () => void; const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const original = sent.provider.stream;
-    sent.provider.stream = (request, options) => (async function* () { if (sent.requests.length === 0) await blocked; yield* original(request, options); })();
+    const release = holdTurns(sent);
     try {
       const steps = flow550Steps(host);
       await message(host, "busy", "Say ok");
-      // Both queue behind the running turn: the model switch to `n`, then the explicit off (both confirmed: metered).
-      const switchStatus = await steps.config("switch-n", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), busyPolicy: "queue-at-idle" }, "confirm");
-      expect(switchStatus.status).toBe("queued");
-      expect((await steps.command("queued-none", "reasoning", { effort: "none" }, "confirm", "queue-at-idle")).status).toBe("queued");
+      // Their catalogue entries allow only `reject`: none of them may wait for the idle boundary.
+      for (const [operationId, name, args] of [["queued-none", "reasoning", { effort: "none" }], ["queued-model", "model", { candidateId: "scripted:n" }], ["queued-route", "route.set", { enabled: true }]] as const) {
+        expect(await steps.command(operationId, name, args, "apply", "queue-at-idle")).toMatchObject({ status: "rejected", errorCode: "busy" });
+      }
+      expect((await host.queue()).items).toEqual([]);
       release(); await idle(host);
-      const admit = async (operationId: string, payloadDigest: string) => { const current = await host.inspect();
-        return host.admitQueued(operationId, payloadDigest, { actorId: "human", commandId: `deliver-${operationId}`, commandDigest: digest, expectedSessionVersion: current.version,
-          controller, expectedConfigVersion: current.config.configVersion, expiresAt: new Date(Date.now() + 5000).toISOString() }); };
-      expect((await admit("switch-n", steps.digestOf("switch-n"))).status).toBe("applied");
-      expect((await host.inspect()).config.baselineCandidateId).toBe("scripted:n");
-      // The switch changed the config version, so the queued off is suspended and must be reauthorized under a new operation id.
-      const queue = await host.queue(); const item = queue.items.find((entry) => entry.operationId === "queued-none")!;
-      expect(item.state).toBe("suspended");
-      const current = await host.inspect();
-      const authorization: Control["QueueReauthorize"] = { expectedSessionVersion: current.version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version,
-        originalOperationId: "queued-none", expectedConfigVersion: current.config.configVersion, association: { mode: "ad-hoc", profileConsentVersion: 1 }, queueItemId: item.queueItemId };
-      expect((await host.apply({ kind: "reauthorize-queue", operationId: "reauthorized-none", actorId: "human", payloadDigest: canonicalDigest(authorization), request: authorization })).status).toBe("applied");
-      // The queued change still names the baseline it was queued under (`m`), so it switches back: a confirmed change.
-      const card = await admit("reauthorized-none", canonicalDigest(authorization));
-      expect(card.status).toBe("confirmation-required");
-      if (!("confirmation" in card) || card.confirmation === null) throw new Error("missing exact confirmation");
-      const answer: Control["CommandConfirmation"] = { expectedSessionVersion: (await host.inspect()).version, controller, confirmationId: card.confirmation.confirmationId,
-        operationDigest: card.confirmation.operationDigest, policyDigest: digest, decision: "allow-once" };
-      expect((await host.apply({ kind: "confirm-command", operationId: "confirm-reauthorized", payloadDigest: canonicalDigest(answer), actorId: "human", request: answer })).status).toBe("applied");
+      // Idle does not make the policy acceptable either.
+      expect(await steps.command("idle-queued-none", "reasoning", { effort: "none" }, "apply", "queue-at-idle")).toMatchObject({ status: "rejected", errorCode: "busy" });
+      expect((await host.inspect()).config).toMatchObject({ configVersion: 1, reasoningEffort: "none" });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      // Sent as its entry allows, the same command chooses: it asks (the metered `m` stops reasoning) and the explicit off is sent.
+      expect((await steps.command("chosen-none", "reasoning", { effort: "none" }, "confirm")).status).toBe("applied");
       expect(persistedReasoningChosen(root)).toBe(true);
       await message(host, "after-off", "Say ok"); await idle(host);
       expect(sent.requests).toHaveLength(2);
@@ -795,72 +832,188 @@ test("flow 550: a reauthorized queued `reasoning none` is still the reasoning co
   });
 });
 
-test("flow 550 (review r3 testing F-002): a queued `reasoning none` reauthorized again and again keeps its name across a restart and is answered with a config receipt", async () => {
+test("flow 550 (review r3 testing F-002): a queued `reasoning none` an older host persisted keeps its name through restarts and chained reauthorizations, and is answered with a config receipt", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
     const two = twoCandidates(scriptedProvider([]));
     const { host, root, cwd, provider: busy } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, two);
-    let release!: () => void; const blocked = new Promise<void>((resolve) => { release = resolve; });
-    const original = busy.provider.stream;
-    busy.provider.stream = (request, options) => (async function* () { await blocked; yield* original(request, options); })();
-    let current = host; let reopened: typeof host | undefined;
+    const release = holdTurns(busy);
+    let current = host;
     try {
       const steps = flow550Steps(host);
       await message(host, "busy", "Say ok");
-      // Queued behind the running turn, in this order: two identical switches to `n`, then the explicit off (built on `m`).
+      // Queued behind the running turn, in this order: two identical switches to `n`, then the lowered body of `reasoning none`
+      // (the stored `none`, on `m`). This host refuses to queue the command itself (RR-201); an older one queued it so.
       const toN = { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), busyPolicy: "queue-at-idle" } as const;
       expect((await steps.config("switch-n", toN, "confirm")).status).toBe("queued");
       expect((await steps.config("again-n", toN, "confirm")).status).toBe("queued");
-      expect((await steps.command("queued-none", "reasoning", { effort: "none" }, "confirm", "queue-at-idle")).status).toBe("queued");
+      expect((await steps.config("queued-none", { busyPolicy: "queue-at-idle" })).status).toBe("queued");
       release(); await idle(host);
-      const admit = async (on: typeof host, operationId: string, payloadDigest: string) => { const state = await on.inspect();
-        return on.admitQueued(operationId, payloadDigest, { actorId: "human", commandId: `deliver-${operationId}`, commandDigest: digest, expectedSessionVersion: state.version,
-          controller, expectedConfigVersion: state.config.configVersion, expiresAt: new Date(Date.now() + 5000).toISOString() }); };
-      const reauthorize = async (on: typeof host, originalOperationId: string, operationId: string) => {
-        const queue = await on.queue(); const item = queue.items.find((entry) => entry.operationId === originalOperationId)!;
-        expect(item.state).toBe("suspended");
-        const state = await on.inspect();
-        const authorization: Control["QueueReauthorize"] = { expectedSessionVersion: state.version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version,
-          originalOperationId, expectedConfigVersion: state.config.configVersion, association: { mode: "ad-hoc", profileConsentVersion: 1 }, queueItemId: item.queueItemId };
-        expect((await on.apply({ kind: "reauthorize-queue", operationId, actorId: "human", payloadDigest: canonicalDigest(authorization), request: authorization })).status).toBe("applied");
-        return canonicalDigest(authorization);
-      };
-      expect((await admit(host, "switch-n", steps.digestOf("switch-n"))).status).toBe("applied");
-      // The switch suspended both later items. The off is reauthorized first; the second switch, queued ahead of it, keeps its place.
-      await reauthorize(host, "queued-none", "reauthorized-none");
-      const again = await reauthorize(host, "again-n", "reauthorized-again");
-      // The second switch changes nothing but the config version, so it applies as sent and suspends the reauthorized off once more.
-      expect((await admit(host, "reauthorized-again", again)).status).toBe("applied");
-      await reauthorize(host, "reauthorized-none", "reauthorized-twice");
-      // A serve restart between the reauthorization and the admission.
-      const saved = await host.inspect();
-      await host.dispose("test");
+      // The older host persisted the command's name with its queued body. The restart suspends every queued item.
+      current = await restartHost(host, { root, cwd }, scriptedProvider([]), two, persistedAs("queued-none", "reasoning"));
+      const switched = await admitQueuedItem(current, "reauthorized-switch", await reauthorizeQueuedItem(current, "switch-n", "reauthorized-switch"));
+      expect((await allowCard(current, switched, "confirm-switch")).status).toBe("applied");
+      expect((await current.inspect()).config.baselineCandidateId).toBe("scripted:n");
+      // The off is reauthorized first; the second switch, queued ahead of it, keeps its place. It changes nothing but the config
+      // version, so it applies as sent and suspends the reauthorized off once more.
+      await reauthorizeQueuedItem(current, "queued-none", "reauthorized-none");
+      expect((await admitQueuedItem(current, "reauthorized-again", await reauthorizeQueuedItem(current, "again-n", "reauthorized-again"))).status).toBe("applied");
+      await reauthorizeQueuedItem(current, "reauthorized-none", "reauthorized-twice");
+      // A serve restart between the reauthorization and the admission suspends it again: reauthorized a third time.
       const sent = scriptedProvider([okReply]);
-      reopened = await createSessionHost({ cwd, dataDir: join(root, "state"), record: saved,
-        runtime: createNativeSessionRuntime({ cwd, provider: sent.provider, providerId: "scripted", modelId: "m", ...twoCandidates(scriptedProvider([])),
-          approve: async (_name: string, _input: string, meta?: { fingerprint: string }) => ({ approved: true, ...(meta === undefined ? {} : { fingerprint: meta.fingerprint }) }) }),
-        workspace: { verify: async () => ({ ok: true, baseline: digest }), checkpoint: async () => ({ ok: true, baseline: digest }) },
-        authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true, authorizeSelection: async () => true });
-      current = reopened;
-      // The restart suspends the queued replacement, so it is reauthorized a third time, on the reopened host.
-      const third = await reauthorize(reopened, "reauthorized-twice", "reauthorized-thrice");
+      current = await restartHost(current, { root, cwd }, sent, two);
+      const third = await reauthorizeQueuedItem(current, "reauthorized-twice", "reauthorized-thrice");
       // It still names `m` while the session is on `n`, and it re-sends the stored `none`: read from its values alone it would
-      // carry the level over. Only the name kept through every reauthorization and the restart makes it the reasoning command.
-      const card = await admit(reopened, "reauthorized-thrice", third);
-      expect(card.status).toBe("confirmation-required");
-      if (!("confirmation" in card) || card.confirmation === null) throw new Error("missing exact confirmation");
-      const answer: Control["CommandConfirmation"] = { expectedSessionVersion: (await reopened.inspect()).version, controller, confirmationId: card.confirmation.confirmationId,
-        operationDigest: card.confirmation.operationDigest, policyDigest: digest, decision: "allow-once" };
-      expect((await reopened.apply({ kind: "confirm-command", operationId: "confirm-reauthorized-thrice", payloadDigest: canonicalDigest(answer), actorId: "human", request: answer })).status).toBe("applied");
+      // carry the level over. Only the name kept through every reauthorization and both restarts makes it the reasoning command.
+      expect((await allowCard(current, await admitQueuedItem(current, "reauthorized-thrice", third), "confirm-reauthorized-thrice")).status).toBe("applied");
       expect(persistedReasoningChosen(root)).toBe(true);
       // The Hub sent a config change, so the replacement is answered with a config receipt, never a command outcome.
-      const events = (await reopened.events()).events;
+      const events = (await current.events()).events;
       expect(events.some((event) => event.kind === "config-receipt" && event.receipt.operationId === "reauthorized-thrice" && event.receipt.status === "applied")).toBe(true);
       expect(events.some((event) => event.kind === "command-outcome" && event.outcome.operationId === "reauthorized-thrice")).toBe(false);
-      await message(reopened, "after-off", "Say ok"); await idle(reopened);
+      await message(current, "after-off", "Say ok"); await idle(current);
       expect(sent.requests).toHaveLength(1);
       expect(sent.requests[0]?.options?.reasoning).toBeUndefined();
     } finally { release(); await current.dispose("test"); }
+  });
+});
+
+// «Только свежий ConfigChange» (review r4 root 5): the forced level is taken only from a direct ConfigChange. A reauthorized
+// replay, or a change lowered from the model and routing commands, keeps the stored level and is refused when the changed
+// candidates do not publish it; the operator re-issues the change.
+test("flow 550 (review r4 root 5): a reauthorized switch that would need the forced level is refused and the stored `xhigh` choice survives; re-issued fresh, it forces", async () => {
+  await withOwnProfileStore(async () => {
+    const onN = scriptedProvider([okReply]);
+    const { host, root, provider: onM } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN, { m: upToXhigh, n: upToHigh }), reasoningEffort: "low" });
+    const release = holdTurns(onM);
+    try {
+      const steps = flow550Steps(host);
+      expect((await steps.command("chose-xhigh", "reasoning", { effort: "xhigh" }, "confirm")).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(true);
+      await message(host, "busy", "Say ok");
+      // Behind the running turn: an untouched save (it moves the config version when it applies), then the panel's switch to `n`,
+      // which does not publish `xhigh`, carrying the forced `low` it picked.
+      expect((await steps.config("untouched", { busyPolicy: "queue-at-idle" })).status).toBe("queued");
+      expect((await steps.config("switch-n-low", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "low", busyPolicy: "queue-at-idle" }, "confirm")).status).toBe("queued");
+      release(); await idle(host);
+      expect((await admitQueuedItem(host, "untouched", steps.digestOf("untouched"))).status).toBe("applied");
+      // The config version moved, so the switch is suspended; its replay is not the operator's fresh change.
+      const replay = await admitQueuedItem(host, "reauthorized-switch", await reauthorizeQueuedItem(host, "switch-n-low", "reauthorized-switch"));
+      expect(replay).toMatchObject({ status: "rejected", reason: "candidate-unavailable", configVersion: null });
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:m", reasoningEffort: "xhigh", configVersion: 3 });
+      expect(persistedReasoningChosen(root)).toBe(true);
+      // The operator drops the refused item and re-issues the switch from the panel: a fresh direct change still forces `low`.
+      const queue = await host.queue(); const item = queue.items.find((entry) => entry.operationId === "reauthorized-switch")!;
+      const remove: Control["QueueRemove"] = { expectedSessionVersion: (await host.inspect()).version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version, queueItemId: item.queueItemId };
+      expect((await host.apply({ kind: "remove-queue", operationId: "remove-refused", payloadDigest: canonicalDigest(remove), actorId: "human", request: remove })).status).toBe("applied");
+      expect((await steps.config("reissued", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "low" }, "confirm")).status).toBe("applied");
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "low" });
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests[0]?.options?.reasoning).toBe("low");
+    } finally { release(); await host.dispose("test"); }
+  });
+});
+
+test("flow 550 (review r4 root 5): a queued `model n` carrying `none` that an older host persisted is refused on replay, and the stored `xhigh` choice survives", async () => {
+  await withOwnProfileStore(async () => {
+    const two = twoCandidates(scriptedProvider([]), { m: upToXhigh, n: upToHigh });
+    const { host, root, cwd, provider: busy } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, two);
+    const release = holdTurns(busy);
+    let current = host;
+    try {
+      const steps = flow550Steps(host);
+      expect((await steps.command("chose-xhigh", "reasoning", { effort: "xhigh" }, "confirm")).status).toBe("applied");
+      await message(host, "busy", "Say ok");
+      // This host refuses `model` sent to wait for idle (RR-201) ...
+      expect(await steps.command("model-n-command", "model", { candidateId: "scripted:n" }, "apply", "queue-at-idle")).toMatchObject({ status: "rejected", errorCode: "busy" });
+      // ... an older one queued it as the body `model n` lowers to, here carrying `none`, and persisted the command's name.
+      const lowered = { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "none", busyPolicy: "queue-at-idle" } as const;
+      expect((await steps.config("model-n", lowered, "confirm")).status).toBe("queued");
+      release(); await idle(host);
+      current = await restartHost(host, { root, cwd }, scriptedProvider([]), two, persistedAs("model-n", "model"));
+      const replay = await admitQueuedItem(current, "reauthorized-model-n", await reauthorizeQueuedItem(current, "model-n", "reauthorized-model-n"));
+      expect(replay).toMatchObject({ status: "rejected", reason: "candidate-unavailable" });
+      expect((await current.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:m", reasoningEffort: "xhigh" });
+      expect(persistedReasoningChosen(root)).toBe(true);
+    } finally { release(); await current.dispose("test"); }
+  });
+});
+
+// «Отклонять» (review r4 root 6): a ConfigChange that changes only the level is refused with `policy-changed`.
+test("flow 550 (review r4 root 6): a level-only ConfigChange is refused without moving the config version or touching queued items; an unchanged one still applies", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const { host, root, provider } = await fixture([okReply, okReply, okReply]);
+    const release = holdTurns(provider);
+    try {
+      const steps = flow550Steps(host);
+      // An unchanged change carrying the stored level is still applied as before: a new config version, no choice.
+      expect(await steps.config("unchanged", {})).toMatchObject({ status: "applied", configVersion: 2 });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      // At idle a change of the level alone is refused: no config version moves, nothing is chosen.
+      expect(await steps.config("level-only", { reasoningEffort: "low" })).toMatchObject({ status: "rejected", reason: "policy-changed", configVersion: null });
+      expect((await host.inspect()).config).toMatchObject({ configVersion: 2, reasoningEffort: "none" });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      await message(host, "busy", "Say ok");
+      // Sent to wait for idle, it would have applied there, moved the config version and suspended the message queued after it.
+      expect(await steps.config("level-only-queued", { reasoningEffort: "low", busyPolicy: "queue-at-idle" })).toMatchObject({ status: "rejected", reason: "policy-changed", configVersion: null });
+      expect((await message(host, "queued-message", "Say ok")).status).toBe("queued");
+      release(); await idle(host);
+      expect((await host.queue()).items.map((item) => [item.operationId, item.state, item.expectedConfigVersion])).toEqual([["queued-message", "queued", 2]]);
+      expect((await host.inspect()).config.configVersion).toBe(2);
+    } finally { release(); await host.dispose("test"); }
+  });
+});
+
+test("flow 550 (review r4 testing F-001): a switch of the baseline alone asks with routing unchanged, and forces a level only the new baseline lacks", async () => {
+  await withOwnProfileStore(async () => {
+    {
+      const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([])));
+      try {
+        // Routing stays `[m]`; only the baseline moves. It is a model switch, so its card is asked although no level moves.
+        expect((await flow550Steps(host).config("baseline-only", { baselineCandidateId: "scripted:n" }, "confirm")).status).toBe("applied");
+        expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "none", routing: { candidateIds: ["scripted:m"] } });
+        expect(persistedReasoningChosen(root)).toBe(false);
+      } finally { await host.dispose("test"); }
+    }
+    {
+      // The routing set `[m]` publishes the stored `xhigh`; the new baseline `n` does not, so the baseline alone forces the carried `high`.
+      const onN = scriptedProvider([okReply]);
+      const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN, { m: upToXhigh, n: upToHigh }), reasoningEffort: "xhigh" });
+      try {
+        expect((await flow550Steps(host).config("baseline-forced", { baselineCandidateId: "scripted:n", reasoningEffort: "high" }, "confirm")).status).toBe("applied");
+        expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "high", routing: { candidateIds: ["scripted:m"] } });
+        expect(persistedReasoningChosen(root)).toBe(false);
+        await message(host, "on-n", "Say ok"); await idle(host);
+        expect(onN.requests[0]?.options?.reasoning).toBe("high");
+      } finally { await host.dispose("test"); }
+    }
+  });
+});
+
+/** One candidate, `scripted:m`, publishing up to `high` and of the given cost class. */
+const onlyM = (costClass: Control["RoutingCandidate"]["costClass"]): Pick<NativeRuntimeOptions, "availability"> => ({ availability: { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"],
+  candidates: [{ candidateId: "scripted:m", providerId: "scripted", modelId: "m", reasoningEfforts: upToHigh, available: true, reason: "none", privacyClass: costClass === "metered" ? "approved-egress" : "local", costClass }] } });
+test("flow 550 (review r4 testing F-002): the metered gate leaves out a candidate the session cannot reach and a candidate that is not metered", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    {
+      // Routing stays `[m]`, whose level in force is already `high`. `n` (no default, so off today) would start reasoning, but the
+      // session cannot reach it: the change applies without a card.
+      const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([])));
+      try {
+        expect((await flow550Steps(host).command("reasoning-high", "reasoning", { effort: "high" }, "apply")).status).toBe("applied");
+        expect(persistedReasoningChosen(root)).toBe(true);
+      } finally { await host.dispose("test"); }
+    }
+    for (const [costClass, expectCard] of [["local", "apply"], ["metered", "confirm"]] as const) {
+      // `low` moves what `m` sends (its own `high` today): a card only when `m` is metered.
+      const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, onlyM(costClass));
+      try {
+        expect((await flow550Steps(host).command(`reasoning-low-${costClass}`, "reasoning", { effort: "low" }, expectCard)).status).toBe("applied");
+        expect(persistedReasoningChosen(root)).toBe(true);
+      } finally { await host.dispose("test"); }
+    }
   });
 });
 
