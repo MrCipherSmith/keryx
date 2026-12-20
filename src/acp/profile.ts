@@ -202,6 +202,13 @@ export const KERYX_ACP_EXTENSION_METHODS = {
    */
   assistantDesktopProjects: "_keryx/assistant/desktop_projects",
   /**
+   * Client → agent request, assistant profile (ADR-0005 slice 3): no params. Answers what Desktop's `@` popup lists:
+   * `{ enabled, projects: [{ handle, name, path, worktree?, stale? }], sessions: [{ sessionId, project, source }] }`.
+   * With `KERYX_ASSISTANT_ADDRESS_BOOK` off it is `{ enabled: false, projects: [], sessions: [] }`. A session is named by
+   * id, project and source only: its name is other processes' text and is never sent.
+   */
+  assistantAddressBook: "_keryx/assistant/address_book",
+  /**
    * Agent → client request, assistant profile, only when the client advertised `_meta.keryx.assistantIncoming`:
    * `{ id, text, at }`, a message an allowed user wrote in the assistant's Telegram topic. The client sends it into
    * its chat like a typed message and answers `{ accepted: true }`, or `false` while it cannot yet.
@@ -240,6 +247,7 @@ export function acpProfileExtensions(profile: AcpProfile): string[] {
         KERYX_ACP_EXTENSION_METHODS.assistantIncomingUndelivered,
         KERYX_ACP_EXTENSION_METHODS.assistantProjectReply,
         KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects,
+        KERYX_ACP_EXTENSION_METHODS.assistantAddressBook,
       ]
     : shellProfileExtensions(profile);
 }

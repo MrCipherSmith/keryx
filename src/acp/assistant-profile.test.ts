@@ -97,6 +97,7 @@ test("the CLI accepts --profile assistant and it reports shell behaviour under i
     "_keryx/assistant/incoming_undelivered",
     "_keryx/assistant/project_reply",
     "_keryx/assistant/desktop_projects",
+    "_keryx/assistant/address_book",
   ]);
   const meta = keryxAcpProfileMeta("assistant");
   expect(meta.profile).toBe("assistant");

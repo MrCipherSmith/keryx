@@ -52,6 +52,7 @@ import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
 import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
+import { ADDRESS_BOOK_METHOD, parseAddressBook, type AddressBookView } from "./addressBook";
 
 /** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
 export interface DesktopProjectSource {
@@ -779,6 +780,21 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (!client) return Promise.reject(new Error("the assistant chat is not running"));
     return client.request<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap);
   }, []);
+  /**
+   * keryx's address book for the `@` popup: null when it is off, not reachable now (the chat is not ready here) or too
+   * old to know the method. Never throws.
+   */
+  const loadAddressBook = useCallback(async (): Promise<AddressBookView | null> => {
+    const l = live.current;
+    const client = l.client;
+    if (!client || !l.initialized) return null;
+    try {
+      const book = parseAddressBook(await client.request<unknown>(ADDRESS_BOOK_METHOD, {}));
+      return book?.enabled ? book : null;
+    } catch {
+      return null;
+    }
+  }, []);
   incoming.current = { submit, ready: status.kind === "ready" };
 
   const state = useMemo(() => shownView(win), [win]);
@@ -797,6 +813,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     asks: shownDialogs.asks,
     restarting: restartBusy,
     recapReply,
+    loadAddressBook,
     sendPrompt,
     submit,
     cancel,

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { Button, IconButton } from "../components/Button";
 import { Icon } from "../components/Icon";
 import { Banner } from "../components/Status";
@@ -10,6 +10,8 @@ import { Composer, type ComposerHandle } from "../session/Composer";
 import { QueuePanel } from "../session/QueuePanel";
 import { Transcript } from "../session/Transcript";
 import { useReplyVoice } from "../session/useReplyVoice";
+import { assistantPending, type PendingView } from "../platform/assistant";
+import type { MentionData } from "./addressBook";
 import { ASSISTANT_DRAFT_IDENTITY, ASSISTANT_REPLY_DRAFT_KEY, type ChatStatus } from "./assistantChatModel";
 import type { AssistantChat as Chat } from "./useAssistantChat";
 
@@ -66,7 +68,14 @@ function StatusBanner({ status, restarting, onRestart, onAttach }: {
  * The assistant chat (flow 541, R23): the transcript, the composer and the approval cards of the app's one assistant
  * conversation. `visible`: the view is on screen; a hidden panel keeps its session but raises no dialog.
  */
-export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean }) {
+export function AssistantChat({ chat, visible, loadPending = assistantPending, onOpenRequest }: {
+  chat: Chat;
+  visible: boolean;
+  /** The requests waiting for the operator, for the `@` popup's "Waiting on you". */
+  loadPending?: () => Promise<PendingView[]>;
+  /** A request picked in the `@` popup: the panel beside the chat opens its detail. */
+  onOpenRequest?: (requestId: string) => void;
+}) {
   const prefs = usePrefs();
   const { state, status } = chat;
   const permission = visible && status.kind === "ready" ? chat.permissions[0] : undefined;
@@ -74,6 +83,16 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
   const inlineAsk = ask && ask.req._meta?.keryx?.irreversible !== true ? ask : undefined;
   const modalAsk = ask && !inlineAsk ? ask : undefined;
   const composer = useRef<ComposerHandle>(null);
+  const { loadAddressBook } = chat;
+  // The `@` popup opens only when keryx has the address book on; its requests come from the list the panel beside shows.
+  const mentionSource = useMemo(() => ({
+    load: async (): Promise<MentionData | null> => {
+      const book = await loadAddressBook();
+      if (!book) return null;
+      return { book, pending: await loadPending().catch(() => []) };
+    },
+    onOpenRequest: (requestId: string) => onOpenRequest?.(requestId),
+  }), [loadAddressBook, loadPending, onOpenRequest]);
   const { voice, composerVoice, renderTurnEnd } = useReplyVoice({
     sessionId: state.sessionId,
     items: state.items,
@@ -131,6 +150,7 @@ export function AssistantChat({ chat, visible }: { chat: Chat; visible: boolean 
           replyPlaceholder={state.busy
             ? `The assistant is answering. ${prefs.sendKey === "enter" ? "Enter" : `${MOD}Return`} queues your next message`
             : "Ask the assistant"}
+          mentionSource={mentionSource}
           commands={state.commands}
           modes={state.modes}
           model={modelOption(state.configOptions)}

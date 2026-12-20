@@ -200,4 +200,19 @@ named.
   Confirmed, Desktop gets the exact text. Declined, nothing is sent.
 - Not verified live (slice 2): a real model choosing between `keryx_query` and the card from the note, and a real
   Desktop showing the card.
-- Slice 3 adds its own tests here when it lands.
+- Slice 3 unit and wire tests:
+  - `src/acp/assistant-address-book-method.server.test.ts`: over the wire, `_keryx/assistant/address_book` returns the
+    stored book and the live sessions by id, project and source (no name) with the flag on; `{ enabled: false, ... }`
+    with it off; enabled with no projects when there is no stored book; unknown (-32601) in the shell profile.
+    `src/acp/assistant-profile.test.ts` lists the method among the assistant profile's extensions.
+  - `apps/desktop/src/assistant/addressBook.test.ts`: reading the answer (malformed entries dropped), the sections in
+    order, the filter by handle or name, a session shown with its project's handle, a request's label, the cap of eight.
+  - `apps/desktop/src/assistant/AssistantChat.dom.test.tsx` (`@ popup:` tests, over a fake keryx): the three sections and
+    the listbox and `aria-activedescendant`; Up/Down and Enter; Tab; Esc; a click; a project, a session and a request
+    pick; the popup closed with the flag off, with a keryx too old for the method (Enter still sends) and with an empty book.
+- Decisions of slice 3 (not the owner's, the conservative choice): Requests and sessions are filtered by the same text as
+  projects (a request by its summary, session name, project folder or handle; a session by its handle). A session whose
+  project has no handle in the book is left out of "Running", because there is nothing to insert. A picked request leaves
+  no `@` behind in the text. Each section shows at most eight rows.
+- Not verified live (slice 3): the real Desktop app (the popup was exercised in a DOM test only, not clicked through), a
+  real daemon's book and live sessions behind the method, and the request detail opening from the popup in the Tauri build.
