@@ -22,15 +22,16 @@ block. A failed check refuses. A skipped check must say why. A Desktop-only tag 
    options. Expect a card in the assistant topic. Press an option there. Expect the chat to continue with that
    answer, and the Desktop card to close.
 2. **Chat question answered in Desktop.** Do the same, but answer in Desktop. Expect the Telegram card to read
-   "Answered in Keryx Desktop" and lose its buttons. Press its old button if one is still visible: expect a refusal that
+   "Answered in the assistant chat" (the chat's own question is shown on its chat card) and lose its buttons. Press its old button if one is still visible: expect a refusal that
    names where and when it was settled.
 3. **Project permission allowed in Telegram.** In the project session, run a command that needs approval
    (`echo live-check > live-check.txt`). Allow it from Telegram. Expect the command to run once and the Desktop card to
    close.
 4. **Project permission denied in Desktop.** Repeat with a new file name and deny it in Desktop. Expect the command
    not to run and the Telegram card to read "Denied in Keryx Desktop".
-5. **Reconnect catch-up.** Raise one more approval, quit Desktop, answer it in Telegram, then reopen Desktop. Expect
-   no stale card for it in the project view or the assistant chat.
+5. **Reconnect catch-up.** Raise one more approval and quit Desktop. A project session runs under Desktop, so quitting
+   ends it: expect the Telegram card to read "Closed without an answer" and lose its buttons, and the command not to
+   run. Reopen Desktop. Expect no stale card for it in the project view or the assistant chat.
 
 ## Record it
 

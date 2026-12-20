@@ -19,11 +19,9 @@ CLI 0.6.10 with Keryx Desktop 0.4.9. The request registry is now on by default: 
 
 ### Live check
 
-Run the five steps in `docs/release/assistant-live-check.md` on the release build, then fill this in. `bun run release:tag` refuses a CLI tag until it is.
-
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.6.10 at 866848bcd (branch `chore/release-0.6.10`), Keryx Desktop 0.4.9 built from the same commit
+- Result: pass. Step 2's card reads "Answered in the assistant chat", the chat's own place. Step 5: quitting Desktop ends a project session, so its card closed "Closed without an answer" and the command did not run; after reopening, no stale card in the project view or the assistant chat. Both steps are now worded that way in `docs/release/assistant-live-check.md`.
 
 ### Added
 
@@ -53,6 +51,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- The release live check's steps 2 and 5 describe what Desktop shows: the chat's own question closes "Answered in the assistant chat", and quitting Desktop closes a project session's open approval without an answer.
 - `keryx assistant audit` and `keryx assistant answer` work from the command line again: the CLI router refused both as unknown commands although the assistant command handles them. A test now holds the router's list equal to the command's dispatch.
 - Subagent "allow always": a `general` subagent's call that the person answered with "allow always" (Keryx Desktop's `allow_always`, or any approver that echoes the call's fingerprint) was treated as a refusal and did not run. It now runs as the same answer does for the chat's own call: the subagent's gate still checks that the answer names this call, and an answer that arrives after the subagent was abandoned is still refused. The assistant chat's shell audit journal records it as allowed (ADR-0003).
 - Assistant Telegram card: a permission answered in Keryx Desktop, Telegram, the Hub or through the assistant now reads "Allowed in Keryx Desktop" / "Denied in Telegram" (the registry record keeps the decision) instead of "Answered in Keryx Desktop", and a late press is told "Already denied in Keryx Desktop". A Telegram press that wins the card after the session settled the request another way (a Desktop deny it heard first, a cancel) no longer leaves "Allowed" on the card: the next sweep puts the record's words there.
