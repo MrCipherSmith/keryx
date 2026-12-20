@@ -1,12 +1,15 @@
 // ADR-0001 (docs/decisions/model-profiles) flow P1 — curated capability rows.
 //
-// Every value here reproduces what keryx ALREADY does today; each row names the
-// code it mirrors, and `model-capability-curated.test.ts` checks the rows
-// against that code. Nothing is researched or added: a fact the code does not
-// hold stays `unknown`. Rows are merged at read time and never persisted.
+// Two kinds of row. Most reproduce what keryx did before consumers read the
+// profile: each names the code it mirrors (or the figure that code used), and
+// `model-capability-curated.test.ts` checks them. `PUBLISHED_ROWS` hold facts
+// from a provider's own page, each with the URL and the date it was checked.
+// A fact neither kind holds stays `unknown`. Rows are merged at read time and
+// never persisted.
 //
-// Window and price are not here: they stay in `model-profile.ts`'s curated seed
-// (`CURATED_SEED`), the profile's own columns.
+// Window and price of the curated model lists are not here: they stay in
+// `model-profile.ts`'s curated seed (`CURATED_SEED`), the profile's own
+// columns. Only `PUBLISHED_ROWS` carry them, for models the seed does not list.
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import type { PartialCapabilities } from "./model-capability";
 
@@ -22,7 +25,7 @@ export interface CuratedCapabilityRow {
   /** Exact hostname of the provider's base URL, where the mirrored code matches on the host. */
   readonly host?: string;
   readonly values: PartialCapabilities;
-  /** The code this row mirrors. */
+  /** The code this row mirrors, or the published page it states and the date that was checked. */
   readonly mirrors: string;
 }
 
@@ -54,7 +57,7 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "cache.writeRatio": 1.25,
     },
     mirrors:
-      "anthropic-provider.ts buildThinkingParams (adaptive family), signed thinking replay and cache_control; turn-cost.ts ANTHROPIC_CACHE_READ_MULTIPLIER / ANTHROPIC_CACHE_WRITE_MULTIPLIER",
+      "anthropic-provider.ts buildThinkingParams (adaptive family), signed thinking replay and cache_control; billing cache ratios 0.1 read, 1.25 write",
   },
   // Before the 4-6 row: the adapter picks the family first, so a budget-family id never takes the 4-6 clamp.
   {
@@ -129,21 +132,21 @@ const OPENAI_ROWS: readonly CuratedCapabilityRow[] = [
     provider: "openai",
     model: "*",
     values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key" } },
-    mirrors: "openai-provider.ts clampOpenAiReasoningEffort and prompt_cache_key; turn-cost.ts OPENAI_CACHED_INPUT_DISCOUNT",
+    mirrors: "openai-provider.ts clampOpenAiReasoningEffort and prompt_cache_key; billing cache read ratio 0.5",
   },
   {
     provider: "openai-codex",
     model: "*",
     values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key", headers: ["session-id", "thread-id"] } },
-    mirrors: "openai-provider.ts Codex branch (session-id / thread-id headers); turn-cost.ts OPENAI_CACHED_INPUT_DISCOUNT",
+    mirrors: "openai-provider.ts Codex branch (session-id / thread-id headers); billing cache read ratio 0.5",
   },
 ];
 
-// --- Rewrite gate (`session/rewrite-gate.ts` `cachedPriceRatio`) --------------
+// --- Rewrite gate (`session/rewrite-gate.ts`) ---------------------------------
 
-// Substrings of the provider id, in the order the function checks them. Its 0.5
-// fallback is not a row: an unknown provider stays `unknown` and the consumer
-// applies the fallback.
+// The ratio the gate assumes, by substring of the provider id; Anthropic comes
+// first, so an id holding both takes its ratio. The gate's 0.5 fallback is not
+// a row: an unknown provider stays `unknown` and the consumer applies it.
 const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
   [
     ["*anthropic*", 0.1],
@@ -158,7 +161,7 @@ const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
   providerAnyCase: true,
   model: "*",
   values: { "cache.rewriteReadRatio": ratio },
-  mirrors: "rewrite-gate.ts cachedPriceRatio",
+  mirrors: "the rewrite gate's assumed ratio for this provider-id substring",
 }));
 
 // --- OpenAI-compatible providers ----------------------------------------------
@@ -188,6 +191,73 @@ const REPLAY_PRESET_ROWS: readonly CuratedCapabilityRow[] = (
   mirrors: "commands/providers.ts resolveCompatReasoningPreset",
 }));
 
+// --- Published facts ----------------------------------------------------------
+
+// No `cache.rewriteReadRatio` on a row whose provider has no assumed ratio: the
+// rewrite gate then uses the billing ratio. An Anthropic row sets both, or the
+// generic `*anthropic*` rewrite row would still answer for its model.
+
+/**
+ * Anthropic models whose cache read is billed below the family's 0.1: $0.20 on
+ * $4 input (Opus 5.5) and $0.10 on $2 (Sonnet 5.5) per million tokens, checked
+ * 2026-12-20. Their 5-minute cache write is the family's 1.25. Window and price
+ * are in `CURATED_SEED`.
+ */
+const ANTHROPIC_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    ["claude-opus-5-5", "https://platform.claude.com/docs/en/models/opus-5-5/overview"],
+    ["claude-sonnet-5-5", "https://platform.claude.com/docs/en/models/sonnet-5-5/overview"],
+  ] as const
+).map(([model, url]) => ({
+  provider: "anthropic",
+  model,
+  values: { "cache.readRatio": 0.05, "cache.rewriteReadRatio": 0.05 },
+  mirrors: `${url} (checked 2026-12-20)`,
+}));
+
+/**
+ * DeepSeek, https://api-docs.deepseek.com/quick_start/pricing, checked
+ * 2026-12-19. Cached over uncached input price, per million tokens. Ratio only,
+ * no price: peak hours double both prices and leave the ratio unchanged.
+ * `deepseek-v4-flash` is a still-accepted legacy id, billed as flash.
+ */
+const DEEPSEEK_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    ["deepseek-flash", 0.003 / 0.15],
+    ["deepseek-v4-flash", 0.003 / 0.15],
+    ["deepseek-v4-pro", 0.022 / 0.66],
+  ] as const
+).map(([model, readRatio]) => ({
+  provider: "deepseek",
+  model,
+  values: { "cache.readRatio": readRatio },
+  mirrors: "https://api-docs.deepseek.com/quick_start/pricing (checked 2026-12-19)",
+}));
+
+const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
+  // https://docs.grok.com/docs/models, checked 2026-12-19: $2.00 input, $6.00
+  // output, $0.50 cached input per million tokens. Requests at or above 200k
+  // prompt tokens are billed at double the rate for all tokens; the tier is not
+  // modelled.
+  {
+    provider: "grok",
+    model: "grok-4.7",
+    values: { "price.input": 2, "price.output": 6, "cache.readRatio": 0.25, "context.window": 500_000 },
+    mirrors: "https://docs.grok.com/docs/models (checked 2026-12-19)",
+  },
+  ...DEEPSEEK_ROWS,
+  ...ANTHROPIC_PUBLISHED_ROWS,
+  // https://docs.z.ai/guides/overview/pricing, checked 2026-12-19: $1.4 input,
+  // $4.4 output, $0.26 cached input per million tokens. `zai` only: `zai-coding`
+  // is a subscription plan.
+  {
+    provider: "zai",
+    model: "glm-5.3",
+    values: { "price.input": 1.4, "price.output": 4.4, "cache.readRatio": 0.26 / 1.4 },
+    mirrors: "https://docs.z.ai/guides/overview/pricing (checked 2026-12-19)",
+  },
+];
+
 export const CURATED_CAPABILITY_ROWS: readonly CuratedCapabilityRow[] = [
   ...ANTHROPIC_ROWS,
   ...GEMINI_ROWS,
@@ -195,6 +265,7 @@ export const CURATED_CAPABILITY_ROWS: readonly CuratedCapabilityRow[] = [
   ...REWRITE_RATIO_ROWS,
   ...COMPAT_API_ROWS,
   ...REPLAY_PRESET_ROWS,
+  ...PUBLISHED_ROWS,
   {
     provider: "ollama",
     model: "*",

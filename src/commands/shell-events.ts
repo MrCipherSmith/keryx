@@ -164,8 +164,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
   // first estimate, including unknown pricing, for the lifetime of the observer.
   let pricing: { profile: ReturnType<typeof readTurnCostProfile> } | undefined;
   // Every account of the subscription type is a subscription, not priced per token.
-  const providerType = providerTypeOf(provider, userConfigDir);
-  const subscription = providerType === OPENAI_CODEX_TYPE;
+  const subscription = providerTypeOf(provider, userConfigDir) === OPENAI_CODEX_TYPE;
   return {
     describe: () => port.describe(),
     async *stream(request, opts) {
@@ -178,7 +177,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
           let usd: number | undefined;
           if (!subscription && !u.cost && u.inputTokens !== undefined && u.outputTokens !== undefined) {
             pricing ??= { profile: readTurnCostProfile(provider, model, userConfigDir) };
-            usd = estimateTaskCostUsd(pricing.profile, providerType, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens);
+            usd = estimateTaskCostUsd(pricing.profile, u.inputTokens, u.outputTokens, u.cacheReadTokens, u.cacheWriteTokens);
           }
           sink.emit({ type: "request_usage", ...identity, usage: { ...u,
             ...(usd !== undefined && Number.isFinite(usd) && usd >= 0 ? { estimatedCost: { amount: usd, currency: "USD" } } : {}) } });

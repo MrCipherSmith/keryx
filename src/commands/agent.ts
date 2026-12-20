@@ -89,6 +89,7 @@ import type {
   ProviderReplayItem,
 } from "../harness/provider/types";
 import {
+  DEFAULT_COMPACT_AT,
   estimateRequestTokens,
   estimateWithUsageAnchor,
   isContextOverflowError,
@@ -99,6 +100,7 @@ import {
   toUsageAnchor,
   type UsageAnchor,
 } from "../harness/provider/context-guard";
+import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { compactWithFallback } from "../session/compact";
 import {
   argDigest,
@@ -919,17 +921,19 @@ export interface AgentDeps {
    * Consulted immediately before every provider request the round loop and
    * `finishWithBudgetSummary`'s wrap-up build: once the request-size estimate
    * (`estimateRequestTokens`, `../harness/provider/context-guard.ts`) reaches
-   * 85% of this figure, the driver compacts `history` IN PLACE
+   * the model profile's `context.compactAt` share of this figure (85% unless
+   * set; a stored operator window overrides the figure itself, and a stored or
+   * curated one fills in when it is absent), the driver compacts `history` IN PLACE
    * (`compactMessages`, `{ keepLastUserTurns: 3 }` — the same default the
    * manual `/compact` command uses) before sending the request, so a long
    * tool loop within a single turn can no longer 400 on input-token overflow.
-   * `undefined` (the default) means the guard never compacts — every existing
-   * call site that omits this field builds requests exactly as it did before
-   * this field existed.
+   * A window no layer knows means the guard never compacts.
    */
   contextWindow?: number;
   /** Live window supplied by a background probe; survives host dependency copies. */
   getContextWindow?: () => number | undefined;
+  /** Config dir holding `model-profiles.json`; default = the real one. */
+  modelProfileDir?: string;
   /**
    * Flow 267: called immediately after the guard above splices a shrunk
    * context into `history` (same array reference — see `runAgentTurn`'s own
@@ -2642,9 +2646,33 @@ export function asksForAutomaticReview(deps: Pick<AgentDeps, "subagentBudget">, 
  * internal `return` statements. A `finally` here is the one place that
  * naturally covers all of them.
  */
-/** A live probe takes precedence, including its still-unknown value. */
-export function agentContextWindow(deps: Pick<AgentDeps, "contextWindow" | "getContextWindow">): number | undefined {
-  return deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
+type AgentCapabilityDeps = Pick<AgentDeps, "contextWindow" | "getContextWindow"> &
+  Partial<Pick<AgentDeps, "providerId" | "modelId" | "modelProfileDir">>;
+
+/** What the model's profile says for these deps; without a model to resolve, the live figure and the default. */
+function agentCapability(deps: AgentCapabilityDeps): SessionCapability {
+  // A live probe takes precedence over `contextWindow`, including its still-unknown value.
+  const liveWindow = deps.getContextWindow !== undefined ? deps.getContextWindow() : deps.contextWindow;
+  const { providerId, modelId, modelProfileDir } = deps;
+  if (providerId === undefined || modelId === undefined) {
+    return { contextWindow: liveWindow, compactAt: DEFAULT_COMPACT_AT, profile: undefined };
+  }
+  return resolveSessionCapability(deps, { providerId, modelId, liveWindow, dir: modelProfileDir });
+}
+
+/** The context window the agent loop uses: the resolved one, `undefined` when unknown. */
+export function agentContextWindow(deps: AgentCapabilityDeps): number | undefined {
+  return agentCapability(deps).contextWindow;
+}
+
+/** The share of the window at which the loop compacts. */
+export function agentCompactAt(deps: AgentCapabilityDeps): number {
+  return agentCapability(deps).compactAt;
+}
+
+function agentNeedsCompaction(deps: AgentDeps, estimate: number): boolean {
+  const { contextWindow, compactAt } = agentCapability(deps);
+  return needsCompaction(estimate, contextWindow, compactAt);
 }
 
 /**
@@ -3293,9 +3321,9 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     round: input.round,
     maxRounds: input.maxRounds,
   });
-  const forced = needsCompaction(
+  const forced = agentNeedsCompaction(
+    deps,
     estimateRequestTokens(input.sentWith(history), input.systemInstruction, input.toolDefs),
-    agentContextWindow(deps),
   );
   const logDecision = (d: RewriteDecision): void => {
     const key = `${d.kind}:${d.reason}`;
@@ -3344,7 +3372,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
     slate,
     frame: { nonce: input.controlNonce, scrub, ts: input.now() },
     ...(agentContextWindow(deps) !== undefined ? { contextWindow: agentContextWindow(deps)! } : {}),
-    providerId: deps.providerId,
+    profile: agentCapability(deps).profile,
     remainingRounds,
     atPlanBoundary: boundary,
     forced,
@@ -3401,7 +3429,7 @@ async function pruneOrRewriteHistory(input: RoundRewriteInput): Promise<PruneRes
       savedTokens: plan.savedTokens,
       invalidatedTokens: tokensOf(h.slice(firstChangedIndex(plan, h))),
       remainingRounds,
-      cachedRatio: cachedPriceRatio(deps.providerId),
+      cachedRatio: cachedPriceRatio(agentCapability(deps).profile),
       atPlanBoundary: boundary,
       forced,
     });
@@ -3434,14 +3462,14 @@ async function pruneThenCompact(
   }
   const wrap = planNoteWrap(deps);
   const estimate = estimateRequestTokens(withPlanNotes(history, wrap), systemInstruction, toolDefs);
-  if (!needsCompaction(estimate, agentContextWindow(deps))) {
+  if (!agentNeedsCompaction(deps, estimate)) {
     return;
   }
   await firePreCompactBestEffort(deps, estimate);
   const compacted = compactWithFallback(history, {
     keepLastUserTurns: 3,
     fits: (ctx) =>
-      !needsCompaction(estimateRequestTokens(withPlanNotes(ctx, wrap), systemInstruction, toolDefs), agentContextWindow(deps)),
+      !agentNeedsCompaction(deps, estimateRequestTokens(withPlanNotes(ctx, wrap), systemInstruction, toolDefs)),
   });
   if (!compacted.noop) {
     history.splice(0, history.length, ...compacted.context);
@@ -4156,10 +4184,10 @@ async function runAgentTurnCore(
     const sentWith = (messages: readonly NormalizedMessage[]): NormalizedMessage[] =>
       withPlanNotes([...messages, ...planDue(messages)], wrapPlan);
     // Flow 267: compact BEFORE building the request, not after — once the
-    // estimate crosses 85% of a KNOWN window (`deps.contextWindow`), splice a
-    // shrunk `history` in place so this round's own request cannot 400 on
-    // input-token overflow. `deps.contextWindow === undefined` (the default)
-    // makes `needsCompaction` always `false` (AC2): byte-identical behavior.
+    // estimate crosses the compaction point of a KNOWN window, splice a shrunk
+    // `history` in place so this round's own request cannot 400 on input-token
+    // overflow. An unknown window makes `needsCompaction` always `false` (AC2):
+    // byte-identical behavior.
     // Flow 387 T7: anchored on the provider's last reported input tokens (plus
     // an estimate of what was appended since) when one is recorded for THIS
     // provider/model; otherwise the full chars/4 estimate (which also counts
@@ -4205,17 +4233,13 @@ async function runAgentTurnCore(
       pruneResult.pruned + pruneResult.reasoningStripped > 0
         ? estimateRequestTokens(projected, deps.systemInstruction, toolDefs)
         : estimateWithUsageAnchor(projected, deps.systemInstruction, toolDefs, liveAnchor);
-    if (needsCompaction(preRequestEstimate, agentContextWindow(deps))) {
+    if (agentNeedsCompaction(deps, preRequestEstimate)) {
       await firePreCompactBestEffort(deps, preRequestEstimate);
       // Flow 387 T11: fewer operator turns, then a cut inside the current turn,
       // while the result is still over the threshold.
       const compacted = compactWithFallback(history, {
         keepLastUserTurns: 3,
-        fits: (ctx) =>
-          !needsCompaction(
-            estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs),
-            agentContextWindow(deps),
-          ),
+        fits: (ctx) => !agentNeedsCompaction(deps, estimateRequestTokens(sentWith(ctx), deps.systemInstruction, toolDefs)),
       });
       if (!compacted.noop) {
         // Splice, never reassign — `runAgentTurn`'s own contract (see its doc

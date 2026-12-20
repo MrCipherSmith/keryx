@@ -1,0 +1,52 @@
+# Flow Journal
+
+- 2026-12-19T20:15:16.935Z - flow created
+- 2026-12-19T20:16:16.450Z - task-added: T5: Cost estimate reads the resolved profile
+- 2026-12-19T20:16:16.820Z - task-added: T6: Context window, compaction, prune, rewrite gate and /status read the resolved profile
+- 2026-12-19T20:16:17.151Z - task-added: T7: Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity
+- 2026-12-19T20:16:17.473Z - task-done: T1: Collect remaining context
+- 2026-12-19T20:16:17.801Z - task-done: T2: Implement per plan
+- 2026-12-19T20:16:18.113Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-19T20:16:18.737Z - frozen: 9 criteria; checksum recorded
+- 2026-12-19T20:16:19.048Z - started
+- Dispatched run (started by a coordinating session): no execution-metrics question, no first-green question (standard review), completion = open a PR against main, never merge, no Auto-fix.
+- Decision: the profile is resolved inside the agent loop, so hosts that never had a window (ACP, trigger, subagent, review agents) use it too.
+- Brief correction from the pricing pages (checked 2026-12-19): DeepSeek's model ids are `deepseek-flash` (legacy `deepseek-v4-flash` accepted, billed as flash) and `deepseek-v4-pro`; rows use those ids.
+- 2026-12-19T20:16:38.863Z - task-attempt: T5: started (attempt 1) — 546-T5
+- 2026-12-19T20:16:39.216Z - task-attempt: T6: started (attempt 1) — 546-T6
+- 2026-12-19T20:20:02.011Z - task-done: T5: Cost estimate reads the resolved profile
+- 2026-12-19T20:41:15.001Z - task-done: T6: Context window, compaction, prune, rewrite gate and /status read the resolved profile
+- 2026-12-19T20:41:15.381Z - task-attempt: T7: started (attempt 1) — 546-T7
+- T5, T6: workers were dispatched by prompt; the dispatches were not written as JSON or validated against subagent-dispatch.
+- T6 worker: a broad bun test over commands/session/tui/harness/acp/scripts hung and was stopped; agents-external* fail locally in test setup (git template hook).
+- 2026-12-19T20:42:21.608Z - ac-updated: AC7: "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; no OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]" -> "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]" (Coordinating session's correction: the Claude 5.5 seed windows and input prices are wrong and P2 makes them decide compaction (confirmed on platform.claude.com model pages))
+- 2026-12-19T20:42:21.956Z - task-added: T8: Claude 5.5 seed: 1M window, input price and cache read ratio
+- Coordinating session's correction (mid-run): claude-opus-5-5 / claude-sonnet-5-5 window is 1M, input $4 / $2, cache read $0.20 / $0.10 (confirmed on the model pages 2026-12-20). The same pages list output $20 / $10; the correction said not to change output prices, so a question was sent back. Task T8.
+- 2026-12-19T20:42:42.289Z - ac-updated: AC7: "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4 and $2 input and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]" -> "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]" (Coordinating session approved updating the output prices, listed on the same official model pages)
+- Answer from the coordinating session: update the output prices too ($20 / $10).
+- 2026-12-19T20:45:45.206Z - task-done: T7: Curated rows for grok-4.7, DeepSeek and GLM-5.3; pin parity
+- 2026-12-19T20:45:45.526Z - task-attempt: T8: started (attempt 1) — 546-T8
+- 2026-12-19T20:49:58.957Z - task-added: T9: Review fixes: /status uses the loop's window; ACP says when it compacts
+- 2026-12-19T20:49:59.294Z - task-attempt: T9: started (attempt 1) — 546-T9
+- 2026-12-19T20:50:55.693Z - task-added: T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows
+- 2026-12-19T20:50:59.593Z - ac-updated: AC7: "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio, so they do not compact at 170k; no other OpenAI, Anthropic or Gemini value changes. [verify: exec `bun test src/harness/routing`]" -> "Curated rows exist for grok-4.7 (price, read ratio, window), DeepSeek flash and v4-pro (read ratio only) and Z.AI glm-5.3 (price, read ratio), each naming its source URL and the date 2026-12-19; claude-opus-5-5 and claude-sonnet-5-5 resolve to a 1M window, $4/$20 and $2/$10 per MTok and a 0.05 cache read ratio; claude-sonnet-5 ($2/$10) and claude-opus-4-8 ($5/$25) resolve to a 1M window; claude-haiku-4-5 keeps a 200k window at $1/$5; none of the four 1M Claude models compacts at 170k; no OpenAI or Gemini value changes. [verify: exec `bun test src/harness/routing`]" (coordinating session approved on 2026-12-20 correcting the sonnet-5, opus-4-8 and haiku-4-5 seed rows, verified on their model pages)
+- 2026-12-19T20:52:23.922Z - task-done: T8: Claude 5.5 seed: 1M window, input price and cache read ratio
+- 2026-12-19T20:53:31.623Z - task-done: T9: Review fixes: /status uses the loop's window; ACP says when it compacts
+- Coordinating session, second answer (2026-12-20): correct claude-sonnet-5 (1M, $2/$10), claude-opus-4-8 (1M, $5/$25) and claude-haiku-4-5 (price $1/$5, window stays 200k). GPT-5.6 stays: its larger window comes from search summaries only; name it in the PR as unverified. Task T10.
+- Review: two read-only agents (logic review, behaviour-change audit), not a managed review-orchestrator round. Logic: F-001 major (/status probed again and could differ from the loop's window) and F-002 minor (remote topic /status showed no window), fixed in T9; F-003 info, open (native subagents get no live window or modelProfileDir, so children compact on a curated or stored window). Audit: ACP compacted without telling the client, fixed in T9.
+- Open risks, not changed: compaction in trigger, scheduled and subagent runs leaves no trace; DeepSeek's 0.02 ratio means history rewrites rarely pay, so history grows until the overflow retry when the window is unknown (inferred); grok device-code subscription sessions now show per-token cost, and the rate above 200k is not modelled.
+- T9 concern: the two TUI changes (/status modal and remote topic) have no behavioural test and the TUI was not run.
+- 2026-12-19T20:57:03.930Z - task-done: T10: Correct claude-sonnet-5, claude-opus-4-8 and claude-haiku-4-5 seed rows
+- Verification after merging origin/main: check:static pass; native inventory regenerated and current. src/harness, src/session, src/acp and the affected shell/TUI files: 7644 pass, 1 fail (sandbox proxy.allowlist CONNECT test; fails alone, no change of this branch under src/harness/process). src/commands and src/tui: 8196 pass, 29 fail caused by the empty GIT_TEMPLATE_DIR lacking hooks/; the four files holding them pass 111/111 with hooks/ present. Both runs used that template dir because a machine-local git hook refuses the fixtures' commits.
+- T10 and T9 were reviewed by the orchestrating session only (diff read), not by the two review agents.
+- 2026-12-19T21:33:51.792Z - ac-confirmed: AC1: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:52.109Z - ac-confirmed: AC2: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:52.433Z - ac-confirmed: AC3: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:52.756Z - ac-confirmed: AC4: bun test src/harness src/session src/acp + context-guard, provider-accounts.policy: pass (one unrelated sandbox proxy failure) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:53.086Z - ac-confirmed: AC5: keryx ctx rg for the three constant names in src: 0 files (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:53.406Z - ac-confirmed: AC6: bun test src/harness/routing and context-guard: pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:53.733Z - ac-confirmed: AC7: bun test src/harness/routing: pass; 170k non-compaction covers the four 1M Claude models (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:54.063Z - ac-confirmed: AC8: bun test src/tui/session-info.test.ts, src/harness/routing and the /status REPL cases: pass; TUI modal not run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:54.407Z - ac-confirmed: AC9: bun run check:static: exit 0 on the merged head (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-19T21:33:54.736Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-19T21:34:42.428Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1660 (warning: PR is not a draft)

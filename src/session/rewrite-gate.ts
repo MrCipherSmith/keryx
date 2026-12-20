@@ -9,6 +9,9 @@
 // This module is pure: it takes numbers and returns a decision plus the numbers behind it, so the
 // caller can log it and a test can pin each branch.
 
+import type { ModelCapabilityProfile } from "../harness/routing/model-capability";
+import { rewriteGateReadRatio } from "../harness/routing/model-capability-resolve";
+
 /** Newest tool-result tokens that are never pruned, on a large window (flow 387 T11). */
 export const PRUNE_PROTECT_MAX_TOKENS = 40_000;
 /** Smallest saving that justifies a batch, on a large window (flow 387 T11). */
@@ -39,16 +42,12 @@ export function pruneThresholdsForWindow(contextWindow: number | undefined): Pru
 }
 
 /**
- * Price of a cached input token relative to an uncached one. A conservative table: a provider
- * that does not publish a cheap cached rate (or one we do not know) is treated as caching half-way,
- * which keeps rewrites rare enough not to thrash and frequent enough to bound the request.
+ * Price of a cached input token relative to an uncached one, as the model's capability profile
+ * knows it. 0.5 only when no layer knows it (or the profile could not be loaded): a model caching
+ * half-way keeps rewrites rare enough not to thrash and frequent enough to bound the request.
  */
-export function cachedPriceRatio(providerId: string | undefined): number {
-  const id = (providerId ?? "").toLowerCase();
-  if (id.includes("anthropic") || id.includes("claude")) return 0.1;
-  if (id.includes("openai") || id.includes("codex")) return 0.25;
-  if (id.includes("gemini") || id.includes("google")) return 0.25;
-  return 0.5;
+export function cachedPriceRatio(profile: ModelCapabilityProfile | undefined): number {
+  return (profile === undefined ? undefined : rewriteGateReadRatio(profile)) ?? 0.5;
 }
 
 export type RewriteKind = "frame" | "prune" | "pack" | "compaction";

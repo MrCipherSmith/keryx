@@ -164,8 +164,11 @@ export function estimateWithUsageAnchor(
   return anchor.inputTokens + Math.round(addedChars / 4);
 }
 
+/** The share of the window at which compaction starts, unless the model's profile says otherwise. */
+export const DEFAULT_COMPACT_AT = 0.85;
+
 /**
- * Trip the guard once `estimate` reaches 85% of `window` — matching the
+ * Trip the guard once `estimate` reaches `compactAt` of `window` — matching the
  * manual `/compact` command's own `keepLastUserTurns: 3` default, so an
  * auto-compact looks identical to one the user triggered themselves.
  *
@@ -174,11 +177,11 @@ export function estimateWithUsageAnchor(
  * this guard must not either — an unknown window means byte-identical
  * behavior to before this guard existed (AC2), not a guessed threshold.
  */
-export function needsCompaction(estimate: number, window: number | undefined): boolean {
+export function needsCompaction(estimate: number, window: number | undefined, compactAt: number = DEFAULT_COMPACT_AT): boolean {
   if (window === undefined) {
     return false;
   }
-  return estimate >= 0.85 * window;
+  return estimate >= compactAt * window;
 }
 
 /**

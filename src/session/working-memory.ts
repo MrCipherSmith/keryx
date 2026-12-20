@@ -6,6 +6,7 @@
 // through the caller, and applies it. A rewrite that is skipped changes nothing.
 
 import type { NormalizedMessage } from "../harness/provider/types";
+import type { ModelCapabilityProfile } from "../harness/routing/model-capability";
 import {
   LEAVING_NOTICE_MARKER,
   describeDroppedOperators,
@@ -137,7 +138,8 @@ export interface WorkingMemoryInput {
   slate: Slate | undefined;
   frame: FrameOptions;
   contextWindow?: number;
-  providerId?: string;
+  /** The model's capability profile, for the gate's cached-price ratio. */
+  profile?: ModelCapabilityProfile | undefined;
   remainingRounds: number;
   atPlanBoundary: boolean;
   /** The request would overflow the window: applied whatever the gate says. */
@@ -202,7 +204,7 @@ export async function rewriteWorkingMemory(input: WorkingMemoryInput): Promise<W
     savedTokens,
     invalidatedTokens,
     remainingRounds: input.remainingRounds,
-    cachedRatio: cachedPriceRatio(input.providerId),
+    cachedRatio: cachedPriceRatio(input.profile),
     atPlanBoundary: input.atPlanBoundary,
     forced: input.forced,
   });

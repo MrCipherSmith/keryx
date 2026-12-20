@@ -1734,3 +1734,29 @@ test("readline hc message cannot close the live slate; a human can", async () =>
   await runAgentRepl(input(), { printPrompt: () => {}, safeBoundary: undefined, write: () => {} }, deps, fakePort(), { cwd, enabled: true }, undefined, box, undefined, path.join(root, "config"));
   expect(observations).toEqual([true, true, true, false]);
 });
+
+// Model profiles P2 (flow 546): the loop probes the window once at startup and `/status` probes
+// again for the rate limit and balance. The window shown is the loop's, whatever the second says.
+describe("/status context window", () => {
+  test.each([
+    ["answers differently", 64_000],
+    ["fails", undefined],
+  ])("is the loop's when the second probe %s", async (_case, second) => {
+    const windows = [32_000, second];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      const window = windows.shift();
+      return window === undefined ? new Response("", { status: 503 }) : Response.json({ parameters: `num_ctx ${window}` });
+    }) as unknown as typeof fetch;
+    try {
+      const out = await repl(["/status", "/exit"], {
+        deps: fakeDeps({ providerId: "ollama", modelProfileDir: path.join(root, "config") }),
+      });
+      expect(windows).toEqual([]);
+      expect(out).toContain((32_000).toLocaleString());
+      expect(out).not.toContain((64_000).toLocaleString());
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});

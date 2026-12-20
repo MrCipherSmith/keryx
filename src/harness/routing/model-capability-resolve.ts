@@ -8,7 +8,8 @@
 // `curated` and name the row in `pattern`.
 //
 // `resolveModelCapability` is pure. `loadModelCapabilityProfile` is the thin
-// disk-reading wrapper. No consumer reads either yet (P2+).
+// disk-reading wrapper. The cost estimate, the rewrite gate, the context window
+// and `/status` read the result (flow P2); the adapters do not yet.
 import type { ReasoningEffortLevel } from "../../commands/agent";
 import { providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";

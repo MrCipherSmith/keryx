@@ -15,7 +15,7 @@ up.
 
 ```
 keryx schedule add --digest --name morning --every "daily at 08:00" \
-    --provider anthropic --model claude-sonnet-5-5 [--rates 3,15] [--ceiling 0.2] \
+    --provider anthropic --model claude-sonnet-5-5 [--rates 2,10] [--ceiling 0.2] \
     [--repo owner/name]... [--topic Digest] [--memory-mb 512] [--max-seconds 600] [--yes]
 ```
 

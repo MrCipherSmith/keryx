@@ -271,11 +271,18 @@ interface CuratedEntry {
 
 const CURATED_SEED: Readonly<Record<string, Readonly<Record<string, CuratedEntry>>>> = {
   anthropic: {
-    "claude-sonnet-5": { tier: "standard", priceInputPerMillion: 3, priceOutputPerMillion: 15, contextLength: 200_000 },
-    "claude-sonnet-5-5": { tier: "standard", priceInputPerMillion: 3, priceOutputPerMillion: 15, contextLength: 200_000 },
-    "claude-opus-4-8": { tier: "deep", priceInputPerMillion: 15, priceOutputPerMillion: 75, contextLength: 200_000 },
-    "claude-opus-5-5": { tier: "deep", priceInputPerMillion: 15, priceOutputPerMillion: 75, contextLength: 200_000 },
-    "claude-haiku-4-5": { tier: "light", priceInputPerMillion: 0.8, priceOutputPerMillion: 4, contextLength: 200_000 },
+    // https://platform.claude.com/docs/en/models/sonnet-5/overview, checked 2026-12-20.
+    "claude-sonnet-5": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/sonnet-5-5/overview, checked
+    // 2026-12-20. Flat rates; the Batch discount is not modelled.
+    "claude-sonnet-5-5": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/opus-4-8/overview, checked 2026-12-20.
+    "claude-opus-4-8": { tier: "deep", priceInputPerMillion: 5, priceOutputPerMillion: 25, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/opus-5-5/overview, checked
+    // 2026-12-20. Flat rates; the Batch discount is not modelled.
+    "claude-opus-5-5": { tier: "deep", priceInputPerMillion: 4, priceOutputPerMillion: 20, contextLength: 1_000_000 },
+    // https://platform.claude.com/docs/en/models/haiku-4-5/overview, checked 2026-12-20.
+    "claude-haiku-4-5": { tier: "light", priceInputPerMillion: 1, priceOutputPerMillion: 5, contextLength: 200_000 },
   },
   openai: {
     "gpt-5.6": { tier: "deep", priceInputPerMillion: 1.25, priceOutputPerMillion: 10, contextLength: 400_000 },
@@ -641,16 +648,59 @@ export function loadStoredModelProfiles(dir?: string): Record<string, ModelProfi
 }
 
 /**
+ * ADR-0001 model profiles: curated values live in code. A profile write stores
+ * the whole effective profile, curated columns included, so a stored column
+ * whose source is `curated` is only a copy of the seed at write time and reads
+ * as the seed's current figure. Operator, reported, measured and unknown columns
+ * are returned as stored, as is a column of a model the seed no longer lists.
+ */
+function withCurrentSeed(profile: ModelProfile, seed: ModelProfile | undefined): ModelProfile {
+  if (seed === undefined) return profile;
+  let replaced = false;
+  const current = (stored: NumericProfileField, seeded: NumericProfileField): NumericProfileField => {
+    if (stored.source !== "curated" || stored.value === seeded.value) return stored;
+    replaced = true;
+    return seeded;
+  };
+  const priceInputPerMillion = current(profile.priceInputPerMillion, seed.priceInputPerMillion);
+  const priceOutputPerMillion = current(profile.priceOutputPerMillion, seed.priceOutputPerMillion);
+  const contextLength = current(profile.contextLength, seed.contextLength);
+  if (!replaced) return profile;
+  const priority = profile.priority.source === "operator" ? profile.priority : { value: computeAutoPriority(priceInputPerMillion), source: "auto" as const };
+  return { ...profile, priceInputPerMillion, priceOutputPerMillion, contextLength, priority };
+}
+
+/** The curated seed with `stored` over it, each stored row's curated columns brought up to date ({@link withCurrentSeed}). */
+function overSeed(stored: Readonly<Record<string, ModelProfile>>, nowIso: string, dir?: string): Record<string, ModelProfile> {
+  const seeds = curatedSeedProfiles(nowIso);
+  const out: Record<string, ModelProfile> = { ...seeds };
+  // Each lookup reads `auth.json`, so once per provider, and only for a row that needs the seed.
+  const types = new Map<string, string>();
+  const typeOf = (providerId: string): string => {
+    const type = types.get(providerId) ?? providerTypeOf(providerId, dir);
+    types.set(providerId, type);
+    return type;
+  };
+  for (const [key, profile] of Object.entries(stored)) {
+    const copied = [profile.priceInputPerMillion, profile.priceOutputPerMillion, profile.contextLength].some((field) => field.source === "curated");
+    // The seed is keyed by provider TYPE: a further account (`anthropic-2`) reads its type's entry.
+    out[key] = copied ? withCurrentSeed(profile, seeds[profileKey(typeOf(profile.providerId), profile.modelId)]) : profile;
+  }
+  return out;
+}
+
+/**
  * The operator's effective catalogue (AC3/AC4/AC15): every stored profile,
- * plus a curated-seed entry for any curated id NOT already stored (a stored
+ * plus a curated-seed entry for any curated id NOT already stored. A stored
  * entry — however it got there, including a prior curated-seed write or a
- * live refresh — always wins; AC4's "never overwriting"). Pure read; does
- * NOT persist the seed to disk (persistence happens the first time something
- * actually writes — `setModelProfileField` or `refreshModelProfiles`).
+ * live refresh — wins (AC4's "never overwriting"), except for its `curated`
+ * columns, which follow the seed. Pure read; does NOT persist the seed to disk
+ * (persistence happens the first time something actually writes —
+ * `setModelProfileField` or `refreshModelProfiles`).
  */
 export function loadModelProfiles(dir?: string, now: () => number = Date.now): Record<string, ModelProfile> {
   const nowIso = new Date(now()).toISOString();
-  return withAccountAliases({ ...curatedSeedProfiles(nowIso), ...loadStoredModelProfiles(dir) }, dir);
+  return withAccountAliases(overSeed(loadStoredModelProfiles(dir), nowIso, dir), dir);
 }
 
 /**
@@ -938,7 +988,7 @@ async function writeProfileUpdate(
   try {
     return await withModelProfilesLock(dir, (store) => {
       const nowIsoSeed = new Date(now()).toISOString();
-      const unaliased = { ...curatedSeedProfiles(nowIsoSeed), ...store };
+      const unaliased = overSeed(store, nowIsoSeed, dir);
       const effective = withAccountAliases(unaliased, dir);
       const base = effective[key] ?? fallbackBase;
       const next = computeNext(base);

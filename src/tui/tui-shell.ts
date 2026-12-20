@@ -62,6 +62,7 @@ import type { AgentDeps, AgentIO } from "../commands/agent";
 import { beginRewindableTurn } from "../commands/rewindable-turn";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import {
+  agentCompactAt,
   agentContextWindow,
   describeReasoningEffortSource,
   describeRoundLimit,
@@ -376,6 +377,7 @@ import {
   testProviderConnection,
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
+import { withContextWindow } from "../harness/routing/session-capability";
 import {
   describeCatalogStatus,
   formatCatalogAge,
@@ -7931,7 +7933,7 @@ export async function launchTuiAgentShell(opts: {
       });
       liveSession = persisted.handle;
       paintSessionHeader();
-      io.onSystem?.(`context 85% of window — compacted ${r.removed} messages\n`);
+      io.onSystem?.(`context ${Math.round(agentCompactAt(deps) * 100)}% of window — compacted ${r.removed} messages\n`);
     };
     // Flow 267: attach the callback above to the deps this session already
     // built (`onContextCompaction` needs `history`/`archive`/`liveSession`,
@@ -8755,7 +8757,8 @@ export async function launchTuiAgentShell(opts: {
           version: packageJson.version,
           usage: lastUsage,
           estimateTokens: estimateContextTokens(history),
-          limits,
+          // The probe above is for the rate limit and balance; the window is the loop's own.
+          limits: withContextWindow(limits, agentContextWindow(deps)),
           sessionText: history.map((message) => message.content).join("\n"),
           workspaces,
           flows,
@@ -12190,11 +12193,14 @@ export async function launchTuiAgentShell(opts: {
     };
 
     // `/status` as text for the topic: the same snapshot the modal shows, without its provider-limit
-    // lookups (no network call for a status line), plus the mode and the queue.
+    // lookups (no network call for a status line), plus the mode and the queue. The window is the
+    // loop's own, which costs no call.
     const remoteStatusText = async (): Promise<string> => {
       const cwd = inspectorCwd();
       const [workspaces, flows] = await Promise.all([loadInspectorWorkspaces(cwd), loadInspectorFlows(cwd)]);
+      const window = agentContextWindow(deps);
       const snapshot = buildSessionInfoSnapshot({
+        ...(window !== undefined ? { limits: { contextWindow: window } } : {}),
         usageTable: formatUsageTable(usageTracker.snapshot()),
         summary: liveSession.summary,
         selection: currentSel,

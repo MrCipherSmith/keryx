@@ -25,6 +25,7 @@ test("disconnected, denied, light, unknown, guessed and non-chat are excluded", 
 test("priority and stable IDs break ties", () => {
   const profiles = seeds();
   const detected = [{ name: "anthropic", models: ["claude-sonnet-5-5", "claude-sonnet-5"] }];
+  // Equal price, so equal auto priority: the id decides.
   expect(selectClassifierModel(detected, profiles, () => true)?.modelId).toBe("claude-sonnet-5");
   profiles["anthropic/claude-sonnet-5-5"] = { ...profiles["anthropic/claude-sonnet-5-5"]!, priority: { value: 100, source: "operator" } };
   expect(selectClassifierModel(detected, profiles, () => true)?.modelId).toBe("claude-sonnet-5-5");

@@ -634,7 +634,7 @@ describe("persistence", () => {
   test("a malformed store means curated and unknown only", async () => {
     const dir = await tempDir();
     await writeFile(modelProfilesFilePath(dir), "{not json");
-    expect(load(dir).context.window).toEqual({ value: 200_000, source: "curated" });
+    expect(load(dir).context.window).toEqual({ value: 1_000_000, source: "curated" });
     expect(load(dir).cache.readRatio).toEqual({ value: 0.1, source: "curated", pattern: "anthropic/*" });
     expect(Object.keys(loadModelProfiles(dir))).toContain(KEY);
   });
