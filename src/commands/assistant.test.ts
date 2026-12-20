@@ -82,6 +82,7 @@ describe("help and usage errors", () => {
       "pending",
       "revoke",
       "audit",
+      "capabilities",
       "telegram set-token",
       "telegram set-chat",
       "telegram set-users",
@@ -115,6 +116,29 @@ describe("help and usage errors", () => {
   test("reset-breaker is not a verb in this flow", async () => {
     await assistantCommand(["reset-breaker"]);
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("capabilities", () => {
+  test("prints every capability, the chat's tools, its cards, the keryx verbs and the request classes", async () => {
+    await assistantCommand(["capabilities"]);
+    const text = printed();
+    for (const part of ["read", "change-with-card", "never", "project_request_answer", "review_publish", "project_gdgraph_build", "keryx wiki ask", "project-shell", "KERYX_ASSISTANT_CAPABILITIES"]) {
+      expect(text).toContain(part);
+    }
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("--json prints the rows and whether approval by capability is on", async () => {
+    await assistantCommand(["capabilities", "--json"]);
+    const parsed = JSON.parse(printed()) as { approvalByCapability: boolean; capabilities: { kind: string; name: string; capability: string }[] };
+    expect(typeof parsed.approvalByCapability).toBe("boolean");
+    expect(new Set(parsed.capabilities.map((row) => row.kind))).toEqual(new Set(["chat-tool", "operator-card", "keryx-verb", "request-class"]));
+    expect(parsed.capabilities.find((row) => row.name === "project-shell")?.capability).toBe("change-with-card");
+  });
+
+  test("an unknown flag is refused", async () => {
+    await expect(assistantCommand(["capabilities", "--bogus"])).rejects.toThrow("--bogus");
   });
 });
 

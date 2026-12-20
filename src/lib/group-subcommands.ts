@@ -279,7 +279,7 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   // commands/governance.ts:86-90
   ["governance", ["report", "show"]],
   // commands/assistant.ts (assistantCommand dispatch; `run` is the hidden foreground loop)
-  ["assistant", ["start", "stop", "status", "pending", "history", "revoke", "audit", "answer", "telegram", "config", "rights", "run", "attach", "projects"]],
+  ["assistant", ["start", "stop", "status", "pending", "history", "revoke", "audit", "capabilities", "answer", "telegram", "config", "rights", "run", "attach", "projects"]],
   // commands/decisions.ts (decisionsCommand dispatch)
   ["decisions", ["open", "answer", "reason", "report", "import", "rate", "export"]],
   // commands/intake.ts (intakeCommand dispatch)
