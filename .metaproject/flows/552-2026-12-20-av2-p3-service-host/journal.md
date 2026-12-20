@@ -12,3 +12,4 @@
 - 2026-12-20T15:25:30.380Z - ac-confirmed: AC4: bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T15:25:30.756Z - ac-confirmed: AC5: bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T15:25:31.120Z - ac-confirmed: AC6: bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T15:26:55.507Z - task-done: T4: Self-review and prepare draft PR

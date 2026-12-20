@@ -11,7 +11,7 @@
   "title": "Assistant v2 P3 slice 1: assistant service host (supervised child, behind KERYX_ASSISTANT_SERVICE)",
   "status": "in-progress",
   "createdAt": "2026-12-20T14:57:54.160Z",
-  "updatedAt": "2026-12-20T15:25:31.120Z",
+  "updatedAt": "2026-12-20T15:26:55.507Z",
   "source": {
     "type": "description",
     "ref": null
@@ -102,7 +102,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -110,7 +110,9 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "PR #1665 opened, not merged"
     }
   ],
   "history": [
@@ -171,6 +173,11 @@
       "at": "2026-12-20T15:25:31.120Z",
       "event": "ac-confirmed",
       "detail": "AC6: bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T15:26:55.507Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
