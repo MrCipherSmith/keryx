@@ -707,7 +707,7 @@ describe("persistence", () => {
     const profile = loadModelCapabilityProfile(account, "gpt-5.6", { dir });
     expect(profile.providerId).toBe(account);
     expect(profile.api).toEqual({ value: "responses", source: "curated", pattern: "openai/*" });
-    expect(profile.context.window).toEqual({ value: 400_000, source: "curated" });
+    expect(profile.context.window).toEqual({ value: 1_050_000, source: "curated" });
   });
 });
 

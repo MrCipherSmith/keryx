@@ -234,7 +234,41 @@ const DEEPSEEK_ROWS: readonly CuratedCapabilityRow[] = (
   mirrors: "https://api-docs.deepseek.com/quick_start/pricing (checked 2026-12-19)",
 }));
 
+/**
+ * OpenAI API models: cached input over uncached input price, checked 2026-12-20
+ * on https://developers.openai.com/api/docs/pricing.md. Cache writes (30-minute
+ * lifetime) cost 1.25x the input price. Window and price are in `CURATED_SEED`.
+ * `openai` only: `openai-codex` is a subscription.
+ */
+const OPENAI_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
+  [
+    ["gpt-6.3-astra", 0.05],
+    ["gpt-6.2-sol", 0.05],
+    ["gpt-6.1-sol", 0.05],
+    ["gpt-6.1-terra", 0.05],
+    ["gpt-6-luna", 0.1],
+    ["gpt-5.6", 0.1],
+    ["gpt-5.6-terra", 0.1],
+    ["gpt-5.6-luna", 0.1],
+  ] as const
+).map(([model, ratio]) => ({
+  provider: "openai",
+  model,
+  values: { "cache.readRatio": ratio, "cache.rewriteReadRatio": ratio, "cache.writeRatio": 1.25 },
+  mirrors: "https://developers.openai.com/api/docs/pricing.md (checked 2026-12-20)",
+}));
+
 const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
+  ...OPENAI_PUBLISHED_ROWS,
+  // Codex and ChatGPT tasks default to a 500k window on this model, against
+  // 1.05M in the API: https://developers.openai.com/api/docs/models/gpt-6.1-sol,
+  // checked 2026-12-20. A live figure from the Codex backend still wins.
+  {
+    provider: "openai-codex",
+    model: "gpt-6.1-sol",
+    values: { "context.window": 500_000 },
+    mirrors: "https://developers.openai.com/api/docs/models/gpt-6.1-sol (checked 2026-12-20)",
+  },
   // https://docs.grok.com/docs/models, checked 2026-12-19: $2.00 input, $6.00
   // output, $0.50 cached input per million tokens. Requests at or above 200k
   // prompt tokens are billed at double the rate for all tokens; the tier is not

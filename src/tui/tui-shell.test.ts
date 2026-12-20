@@ -833,9 +833,9 @@ test('recordTurnTaskCostBestEffort: a passed category is recorded verbatim, not 
 // Flow 354 (L-11) — `cacheReadTokens` (a SUBSET of `inputTokens`) is billed
 // at `estimateTaskCostUsd`'s cached-input discount, not the full input rate.
 // "openai"/"gpt-5.6" is curated (`model-profile.ts`'s `CURATED_SEED`:
-// priceInputPerMillion 1.25, priceOutputPerMillion 10) so `loadModelProfiles`
-// returns a real price on the FIRST read of a fresh `userConfigDir`, with no
-// setup write needed.
+// priceInputPerMillion 5, priceOutputPerMillion 30; cached input at 0.1) so
+// `loadModelProfiles` returns a real price on the FIRST read of a fresh
+// `userConfigDir`, with no setup write needed.
 test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-input rate, not the full input rate", async () => {
   const dir = await mkdtemp(join(tmpdir(), "keryx-task-cost-cache-"));
   try {
@@ -851,9 +851,9 @@ test("recordTurnTaskCostBestEffort: cacheReadTokens is billed at the cached-inpu
     const store = readTaskCostStore(dir);
     const key = taskCostKey("openai", "gpt-5.6", "default");
     expect(store[key]).toHaveLength(1);
-    // 600k full-price tokens @ $1.25/M + 400k cached tokens @ $1.25/M * 50% = 0.75 + 0.25 = $1.00.
-    // Treating every token as full price (the pre-fix behaviour) would be $1.25 — strictly more.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
+    // 600k full-price tokens @ $5/M + 400k cached tokens @ $5/M * 10% = 3 + 0.2 = $3.20.
+    // Treating every token as full price (the pre-fix behaviour) would be $5 — strictly more.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(3.2, 6);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -879,8 +879,8 @@ test("recordTurnTaskCostBestEffort: a further openai account of userConfigDir ge
     const store = readTaskCostStore(dir);
     const key = taskCostKey(account, "gpt-5.6", "default");
     expect(store[key]).toHaveLength(1);
-    // Same price as the first account's row above: $1.00, never the full-rate $1.25.
-    expect(store[key]![0]!.costUsd).toBeCloseTo(1.0, 6);
+    // Same price as the first account's row above: $3.20, never the full-rate $5.
+    expect(store[key]![0]!.costUsd).toBeCloseTo(3.2, 6);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

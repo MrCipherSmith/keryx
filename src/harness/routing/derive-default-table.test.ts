@@ -3,8 +3,10 @@
 // bottom of this file. Pure — no fs/network.
 import { expect, test } from "bun:test";
 import { deriveDefaultTable, familyKey, parseModelVersion } from "./derive-default-table";
-import { PRIORITY_UNKNOWN_PRICE, profileKey, type ModelProfile } from "./model-profile";
+import { curatedSeedProfiles, PRIORITY_UNKNOWN_PRICE, profileKey, type ModelProfile } from "./model-profile";
 import { MIN_MEASURED_TASKS, type TaskCostLookup, type TaskCostStats } from "./task-cost";
+import { isDeniedModel } from "../../gdskills/model-denylist";
+import { OPENAI_MODELS } from "../../lib/curated-model-lists";
 
 function profile(providerId: string, modelId: string, overrides: Partial<ModelProfile> = {}): ModelProfile {
   return {
@@ -595,4 +597,18 @@ test("deriveDefaultTable: cost unknown on either side — the override never fir
   });
   const table = deriveDefaultTable("anthropic", OPUS_SONNET_HAIKU_MODELS, opusSonnetHaikuProfiles(), "claude-opus-5.5", lookup);
   expect(table.subagents).toEqual({ kind: "model", providerId: "anthropic", modelId: "claude-sonnet-5" });
+});
+
+// The operator's rule: automatic selection never picks GPT-6 Astra. The curated
+// OpenAI list offers it for the operator to name, so the derived table must not.
+test("deriveDefaultTable: the curated OpenAI list never assigns a denied model to a session that did not name it", () => {
+  const profiles = curatedSeedProfiles("2026-12-20T00:00:00.000Z");
+  const sessions = [...OPENAI_MODELS.filter((model) => !isDeniedModel(model)), "gpt-4.1"];
+  for (const session of sessions) {
+    const assigned = Object.values(deriveDefaultTable("openai", OPENAI_MODELS, profiles, session)).flatMap((a) =>
+      a.kind === "model" ? [a.modelId] : [],
+    );
+    expect(assigned.length).toBeGreaterThan(0);
+    expect(assigned.filter((model) => isDeniedModel(model))).toEqual([]);
+  }
 });

@@ -31,7 +31,17 @@ export const ANTHROPIC_MODELS: readonly string[] = [
  * 183 T9). No live listing endpoint is wired — this curated set mirrors
  * `ANTHROPIC_MODELS`'s pattern exactly.
  */
-export const OPENAI_MODELS: readonly string[] = ["gpt-5.6", "gpt-5.6-terra", "gpt-5.6-luna"];
+export const OPENAI_MODELS: readonly string[] = [
+  // The first id is the provider's default model.
+  "gpt-6.2-sol",
+  "gpt-6.3-astra",
+  "gpt-6.1-sol",
+  "gpt-6.1-terra",
+  "gpt-6-luna",
+  "gpt-5.6",
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+];
 
 /**
  * Static Gemini model list surfaced when `GEMINI_API_KEY`/`GOOGLE_API_KEY` is
