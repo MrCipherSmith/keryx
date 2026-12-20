@@ -14,7 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "../assistant/paths";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
-import { ACP_CLIENT_METHODS, KERYX_REQUEST_UPDATE } from "./protocol";
+import { ACP_CLIENT_METHODS, KERYX_REQUEST_UPDATE, KERYX_REQUESTS_METHOD } from "./protocol";
 import { removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
 
 const TIMEOUT_MS = 60_000;
@@ -102,6 +102,51 @@ describe("flag on: a project session's ask_user settles through the registry", (
       expect(record?.history.map((e) => e.to)).toEqual(["open", "withdrawn"]);
       expect(registryUpdates(h)).toHaveLength(1);
       expect(updates(h.frames, "_keryx/telegram/decision")).toEqual([]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+});
+
+describe("slice 5: `_keryx/requests` tells a reattached view what became of its requests", () => {
+  test("registry on: each named request's state on the session, this process's only; bad params are refused", async () => {
+    const { h, dir } = harnessFor([SHELL, textRound("done")], { registry: true });
+    try {
+      // A request id an earlier process used: the same client id, another request, never answered for.
+      RequestRegistry.load(fileRequestStore(dir), { owner: `${process.pid}/earlier` }).registry.open({ source: { kind: "project-session", sessionId: "s-old", clientRequestId: "acp-agent-1" }, kind: "permission" });
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const turn = h.prompt(sessionId, "run it");
+      const ask = await h.waitFor((f) => f.method === PERMISSION);
+      const stillOpen = h.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [ask.id, "acp-agent-1", "nope"] });
+      expect((await h.waitFor((f) => f.id === stillOpen)).result).toEqual({
+        requests: [{ requestId: ask.id, request: { id: expect.any(String), kind: "permission", state: "open" } }],
+      });
+
+      h.respond(ask.id as string, selected("allow_once"));
+      await h.waitFor((f) => f.id === turn);
+      const settled = h.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [ask.id] });
+      expect((await h.waitFor((f) => f.id === settled)).result).toMatchObject({
+        requests: [{ requestId: ask.id, request: { state: "answered", settled: { to: "answered", by: "owner", where: "desktop", decision: "allow" } } }],
+      });
+      // Another session's view learns nothing of this one's requests.
+      const other = h.request(KERYX_REQUESTS_METHOD, { sessionId: "s-other", requestIds: [ask.id] });
+      expect((await h.waitFor((f) => f.id === other)).result).toEqual({ requests: [] });
+
+      const bad = h.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: "acp-agent-1" });
+      expect((await h.waitFor((f) => f.id === bad)).error).toMatchObject({ code: -32602 });
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("registry off: the method is not served, so a client goes by the live updates as before", async () => {
+    const { h } = harnessFor([textRound("ok")], { registry: false });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const query = h.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: ["acp-agent-1"] });
+      expect((await h.waitFor((f) => f.id === query)).error).toMatchObject({ code: -32601 });
     } finally {
       await h.end();
     }

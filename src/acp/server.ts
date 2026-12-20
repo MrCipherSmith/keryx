@@ -142,8 +142,10 @@ import {
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
+  KERYX_REQUESTS_METHOD,
+  type AcpRequestsResult,
 } from "./protocol";
-import { requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
+import { REQUEST_QUERY_MAX_IDS, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
@@ -2867,6 +2869,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     };
   }
 
+  /**
+   * `_keryx/requests` (any profile, registry on; slice 5): the registry state of this connection's requests named by
+   * client request id on one session, so a view that was not attached when they settled can drop their cards.
+   */
+  function handleRequestStates(params: unknown): AcpRequestsResult {
+    const method = KERYX_REQUESTS_METHOD;
+    requireInitialized(method);
+    const obj = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
+    const sessionId = obj?.["sessionId"];
+    const ids = obj?.["requestIds"];
+    if (typeof sessionId !== "string" || sessionId.length === 0) refuse(invalidParams(`${method}: sessionId must be a non-empty string`));
+    if (!Array.isArray(ids) || ids.length > REQUEST_QUERY_MAX_IDS || ids.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
+      refuse(invalidParams(`${method}: requestIds must be at most ${REQUEST_QUERY_MAX_IDS} non-empty strings`));
+    }
+    return { requests: requestBridge?.states(sessionId, ids as string[]) ?? [] };
+  }
+
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
   function handleKeryxInfo(): ReturnType<typeof keryxAcpInfo> {
     const info = keryxAcpInfo((options.agentInfo ?? DEFAULT_AGENT_INFO).version, profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities));
@@ -4921,6 +4940,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         [ACP_AGENT_METHODS.sessionLoad]: (params, context) => handleSessionLoad(params, context.id),
         [ACP_AGENT_METHODS.sessionSetConfigOption]: (params) => handleSetConfigOption(params),
         [KERYX_ACP_EXTENSION_METHODS.info]: () => handleKeryxInfo(),
+        // Registry on only: with it off the method is unknown (-32601) and a client goes by the live updates alone.
+        ...(requestBridge !== undefined ? { [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params) } : {}),
         // Shell profile only: the editor profile keeps refusing it with -32601.
         ...(shellProfile
           ? {
