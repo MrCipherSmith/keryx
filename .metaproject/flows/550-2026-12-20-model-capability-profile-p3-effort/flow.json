@@ -11,12 +11,12 @@
   "title": "Model capability profile P3: reasoning effort through the profile",
   "status": "in-progress",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-20T11:41:52.503Z",
+  "updatedAt": "2026-12-20T13:54:25.897Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:0fc7cf365d69d819c68d68c8b3ed6cb44adfb40bf0c53ddfcc39ed5b22e6fa51",
+  "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -90,7 +90,10 @@
         "T9",
         "T11",
         "T12",
-        "T13"
+        "T13",
+        "T14",
+        "T15",
+        "T16"
       ],
       "attempts": {
         "count": 0,
@@ -239,7 +242,7 @@
       "id": "T11",
       "title": "Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -253,23 +256,33 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane A committed; check:static 0, native coverage current, 11 key test files 649 pass / 0 fail (orchestrator re-run), implementer's related run 4493 pass / 0 fail over 249 files"
     },
     {
       "id": "T12",
       "title": "Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T11"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T12:21:20.715Z",
+            "outcome": "started",
+            "detail": "fix lane B dispatched (dispatches/T12.md) at 7723c1c78"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "lane B committed; check:static 0, native coverage current, 12 key test files 750 pass / 0 fail (orchestrator re-run); implementer's related run 2388 pass / 0 fail over 117 files"
     },
     {
       "id": "T13",
@@ -286,6 +299,50 @@
       "budget": {},
       "disposition": "completed",
       "dispositionReason": "README and cli-reference precedence and OpenAI-compatible wording, ADR rollout P5 merged, CHANGELOG default-change note"
+    },
+    {
+      "id": "T14",
+      "title": "Round-3 fix lane A: compat requestParams-without-wire report, ProviderPort decorators forward reasoningEffortSent, positive 'nothing sent' tests (review-architecture-w1:F-001/F-002, review-logic-w1:F-002, review-testing-practices-w1:F-001, M-WIRE-5)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T15",
+      "title": "Round-3 fix lane B: one {effort,tier} rule, host compares with the effective level (RR-003), reauthorize keeps the command name, native config tier, lazy sessionState reasoning, candidate-level clamp, restart wording/docs, host/settings tests (review-regression-w1:RR-003 and slice-02 minors)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T16",
+      "title": "Round-3 fix lane C: ACP shownReasoning uses the one rule, cached model default for _meta, tier tests (review-performance-w1:F-001, review-testing-practices-w1:F-002, M-ACP-1/2/3)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T15"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
     }
   ],
   "history": [
@@ -446,6 +503,51 @@
       "at": "2026-12-20T11:41:52.503Z",
       "event": "task-done",
       "detail": "T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note"
+    },
+    {
+      "at": "2026-12-20T12:20:59.561Z",
+      "event": "task-done",
+      "detail": "T11: Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests"
+    },
+    {
+      "at": "2026-12-20T12:21:20.715Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — fix lane B dispatched (dispatches/T12.md) at 7723c1c78"
+    },
+    {
+      "at": "2026-12-20T13:02:05.018Z",
+      "event": "task-done",
+      "detail": "T12: Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps"
+    },
+    {
+      "at": "2026-12-20T13:54:06.401Z",
+      "event": "ac-updated",
+      "detail": "AC6: \"`reasoningEffortSupport(profile, requested)` reports the level sent and the clamp when it differs, or that nothing is sent and why (no levels, no wire this API can send). [verify: exec `bun test src/harness/routing/reasoning-effort-support.test.ts`]\" -> \"Each provider answers `reasoningEffortSent(modelId, level)` with the level its request carries and the clamp when it differs, or that nothing is sent and why (no levels, no wire this API can send, a `requestParams` override); the compat engine writes its payload from the same rule (`compatReasoningEffortOnWire`) and each native adapter from the clamp its request builder uses. [verify: exec `bun test src/harness/provider/compat/reasoning-effort-wire.test.ts src/harness/provider/reasoning-effort-sent.test.ts src/harness/provider/compat/openai-compat-effort.test.ts`]\" (review-logic-w1:F-001 (round 2, upheld): the T11 redesign the owner upheld in round 1 replaced reasoningEffortSupport with ProviderPort.reasoningEffortSent; AC6/AC7 named the deleted function and AC6's verify target no longer tests the decision)"
+    },
+    {
+      "at": "2026-12-20T13:54:06.769Z",
+      "event": "ac-updated",
+      "detail": "AC7: \"`/reasoning <level>` in the readline shell, the TUI and ACP reports what the current model gets, using `reasoningEffortSupport`; `/reasoning` with no argument names the model-default tier when it is the one in effect; the \"configured per-provider in llm-providers.json … no effect\" note is removed. [verify: judged]\" -> \"`/reasoning <level>` in the readline shell, the TUI and ACP reports what the current model gets, asking the provider the next turn streams through (`reasoningEffortSent`); `/reasoning` with no argument names the model-default tier when it is the one in effect; the \"configured per-provider in llm-providers.json … no effect\" note is removed. [verify: judged]\" (review-logic-w1:F-001 (round 2, upheld): the T11 redesign the owner upheld in round 1 replaced reasoningEffortSupport with ProviderPort.reasoningEffortSent; AC6/AC7 named the deleted function and AC6's verify target no longer tests the decision)"
+    },
+    {
+      "at": "2026-12-20T13:54:21.439Z",
+      "event": "task-added",
+      "detail": "T14: Round-3 fix lane A: compat requestParams-without-wire report, ProviderPort decorators forward reasoningEffortSent, positive 'nothing sent' tests (review-architecture-w1:F-001/F-002, review-logic-w1:F-002, review-testing-practices-w1:F-001, M-WIRE-5)"
+    },
+    {
+      "at": "2026-12-20T13:54:21.786Z",
+      "event": "task-added",
+      "detail": "T15: Round-3 fix lane B: one {effort,tier} rule, host compares with the effective level (RR-003), reauthorize keeps the command name, native config tier, lazy sessionState reasoning, candidate-level clamp, restart wording/docs, host/settings tests (review-regression-w1:RR-003 and slice-02 minors)"
+    },
+    {
+      "at": "2026-12-20T13:54:25.554Z",
+      "event": "task-added",
+      "detail": "T16: Round-3 fix lane C: ACP shownReasoning uses the one rule, cached model default for _meta, tier tests (review-performance-w1:F-001, review-testing-practices-w1:F-002, M-ACP-1/2/3)"
+    },
+    {
+      "at": "2026-12-20T13:54:25.897Z",
+      "event": "task-depends-set",
+      "detail": "T4: dependsOn T9, T11, T12, T13, T14, T15, T16 (was T9, T11, T12, T13) — round-3 fixes must land before review round 3 and the PR"
     }
   ],
   "acKinds": {
@@ -471,7 +573,7 @@
     },
     "AC6": {
       "kind": "exec",
-      "check": "bun test src/harness/routing/reasoning-effort-support.test.ts"
+      "check": "bun test src/harness/provider/compat/reasoning-effort-wire.test.ts src/harness/provider/reasoning-effort-sent.test.ts src/harness/provider/compat/openai-compat-effort.test.ts"
     },
     "AC7": {
       "kind": "judged"

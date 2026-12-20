@@ -70,3 +70,33 @@ Package `reviews/2026-12-20-branch-origin-main`, head d56460dea, 8 reviewers on 
 - Fix tasks: T11 (report and engine read one profile), T12 (session source, views, test gaps), T13 (docs).
 - 2026-12-20T11:41:10.038Z - task-attempt: T11: started (attempt 1) — fix lane A dispatched (dispatches/T11.md)
 - 2026-12-20T11:41:52.503Z - task-done: T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note
+- 2026-12-20T12:20:59.561Z - task-done: T11: Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests
+- 2026-12-20T12:21:20.715Z - task-attempt: T12: started (attempt 1) — fix lane B dispatched (dispatches/T12.md) at 7723c1c78
+- 2026-12-20T13:02:05.018Z - task-done: T12: Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps
+- 2026-12-20T13:54:06.401Z - ac-updated: AC6: "`reasoningEffortSupport(profile, requested)` reports the level sent and the clamp when it differs, or that nothing is sent and why (no levels, no wire this API can send). [verify: exec `bun test src/harness/routing/reasoning-effort-support.test.ts`]" -> "Each provider answers `reasoningEffortSent(modelId, level)` with the level its request carries and the clamp when it differs, or that nothing is sent and why (no levels, no wire this API can send, a `requestParams` override); the compat engine writes its payload from the same rule (`compatReasoningEffortOnWire`) and each native adapter from the clamp its request builder uses. [verify: exec `bun test src/harness/provider/compat/reasoning-effort-wire.test.ts src/harness/provider/reasoning-effort-sent.test.ts src/harness/provider/compat/openai-compat-effort.test.ts`]" (review-logic-w1:F-001 (round 2, upheld): the T11 redesign the owner upheld in round 1 replaced reasoningEffortSupport with ProviderPort.reasoningEffortSent; AC6/AC7 named the deleted function and AC6's verify target no longer tests the decision)
+- 2026-12-20T13:54:06.769Z - ac-updated: AC7: "`/reasoning <level>` in the readline shell, the TUI and ACP reports what the current model gets, using `reasoningEffortSupport`; `/reasoning` with no argument names the model-default tier when it is the one in effect; the "configured per-provider in llm-providers.json … no effect" note is removed. [verify: judged]" -> "`/reasoning <level>` in the readline shell, the TUI and ACP reports what the current model gets, asking the provider the next turn streams through (`reasoningEffortSent`); `/reasoning` with no argument names the model-default tier when it is the one in effect; the "configured per-provider in llm-providers.json … no effect" note is removed. [verify: judged]" (review-logic-w1:F-001 (round 2, upheld): the T11 redesign the owner upheld in round 1 replaced reasoningEffortSupport with ProviderPort.reasoningEffortSent; AC6/AC7 named the deleted function and AC6's verify target no longer tests the decision)
+
+## Review round 2 (2026-12-20)
+
+Package `reviews/2026-12-20-branch-origin-main-r02`, delta d56460dea..e30f44a23, ingested.
+- 16 reviewer dispatches over two slices, plus one re-dispatch of review-regression on slice-02. Its wave-1 brief named a `blast-radius-brief.txt` that the orchestrator had not generated yet.
+- Findings: 31 (2 major, 16 minor, 13 info).
+- The verifier confirmed review-regression-w1:RR-003 by execution.
+- The premise judge upheld all 18 findings at minor or above and held none.
+- Mutation:
+  - slice-01: 24 mutants, 16 killed, 8 survived;
+  - slice-02: 22 mutants, 15 killed, 7 survived.
+- Prior findings: every round-1 major and minor is closed, except two that are partly closed:
+  - review-logic-w2:F-006, docs;
+  - the RR-002 / review-degradation-w1:F-003 class, whose remainder is RR-003.
+- Readiness: only the blast-radius coverage gate fails (135 files were cut by the cap). Only the operator's waiver at `review complete` can clear it.
+- Fixed directly: AC6 and AC7 were rewritten by `flow ac update` (review-logic-w1:F-001). Their prior confirmations are cleared.
+
+Operator decisions before the round-3 fixes (host question, verbatim answers):
+- Fix scope: «Major + minor (Recommended)». The 13 info findings stay open.
+- review-logic-w2:F-003: «Ограничить уровнями (Recommended)». On a native or Hub session, the model's own default is clamped to the candidate's published `reasoningEfforts`, and the nearest allowed level is sent. It needs no metered-change confirmation, because it is not a manual change.
+- review-degradation-w1:F-003: «Не мигрировать (Recommended)». A saved session without `reasoningChosen` is treated as not chosen, which follows «Только явный». There is no migration.
+- 2026-12-20T13:54:21.439Z - task-added: T14: Round-3 fix lane A: compat requestParams-without-wire report, ProviderPort decorators forward reasoningEffortSent, positive 'nothing sent' tests (review-architecture-w1:F-001/F-002, review-logic-w1:F-002, review-testing-practices-w1:F-001, M-WIRE-5)
+- 2026-12-20T13:54:21.786Z - task-added: T15: Round-3 fix lane B: one {effort,tier} rule, host compares with the effective level (RR-003), reauthorize keeps the command name, native config tier, lazy sessionState reasoning, candidate-level clamp, restart wording/docs, host/settings tests (review-regression-w1:RR-003 and slice-02 minors)
+- 2026-12-20T13:54:25.554Z - task-added: T16: Round-3 fix lane C: ACP shownReasoning uses the one rule, cached model default for _meta, tier tests (review-performance-w1:F-001, review-testing-practices-w1:F-002, M-ACP-1/2/3)
+- 2026-12-20T13:54:25.897Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16 (was T9, T11, T12, T13) — round-3 fixes must land before review round 3 and the PR
