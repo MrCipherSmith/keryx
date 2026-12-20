@@ -1,11 +1,12 @@
 # ADR-0005: The assistant's project address book and `@project` mentions
 
-- **Status:** Proposed (2026-12-20). Everything here is behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`, off by default.
-  Decisions 1–6 are proposals: the parent session takes them to the owner before slices 2 and 3 start. Slice 1 is
-  built on them (flow 557); a different answer from the owner changes slice 1 before it merges.
+- **Status:** Accepted (2026-12-20). The owner decided 1–7 on 2026-12-20: decisions 1, 3, 4 and 7 were chosen on
+  option cards, and 2, 5 and 6 went ahead as proposed. Everything is behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`, off by
+  default, except decision 7, which has its own Desktop setting.
 - **Scope:** slice 1 `src/assistant/address-book.ts`, `src/commands/assistant.ts` (`keryx assistant projects`),
   `src/assistant/process.ts` (the daemon's refresh), `src/acp/assistant-tools.ts` (`projects_list` shows handles);
-  slice 2 the chat's prompt path in `src/acp/server.ts`; slice 3 `apps/desktop/src/assistant/`.
+  slice 2 the chat's prompt path in `src/acp/server.ts`; slice 3 `apps/desktop/src/assistant/`; decision 7 Desktop's
+  launch (`apps/desktop`).
 - **Relates to:** ADR-0001 (request registry, `_keryx/requests`), ADR-0002 (the assistant service), the owner's request
   of 2026-12-20 (start the daemon with Desktop, an address book of keryx projects, `@project` in the chat, an `@`
   popup in Desktop).
@@ -57,7 +58,7 @@ named.
   forwards the notification to its child. The daemon reads that file, so the book keeps Desktop's projects after
   Desktop closes.
 
-### Proposed decisions
+### Decisions (owner, 2026-12-20)
 
 1. **Where projects come from.** There are four sources, and none of them crawls the home folder by default:
    1. **The CLI project registry.** Every `keryx init` since flow 127 writes to it, and `keryx projects register
@@ -67,8 +68,8 @@ named.
    3. **Folders keryx has run sessions in.** These are the project paths in the remote session registry
       (`<keryx>/remote/sessions.json`). Session leases and bus presence are stored per project, so they find nothing
       that the first two sources did not already name.
-   4. **Configured roots, off by default.** This is `projects.roots` in the assistant config: folders searched two
-      levels deep for `.metaproject/index.md`. The search skips dot-folders and `node_modules`, visits at most
+   4. **Configured roots, off by default.** This is `roots` in `<config>/assistant/projects.json` (the owner's
+      "`projects.roots`"): folders searched two levels deep for `.metaproject/index.md`. The search skips dot-folders and `node_modules`, visits at most
       2 000 folders per root, and shares the refresh deadline.
 
    A candidate is in the book only when `.metaproject/index.md` is there. Registry entries without it (folder gone,
@@ -80,8 +81,8 @@ named.
    `keryx assistant projects --refresh`, and once before answering that an `@` handle is unknown (slice 2).
    - A new project appears at the next refresh.
    - A project whose `index.md` is gone drops out at the next refresh.
-   - A folder that does not answer within 2 s keeps its last entry, marked `stale`. This uses the bounded,
-     de-duplicated probe of `assistant-project-refresh.ts`, so a hung network mount holds one worker, not one per
+   - A folder that does not answer within 2 s keeps its last entry, marked `stale`. The probe is bounded and
+     de-duplicated as in `assistant-project-refresh.ts`, so a hung network mount holds one worker, not one per
      refresh.
 3. **Name clashes.** A handle is the project's name made lowercase, with spaces turned into `-`, keeping only
    `[a-z0-9._-]`. The name comes from the registry, from Desktop's saved configuration, or from the folder name, in
@@ -90,7 +91,7 @@ named.
      (`goodea/keryx`, `keryx-wt/keryx`), with more parent folders added until each is unique.
    - A bare `@keryx` is then ambiguous. The chat names the candidates and asks, and the popup shows each one with its
      path.
-   - The owner can pin a handle with `projects.aliases` in the assistant config, for example
+   - The owner can pin a handle with `aliases` in `projects.json` (the owner's "`projects.aliases`"), for example
      `{ "keryx": "/Users/…/goodea/keryx" }`. An alias wins over a derived handle.
    - A git worktree (where `.git` is a file) is listed with `worktree: true`, after the main checkouts.
 4. **`@project` with no live session.** The mention is resolved in code, not by the model. The chat server turns
@@ -119,6 +120,9 @@ named.
    - the Desktop popup (slice 3).
 
    With the flag off, nothing changes, except that `keryx assistant projects` can be run by hand.
+7. **Desktop starts the assistant.** This is the owner's point 1, in a small PR of its own. At launch, Desktop runs
+   `keryx assistant start`, which does nothing when the assistant already runs. It does so behind a Desktop setting
+   that is off by default until `KERYX_ASSISTANT_SERVICE` is on by default.
 
 ### Slices
 
@@ -151,10 +155,6 @@ named.
 
 ## Not decided here
 
-- **Starting the daemon with Desktop.** This is the owner's point 1. Today Desktop has only a Start button in
-  Settings → Assistant (`assistant.rs`). It is a P3 rollout question, not part of the address book. The proposal is a
-  small separate PR: Desktop runs `keryx assistant start` (idempotent) at launch, behind a setting that is off until
-  the service flag is on by default.
 - **Sends with Desktop closed.** Project work without Desktop stays out of scope (ADR-0002 decision 4).
 
 ## Verification
