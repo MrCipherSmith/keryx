@@ -134,3 +134,17 @@ Operator decisions before the round-4 fixes (host question, verbatim answers):
 - 2026-12-20T16:09:45.240Z - task-added: T18: Round-4 fix lane E: hub-web panel sends the marker only when touched, Save not gated on reasoning.show, retry and separate states, draft-baseline level, real tests (review-regression-w1:RR-102 and hub-web minors)
 - 2026-12-20T16:09:45.597Z - task-added: T19: Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)
 - 2026-12-20T16:09:45.957Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19 (was T9, T11, T12, T13, T14, T15, T16) — round-4 fixes must land before review round 4 and the PR
+- 2026-12-20T16:10:08.102Z - task-attempt: T17: started (attempt 1)
+- 2026-12-20T16:10:08.475Z - task-attempt: T19: started (attempt 1)
+- 2026-12-20T16:14:26.635Z - task-done: T19: Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)
+
+Lane D (T17) part 1 is committed as 630b95b92. It covers the metered gate over every metered candidate, the clamp up to a reasoning level, the cached native default, the native TUI wording (it also closes review-frontend-w2:F-001), and the session test gaps.
+
+The explicit marker cannot be added to ConfigChange. Both schemas declare `additionalProperties: false`, so an older Hub rejects the body as invalid-frame. An older machine closes the socket (1008) and the replayed command makes it reconnect in a loop.
+
+Operator decision (host question, verbatim answer): «Командой reasoning (Recommended)».
+- The protocol does not change.
+- A level the operator touched travels as the existing `reasoning` command.
+- A ConfigChange always keeps the stored level and never chooses.
+- Only the `reasoning` command chooses.
+- Cost, accepted: a save that changes the model and the level is two operations, not atomic.
