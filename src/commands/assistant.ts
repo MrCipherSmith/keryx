@@ -243,6 +243,27 @@ function runAudit(args: string[]): void {
   console.log(renderShellAuditText(listed, problems).trimEnd());
 }
 
+/**
+ * `capabilities`: what each action of the assistant is (`read`, `change-with-card`, `never`): the chat's tools, its
+ * operator cards, the keryx verbs `keryx_query` runs and the project-session requests it may answer (ADR-0004).
+ */
+async function runCapabilities(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, ["--json"], "assistant capabilities");
+  const [{ capabilityApprovalEnabled, capabilityInventory, renderCapabilityInventory }, { operatorConfirmSpecs }, { assistantKeryxCardSpecs }] = await Promise.all([
+    import("../assistant/capabilities"),
+    import("./operator-confirm-tools"),
+    import("../acp/assistant-keryx"),
+  ]);
+  const cards = [...operatorConfirmSpecs(), ...assistantKeryxCardSpecs()].map((spec) => spec.name);
+  const rows = capabilityInventory(cards);
+  const enabled = capabilityApprovalEnabled();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ approvalByCapability: enabled, capabilities: rows }));
+    return;
+  }
+  console.log(renderCapabilityInventory(rows, enabled).trimEnd());
+}
+
 const REVOKE_REFUSALS: Record<string, string> = {
   "invalid-id": "That is not a request id.",
   "not-found": "No decision is recorded for that request.",
@@ -904,6 +925,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "audit") return runAudit(rest);
+  if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
@@ -932,6 +954,7 @@ Usage:
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+  keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
