@@ -9,9 +9,9 @@
   "id": "557",
   "slug": "av2-address-book",
   "title": "Assistant project address book in the daemon (slice 1)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T19:49:36.103Z",
-  "updatedAt": "2026-12-20T20:09:20.645Z",
+  "updatedAt": "2026-12-20T20:10:40.211Z",
   "source": {
     "type": "description",
     "ref": null
@@ -44,7 +44,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1673"
   },
   "baseBranch": "main",
   "owner": {
@@ -312,6 +312,11 @@
       "at": "2026-12-20T20:09:20.645Z",
       "event": "ac-confirmed",
       "detail": "AC6: tsc clean; bun run scenarios:assistant 30/0; src/acp src/assistant + command tests 2075/0; ADR-0005, cli-reference, CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:10:40.211Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1673 (warning: PR is not a draft)"
     }
   ],
   "origin": {

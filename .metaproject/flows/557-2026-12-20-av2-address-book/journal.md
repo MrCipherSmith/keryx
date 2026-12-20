@@ -24,3 +24,4 @@
 - 2026-12-20T20:09:19.937Z - ac-confirmed: AC4: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T20:09:20.291Z - ac-confirmed: AC5: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-20T20:09:20.645Z - ac-confirmed: AC6: tsc clean; bun run scenarios:assistant 30/0; src/acp src/assistant + command tests 2075/0; ADR-0005, cli-reference, CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:10:40.211Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1673 (warning: PR is not a draft)
