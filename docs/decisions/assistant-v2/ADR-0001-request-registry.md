@@ -312,5 +312,5 @@ decision was settled; it was not used"), as `askVettedQuestion` does since slice
   so the daemon needs no flag of its own. Should a daemon with the flag off ignore links? Kept simple: no.
 - **Many processes, one journal.** Desktop runs several `shell` connections and one assistant connection, all
   appending to the same journal; each process holds only the records it loaded at start plus its own. That is enough
-  for exactly-once per request (only the owning process settles it), not for AV-2.3's cross-process catch-up (next
-  slice 4/5).
+  for exactly-once per request (only the owning process settles it) and for slice 5's in-process catch-up, not for a
+  cross-process one (P3).

@@ -61,7 +61,7 @@ test("registry on: a card whose question was answered in Telegram while Desktop 
     requests: [{ requestId: desktopCard.id, request: { id: record!.id, kind: "question", state: "answered", settled: { to: "answered", by: "owner" } } }],
   });
   expect((after as { requests: unknown[] }).requests).toHaveLength(1);
-  expect(settledFromQuery(after)).toEqual([desktopCard.id]);
+  expect(settledFromQuery(after)).toEqual([String(desktopCard.id)]);
 }, 20_000);
 
 test("registry off: keryx does not serve the query, so a reattached view keeps its cards and goes by live updates", async () => {
