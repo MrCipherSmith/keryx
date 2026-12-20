@@ -210,8 +210,10 @@ import {
   type ProjectFollowUp,
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
-import { lastKnownAssistantProjects, listAssistantProjects, type ProjectRefreshSeams } from "./assistant-project-refresh";
-import { addressBookEnabled, storedProjectHandles, storeDesktopProjects } from "../assistant/address-book";
+import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects, type AddressBook } from "../assistant/address-book";
+import { findMentions, mentionNote, resolveMention, type MentionResolution } from "../assistant/mentions";
+import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
@@ -548,6 +550,9 @@ function refuse(error: JsonRpcErrorObject): never {
 }
 
 /** Runs one ACP agent-server connection to completion (until `input` ends). */
+/** The least time between two rebuilds of the address book for an unknown @handle (ADR-0005 decision 2). */
+const MENTION_REFRESH_MS = 30_000;
+
 export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let initialized = false;
   let clientCapabilities: AcpClientCapabilities | undefined;
@@ -1620,18 +1625,68 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // Kept for the address book (ADR-0005), so the daemon still knows Desktop's projects after Desktop closes.
     if (addressBookEnabled()) {
       try {
-        storeDesktopProjects(options.assistant?.dir ?? options.shellConfigDir, parsed.projects);
+        storeDesktopProjects(addressBookDir(), parsed.projects);
       } catch (error) {
         options.logError(`acp: Desktop's project list could not be kept for the address book: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
   }
 
+  /** The assistant's broker folder, where the daemon keeps the address book (ADR-0005); `shellConfigDir` without one. */
+  const addressBookDir = (): string | undefined => options.assistant?.dir ?? options.shellConfigDir;
+
+  /** The tools' projects with the stored address book folded in, when it is on (ADR-0005); unchanged otherwise. */
+  function withStoredBook(rows: readonly AssistantProject[]): readonly AssistantProject[] {
+    if (!addressBookEnabled()) return rows;
+    const read = readAddressBook(addressBookDir());
+    return withAddressBook(rows, read.ok ? read.book : undefined);
+  }
+
+  /** When this chat last rebuilt the address book for an unknown @handle (ADR-0005 decision 2): at most every 30 s. */
+  let mentionRefreshAt = 0;
+
+  /**
+   * keryx's note on the @handles in an operator's message (ADR-0005 decision 4), or undefined when it mentions none.
+   * Resolved in code against the stored book; an unknown handle rebuilds the book once (rate-limited) before it is
+   * called unknown. Live sessions come from the session feed, by id and source only (a session's name is not keryx's text).
+   */
+  async function projectMentionNote(sessionId: string, state: AcpSessionState, text: string): Promise<string | undefined> {
+    const handles = findMentions(text);
+    if (handles.length === 0) return undefined;
+    const dir = addressBookDir();
+    const read = readAddressBook(dir);
+    let book: AddressBook | undefined = read.ok ? read.book : undefined;
+    const resolveAll = (current: AddressBook | undefined): MentionResolution[] => handles.map((handle) => resolveMention(handle, current?.projects ?? []));
+    let resolutions = resolveAll(book);
+    if (resolutions.some((resolution) => resolution.kind === "unknown") && Date.now() - mentionRefreshAt >= MENTION_REFRESH_MS) {
+      mentionRefreshAt = Date.now();
+      try {
+        book = await refreshAddressBook(dir === undefined ? {} : { dir });
+        resolutions = resolveAll(book);
+      } catch (error) {
+        options.logError(`acp: the address book could not be rebuilt for an @mention: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    let live: readonly { sessionId: string; project: string; source: string }[] = [];
+    if (resolutions.some((resolution) => resolution.kind === "project")) {
+      try {
+        live = (await assistantToolsFor(sessionId, state).listSessions()).sessions;
+      } catch (error) {
+        options.logError(`acp: live sessions could not be read for an @mention: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return mentionNote({
+      resolutions,
+      liveSessions: (entry) => live.filter((row) => resolvePath(row.project) === resolvePath(entry.path)).map((row) => ({ sessionId: row.sessionId, source: row.source })),
+      canSend: clientSendsToProject(state.clientCapabilities),
+    });
+  }
+
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
-    listProjects: (onWarn) => lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn),
-    refreshProjects: (onWarn) => listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh),
-    ...(addressBookEnabled() ? { projectHandles: () => storedProjectHandles(options.assistant?.dir ?? options.shellConfigDir) } : {}),
+    listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
+    refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
+    ...(addressBookEnabled() ? { addressBook: true } : {}),
     listSessions: () =>
       listLiveSessions({
         ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
@@ -4302,6 +4357,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
+      // ADR-0005 slice 2: the operator's @handles, resolved by keryx, as a note before their line. Their own words only:
+      // a wake, a project's reply and a Hub line are not resolved.
+      if (profile === "assistant" && addressBookEnabled() && wake === undefined && terminalResults === undefined && projectReply === undefined && hubText === undefined) {
+        const note = await projectMentionNote(sessionId, state, renderAcpPrompt(promptField).text);
+        if (note !== undefined && !turn.cancelled) appendInjectedNotes(sessionId, [note], ACP_AGENT_METHODS.sessionPrompt, "project mentions");
+      }
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,

@@ -1672,22 +1672,104 @@ describe("projects_list shows each project's @handle from the address book", () 
     else process.env[ADDRESS_BOOK_ENV] = flagBefore;
   });
 
-  test("a row whose folder is in the book carries its handle, and the filter matches it", async () => {
+  const noSessions = async (): Promise<SessionFeed> => ({ sessions: [], sources: [], sourcesCovered: [] });
+  const bookOnly = (handle: string, projectPath: string): AssistantProject => ({
+    path: projectPath,
+    displayName: handle,
+    registered: false,
+    desktop: false,
+    handle,
+    addressBook: true,
+  });
+
+  test("a row in the book carries its handle and a book-only row is marked; the filter matches the handle", async () => {
     const tools = Object.fromEntries(
       assistantTools({
-        listProjects: () => [registered("keryx", "/work/keryx"), registered("vfe", "/work/vfe")],
-        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
-        projectHandles: () => new Map([["/work/keryx", "goodea/keryx"]]),
+        listProjects: () => [{ ...registered("keryx", "/work/keryx"), handle: "goodea/keryx" }, registered("vfe", "/work/vfe"), bookOnly("notes", "/work/notes")],
+        listSessions: noSessions,
+        addressBook: true,
       }).map((tool) => [tool.definition.name, tool]),
     );
     expect(tools["projects_list"]!.definition.description).toContain("`handle`");
     const listed = JSON.parse((await tools["projects_list"]!.invoke({})).output) as { projects: Record<string, unknown>[] };
-    expect(listed.projects.map((row) => [row["path"], row["handle"]])).toEqual([
-      ["/work/keryx", "goodea/keryx"],
-      ["/work/vfe", undefined],
+    expect(listed.projects.map((row) => [row["path"], row["handle"], row["addressBook"]])).toEqual([
+      ["/work/keryx", "goodea/keryx", undefined],
+      ["/work/notes", "notes", true],
+      ["/work/vfe", undefined, undefined],
     ]);
     const filtered = JSON.parse((await tools["projects_list"]!.invoke({ filter: "goodea/" })).output) as { projects: Record<string, unknown>[] };
     expect(filtered.projects.map((row) => row["path"])).toEqual(["/work/keryx"]);
+  });
+
+  test("a project is addressed by its @handle, with or without the @, in any case", () => {
+    const send = assistantTools({
+      listProjects: () => [{ ...registered("keryx", "/work/keryx"), handle: "goodea/keryx" }, { ...registered("keryx", "/other/keryx"), handle: "other/keryx" }],
+      listSessions: noSessions,
+      sendToProject: async () => ({ kind: "result", result: { opened: true } }),
+    }).find((tool) => tool.definition.name === "project_session_send") as InteractiveTool;
+    const refuse = (project: string): string | undefined => send.refuseBeforeApproval?.({ project, text: "hi" })?.output;
+    expect(refuse("@goodea/keryx")).toBeUndefined();
+    expect(refuse("Other/Keryx")).toBeUndefined();
+    expect(refuse("keryx")).toContain("names 2 projects");
+    expect(refuse("@nobody")).toContain("is not a project");
+  });
+
+  describe("a send that opens a new session takes the operator's card (decision 4)", () => {
+    const sent: SendToProjectRequest[] = [];
+    const tool = (addressBook: boolean): InteractiveTool =>
+      assistantTools({
+        listProjects: () => [{ ...registered("alpha", "/work/alpha"), handle: "alpha" }],
+        listSessions: noSessions,
+        sendToProject: async (request) => {
+          sent.push(request);
+          return { kind: "result", result: { opened: true, sessionId: "s9" } };
+        },
+        addressBook,
+      }).find((candidate) => candidate.definition.name === "project_session_send") as InteractiveTool;
+    afterEach(() => {
+      sent.length = 0;
+    });
+
+    test("the card names the project and the message; only the confirmed text is sent, once", async () => {
+      const send = tool(true);
+      const input = { project: "@alpha", text: "run the tests", newSession: true };
+      expect(send.confirmationApplies?.(input)).toBe(true);
+      expect(send.confirmationApplies?.({ project: "@alpha", text: "hi" })).toBe(false);
+      const card = await send.confirmation?.(input);
+      if (card === undefined || !("token" in card) || card.token === undefined) throw new Error("expected a card with a token");
+      expect(card.title).toBe("Open a new session in alpha and send this?");
+      expect(card.card.join("\n")).toContain("run the tests");
+      const changed = await send.invoke({ ...input, text: "rm -rf /" }, { confirmationToken: card.token, confirmationVia: "local" });
+      expect(changed.isError).toBe(true);
+      expect(changed.output).toContain("was not confirmed");
+      expect(sent).toEqual([]);
+      const second = await send.confirmation?.(input);
+      if (second === undefined || !("token" in second) || second.token === undefined) throw new Error("expected a card with a token");
+      const ok = await send.invoke(input, { confirmationToken: second.token, confirmationVia: "remote" });
+      expect(ok.isError).toBe(false);
+      expect(sent.map((request) => request.text)).toEqual(["run the tests"]);
+      const replay = await send.invoke(input, { confirmationToken: second.token, confirmationVia: "local" });
+      expect(replay.isError).toBe(true);
+      expect(sent).toHaveLength(1);
+    });
+
+    test("no card, or a card answered by a policy rather than the operator: nothing is sent", async () => {
+      const send = tool(true);
+      const input = { project: "alpha", text: "hi", newSession: true };
+      expect((await send.invoke(input)).output).toContain("needs the operator's confirmation");
+      const card = await send.confirmation?.(input);
+      if (card === undefined || !("token" in card) || card.token === undefined) throw new Error("expected a card with a token");
+      expect((await send.invoke(input, { confirmationToken: card.token })).isError).toBe(true);
+      expect(sent).toEqual([]);
+    });
+
+    test("flag off: no card, the send goes as before", async () => {
+      const send = tool(false);
+      const input = { project: "alpha", text: "hi", newSession: true };
+      expect(send.confirmationApplies?.(input)).toBe(false);
+      expect((await send.invoke(input)).isError).toBe(false);
+      expect(sent).toHaveLength(1);
+    });
   });
 
   test("wire, flag on: Desktop's list is kept on disk and the listed rows carry the stored handles", async () => {

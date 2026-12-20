@@ -1,0 +1,2 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"project_session_send"},{"kind":"tool_call_end","toolCallId":"c1","input":"{\"project\":\"@alpha\",\"text\":\"run the tests and tell me what fails\",\"newSession\":true}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"About alpha: done on my side."},{"kind":"model_end"}]
