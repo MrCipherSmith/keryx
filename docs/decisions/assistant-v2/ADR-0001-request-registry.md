@@ -1,10 +1,11 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
-- **Status:** Accepted for slices 1 (2026-12-19), 2 and 3 (2026-12-20); on by default since slice 4 (2026-12-20), `KERYX_REQUEST_REGISTRY=0` turns it off
+- **Status:** Accepted for slices 1 (2026-12-19), 2, 3 and 5 (2026-12-20); on by default since slice 4 (2026-12-20), `KERYX_REQUEST_REGISTRY=0` turns it off
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
   `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
-  `src/assistant/answer-provider.ts`, `src/assistant/broker.ts`, `src/assistant/callbacks.ts`, `src/assistant/registry-closure.ts`
+  `src/assistant/answer-provider.ts`, `src/assistant/broker.ts`, `src/assistant/callbacks.ts`, `src/assistant/registry-closure.ts`;
+  slice 5: `src/acp/telegram-approval.ts`, `apps/desktop/src/acp/requestRegistry.ts`, `apps/desktop/src/session/dialogQueue.ts`
 - **Relates to:** assistant v2 PRD P2 (AV-2.1–2.6), retrospective L3, PR #1644 (`closeClientRequest`)
 
 ## Context
@@ -37,7 +38,8 @@ interface RequestRecord {
   permission?: { title: string };
   owner: string;                    // "<pid>/<instance>" of the process that opened it
   state: "open" | "answered" | "withdrawn" | "expired";
-  history: { to: RequestState; by: string; where: string; at: string; reason?: string }[];
+  history: { to: RequestState; by: string; where: string; at: string; reason?: string;
+             decision?: "allow" | "deny" /* an answered permission, slice 5 */ }[];
 }
 ```
 
@@ -208,12 +210,65 @@ decision could not use (settled elsewhere, past its deadline, turn gone) is `wit
 answer came after the question was settled; it was not used"), via `settleFromOutcome(..., unused)`; the tool's decline
 and the record agree.
 
+### Slice 5: Desktop catch-up and the decision on the card
+
+**Where a card can outlive its record.** Desktop's project view drops every card when its connection goes
+(`dialogs.dropAll`, and keryx stops with it), and the registry sends ACP's `$/cancel_request` with every close, which
+the assistant chat's host (`assistant_chat.rs`) also uses to forget a pending request. What is left is the hand-over of
+the assistant chat between views: the host snapshots its pending requests at `start`, the new view replays them after
+`initialize` and `session/load`, and a request settled in between (a Telegram press, a deadline) has its
+`_keryx/request` update and its cancel delivered before the card exists. The view then raises a card for a closed
+request. A view that reloads a session it holds cards for is the same case.
+
+**Wire (decision): the client asks; keryx does not replay.** keryx serves `_keryx/requests` (any profile, registry on):
+
+```json
+→ { "method": "_keryx/requests", "params": { "sessionId": "chat-1", "requestIds": ["acp-agent-7", "acp-agent-9"] } }
+← { "requests": [ { "requestId": "acp-agent-7",
+                    "request": { "id": "…", "kind": "permission", "state": "answered",
+                                 "settled": { "to": "answered", "by": "owner", "where": "telegram", "at": "…", "decision": "allow" } } },
+                  { "requestId": "acp-agent-9", "request": { "id": "…", "kind": "question", "state": "open" } } ] }
+```
+
+Each entry has the `_keryx/request` update's shape, so Desktop reads it with the same `settledRegistryRequest` and drops
+the card with the same `dropRequest` as on a live update. The assistant chat asks right after it replays the start
+answer's pending requests (and after a deferred reload); a project view asks after each successful `session/load`. A
+view with no card sends nothing. Rejected: keryx replaying the settled records' updates on `session/load`. keryx does
+not know which cards the view holds (it would replay every settled request of the session), and the chat replays its
+pending requests *after* the load, so a replay would arrive before the card it should close: the same race again.
+
+Only records this process opened answer (`owner` is the registry's own): a client request id (`acp-agent-7`) is per
+process, so the same id in an earlier process's record is another request. Unknown ids are left out, and an open record
+is answered as `open`, so the view can tell the two apart. The ids are capped at 200 per call. With the registry off the
+method is not served (-32601), and the view keeps its cards and goes by live updates, as before; it is not advertised in
+`initialize._meta.keryx.extensions` because it depends on the switch, and Desktop treats -32601 as "no catch-up".
+
+**The decision on the record (decision).** An `answered` permission's history entry carries `decision: "allow" | "deny"`,
+from the kind of the option picked (`allow_*` / `reject_*`): the bridge keeps each open permission's options in memory
+(`openedPermission(..., options)`), Desktop's answer names its option, and a remote win (Telegram, the Hub, the assistant)
+hands `cancelDesktop` the option it claimed. The Telegram card says it: "Allowed in Keryx Desktop", "Denied in Telegram",
+and a late press "Already denied in Keryx Desktop (10:01 UTC)". A question never takes a decision word; a record from
+before slice 5 (no decision) keeps the slice-3 words. The row's own detail ("allowed by you in Keryx Desktop") stands
+only where it agrees with the record's decision.
+
+**A press that wins the row after the session settled the record (fixed).** The press reads the record (open), wins the
+broker's O_EXCL, and the session, which heard a Desktop deny first, never uses it. The daemon now judges the press
+against the linked record right after its win and on every sweep until the record settles or the row's deadline (plus
+the 10 s grace) passes: a record settled some other way (another place, another decision, withdrawn, expired) puts its
+own words on the card ("Denied in Keryx Desktop") and the press is told the late-answer notice. The watch list is in
+memory: a daemon restarted in that window leaves the card as the press wrote it.
+
+**`raceProjectedApproval` records after the claim (fixed).** The race now reports the Desktop outcome through
+`desktopSettled(outcome, used)` after its claim, and the server records it there: a Desktop answer the decision could not
+use (the turn ended between the answer and the claim) is `withdrawn` (keryx, session, "the Desktop answer came after the
+decision was settled; it was not used"), as `askVettedQuestion` does since slice 3.
+
 ### Next slices
 
 1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).
 2. ~~Broker adapter and the Telegram card from the record~~ (slice 3).
-3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`, with reconnect catch-up from the journal
-   (AV-2.3: `list({state:"open"})` plus events since the last seen line).
+3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`. ~~Reconnect catch-up~~ (slice 5, by query; a
+   cross-process catch-up from the journal waits for P3).
 4. Cross-process events (daemon ↔ ACP ↔ Desktop) when P3 makes the assistant one service, replacing the journal reads
    and the grace above.
 5. Remove the v1 paths (AV-2.6): `_keryx/telegram/decision {closed}`, per-surface close handling, the five close
@@ -240,14 +295,17 @@ and the record agree.
   these carry no decision of the owner. They keep their own late-answer listeners. Should they become a third kind?
 - **Who opened a project request.** A project-session record is opened `by: keryx, where: project-session`; the
   session's own model raised it. A finer `by` (the model, a child, a hook) needs the caller to say so.
-- **A Desktop answer the race could not use.** Fixed for `askVettedQuestion` (slice 3). `raceProjectedApproval` still
-  records the Desktop outcome before its own claim; the claim there fails only when the turn is gone, and a cancelled
-  turn withdraws its requests first, so the window is a turn ending by itself between Desktop's answer and the claim.
-  Moving the record after the claim needs the race to report back to the server; left for the AV-2.6 clean-up.
-- **A press that wins the broker after the session settled (slice 3).** If the owner presses in Telegram in the instant
-  after the session settled the record but before its read here, the press wins the broker's O_EXCL and the card reads
-  "Allowed", while the session (already settled) does not use it (journaled as superseded). Closing that window needs the
-  session's record and the broker row to settle together (P3, one service).
+- **A Desktop answer the race could not use.** Fixed for `askVettedQuestion` (slice 3) and `raceProjectedApproval`
+  (slice 5).
+- **A press that wins the broker after the session settled (slice 3).** The card is corrected to the record's words
+  (slice 5), but for a moment it reads "Allowed", the decision journal still holds the operator's press, and a daemon
+  restart in that window leaves it uncorrected. Settling the record and the row together (P3, one service) removes it.
+- **Catch-up scope (slice 5, provisional).** The query answers only this process's records, from memory. A view that
+  holds a card across a keryx restart cannot happen today (the card goes with the connection); when P3 makes the
+  assistant a service that outlives a view's process, the query should read the journal (or the service) instead.
+- **Telegram's decision detail for questions.** An answered question records no `decision`; the card says "Answered in
+  …" as before. Naming the option picked on the card would need the record to keep the answer text, which the journal
+  deliberately does not (it keeps the question only, redacted).
 - **The daemon reads the journal per press and per closed row.** Fine at today's sizes; with the 64 MiB bound and no
   compaction it is the next cost to watch (P3 replaces it with events).
 - **Daemon-side flag.** The daemon follows the row: a row carries `registryId` only when its session ran with the flag,
