@@ -183,7 +183,7 @@ export function releaseTag(opts: ReleaseTagOptions, deps: ReleaseTagDeps): Relea
   const versionProblem = checkVersions(deps, sha, opts);
   if (versionProblem) return refuse(versionProblem);
   if (opts.version) {
-    let changelog = "";
+    let changelog: string;
     try {
       changelog = deps.git(["show", `${sha}:CHANGELOG.md`]);
     } catch {
