@@ -1,0 +1,411 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "551",
+  "slug": "av2-p2-desktop-catchup",
+  "title": "Assistant v2 P2 slice 5: Desktop catch-up from the registry and the Allowed/Denied label",
+  "status": "in-progress",
+  "createdAt": "2026-12-20T13:59:49.934Z",
+  "updatedAt": "2026-12-20T14:18:05.478Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T14:18:03.993Z",
+      "note": "verified locally 2026-12-20; see T10"
+    },
+    "AC2": {
+      "at": "2026-12-20T14:18:04.364Z",
+      "note": "verified locally 2026-12-20; see T10"
+    },
+    "AC3": {
+      "at": "2026-12-20T14:18:04.734Z",
+      "note": "verified locally 2026-12-20; see T10"
+    },
+    "AC4": {
+      "at": "2026-12-20T14:18:05.103Z",
+      "note": "verified locally 2026-12-20; see T10"
+    },
+    "AC5": {
+      "at": "2026-12-20T14:18:05.478Z",
+      "note": "judged: suites green (3303/20/275/858), tsc clean, ADR-0001 slice 5 + CHANGELOG in d70b97bb2"
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "fix-/av2-p2-desktop-catchup-73ec0e",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "ADR-0001, server/bridge/race, callbacks, Desktop hooks and host read"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "split into T5-T8"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "unit, Desktop DOM and scenario tests in c6c0a40a3 and 201a4b204; mutation-checked"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "no PR by instruction: the parent session asks the owner; committed locally only"
+    },
+    {
+      "id": "T5",
+      "title": "Registry decision on answered permissions; bridge maps options",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "c6c0a40a3"
+    },
+    {
+      "id": "T6",
+      "title": "Race reports the Desktop outcome after its claim",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "c6c0a40a3"
+    },
+    {
+      "id": "T7",
+      "title": "Telegram card Allowed/Denied; late press corrected by the sweep",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "c6c0a40a3"
+    },
+    {
+      "id": "T8",
+      "title": "_keryx/requests query and Desktop catch-up in both views",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "201a4b204"
+    },
+    {
+      "id": "T9",
+      "title": "ADR-0001 slice 5 and CHANGELOG",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "d70b97bb2"
+    },
+    {
+      "id": "T10",
+      "title": "Full checks: src/acp src/remote src/assistant, scenarios, Desktop tests, tsc",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "src/acp src/remote src/assistant 3303 pass; scenarios 20 pass; Desktop 275+858 pass; tsc root and apps/desktop clean"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T13:59:49.934Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T14:00:23.402Z",
+      "event": "frozen",
+      "detail": "5 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T14:00:23.848Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T14:13:57.501Z",
+      "event": "task-added",
+      "detail": "T5: Registry decision on answered permissions; bridge maps options"
+    },
+    {
+      "at": "2026-12-20T14:13:57.863Z",
+      "event": "task-added",
+      "detail": "T6: Race reports the Desktop outcome after its claim"
+    },
+    {
+      "at": "2026-12-20T14:13:58.232Z",
+      "event": "task-added",
+      "detail": "T7: Telegram card Allowed/Denied; late press corrected by the sweep"
+    },
+    {
+      "at": "2026-12-20T14:13:58.631Z",
+      "event": "task-added",
+      "detail": "T8: _keryx/requests query and Desktop catch-up in both views"
+    },
+    {
+      "at": "2026-12-20T14:13:59.029Z",
+      "event": "task-added",
+      "detail": "T9: ADR-0001 slice 5 and CHANGELOG"
+    },
+    {
+      "at": "2026-12-20T14:13:59.438Z",
+      "event": "task-added",
+      "detail": "T10: Full checks: src/acp src/remote src/assistant, scenarios, Desktop tests, tsc"
+    },
+    {
+      "at": "2026-12-20T14:14:06.948Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T14:14:07.293Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T14:14:07.672Z",
+      "event": "task-done",
+      "detail": "T5: Registry decision on answered permissions; bridge maps options"
+    },
+    {
+      "at": "2026-12-20T14:14:08.030Z",
+      "event": "task-done",
+      "detail": "T6: Race reports the Desktop outcome after its claim"
+    },
+    {
+      "at": "2026-12-20T14:14:08.396Z",
+      "event": "task-done",
+      "detail": "T7: Telegram card Allowed/Denied; late press corrected by the sweep"
+    },
+    {
+      "at": "2026-12-20T14:14:08.768Z",
+      "event": "task-done",
+      "detail": "T8: _keryx/requests query and Desktop catch-up in both views"
+    },
+    {
+      "at": "2026-12-20T14:14:09.144Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T14:14:09.520Z",
+      "event": "task-done",
+      "detail": "T9: ADR-0001 slice 5 and CHANGELOG"
+    },
+    {
+      "at": "2026-12-20T14:14:09.888Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T14:18:03.628Z",
+      "event": "task-done",
+      "detail": "T10: Full checks: src/acp src/remote src/assistant, scenarios, Desktop tests, tsc"
+    },
+    {
+      "at": "2026-12-20T14:18:03.993Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T14:18:04.364Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T14:18:04.734Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T14:18:05.103Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: verified locally 2026-12-20; see T10 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T14:18:05.478Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: judged: suites green (3303/20/275/858), tsc clean, ADR-0001 slice 5 + CHANGELOG in d70b97bb2 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/registry-closure.test.ts src/acp/project-request-registry.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/assistant/telegram-callbacks.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/acp/telegram-approval.test.ts src/acp/project-request-registry.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun run scenarios:assistant"
+    },
+    "AC5": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T14:18:03.993Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95"
+    },
+    {
+      "at": "2026-12-20T14:18:04.364Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95"
+    },
+    {
+      "at": "2026-12-20T14:18:04.734Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95"
+    },
+    {
+      "at": "2026-12-20T14:18:05.103Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95"
+    },
+    {
+      "at": "2026-12-20T14:18:05.478Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:71ccaa2ffd56dc2ac638e61a7c8e7a6b300c70cd9c8cd5bff7b9cb4d4b888e95"
+    }
+  ]
+}
