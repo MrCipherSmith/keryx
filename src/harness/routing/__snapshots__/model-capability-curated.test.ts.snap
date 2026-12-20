@@ -904,8 +904,12 @@ exports[`resolved profile per curated family (empty store) compat openrouter 1`]
       "value": "unknown",
     },
     "wire": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
     },
   },
 }
@@ -2191,18 +2195,11 @@ exports[`resolved profile per curated family (empty store) gateway anthropic ven
       "value": "encrypted-item",
     },
     "wire": {
-      "pattern": "anthropic/*",
+      "pattern": "openrouter/*",
       "source": "curated",
       "value": {
-        "kind": "budget",
-        "path": "thinking.budget_tokens",
-        "tokens": {
-          "high": 8192,
-          "low": 2048,
-          "max": 16000,
-          "medium": 4096,
-          "xhigh": 16000,
-        },
+        "kind": "field",
+        "path": "reasoning.effort",
       },
     },
   },
@@ -2298,11 +2295,11 @@ exports[`resolved profile per curated family (empty store) gateway google vendor
       "value": "encrypted-item",
     },
     "wire": {
-      "pattern": "gemini/gemini-3*",
+      "pattern": "openrouter/*",
       "source": "curated",
       "value": {
         "kind": "field",
-        "path": "generationConfig.thinkingConfig.thinkingLevel",
+        "path": "reasoning.effort",
       },
     },
   },
@@ -2398,7 +2395,7 @@ exports[`resolved profile per curated family (empty store) gateway openai vendor
       "value": "encrypted-item",
     },
     "wire": {
-      "pattern": "openai/*",
+      "pattern": "openrouter/*",
       "source": "curated",
       "value": {
         "kind": "field",
@@ -2488,8 +2485,12 @@ exports[`resolved profile per curated family (empty store) gateway deepseek vend
       "value": "reasoning-content",
     },
     "wire": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
     },
   },
 }
@@ -2574,8 +2575,12 @@ exports[`resolved profile per curated family (empty store) gateway minimax vendo
       "value": "split",
     },
     "wire": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
     },
   },
 }
@@ -2659,8 +2664,12 @@ exports[`resolved profile per curated family (empty store) gateway vendor withou
       "value": "unknown",
     },
     "wire": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "kind": "field",
+        "path": "reasoning.effort",
+      },
     },
   },
 }

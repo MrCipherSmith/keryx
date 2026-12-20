@@ -37,6 +37,9 @@
 // failure `malformed`.
 
 import { redactSensitiveText } from "../../../security/service";
+import { isReasoningEffortLevel } from "../../../lib/reasoning-effort";
+import type { ModelCapabilityProfile } from "../../routing/model-capability";
+import { effectiveReasoningEffort } from "../../routing/model-capability-resolve";
 import { isLoopbackHost, isPrivateEgressHost, isPrivateLanHost } from "../../mutation/guard";
 import { AnthropicSSEParser } from "../anthropic/sse";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
@@ -84,7 +87,16 @@ export interface OpenAiCompatCapabilityGrant {
    * model that works today must keep working. Declared per provider in the registry
    * and confirmed per provider; the loopback Ollama path leaves it alone.
    */
-  readonly streamUsage?: boolean;  /**
+  readonly streamUsage?: boolean;
+  /**
+   * The capability profile of a model on this provider (flow 550). When a round
+   * asks for a reasoning effort, the engine reads the profile's `reasoning.wire`:
+   * a `field` wire gets the level `effectiveReasoningEffort` returns, at the
+   * wire's dotted path. Absent, or a model with no known wire, sends no effort.
+   * An explicit `reasoning.requestParams` still overrides what is written here.
+   */
+  readonly reasoningProfile?: (modelId: string) => ModelCapabilityProfile | undefined;
+  /**
    * Optional bearer credential for an authenticated OpenAI-compatible gateway
    * (e.g. OpenRouter). When set, an `Authorization: Bearer <apiKey>` header is
    * sent. Read from env by the caller; never logged or echoed here.
@@ -203,6 +215,38 @@ type EventBody = Omit<NormalizedEvent, "sequence" | "attemptId">;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Writes the requested reasoning effort into `payload` at the model's `field`
+ * wire path. Nothing is written for no request or `off`, no resolver, an unknown
+ * or non-`field` wire, or levels the profile does not know. A dotted path
+ * (`reasoning.effort`) nests, merging into an object already at its head.
+ */
+function writeReasoningEffort(
+  payload: Record<string, unknown>,
+  requested: string | undefined,
+  modelId: string,
+  resolve: ((modelId: string) => ModelCapabilityProfile | undefined) | undefined,
+): void {
+  if (resolve === undefined || requested === undefined || requested === "off" || !isReasoningEffortLevel(requested)) return;
+  const profile = resolve(modelId);
+  if (profile === undefined) return;
+  const wire = profile.reasoning.wire.value;
+  if (wire === "unknown" || wire.kind !== "field") return;
+  const level = effectiveReasoningEffort(profile, requested);
+  if (level === undefined || level === "off") return;
+  const keys = wire.path.split(".");
+  const last = keys.pop();
+  if (last === undefined || [...keys, last].some((key) => key === "__proto__" || key === "constructor" || key === "prototype")) return;
+  let target = payload;
+  for (const key of keys) {
+    const existing = target[key];
+    const next = isPlainObject(existing) ? existing : {};
+    target[key] = next;
+    target = next;
+  }
+  target[last] = level;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -780,6 +824,9 @@ export class OpenAiCompatEngine implements ProviderPort {
           }
         : {}),
     };
+    // Effort (flow 550): written before `requestParams`, so an explicit operator
+    // value for the same key still wins.
+    writeReasoningEffort(payload, request.options?.reasoning, request.modelId, grant.reasoningProfile);
     // Custom-provider `reasoning.requestParams` (AC5), shallow-merged AFTER
     // every base field above. `model`/`messages`/`stream`/`tools` are the
     // fields the request's own shape and tool wiring depend on — silently

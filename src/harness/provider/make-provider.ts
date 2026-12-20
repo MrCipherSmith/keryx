@@ -30,6 +30,8 @@ import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } 
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
+import type { ModelCapabilityProfile } from "../routing/model-capability";
+import { loadModelCapabilityProfile } from "../routing/model-capability-resolve";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
@@ -209,8 +211,26 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     // no EXPLICIT `reasoning` config of its own — see
     // `resolveCompatReasoningPreset`'s doc comment for why.
     const reasoning = resolveCompatReasoningPreset(compat.reasoning, resolvedBaseUrl);
+    // The profile of a model on this provider, for the effort wire (flow 550).
+    // Cached per model id: the engine asks on every round. A throw reads as no profile.
+    const profiles = new Map<string, ModelCapabilityProfile | undefined>();
+    const reasoningProfile = (modelId: string): ModelCapabilityProfile | undefined => {
+      if (profiles.has(modelId)) return profiles.get(modelId);
+      let profile: ModelCapabilityProfile | undefined;
+      try {
+        profile = loadModelCapabilityProfile(name, modelId, {
+          baseUrl: resolvedBaseUrl,
+          ...(opts.configDir === undefined ? {} : { dir: opts.configDir }),
+        });
+      } catch {
+        profile = undefined;
+      }
+      profiles.set(modelId, profile);
+      return profile;
+    };
     const grant: {
       network: true;
+      reasoningProfile?: (modelId: string) => ModelCapabilityProfile | undefined;
       baseUrl: string;
       allowLoopback?: true;
       allowPrivateLan?: true;
@@ -232,6 +252,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       // Today that is grok alone; the rest are unchecked, not unsupported.
       ...(compat.streamUsage === true ? { streamUsage: true as const } : {}),
       baseUrl: resolvedBaseUrl,
+      reasoningProfile,
       ...(compat.allowLoopback === true ? { allowLoopback: true } : {}),
       ...(compat.allowPrivateLan === true ? { allowPrivateLan: true } : {}),
       ...(compat.chatPath !== undefined ? { chatPath: compat.chatPath } : {}),
