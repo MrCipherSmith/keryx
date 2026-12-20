@@ -38,7 +38,9 @@ import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
-import { assistantServiceEnabled } from "../assistant/service-state";
+import { assistantServiceEnabled, serviceSocketPath } from "../assistant/service-state";
+import { existsSync } from "node:fs";
+import { createConnection } from "node:net";
 import { spawnChatChild, startAssistantService } from "../acp/assistant-service";
 import { keryxConfigDir } from "../lib/config-dir";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
@@ -731,10 +733,68 @@ export function assistantServiceHost(
     startAssistantService({
       ...(dir === undefined ? {} : { dir }),
       cwd: assistantWorkspaceDir(),
+      // Slice 2: apps attach here (`keryx assistant attach`).
+      socketPath: serviceSocketPath(dir),
       spawn: () => spawnChatChild({ argv, env: childEnv, onStderr: (line) => logError(`chat: ${line}`) }),
       logError,
       onEvent: (kind, detail) => logError(`keryx assistant service: ${kind}${detail === "" ? "" : ` ${detail}`}`),
     });
+}
+
+/** What `keryx assistant attach` reads and writes: stdin and stdout, or a test's streams. */
+export interface AttachStreams {
+  readonly input: NodeJS.ReadableStream;
+  readonly output: { write(chunk: string | Uint8Array): unknown };
+  readonly logError: (line: string) => void;
+}
+
+/**
+ * `keryx assistant attach` (ADR-0002, slice 2): an ACP client's stdio piped to the assistant service's socket, byte for
+ * byte, so Keryx Desktop attaches with the client it uses for `keryx acp --profile assistant`. Resolves with the exit
+ * code: 0 when either side ends, 1 when no service takes the connection. Ending it ends nothing in the service.
+ */
+export function attachToService(socketPath: string, streams: AttachStreams): Promise<number> {
+  if (!existsSync(socketPath)) {
+    streams.logError(`keryx assistant attach: the assistant service is not running (no socket at ${socketPath}). Start it with KERYX_ASSISTANT_SERVICE=1 keryx assistant start.`);
+    return Promise.resolve(1);
+  }
+  return new Promise((resolve) => {
+    const socket = createConnection(socketPath);
+    let connected = false;
+    const onInput = (chunk: string | Uint8Array): void => {
+      socket.write(chunk);
+    };
+    const onInputEnd = (): void => {
+      socket.end();
+    };
+    socket.on("connect", () => {
+      connected = true;
+      streams.input.on("data", onInput);
+      streams.input.on("end", onInputEnd);
+    });
+    socket.on("data", (chunk) => streams.output.write(chunk));
+    socket.on("error", (error) => {
+      if (!connected) streams.logError(`keryx assistant attach: the assistant service did not take the connection (${error.message}).`);
+    });
+    socket.on("close", () => {
+      streams.input.off("data", onInput);
+      streams.input.off("end", onInputEnd);
+      resolve(connected ? 0 : 1);
+    });
+  });
+}
+
+async function runAttach(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant attach", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const code = await attachToService(serviceSocketPath(dirOf(args)), {
+    input: process.stdin,
+    output: process.stdout,
+    logError: (line) => process.stderr.write(`${line}\n`),
+  });
+  // stdin may still hold the process open after the service went away.
+  process.stdin.pause();
+  process.stdin.destroy();
+  process.exitCode = code;
 }
 
 /** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
@@ -777,6 +837,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
   if (command === "run") return runForeground(rest, deps);
+  if (command === "attach") return runAttach(rest);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
   process.exitCode = 1;
@@ -807,6 +868,7 @@ Usage:
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
+  keryx assistant attach
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
@@ -858,5 +920,9 @@ document on standard input, refuses one that sets a floor class or the default t
 it), and writes the file read-only with its revision one above the previous file. With
 --expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
 nothing when the file is at another revision. The running assistant reads it on its next request.
+
+attach connects standard input and output to the assistant chat the assistant service runs
+(KERYX_ASSISTANT_SERVICE=1), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
+while the service is on. Ending it leaves the chat running. It fails when no service runs.
 `);
 }

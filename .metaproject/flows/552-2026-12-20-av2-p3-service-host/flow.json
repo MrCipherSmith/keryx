@@ -11,36 +11,44 @@
   "title": "Assistant v2 P3 slice 1: assistant service host (supervised child, behind KERYX_ASSISTANT_SERVICE)",
   "status": "in-progress",
   "createdAt": "2026-12-20T14:57:54.160Z",
-  "updatedAt": "2026-12-20T15:26:55.507Z",
+  "updatedAt": "2026-12-20T16:09:34.685Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:44b3b80b7300a82b250e9cf3975e5623c877242d183f23450dff18a35e4854dd",
+  "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94",
   "acConfirmed": {
     "AC1": {
-      "at": "2026-12-20T15:25:29.249Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:31.052Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     },
     "AC2": {
-      "at": "2026-12-20T15:25:29.622Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:31.412Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     },
     "AC3": {
-      "at": "2026-12-20T15:25:30.006Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:31.801Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     },
     "AC4": {
-      "at": "2026-12-20T15:25:30.380Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:32.177Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     },
     "AC5": {
-      "at": "2026-12-20T15:25:30.756Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:32.547Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     },
     "AC6": {
-      "at": "2026-12-20T15:25:31.120Z",
-      "note": "bun test src/acp src/remote src/assistant 3305/0; scenarios:assistant 23/0; tsc clean"
+      "at": "2026-12-20T16:09:32.911Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
+    },
+    "AC8": {
+      "at": "2026-12-20T16:09:33.277Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
+    },
+    "AC9": {
+      "at": "2026-12-20T16:09:33.636Z",
+      "note": "slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean"
     }
   },
   "pr": {
@@ -113,6 +121,51 @@
       "budget": {},
       "disposition": "completed",
       "dispositionReason": "PR #1665 opened, not merged"
+    },
+    {
+      "id": "T5",
+      "title": "Slice 2: socket attach, mid-turn load, Desktop spawn switch",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Slice 2: attach unit tests, socket scenarios, Desktop tests",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Slice 2: ADR-0002, CHANGELOG, CLI reference, stacked PR",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -178,6 +231,86 @@
       "at": "2026-12-20T15:26:55.507Z",
       "event": "task-done",
       "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T16:04:24.824Z",
+      "event": "task-added",
+      "detail": "T5: Slice 2: socket attach, mid-turn load, Desktop spawn switch"
+    },
+    {
+      "at": "2026-12-20T16:04:25.280Z",
+      "event": "task-added",
+      "detail": "T6: Slice 2: attach unit tests, socket scenarios, Desktop tests"
+    },
+    {
+      "at": "2026-12-20T16:04:25.654Z",
+      "event": "task-added",
+      "detail": "T7: Slice 2: ADR-0002, CHANGELOG, CLI reference, stacked PR"
+    },
+    {
+      "at": "2026-12-20T16:05:37.731Z",
+      "event": "ac-updated",
+      "detail": "AC8: \"(new)\" -> \"Slice 2: keryx assistant attach connects an ACP client to the running service over its socket; Desktop starts it instead of acp --profile assistant when the flag is on and the service listens, and falls back otherwise; attach and detach do not end the chat [verify: exec `bun test src/acp/assistant-service-attach.test.ts test/scenarios/assistant/service.scenario.test.ts`]\" (flow 552 continues with P3 slice 2 (Desktop attach), stacked on PR #1665)"
+    },
+    {
+      "at": "2026-12-20T16:05:38.098Z",
+      "event": "ac-updated",
+      "detail": "AC9: \"(new)\" -> \"Slice 2: a client attaching during a running turn sees that turn and its open cards instead of a busy refusal (only with the assistantService capability), and a card shown in two apps or an app and Telegram is settled once [verify: exec `bun test src/acp/assistant-service-attach.test.ts src/acp/server-service-turn.test.ts`]\" (slice 2 criteria)"
+    },
+    {
+      "at": "2026-12-20T16:09:31.052Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:31.412Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:31.801Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:32.177Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:32.547Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:32.911Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:33.277Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:33.636Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: slice 2: bun test src/acp src/remote src/assistant 3325/0; scenarios:assistant 28/0; tsc clean; Desktop cargo assistant_ 59/0, clippy clean (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:09:33.984Z",
+      "event": "task-done",
+      "detail": "T5: Slice 2: socket attach, mid-turn load, Desktop spawn switch"
+    },
+    {
+      "at": "2026-12-20T16:09:34.336Z",
+      "event": "task-done",
+      "detail": "T6: Slice 2: attach unit tests, socket scenarios, Desktop tests"
+    },
+    {
+      "at": "2026-12-20T16:09:34.685Z",
+      "event": "task-done",
+      "detail": "T7: Slice 2: ADR-0002, CHANGELOG, CLI reference, stacked PR"
     }
   ],
   "acKinds": {
@@ -207,6 +340,14 @@
     },
     "AC7": {
       "kind": "judged"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-service-attach.test.ts test/scenarios/assistant/service.scenario.test.ts"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-service-attach.test.ts src/acp/server-service-turn.test.ts"
     }
   },
   "signatures": [
@@ -275,6 +416,94 @@
       },
       "criterion": "AC6",
       "acChecksum": "sha256:44b3b80b7300a82b250e9cf3975e5623c877242d183f23450dff18a35e4854dd"
+    },
+    {
+      "at": "2026-12-20T16:09:31.052Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:31.412Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:31.801Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:32.177Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:32.547Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:32.911Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:33.277Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
+    },
+    {
+      "at": "2026-12-20T16:09:33.636Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:548bbad6d2bcbebe2196b561c61bbe4ff1cf2b42b6bd5f831939ce944b292e94"
     }
   ]
 }

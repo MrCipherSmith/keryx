@@ -1,4 +1,4 @@
-// The assistant service's chat host (assistant v2 P3 slice 1; docs/decisions/assistant-v2/ADR-0002-assistant-service.md).
+// The assistant service's chat host (assistant v2 P3; docs/decisions/assistant-v2/ADR-0002-assistant-service.md).
 //
 // With `KERYX_ASSISTANT_SERVICE=1` the assistant process (`runAssistant`) owns the assistant chat instead of Keryx
 // Desktop. It runs the unchanged ACP server, `keryx acp --profile assistant`, as a SUPERVISED CHILD and is that
@@ -6,27 +6,40 @@
 //
 //   Telegram ─► assistant process ─► chat-inbox ─► child ─► `_keryx/assistant/incoming` ─► this host (accepts, queues)
 //   queue (service-chat.json) ─► `session/prompt` (marked unwatched) ─► child ─► reply mirrored to Telegram
-//   a question or approval of the chat ─► left open here ─► the child's relay leg posts it to Telegram; a press
-//                                         answers it, or the permission/question wait runs out and declines it
+//   a question or approval of the chat ─► every attached app, and the child's relay leg posts it to Telegram; the first
+//                                         answer settles it, or the permission/question wait runs out and declines it
+//
+// Slice 2: apps attach on a Unix socket (`keryx assistant attach` pipes Desktop's stdio to it) and speak ACP as they
+// would to `keryx acp`. The host multiplexes them onto its one connection to the child:
+//
+//   initialize       answered from the child's own answer
+//   session/new      a reload of the one hosted session (there is one chat; it is not replaced)
+//   session/load     the same for the hosted id; another id is an unknown session, so the app opens "a new" one
+//   session/prompt   joins the queue (watched: the app shows it), answered to that app when its turn ends
+//   anything else    forwarded with the request id rewritten
+//
+// A reload replays the transcript to that app only (`_meta.keryx.replay`); during a turn the server replays the turn
+// so far, so an app that attaches mid-turn sees it and its open cards instead of a refusal. Detaching ends nothing.
 //
 // The child crashing does not stop the Telegram loop: the supervisor starts it again after a backoff, the session is
-// loaded again (history and model come back with it), and the queue goes on. A turn that was running when its child
-// ended is not run again; the owner is told in Telegram (ADR-0002, provisional decision 1).
-//
-// Desktop attaching to the service is slice 2: here nobody else talks to the child.
+// loaded again (history and model come back with it), and the queue goes on. A Telegram turn that was running when its
+// child ended is not run again; the owner is told in Telegram (ADR-0002, provisional decision 1).
 
+import { chmodSync, rmSync } from "node:fs";
+import { createServer, type Server, type Socket } from "node:net";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { chatListening, queueMirror } from "../assistant/chat-mailbox";
+import { ensureAssistantDir } from "../assistant/paths";
 import { processIsAlive } from "../assistant/telegram-runtime";
 import { removeServiceState, SERVICE_PARENT_ENV, serviceChatPath, type ServiceChildState, writeServiceState } from "../assistant/service-state";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
-import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION } from "./protocol";
+import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE } from "./protocol";
 
 type Id = string | number;
 
-interface Frame {
+export interface ServiceFrame {
   jsonrpc?: "2.0";
-  id?: Id | null;
+  id?: Id | null | undefined;
   method?: string;
   params?: Record<string, unknown>;
   result?: unknown;
@@ -50,6 +63,18 @@ export interface ChatConnection {
 
 export type ChatSpawn = () => ChatConnection;
 
+/** An app attached to the service: it gets the frames `keryx acp` would write to its stdout. */
+export interface AttachedApp {
+  send(frame: ServiceFrame): void;
+}
+
+export interface Attachment {
+  /** A frame the app sent, as it would write it to `keryx acp`'s stdin. */
+  receive(frame: ServiceFrame): void;
+  /** The app went away; the chat keeps running. */
+  detach(): void;
+}
+
 /** The `initialize` client capability that tells the server its client is the assistant service (turns it starts are unwatched). */
 export const ASSISTANT_SERVICE_CAPABILITY = "assistantService";
 
@@ -60,8 +85,11 @@ const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000;
 const DEFAULT_STOP_GRACE_MS = 5_000;
 const DEFAULT_BUSY_RETRY_MS = 1_000;
 const DEFAULT_DESKTOP_WAIT_POLL_MS = 1_000;
-/** The error a host request gets when the child ended before answering it. */
+/** The error a request gets when the child ended before answering it. */
 const CONNECTION_LOST = -32099;
+/** ACP's "resource not found": the answer to a load of a session the service does not host. */
+const UNKNOWN_SESSION = -32002;
+const METHOD_NOT_FOUND = -32601;
 const NOTE_QUOTE_MAX = 120;
 
 export interface AssistantServiceOptions {
@@ -73,6 +101,8 @@ export interface AssistantServiceOptions {
   readonly cwd: string;
   /** The pid `service.json` names: the assistant process. */
   readonly pid?: number;
+  /** Where apps attach (`serviceSocketPath`). None: the service takes no apps (slice 1 behaviour). */
+  readonly socketPath?: string;
   readonly backoffMs?: readonly number[];
   readonly stableMs?: number;
   readonly handshakeTimeoutMs?: number;
@@ -91,6 +121,8 @@ export interface AssistantServiceStatus {
   readonly restarts: number;
   readonly sessionId?: string;
   readonly lastExit?: string;
+  /** Apps attached now. */
+  readonly attached: number;
 }
 
 export interface AssistantService {
@@ -99,14 +131,29 @@ export interface AssistantService {
   queued(): readonly string[];
   /** Resolves once a child is connected, nothing is queued and no turn runs. */
   idle(): Promise<void>;
+  /** Attach an app in this process (the socket listener uses the same). */
+  attach(app: AttachedApp): Attachment;
   stop(): Promise<void>;
 }
 
 interface ChatState {
   sessionId?: string;
   queue: string[];
-  /** The text of the turn running now; still here on start means the last run ended inside that turn. */
+  /** The text of the Telegram turn running now; still here on start means the last run ended inside that turn. */
   running?: string;
+}
+
+/** A turn waiting in the queue: a Telegram message (kept on disk), or an app's own prompt (answered to that app). */
+interface Turn {
+  readonly text: string;
+  readonly from?: { readonly app: number; readonly id: Id; readonly params: Record<string, unknown> };
+}
+
+interface App {
+  readonly no: number;
+  readonly out: AttachedApp;
+  /** Its session is open (its load was answered): it gets the chat's requests from now. */
+  ready: boolean;
 }
 
 function readChatState(dir: string | undefined): ChatState {
@@ -135,6 +182,17 @@ export function interruptedNote(text: string): string {
   return `⚠️ The assistant restarted while it was working on "${quoteOf(text)}". That request was not run again; send it again if you still need it.`;
 }
 
+/** The text of an ACP prompt's text blocks. */
+function promptText(prompt: unknown): string {
+  if (!Array.isArray(prompt)) return "";
+  return prompt.map((block) => (block as { text?: unknown }).text).filter((text): text is string => typeof text === "string").join("");
+}
+
+const isRequest = (frame: ServiceFrame): boolean => typeof frame.method === "string" && frame.id !== undefined && frame.id !== null;
+const isResponse = (frame: ServiceFrame): boolean => frame.method === undefined && frame.id !== undefined && frame.id !== null;
+const isReplay = (frame: ServiceFrame): boolean =>
+  ((frame.params?.["update"] as { _meta?: { keryx?: { replay?: unknown } } } | undefined)?._meta?.keryx?.replay) === true;
+
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
     if (signal.aborted) return resolve();
@@ -157,7 +215,10 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const stopping = new AbortController();
 
   const chat = readChatState(dir);
+  /** The queue: Telegram turns from the file first, apps' prompts join it as they come. */
+  const queue: Turn[] = chat.queue.map((text) => ({ text }));
   const persist = (): void => {
+    chat.queue = queue.filter((turn) => turn.from === undefined).map((turn) => turn.text);
     try {
       writeOwnerOnlyFileAtomic(serviceChatPath(dir), `${JSON.stringify(chat)}\n`);
     } catch (error) {
@@ -182,16 +243,24 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   let restarts = 0;
   let lastExit: string | undefined;
   let connection: ChatConnection | undefined;
-  /** The child is connected and its session is open: turns may start. */
+  /** The child is connected and its session is open: turns may start, apps' frames go through. */
   let ready = false;
+  /** A turn is running (a Telegram one, or an app's). */
+  let turnRunning = false;
   let busyTimer: ReturnType<typeof setTimeout> | undefined;
   let idleWaiters: Array<() => void> = [];
+  /** The child's `initialize` answer, given to every app that attaches. */
+  let initResult: unknown;
+
+  const apps = new Map<number, App>();
+  let appSeq = 0;
 
   const publish = (): void => {
     try {
       writeServiceState(dir, {
         pid: servicePid,
         child: { ...(connection?.pid === undefined ? {} : { pid: connection.pid }), state, restarts, ...(lastExit === undefined ? {} : { lastExit }) },
+        ...(options.socketPath === undefined ? {} : { attached: apps.size }),
       });
     } catch (error) {
       logError(`assistant service: service.json was not written: ${error instanceof Error ? error.message : String(error)}`);
@@ -200,13 +269,14 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   persist();
   publish();
 
-  // Requests the host sent on the current connection.
+  // ---- the connection to the child ----
+
   let seq = 0;
-  const waits = new Map<string, (frame: Frame) => void>();
-  const send = (frame: Frame): void => {
+  const waits = new Map<string, (frame: ServiceFrame) => void>();
+  const send = (frame: ServiceFrame): void => {
     connection?.send(JSON.stringify({ jsonrpc: "2.0", ...frame }));
   };
-  const request = (method: string, params: Record<string, unknown>): Promise<Frame> => {
+  const request = (method: string, params: Record<string, unknown>): Promise<ServiceFrame> => {
     seq += 1;
     const id = `svc-${seq}`;
     return new Promise((resolve) => {
@@ -220,36 +290,77 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     for (const resolve of pending) resolve({ error: { code: CONNECTION_LOST, message: why } });
   };
 
+  // ---- apps ----
+
+  /** Requests the child sent that wait for an answer from an app (cards): shown to every ready app, first answer wins. */
+  const openRequests = new Map<string, ServiceFrame>();
+  /** Frames from apps that came while no child was ready: run once one is. */
+  let held: Array<() => void> = [];
+  /** Reloads run one at a time, so a replay goes to the one app that asked for it. */
+  let loadingFor: number | undefined;
+  const loadQueue: Array<() => void> = [];
+
+  const toApp = (no: number, frame: ServiceFrame): void => {
+    apps.get(no)?.out.send({ jsonrpc: "2.0", ...frame });
+  };
+  const toApps = (frame: ServiceFrame, filter: (app: App) => boolean = () => true): void => {
+    for (const app of apps.values()) if (filter(app)) app.out.send({ jsonrpc: "2.0", ...frame });
+  };
+  /** A card is gone: every app drops it. */
+  const withdrawRequest = (requestId: string, except?: number): void => {
+    if (!openRequests.delete(requestId)) return;
+    toApps({ method: ACP_CANCEL_REQUEST_METHOD, params: { requestId } }, (app) => app.no !== except && app.ready);
+  };
+  const whenReady = (work: () => void): void => {
+    if (ready) work();
+    else held.push(work);
+  };
+  const nextLoad = (): void => {
+    if (loadingFor !== undefined) return;
+    loadQueue.shift()?.();
+  };
+
+  // ---- the queue ----
+
   const settleIdle = (): void => {
-    if (!ready || chat.running !== undefined || chat.queue.length > 0) return;
+    if (!ready || turnRunning || queue.length > 0) return;
     const waiters = idleWaiters;
     idleWaiters = [];
     for (const resolve of waiters) resolve();
   };
 
   const drain = (): void => {
-    if (!ready || chat.running !== undefined || stopping.signal.aborted || chat.sessionId === undefined) return;
-    const text = chat.queue.shift();
-    if (text === undefined) {
+    if (!ready || turnRunning || stopping.signal.aborted || chat.sessionId === undefined) return;
+    const turn = queue.shift();
+    if (turn === undefined) {
       settleIdle();
       return;
     }
-    // At most once: the text is the running one from here, and a run that ends inside it does not run it again.
-    chat.running = text;
+    turnRunning = true;
+    // At most once: a Telegram text is the running one from here, and a run that ends inside it does not run it again.
+    if (turn.from === undefined) chat.running = turn.text;
     persist();
     const sessionId = chat.sessionId;
-    void request(ACP_AGENT_METHODS.sessionPrompt, {
-      sessionId,
-      prompt: [{ type: "text", text }],
-      // A turn nobody watches in an app: a card in it waits the permission/question wait, then is declined (ADR-0002, 2).
-      _meta: { keryx: { unwatched: true } },
-    }).then((reply) => {
-      // A stop leaves the running text in the file: the next start tells the owner it was dropped.
+    // The apps that did not type it are shown the line that began the turn.
+    if (turn.text !== "") {
+      toApps(
+        { method: ACP_CLIENT_METHODS.sessionUpdate, params: { sessionId, update: { sessionUpdate: "user_message_chunk", content: { type: "text", text: turn.text } } } },
+        (app) => app.no !== turn.from?.app,
+      );
+    }
+    const params =
+      turn.from === undefined
+        ? // A turn nobody watches in an app: a card in it waits the permission/question wait, then is declined (ADR-0002, 2).
+          { sessionId, prompt: [{ type: "text", text: turn.text }], _meta: { keryx: { unwatched: true } } }
+        : { ...turn.from.params, sessionId };
+    void request(ACP_AGENT_METHODS.sessionPrompt, params).then((reply) => {
+      turnRunning = false;
+      // A stop leaves a Telegram turn's text in the file: the next start tells the owner it was dropped.
       if (stopping.signal.aborted) return;
       const condition = (reply.error?.data as { condition?: unknown } | undefined)?.condition;
       if (condition === "session-busy") {
-        // A turn the server started itself (a project's reply) holds the session: this text goes first once it ends.
-        chat.queue.unshift(text);
+        // A turn the server started itself (a project's reply) holds the session: this one goes first once it ends.
+        queue.unshift(turn);
         delete chat.running;
         persist();
         busyTimer = setTimeout(drain, options.busyRetryMs ?? DEFAULT_BUSY_RETRY_MS);
@@ -258,53 +369,108 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       }
       delete chat.running;
       persist();
-      if (reply.error?.code === CONNECTION_LOST) {
-        tellOwner(interruptedNote(text));
+      if (turn.from !== undefined) {
+        toApp(turn.from.app, { ...reply, id: turn.from.id });
+      } else if (reply.error?.code === CONNECTION_LOST) {
+        tellOwner(interruptedNote(turn.text));
         event("turn-interrupted", "child ended");
       } else if (reply.error !== undefined) {
-        tellOwner(`⚠️ The assistant could not take "${quoteOf(text)}": ${reply.error.message}`);
+        tellOwner(`⚠️ The assistant could not take "${quoteOf(turn.text)}": ${reply.error.message}`);
         event("turn-refused", reply.error.message);
       }
       drain();
     });
   };
 
-  const enqueue = (text: string): void => {
-    if (text.trim() === "") return;
-    chat.queue.push(text);
+  const enqueue = (turn: Turn): void => {
+    if (turn.from === undefined && turn.text.trim() === "") return;
+    queue.push(turn);
     persist();
     drain();
   };
 
-  /** One frame from the child. */
-  const onFrame = (frame: Frame): void => {
-    const isResponse = frame.method === undefined && frame.id !== undefined && frame.id !== null;
-    if (isResponse) {
-      const resolve = waits.get(String(frame.id));
-      if (resolve !== undefined) {
-        waits.delete(String(frame.id));
-        resolve(frame);
+  // ---- frames from the child ----
+
+  /** Responses to requests apps made, by the id the host gave them. */
+  const forwarded = new Map<string, { app: number; id: Id; load: boolean }>();
+
+  const onFrame = (frame: ServiceFrame): void => {
+    if (isResponse(frame)) {
+      const key = String(frame.id);
+      const own = waits.get(key);
+      if (own !== undefined) {
+        waits.delete(key);
+        own(frame);
+        return;
       }
+      const route = forwarded.get(key);
+      if (route === undefined) return;
+      forwarded.delete(key);
+      if (!route.load) {
+        toApp(route.app, { ...frame, id: route.id });
+        return;
+      }
+      // A reload answered: the app's session is open; it is answered with the hosted id and shown the open cards.
+      loadingFor = undefined;
+      const app = apps.get(route.app);
+      if (app !== undefined) {
+        const result = frame.result === undefined ? undefined : { ...(frame.result as Record<string, unknown>), sessionId: chat.sessionId };
+        toApp(route.app, { ...frame, id: route.id, ...(result === undefined ? {} : { result }) });
+        if (frame.error === undefined) {
+          app.ready = true;
+          for (const open of openRequests.values()) toApp(route.app, open);
+        }
+      }
+      nextLoad();
       return;
     }
-    if (frame.method === undefined || frame.id === undefined || frame.id === null) return; // a notification: nobody renders it
-    if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming) {
-      send({ id: frame.id, result: { accepted: true } });
-      enqueue(typeof frame.params?.["text"] === "string" ? frame.params["text"] : "");
+    if (isRequest(frame)) {
+      if (frame.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming) {
+        send({ id: frame.id, result: { accepted: true } });
+        enqueue({ text: typeof frame.params?.["text"] === "string" ? frame.params["text"] : "" });
+        return;
+      }
+      const card = frame.method === ACP_CLIENT_METHODS.sessionRequestPermission || frame.method === KERYX_ACP_EXTENSION_METHODS.askUser;
+      // A card waits for an app or for Telegram: with no app attached it stays open, and the relay leg posts it to
+      // Telegram, or its wait runs out. Anything else needs an app; with none, it is refused.
+      if (!card && ![...apps.values()].some((app) => app.ready)) {
+        send({ id: frame.id, error: { code: METHOD_NOT_FOUND, message: `${frame.method}: no app is attached to the assistant service` } });
+        return;
+      }
+      openRequests.set(String(frame.id), frame);
+      toApps(frame, (app) => app.ready);
       return;
     }
-    // A permission or a question of the chat: left open. The relay leg brings it to Telegram, or its wait runs out.
-    if (frame.method === ACP_CLIENT_METHODS.sessionRequestPermission || frame.method === KERYX_ACP_EXTENSION_METHODS.askUser) return;
-    send({ id: frame.id, error: { code: -32601, message: `${frame.method}: no app is attached to the assistant service` } });
+    // A notification. A settled or cancelled request is no longer shown to an app that attaches later.
+    if (frame.method === ACP_CANCEL_REQUEST_METHOD) openRequests.delete(String(frame.params?.["requestId"] ?? ""));
+    const update = frame.params?.["update"] as { sessionUpdate?: string; requestId?: unknown } | undefined;
+    if (update?.sessionUpdate === KERYX_REQUEST_UPDATE && typeof update.requestId === "string") openRequests.delete(update.requestId);
+    // A replay is for the app that reloads; the host's own load (a new child) is shown to nobody.
+    if (isReplay(frame)) {
+      if (loadingFor !== undefined) toApp(loadingFor, frame);
+      return;
+    }
+    toApps(frame);
+  };
+
+  /** The child ended: what apps were waiting on is answered or withdrawn. */
+  const childGone = (why: string): void => {
+    for (const route of forwarded.values()) toApp(route.app, { id: route.id, error: { code: CONNECTION_LOST, message: why } });
+    forwarded.clear();
+    loadingFor = undefined;
+    loadQueue.length = 0;
+    // The cards of the ended child are gone. An app whose session was open keeps it: the next child loads the same
+    // session, and the app goes on getting its updates and cards.
+    for (const requestId of [...openRequests.keys()]) withdrawRequest(requestId);
   };
 
   const readLines = async (conn: ChatConnection): Promise<void> => {
     try {
       for await (const line of conn.lines) {
         if (line.trim() === "") continue;
-        let frame: Frame;
+        let frame: ServiceFrame;
         try {
-          frame = JSON.parse(line) as Frame;
+          frame = JSON.parse(line) as ServiceFrame;
         } catch {
           logError(`assistant service: unreadable line from the chat process: ${line.slice(0, 120)}`);
           continue;
@@ -323,6 +489,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       clientCapabilities: { _meta: { keryx: { assistantIncoming: true, askUser: true, [ASSISTANT_SERVICE_CAPABILITY]: true } } },
     });
     if (init.error !== undefined) throw new Error(`initialize: ${init.error.message}`);
+    initResult = init.result;
     if (chat.sessionId !== undefined) {
       const loaded = await request(ACP_AGENT_METHODS.sessionLoad, { sessionId: chat.sessionId, cwd: options.cwd, mcpServers: [] });
       if (loaded.error === undefined) return;
@@ -357,6 +524,9 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       state = "running";
       publish();
       event("child-ready", `${conn.pid ?? "?"} session ${chat.sessionId ?? "?"}`);
+      const waiting = held;
+      held = [];
+      for (const work of waiting) work();
       drain();
     } catch (error) {
       logError(`assistant service: the chat process could not start: ${error instanceof Error ? error.message : String(error)}`);
@@ -368,6 +538,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     lastExit = await conn.exited;
     ready = false;
     failWaits(`the chat process ended (${lastExit})`);
+    childGone(`the assistant's chat process ended (${lastExit}); it is starting again`);
     await reading;
     connection = undefined;
     if (!stopping.signal.aborted) event("child-exited", lastExit);
@@ -405,24 +576,190 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     }
   })();
 
+  /** An app's frame, once a child is ready. */
+  const fromApp = (app: App, frame: ServiceFrame): void => {
+    const no = app.no;
+    if (isRequest(frame)) {
+      const forward = (method: string, params: Record<string, unknown> | undefined, load = false): void => {
+        seq += 1;
+        const id = `app-${no}-${seq}`;
+        forwarded.set(id, { app: no, id: frame.id as Id, load });
+        send({ id, method, ...(params === undefined ? {} : { params }) });
+      };
+      switch (frame.method) {
+        case ACP_AGENT_METHODS.initialize:
+          toApp(no, { id: frame.id, result: initResult });
+          return;
+        case ACP_AGENT_METHODS.sessionNew:
+        case ACP_AGENT_METHODS.sessionLoad: {
+          // There is one chat. "A new session" opens it; a load of another id is a session the service does not host,
+          // so the app opens "a new" one, which is this chat, and keeps its id from then on.
+          const asked = frame.params?.["sessionId"];
+          if (frame.method === ACP_AGENT_METHODS.sessionLoad && asked !== chat.sessionId) {
+            toApp(no, { id: frame.id, error: { code: UNKNOWN_SESSION, message: `Unknown ACP session: ${String(asked)}`, data: { sessionId: asked } } });
+            return;
+          }
+          app.ready = false;
+          loadQueue.push(() => {
+            if (!apps.has(no) || !ready) {
+              nextLoad();
+              return;
+            }
+            loadingFor = no;
+            forward(ACP_AGENT_METHODS.sessionLoad, { sessionId: chat.sessionId, cwd: options.cwd, mcpServers: [] }, true);
+          });
+          nextLoad();
+          return;
+        }
+        case ACP_AGENT_METHODS.sessionPrompt: {
+          const params = { ...(frame.params ?? {}) };
+          // Only the service marks a turn unwatched; an app's prompt is watched by that app.
+          const meta = params["_meta"] as { keryx?: Record<string, unknown> } | undefined;
+          if (meta?.keryx?.["unwatched"] !== undefined) {
+            const { unwatched: _dropped, ...keryx } = meta.keryx;
+            params["_meta"] = { ...meta, keryx };
+          }
+          enqueue({ text: promptText(params["prompt"]), from: { app: no, id: frame.id as Id, params } });
+          return;
+        }
+        default:
+          forward(frame.method as string, frame.params === undefined ? undefined : { ...frame.params, ...("sessionId" in frame.params ? { sessionId: chat.sessionId } : {}) });
+          return;
+      }
+    }
+    if (isResponse(frame)) {
+      // The first answer to a card wins; the other apps drop it. A later answer finds it gone (its card was withdrawn).
+      const key = String(frame.id);
+      if (!openRequests.has(key)) return;
+      openRequests.delete(key);
+      send(frame);
+      toApps({ method: ACP_CANCEL_REQUEST_METHOD, params: { requestId: frame.id } }, (other) => other.no !== no && other.ready);
+      return;
+    }
+    // An app withdrawing a request it made: the child knows it by the id the host gave it.
+    if (frame.method === ACP_CANCEL_REQUEST_METHOD) {
+      const asked = frame.params?.["requestId"];
+      for (const [key, route] of forwarded) {
+        if (route.app === no && route.id === asked) send({ method: ACP_CANCEL_REQUEST_METHOD, params: { requestId: key } });
+      }
+      return;
+    }
+    // A notification (`session/cancel`, Desktop's project list): to the child, on the hosted session.
+    if (typeof frame.method === "string") {
+      send({ method: frame.method, ...(frame.params === undefined ? {} : { params: "sessionId" in frame.params ? { ...frame.params, sessionId: chat.sessionId } : frame.params }) });
+    }
+  };
+
+  const attach = (out: AttachedApp): Attachment => {
+    appSeq += 1;
+    const app: App = { no: appSeq, out, ready: false };
+    apps.set(app.no, app);
+    publish();
+    event("app-attached", `${app.no} (${apps.size} attached)`);
+    return {
+      receive(frame) {
+        if (!apps.has(app.no) || stopping.signal.aborted) return;
+        // `initialize` is answered at once when a child has answered one; anything else waits for a ready child.
+        if (isRequest(frame) && frame.method === ACP_AGENT_METHODS.initialize && initResult !== undefined) {
+          fromApp(app, frame);
+          return;
+        }
+        whenReady(() => {
+          if (apps.has(app.no)) fromApp(app, frame);
+        });
+      },
+      detach() {
+        if (!apps.delete(app.no)) return;
+        // Its prompts still in the queue are dropped (nobody gets their answer); a running one finishes.
+        for (let i = queue.length - 1; i >= 0; i -= 1) if (queue[i]?.from?.app === app.no) queue.splice(i, 1);
+        for (const [key, route] of forwarded) if (route.app === app.no && !route.load) forwarded.delete(key);
+        if (loadingFor === app.no) {
+          loadingFor = undefined;
+          nextLoad();
+        }
+        publish();
+        event("app-detached", `${app.no} (${apps.size} attached)`);
+        settleIdle();
+      },
+    };
+  };
+
+  // ---- the socket apps attach on ----
+
+  let listener: Server | undefined;
+  const sockets = new Set<Socket>();
+  if (options.socketPath !== undefined) {
+    const socketPath = options.socketPath;
+    ensureAssistantDir(dir);
+    // A socket a service that died left behind: only one service runs (the assistant lock), so it is stale.
+    rmSync(socketPath, { force: true });
+    listener = createServer((socket) => {
+      sockets.add(socket);
+      const attachment = attach({ send: (frame) => socket.write(`${JSON.stringify(frame)}\n`) });
+      let buffered = "";
+      socket.setEncoding("utf8");
+      socket.on("data", (chunk: string) => {
+        buffered += chunk;
+        let newline = buffered.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffered.slice(0, newline).trim();
+          buffered = buffered.slice(newline + 1);
+          if (line !== "") {
+            try {
+              attachment.receive(JSON.parse(line) as ServiceFrame);
+            } catch {
+              logError(`assistant service: unreadable line from an attached app: ${line.slice(0, 120)}`);
+            }
+          }
+          newline = buffered.indexOf("\n");
+        }
+      });
+      const gone = (): void => {
+        sockets.delete(socket);
+        attachment.detach();
+      };
+      socket.on("close", gone);
+      socket.on("error", gone);
+    });
+    listener.on("error", (error) => logError(`assistant service: the attach socket failed: ${error.message}`));
+    listener.listen(socketPath, () => {
+      try {
+        chmodSync(socketPath, 0o600);
+      } catch (error) {
+        logError(`assistant service: the attach socket's mode was not set: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      event("listening", socketPath);
+    });
+  }
+
   return {
     status: () => ({
       state,
       restarts,
+      attached: apps.size,
       ...(connection?.pid === undefined ? {} : { childPid: connection.pid }),
       ...(chat.sessionId === undefined ? {} : { sessionId: chat.sessionId }),
       ...(lastExit === undefined ? {} : { lastExit }),
     }),
-    queued: () => [...chat.queue],
+    queued: () => queue.map((turn) => turn.text),
     idle: () =>
       new Promise((resolve) => {
         idleWaiters.push(resolve);
         settleIdle();
       }),
+    attach,
     async stop() {
       if (stopping.signal.aborted) return;
       stopping.abort();
       clearTimeout(busyTimer);
+      if (listener !== undefined) {
+        const closing = listener;
+        await new Promise<void>((resolve) => {
+          closing.close(() => resolve());
+          for (const socket of sockets) socket.destroy();
+        });
+        if (options.socketPath !== undefined) rmSync(options.socketPath, { force: true });
+      }
       const conn = connection;
       if (conn !== undefined) {
         conn.terminate();
@@ -488,4 +825,3 @@ export function spawnChatChild(options: { argv: readonly string[]; env?: Record<
     kill: () => proc.kill("SIGKILL"),
   };
 }
-

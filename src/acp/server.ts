@@ -518,6 +518,26 @@ function finishReasonToStopReason(finishReason: AgentFinishReason | undefined): 
   }
 }
 
+/**
+ * The turn slots of a connection, with a hook on every slot taken and released: the assistant service's turn capture
+ * (ADR-0002, slice 2) follows them without touching the places that take a slot.
+ */
+class TurnSlots<V> extends Map<string, V> {
+  onTake: ((sessionId: string) => void) | undefined;
+  onRelease: ((sessionId: string) => void) | undefined;
+  override set(sessionId: string, slot: V): this {
+    this.onTake?.(sessionId);
+    return super.set(sessionId, slot);
+  }
+  override delete(sessionId: string): boolean {
+    this.onRelease?.(sessionId);
+    return super.delete(sessionId);
+  }
+}
+
+/** The most updates of one running turn kept for a client that attaches to the assistant service during it. */
+const TURN_CAPTURE_MAX_UPDATES = 5_000;
+
 function refuse(error: JsonRpcErrorObject): never {
   throw new AcpError(error.code, error.message, error.data);
 }
@@ -691,8 +711,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** Closes started by an unbind, awaited at connection close with the rest. */
   const retiring: Promise<void>[] = [];
 
+  /**
+   * Assistant service (ADR-0002, slice 2): the client is the service, which hands this one connection to every app that
+   * attaches to it. Only then is a running turn captured, a held session's reload allowed while it runs, and a replay
+   * marked; any other client sees none of it.
+   */
+  const servesAssistantService = (): boolean =>
+    profile === "assistant" && (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true;
+  /** The running turn of a session, as an app attaching mid-turn is shown it: where history stood, and what it streamed. */
+  const turnCaptures = new Map<string, { historyLength: number; updates: AcpSessionUpdate[]; dropped: number }>();
+  /** Set while a reload replays: the updates sent are marked `_meta.keryx.replay` for the service to route. */
+  let replaying = false;
+  const markedReplay = (update: AcpSessionUpdate): AcpSessionUpdate => {
+    const meta = (update as { _meta?: Record<string, unknown> })._meta;
+    const keryx = meta?.["keryx"] as Record<string, unknown> | undefined;
+    return { ...update, _meta: { ...meta, keryx: { ...keryx, replay: true } } } as AcpSessionUpdate;
+  };
   const sendUpdate = (sessionId: string, update: AcpSessionUpdate): void => {
-    const notification: AcpSessionNotification = { sessionId, update };
+    const capture = replaying ? undefined : turnCaptures.get(sessionId);
+    if (capture !== undefined) {
+      if (capture.updates.length < TURN_CAPTURE_MAX_UPDATES) capture.updates.push(update);
+      else capture.dropped += 1;
+    }
+    const notification: AcpSessionNotification = { sessionId, update: replaying ? markedReplay(update) : update };
     writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, notification));
   };
 
@@ -779,7 +820,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     permissionWait?: { readonly ms: number; readonly timedOut: (subject: string, kind?: "permission" | "question") => void };
   }
   const sideQuestions = new SideQuestions();
-  const activeTurns = new Map<string, AcpActiveTurn>();
+  const activeTurns = new TurnSlots<AcpActiveTurn>();
+  activeTurns.onTake = (sessionId) => {
+    if (servesAssistantService()) turnCaptures.set(sessionId, { historyLength: registry.get(sessionId)?.history.length ?? 0, updates: [], dropped: 0 });
+  };
+  activeTurns.onRelease = (sessionId) => turnCaptures.delete(sessionId);
 
   /** Who started a turn, when it was not the client's own `session/prompt`. */
   type PromptOrigin =
@@ -3962,6 +4007,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       hubTurnId,
     };
     activeTurns.set(sessionId, turn);
+    // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
+    // shown the line that began it with the rest of the turn.
+    if (telegram === undefined && hubText === undefined && projectReply === undefined) {
+      turnCaptures.get(sessionId)?.updates.push({ sessionUpdate: "user_message_chunk", content: textBlock(renderAcpPrompt(promptField).text) });
+    }
     let timedOut = false;
     const expire = () => {
       if (activeTurns.get(sessionId) !== turn || turn.cancelled) return;
@@ -4609,6 +4659,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    *                  `user_message_chunk` with exactly that text, whose header
    *                  says it is not the person's, and it starts no turn.
    */
+  /** Runs a replay; on the assistant service's connection its updates are marked `_meta.keryx.replay`. */
+  function replayMarked(replay: () => void): void {
+    replaying = servesAssistantService();
+    try {
+      replay();
+    } finally {
+      replaying = false;
+    }
+  }
+
   function replayHistory(sessionId: string, history: readonly NormalizedMessage[]): void {
     let parentTurn = 0;
     for (const message of history) {
@@ -4723,7 +4783,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // second prompt is (`refuseIfBusy`), and before `registry.load` does any
     // work. The shell profile keeps a held session's entry, but a replay beside
     // a running turn would still interleave with it.
-    refuseIfBusy(ACP_AGENT_METHODS.sessionLoad, sessionId);
+    // The assistant service's connection (ADR-0002, slice 2): an app attaching during a turn reloads the held session
+    // and is shown the turn so far (`loadHeldSession`); the running turn's history is not replaced.
+    const attachDuringTurn = shellProfile && turnCaptures.has(sessionId) && registry.get(sessionId) !== undefined;
+    if (!attachDuringTurn) refuseIfBusy(ACP_AGENT_METHODS.sessionLoad, sessionId);
     const method = ACP_AGENT_METHODS.sessionLoad;
     if (shellProfile) {
       refuseIfOpening(method, sessionId);
@@ -4778,7 +4841,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return withSessionWork(sessionId, async () => {
       try {
         // Replay BEFORE responding — the spec's own ordering requirement.
-        replayHistory(sessionId, loaded.history);
+        replayMarked(() => replayHistory(sessionId, loaded.history));
         // Flow 306 (W6, T15): the load REPLACES the registry entry, so it also
         // replaces (or creates, if this connection has never seen this session
         // id) this session's hook runtime — same hazard, same fix, as the MCP
@@ -4836,7 +4899,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     touch(sessionId);
     return withSessionWork(sessionId, async () => {
-      replayHistory(sessionId, state.history);
+      const capture = turnCaptures.get(sessionId);
+      replayMarked(() => {
+        // During a turn (the service's connection only): the history before it, then what the turn streamed so far;
+        // what it streams from here reaches the app live.
+        replayHistory(sessionId, capture === undefined ? state.history : state.history.slice(0, capture.historyLength));
+        for (const update of capture?.updates ?? []) sendUpdate(sessionId, update);
+        if (capture !== undefined && capture.dropped > 0) {
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`\n[${capture.dropped} earlier updates of this turn are not shown]\n`) });
+        }
+      });
       announceCommands(sessionId, requestId);
       bindShellSession(state, requestId, true);
       // A client that reloads a shared session shows the switch as it is.

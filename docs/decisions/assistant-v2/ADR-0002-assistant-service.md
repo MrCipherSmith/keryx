@@ -1,10 +1,11 @@
 # ADR-0002: The assistant daemon hosts the assistant chat (the assistant service)
 
-- **Status:** Accepted for slice 1 (2026-12-20), behind `KERYX_ASSISTANT_SERVICE=1`, off by default. Decisions 1–4 are
-  provisional: they hold for slice 1 and are reviewed before the flag turns on by default.
+- **Status:** Accepted for slices 1 and 2 (2026-12-20), behind `KERYX_ASSISTANT_SERVICE=1`, off by default. Decisions
+  1–4 and 5–12 are provisional: they hold for these slices and are reviewed before the flag turns on by default.
 - **Scope:** `src/acp/assistant-service.ts`, `src/assistant/service-state.ts`, `src/assistant/process.ts` (`chatHost`),
   `src/assistant/callbacks.ts` (`chatService`), `src/acp/server.ts` (service turns are unwatched),
-  `src/commands/assistant.ts` (`assistantServiceHost`), `src/commands/acp.ts` (the Desktop guard)
+  `src/commands/assistant.ts` (`assistantServiceHost`, `keryx assistant attach`), `src/commands/acp.ts` (the Desktop
+  guard), `apps/desktop/src-tauri/src/assistant_chat.rs` (the spawn switch)
 - **Relates to:** assistant v2 PRD P3 (AV-3.1–3.6), Q1 (B′ picked by the owner, 2026-12-20),
   `docs/requirements/assistant-v2/spike-b-daemon-session.md`
 
@@ -58,21 +59,63 @@ polling down with it.
 4. **Project work while Desktop is closed is out of scope for slice 1.** The chat answers what its own tools answer.
    A project session still needs Desktop (or the Hub machine).
 
-### Slice 2: Desktop attach (not in this slice)
+### Slice 2: Desktop attach
 
-- `keryx assistant attach` proxies an ACP client (Desktop) to the service's child, which keeps running when Desktop
-  closes. Desktop then starts `keryx assistant attach` instead of `keryx acp --profile assistant` while the service
-  is on (`apps/desktop/src-tauri/src/assistant_chat.rs`).
-- An attach must be allowed during a running turn (spike B: `server.ts` refuses a `session/load` of a busy session).
-  Questions and approvals go to the attached client first and to Telegram as the fallback, as they do today.
-- `service.json` then lists the attached clients, so `keryx assistant status` can show them.
+- The service listens on a Unix socket, `<config>/assistant/service.sock` (mode 0600, in the owner-only assistant
+  folder). Each connection is one app speaking ACP, newline-delimited, as it would to `keryx acp`. The service
+  removes a stale socket file when it starts and removes its own when it stops.
+- `keryx assistant attach` pipes its stdin and stdout to that socket and does nothing else. It exits 1 with a message
+  when no service listens, and 0 when either side closes.
+- Keryx Desktop's assistant chat starts `keryx assistant attach` (the bundled keryx) instead of
+  `keryx acp --profile assistant` when its login environment has `KERYX_ASSISTANT_SERVICE=1` and the socket exists.
+  Otherwise it starts the chat as before.
+- The service multiplexes the apps onto its one connection to the child:
+  - `initialize` is answered from the child's own answer, so an app sees the chat's real capabilities and profile.
+  - `session/new` opens the hosted session. A `session/load` of the hosted id does the same; a load of any other id
+    gets `-32002` (unknown session), which is what Desktop treats as "gone" before it asks for a new session. The
+    service reloads the hosted session in the child for that app, and the replay goes to that app only. Loads run
+    one at a time.
+  - An app's `session/prompt` joins the service's turn queue behind Telegram's. Its answer goes to that app; the other
+    apps are shown its user line and see the turn's updates live.
+  - Other requests are forwarded with the app's id rewritten, and answered to that app.
+  - The chat's questions and approvals (`session/request_permission`, `_keryx/ask_user`) go to every app that has
+    opened the chat, and to an app that opens it later while they are still open.
+- **Attach during a turn.** A client that declares `assistantService` may reload the held session while a turn runs.
+  The server then replays the history up to that turn and the turn's updates so far (the user line included), marked
+  `_meta.keryx.replay`, instead of refusing the load as busy. Without the capability the load is refused as before.
+  The server keeps a running turn's updates only for that client, up to 5 000 updates per turn; past that the replay
+  says how many were left out.
+- `service.json` gains `attached`, the number of apps connected now.
+
+### Provisional decisions for slice 2
+
+5. **There is one chat.** `session/new` from an attached app opens the hosted session, so Desktop's "New chat" does
+   not start another session while the service is on.
+6. **The service offers the chat its own capability set,** as in slice 1. Desktop's own capabilities (file reads,
+   operator cards, send to project) are not passed to the child, so a project send from the attached Desktop is not
+   available yet. It comes with project work (decision 4).
+7. **Desktop decides from its login environment and the socket,** not from `service.json`. Windows is not supported:
+   Desktop on Windows always starts the chat itself.
+8. **The socket is protected by its file mode only** (0600 in an owner-only folder). There is no peer credential
+   check.
+9. **An app's turn is watched.** It is not marked unwatched, so its questions wait for an answer like a Desktop turn
+   always did. If the app detaches, Telegram is still able to answer them.
+10. **When an app detaches,** its queued prompts are dropped, a running one finishes, and its reply is discarded.
+    Attach and detach never stop the child or end the session.
+11. **A child restart** withdraws the open questions from the apps and fails their requests in flight. The apps stay
+    attached and their next prompt runs on the new child. Only a Telegram turn gets the decision 1 note.
+12. **The first answer wins.** When two apps hold the same question, the first answer is sent to the chat and the
+    other apps get `$/cancel_request`; a late answer is dropped. Between an app and Telegram, the request registry
+    decides, as it does for a Desktop chat today: the Telegram card closes when the app answers, and the app's card is
+    withdrawn when Telegram answers.
 
 ## Consequences
 
 - With the flag off, nothing changes. `chatHost` is not passed, no state files are written, and `serviceOwnsChat` is
   false because there is no `service.json`.
-- With the flag on, the Desktop assistant chat shows the refusal instead of a chat until slice 2 lands. This slice is
-  for Telegram-only use and testing.
+- With the flag on in the daemon but not in Desktop's login environment, Desktop starts its own chat, which refuses to
+  open a session (decision 3) and tells the owner to start Desktop with the flag.
+- `keryx assistant status` does not show the service or its attached apps yet; `service.json` has them.
 - `keryx assistant run --dir <dir>` works with the service only when the folder is named `keryx`: the child finds its
   configuration through `XDG_DATA_HOME`, which is set to the folder's parent. Any other `--dir` logs why and keeps
   the chat in Desktop.
@@ -88,4 +131,14 @@ polling down with it.
 - Scenarios: `test/scenarios/assistant/service.scenario.test.ts` runs the daemon against the fake Bot API with a real
   child process and a replayed model. It covers a message answered with no Desktop, a question answered from
   Telegram, a question expiring at the wait, a child crash mid-question, and a daemon restart that keeps the session.
-- Not verified: live Telegram, a real installed daemon under launchd, and voice messages through the service.
+- Slice 2 unit tests: `src/acp/assistant-service-attach.test.ts` (initialize, open and replay to one app, an app's
+  prompt, attach during a turn with its open question, two apps answering one question, a child restart under an
+  app, and `attachToService` over the real socket), and `src/acp/server-service-turn.test.ts` (a client without the
+  capability is still refused a load during a turn, and its replays are not marked). Desktop:
+  `assistant_chat_attaches_to_the_service_only_with_the_flag_and_a_listening_service` and
+  `assistant_launch_attaches_through_the_bundled_keryx_while_the_service_listens` in `assistant_chat.rs`.
+- Slice 2 scenarios, in the same file, attach over the socket through `attachToService` to a real child: attach during
+  a Telegram turn's question and answer it from the app (the Telegram card closes), answer from Telegram while the app
+  shows the same card (the app's card is withdrawn), and attach and detach between Telegram turns.
+- Not verified: live Telegram, a real installed daemon under launchd, voice messages through the service, and a real
+  Keryx Desktop attached through `keryx assistant attach` and clicked through.

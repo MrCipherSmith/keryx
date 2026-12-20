@@ -4,11 +4,12 @@
 // --profile assistant` as a supervised child and is that child's only client (src/acp/assistant-service.ts). Off by
 // default; with the flag off none of these files is written and nothing reads them to any effect.
 //
-// Two files in the assistant directory:
+// Three files in the assistant directory:
 //
-//   service.json       { pid, child?: { pid, state, restarts, lastExit? } }  written by the service, read by
-//                      `keryx acp --profile assistant` to refuse a chat Desktop spawned while the service owns it
+//   service.json       { pid, child?: { pid, state, restarts, lastExit? }, attached? }  written by the service, read
+//                      by `keryx acp --profile assistant` to refuse a chat Desktop spawned while the service owns it
 //   service-chat.json  { sessionId, queue: [text...], running?: text }  the hosted session and its turn queue
+//   service.sock       the socket apps attach on (`keryx assistant attach`, slice 2), owner-only
 //
 // This module knows no ACP: the host lives in src/acp, the daemon only gets a `chatHost` to start and stop.
 
@@ -36,6 +37,13 @@ export function serviceChatPath(dir?: string): string {
   return path.join(assistantDirPath(dir), SERVICE_CHAT_FILE);
 }
 
+export const SERVICE_SOCKET_FILE = "service.sock";
+
+/** The Unix socket apps attach to the service on (ADR-0002, slice 2). */
+export function serviceSocketPath(dir?: string): string {
+  return path.join(assistantDirPath(dir), SERVICE_SOCKET_FILE);
+}
+
 export type ServiceChildState = "starting" | "running" | "restarting" | "waiting-for-desktop-chat" | "stopped";
 
 export interface ServiceState {
@@ -48,6 +56,8 @@ export interface ServiceState {
     /** How the last child ended: its exit code, or the signal that ended it. */
     readonly lastExit?: string;
   };
+  /** How many apps are attached to the service now (slice 2). */
+  readonly attached?: number;
 }
 
 export function writeServiceState(dir: string | undefined, state: ServiceState): void {
@@ -78,7 +88,7 @@ export function removeServiceState(dir: string | undefined, pid: number): void {
 
 /** The refusal a chat that Desktop spawned gets while the service owns the assistant chat. */
 export const SERVICE_OWNS_CHAT =
-  "The assistant chat runs in the assistant service (KERYX_ASSISTANT_SERVICE=1), so it cannot be opened here. Write to it in Telegram; attaching Keryx Desktop to the service comes in a later release.";
+  "The assistant chat runs in the assistant service (KERYX_ASSISTANT_SERVICE=1), so this app opens it through the service: start it with KERYX_ASSISTANT_SERVICE=1 in its environment, or write to the assistant in Telegram.";
 
 /**
  * The variable the service sets for its chat child: the service's pid. It survives the CLI's own re-exec (a child
