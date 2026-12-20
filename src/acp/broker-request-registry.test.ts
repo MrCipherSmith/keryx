@@ -96,9 +96,10 @@ describe("flag on: the broker row is one projection of the session's record", ()
       await handler.handle([press(api, "allow", row.id, { messageId })]);
       await h.waitFor((f) => f.id === turn);
 
-      expect(journal(dir).get(record!.id)?.history.map((e) => [e.to, e.by, e.where])).toEqual([
-        ["open", "keryx", "project-session"],
-        ["answered", "owner", "telegram"],
+      expect(journal(dir).get(record!.id)?.history.map((e) => [e.to, e.by, e.where, e.decision])).toEqual([
+        ["open", "keryx", "project-session", undefined],
+        // Slice 5: the record names what the press decided.
+        ["answered", "owner", "telegram", "allow"],
       ]);
       // Desktop hears one settled event for its card (and ACP's own cancel), nothing else.
       expect(registryUpdates(h)).toHaveLength(1);
@@ -123,21 +124,48 @@ describe("flag on: the broker row is one projection of the session's record", ()
       await h.waitFor((f) => f.id === turn);
       await until(() => (requestStatus(row.id, dir).ok && (requestStatus(row.id, dir) as { status: string }).status !== "pending" ? true : undefined), "the row's close");
       const record = journal(dir).get(row.registryId!);
-      expect(record?.history.map((e) => [e.to, e.by, e.where])).toEqual([
-        ["open", "keryx", "project-session"],
-        ["answered", "owner", "desktop"],
+      expect(record?.history.map((e) => [e.to, e.by, e.where, e.decision])).toEqual([
+        ["open", "keryx", "project-session", undefined],
+        ["answered", "owner", "desktop", "allow"],
       ]);
 
       expect((await handler.sweep()).settledInChat).toEqual([row.id]);
       const card = api.message(messageId);
       expect(card?.inlineKeyboard).toBeUndefined();
-      expect(card?.text).toContain("Answered in Keryx Desktop");
+      // Slice 5 (live test 2026-12-20): the card says what Desktop decided, not only that it answered.
+      expect(card?.text).toContain("Allowed in Keryx Desktop");
+      expect(card?.text).not.toContain("Answered in Keryx Desktop");
 
       await handler.handle([press(api, "allow", row.id, { messageId })]);
-      expect(api.answeredCallbacks.at(-1)?.text).toMatch(/^Already answered in Keryx Desktop \(\d\d:\d\d UTC\)\. Your answer was not delivered\.$/);
+      expect(api.answeredCallbacks.at(-1)?.text).toMatch(/^Already allowed in Keryx Desktop \(\d\d:\d\d UTC\)\. Your answer was not delivered\.$/);
       // The press changed nothing: the row stays closed by its session, the record keeps its one transition.
       expect(requestStatus(row.id, dir)).toMatchObject({ status: "dropped" });
       expect(journal(dir).get(row.registryId!)?.history).toHaveLength(2);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("denied in Desktop (slice 5): the record says deny and the Telegram card reads Denied in Keryx Desktop", async () => {
+    const { h, dir } = relayHarness();
+    const api = new FakeBotApi();
+    try {
+      const { turn, ask, row, messageId } = await askedAndPosted(h, dir, api);
+      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS });
+      await handler.sweep();
+
+      h.respond(ask.id as string, { result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+      await h.waitFor((f) => f.id === turn);
+      await until(() => (requestStatus(row.id, dir).ok && (requestStatus(row.id, dir) as { status: string }).status !== "pending" ? true : undefined), "the row's close");
+      expect(journal(dir).get(row.registryId!)?.history.at(-1)).toMatchObject({ to: "answered", by: "owner", where: "desktop", decision: "deny" });
+
+      expect((await handler.sweep()).settledInChat).toEqual([row.id]);
+      const card = api.message(messageId);
+      expect(card?.text).toContain("❌ <b>Denied in Keryx Desktop</b>");
+      expect(card?.text).not.toContain("Allowed");
+
+      await handler.handle([press(api, "allow", row.id, { messageId })]);
+      expect(api.answeredCallbacks.at(-1)?.text).toMatch(/^Already denied in Keryx Desktop \(\d\d:\d\d UTC\)\. Your answer was not delivered\.$/);
     } finally {
       await h.end();
     }

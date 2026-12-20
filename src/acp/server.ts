@@ -443,6 +443,8 @@ const SHUTDOWN_TURN_GRACE_MS = 2_000;
 
 /** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
 const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
+/** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
+const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 
 /**
  * Shell profile: the most sessions one connection holds before an idle one is
@@ -1166,7 +1168,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
    * Returns false, and tells nobody, when the request is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string }): boolean {
+  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
     // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
     if (requestBridge?.tracks(requestId) === true) {
       if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
@@ -1182,10 +1184,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * How a request closed by a projected decision is recorded (registry only): answered by the owner where they gave the
    * answer (Telegram, the Hub), or by the assistant; with no answer, withdrawn by keryx, naming whether the wait ran out.
    */
-  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor): Parameters<typeof closeClientRequest>[3] {
+  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): Parameters<typeof closeClientRequest>[3] {
+    // The option a remote permission answer picked: the record names the decision it made (slice 5).
+    const picked = optionId === undefined ? {} : { optionId };
     // An answer that came through the assistant's broker names where it was given (Telegram, Desktop, the chat).
-    if (source === "assistant") return { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) };
-    if (source !== undefined) return { to: "answered", by: "owner", where: source };
+    if (source === "assistant") return { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }), ...picked };
+    if (source !== undefined) return { to: "answered", by: "owner", where: source, ...picked };
     if (kind === "expired") return deadlineSettled("the decision wait timed out");
     return { to: "withdrawn", by: "keryx", where: "keryx", reason: turnCancelled ? "the turn was cancelled" : "the decision was cancelled" };
   }
@@ -1196,8 +1200,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** Registry only: one open record for the `session/request_permission` `requestId` raised for `toolCall`. */
-  function openPermissionRecord(sessionId: string, requestId: string, toolCall: AcpRequestPermissionRequest["toolCall"]): void {
-    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId));
+  function openPermissionRecord(sessionId: string, requestId: string, request: Pick<AcpRequestPermissionRequest, "toolCall" | "options">): void {
+    const { toolCall } = request;
+    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
   }
 
   /**
@@ -1208,7 +1213,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, request, (id) => {
       requestId = id;
-      openPermissionRecord(sessionId, id, request.toolCall);
+      openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
     if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
@@ -2116,8 +2121,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
-              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, ask.toolCall); });
-              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, params); });
+              // The record is written once the race has claimed (or refused) this outcome: `desktopSettled` below.
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
               if (outcome.kind === "error" && telegramPrompt === undefined) {
                 clientAnswersPermissions = false;
@@ -2125,8 +2130,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               }
               return outcome;
             },
-            cancelDesktop: (settledBy, kind) => {
-              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker));
+            cancelDesktop: (settledBy, kind, optionId) => {
+              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+            },
+            // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
+            desktopSettled: (outcome, used) => {
+              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
@@ -2151,7 +2160,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           requestId = id;
           own.requestId = id;
           turn.permissionRequestIds.add(id);
-          openPermissionRecord(sessionId, id, ask.toolCall);
+          openPermissionRecord(sessionId, id, params);
         },
       );
       if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);

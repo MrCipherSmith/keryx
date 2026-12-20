@@ -134,6 +134,26 @@ describe("state machine", () => {
   });
 });
 
+describe("the decision of an answered permission (slice 5)", () => {
+  test("an answered permission keeps its decision through the journal; other transitions never carry one", () => {
+    const { store, registry } = fresh();
+    const allowed = registry.open({ source, kind: "permission", permission: { title: "shell_exec" } });
+    const cancelled = registry.open({ source, kind: "permission", permission: { title: "write_file" } });
+    expect(registry.settle(allowed.id, "answered", { by: "owner", where: "desktop", decision: "allow" }).ok).toBe(true);
+    expect(registry.settle(cancelled.id, "withdrawn", { by: "keryx", where: "keryx", decision: "deny" }).ok).toBe(true);
+    expect(registry.get(allowed.id)?.history.at(-1)?.decision).toBe("allow");
+    expect(registry.get(cancelled.id)?.history.at(-1)?.decision).toBeUndefined();
+
+    const reloaded = RequestRegistry.load(memoryRequestStore([...store.lines]), { owner: "200/b" }).registry;
+    expect(reloaded.get(allowed.id)?.history.at(-1)).toMatchObject({ to: "answered", where: "desktop", decision: "allow" });
+    // A line with a decision it does not know is read without one.
+    const odd = store.lines.at(-2)!.replace('"decision":"allow"', '"decision":"maybe"');
+    const tolerant = RequestRegistry.load(memoryRequestStore([store.lines[0]!, odd]), { owner: "300/c" }).registry;
+    expect(tolerant.get(allowed.id)?.history.at(-1)?.decision).toBeUndefined();
+    expect(tolerant.get(allowed.id)?.state).toBe("answered");
+  });
+});
+
 describe("journal replay", () => {
   test("open records stay open and answerable after a reload; settled ones keep their history", () => {
     const first = fresh();

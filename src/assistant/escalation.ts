@@ -841,6 +841,9 @@ function outcomeOf(label: string, closing: string): { icon: string; word: string
   if (label === "Expired") return { icon: "⏰", word: "Expired" };
   // The words a registry record gives (registry-closure.ts): the place is in the label itself.
   if (label.startsWith("Answered in ")) return { icon: "↩️", word: label };
+  // A permission record names its decision (slice 5): "Allowed in Keryx Desktop", "Denied in Telegram".
+  if (label.startsWith("Allowed in ")) return { icon: "✅", word: label };
+  if (label.startsWith("Denied in ")) return { icon: "❌", word: label };
   if (label === "Closed without an answer") return { icon: "⏹️", word: label };
   if (label === "Answered") {
     if (/^allowed by you/.test(closing)) return { icon: "✅", word: "Allowed" };
