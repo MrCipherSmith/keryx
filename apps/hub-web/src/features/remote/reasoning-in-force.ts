@@ -43,7 +43,8 @@ export function useReasoningInForce(record: Control['SessionRecord'], control: C
   const entries = catalogue.data?.entries;
   const entry = Array.isArray(entries) ? entries.find((item) => item.commandName === 'reasoning.show') : undefined;
   const configVersion = record.config.configVersion;
-  const reading = action.isPending || outcome?.status === 'queued';
+  // A queued read is on its way until the machine answers it, or until the Hub can no longer tell us (the follow failed).
+  const reading = action.isPending || (outcome?.status === 'queued' && !observed.error);
   const canRead = control.active && control.binding !== null && entry?.availability === 'available' && catalogue.data !== undefined && !reading;
   function read() {
     const binding = control.binding;
@@ -58,8 +59,8 @@ export function useReasoningInForce(record: Control['SessionRecord'], control: C
     if (reading) return { state: 'reading' };
     if (!control.active) return { state: 'no-control' };
     if (action.error) return { state: 'failed', error: action.error, code: null };
-    if (outcome !== undefined && outcome.status !== 'applied' && outcome.status !== 'confirmation-required') return { state: 'failed', error: null, code: outcome.errorCode ?? outcome.status };
     if (observed.error) return { state: 'failed', error: observed.error, code: null };
+    if (outcome !== undefined && outcome.status !== 'applied' && outcome.status !== 'confirmation-required') return { state: 'failed', error: null, code: outcome.errorCode ?? outcome.status };
     if (shown !== undefined) return { state: 'outdated' };
     if (outcome?.status === 'applied') return { state: 'failed', error: null, code: 'invalid-result' };
     return { state: 'unread' };

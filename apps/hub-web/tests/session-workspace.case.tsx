@@ -319,7 +319,10 @@ test("claiming control and the header model switch send no session command; the 
   const model = screen.getByLabelText("Model");
   await waitFor(() => expect(model).toBeEnabled());
   await screen.findByRole("option", { name: "local-provider / other" });
-  await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+  // Settings reads its catalogue and routing on mount: wait until nothing is in flight, then nothing may have been sent.
+  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
   expect(calls.filter((call) => call.path.endsWith("/commands/invoke"))).toEqual([]);
   fireEvent.change(model, { target: { value: "other" } });
   await waitFor(() => expect(calls.some((call) => call.path.endsWith("/config"))).toBe(true));
