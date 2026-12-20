@@ -9,17 +9,38 @@
   "id": "554",
   "slug": "av2-p4-subagent-audit",
   "title": "Assistant v2 P4 slice 2: audit subagents' shell_exec",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T16:59:35.871Z",
-  "updatedAt": "2026-12-20T17:01:36.316Z",
+  "updatedAt": "2026-12-20T17:19:54.978Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T17:19:50.793Z",
+      "note": "verified locally 2026-12-20; see PR #1669 Tests"
+    },
+    "AC2": {
+      "at": "2026-12-20T17:19:51.152Z",
+      "note": "verified locally 2026-12-20; see PR #1669 Tests"
+    },
+    "AC3": {
+      "at": "2026-12-20T17:19:51.519Z",
+      "note": "verified locally 2026-12-20; see PR #1669 Tests"
+    },
+    "AC4": {
+      "at": "2026-12-20T17:19:51.891Z",
+      "note": "verified locally 2026-12-20; see PR #1669 Tests"
+    },
+    "AC5": {
+      "at": "2026-12-20T17:19:52.245Z",
+      "note": "verified locally 2026-12-20; see PR #1669 Tests"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "1669"
   },
   "baseBranch": "main",
   "owner": {
@@ -34,7 +55,7 @@
       "title": "Collect remaining context",
       "kind": "context",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -42,14 +63,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T2",
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -57,14 +79,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
       "title": "Add/adjust tests and make them pass",
       "kind": "test",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -72,14 +95,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T4",
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 0,
@@ -87,7 +111,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -103,6 +128,56 @@
     {
       "at": "2026-12-20T17:01:36.316Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-20T17:19:49.402Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T17:19:49.755Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T17:19:50.095Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T17:19:50.439Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T17:19:50.793Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: verified locally 2026-12-20; see PR #1669 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:19:51.152Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: verified locally 2026-12-20; see PR #1669 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:19:51.519Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: verified locally 2026-12-20; see PR #1669 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:19:51.891Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: verified locally 2026-12-20; see PR #1669 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:19:52.245Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: verified locally 2026-12-20; see PR #1669 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:19:54.978Z",
+      "event": "implemented",
+      "detail": "draft PR: 1669 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {
@@ -125,5 +200,62 @@
     "AC5": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T17:19:50.793Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b"
+    },
+    {
+      "at": "2026-12-20T17:19:51.152Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b"
+    },
+    {
+      "at": "2026-12-20T17:19:51.519Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b"
+    },
+    {
+      "at": "2026-12-20T17:19:51.891Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b"
+    },
+    {
+      "at": "2026-12-20T17:19:52.245Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:cbcd523b5327da8be4cf53085f465a9229368787450bb45b84c55d331f1c795b"
+    }
+  ]
 }
