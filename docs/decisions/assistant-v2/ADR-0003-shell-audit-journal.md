@@ -1,6 +1,6 @@
 # ADR-0003: An audit journal of the assistant chat's shell commands
 
-- **Status:** Accepted (2026-12-20), assistant v2 P4 slice 1
+- **Status:** Accepted (2026-12-20), assistant v2 P4 slice 1; owner decisions on refused commands and subagents 2026-12-20
 - **Scope:** `src/assistant/shell-audit.ts`, `src/acp/assistant-shell-audit.ts`, `src/acp/server.ts` (the shell audit
   journal per connection, `askPermissionFor`'s `cardRaised`, the turn io's tap), `src/harness/tool/builtin/shell-exec-tool.ts`
   and `interactive-tools.ts` (`ShellRunFacts`), `src/commands/assistant.ts` (`keryx assistant audit`)
@@ -81,9 +81,9 @@ threw, a test runner) is recorded `unknown` when it is an error, else `exited` w
 
 ### Out of scope / limits
 
-- **Subagents.** A `spawn_subagent` child's `shell_exec` is approved through this turn's gate (`meta.subagent`) but its
-  result goes to the child's own io, so the tap cannot pair it and leaves it out. Auditing it needs the child's io
-  tapped too.
+- **Subagents (this slice).** A `spawn_subagent` child's `shell_exec` is approved through this turn's gate
+  (`meta.subagent`) but its result goes to the child's own io, so the tap cannot pair it and leaves it out. Auditing it
+  needs the child's io tapped too: the next P4 slice (owner decision 2026-12-20, below).
 - **Refused before a card.** A call `/plan` (read-only) or a policy hook denies before any approval is not recorded:
   nothing was asked and nothing ran.
 - **Background tasks.** A command left running records `status: running` and its `taskId`; its later end (through
@@ -98,11 +98,25 @@ record's `project` or `cwd` is it or inside it) or a bare name (the project fold
 (start time, result, approval, duration, output size, folder, command); `--json`: `{records, problems}`, each record with
 its `end.outputBytes` and redacted `end.outputTail`. Unreadable lines are reported as problems, not hidden.
 
+## Owner decisions (2026-12-20)
+
+- **Refused commands stay in the journal.** A command the owner refused on its card is recorded (a `start` and an `end`
+  with status `refused`), although AV-4.3 names only the commands the chat runs: a refusal is part of what the owner
+  reviews when Q2 is revisited. No longer provisional.
+- **A subagent's `shell_exec` is audited in the next P4 slice**, as a separate small PR after this one (see "Next
+  slices"). This slice keeps leaving it out.
+
+## Next slices
+
+1. **Subagents' `shell_exec` (P4 slice 2).** Tap the io a `spawn_subagent` child runs with in the assistant chat, so a
+   child's command is recorded like the chat's own: same journal, same two lines, with the parent's session and the
+   subagent named on the record (and its approval: the parent's mode, or the card the parent's gate raised for it,
+   `meta.subagent`). Project sessions stay out.
+
 ## Open questions (conservative choice taken)
 
-- **Refused commands.** Recorded (status `refused`), although AV-4.3 asks only for commands the chat runs: a refusal is
-  part of what the owner reviews for Q2. Drop them if the list gets noisy.
 - **Tail size.** 2000 characters; enough to see an error, small enough to keep the journal small. No per-line cap
   beyond that.
 - **Retention.** No rotation or expiry; the journal grows by about 3 KB per command at most.
-- **Subagents and task follow-ups** (above) are the next gaps if Q2 is revisited with this journal as evidence.
+- **Task follow-ups** (a background task's later end, `shell_job_kill`) are the next gap after the subagent slice if
+  Q2 is revisited with this journal as evidence.
