@@ -1904,8 +1904,18 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
       { name: "price-out", type: "string", required: false, desc: "USD per million output tokens" },
       { name: "context", type: "string", required: false, desc: "context length, in tokens" },
       { name: "priority", type: "string", required: false, desc: "tie-break priority (higher wins)" },
+      { name: "api", type: "enum", required: false, values: ["chat-completions", "responses", "anthropic-messages", "gemini", "ollama"], desc: "the API the model is called through" },
+      { name: "max-output", type: "number", required: false, desc: "largest output, in tokens" },
+      { name: "compact-at", type: "number", required: false, desc: "share of the window at which compaction starts, (0, 1]" },
+      { name: "effort-default", type: "enum", required: false, values: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], desc: "the model's own default reasoning effort" },
+      { name: "effort-levels", type: "string", required: false, desc: "comma-separated effort levels the model accepts; \"none\" for no effort control" },
+      { name: "cache-mode", type: "enum", required: false, values: ["auto-prefix", "key", "breakpoints", "none"], desc: "how the provider caches a prompt prefix" },
+      { name: "cache-read-ratio", type: "number", required: false, desc: "cached / uncached input price, (0, 1]" },
+      { name: "cache-write-ratio", type: "number", required: false, desc: "cache write price multiple" },
+      { name: "quirk", type: "string", required: false, desc: "max-tokens-field=max_tokens|max_completion_tokens, temperature=true|false or rejects-unknown-fields=true|false" },
+      { name: "capability", type: "string", required: false, desc: "any profile field as <path>=<json>, e.g. reasoning.wire={\"kind\":\"field\",\"path\":\"reasoning_effort\"}" },
     ],
-    sideEffects: ["writes the chosen field (source: \"operator\") to the per-user model-profile store"],
+    sideEffects: ["writes the chosen fields (source: \"operator\") to the per-user model-profile store"],
   },
   // ---- routing stats (flow 341) --------------------------------------------
   // Real measured task cost per (provider, model, category) — n, median
@@ -1919,6 +1929,38 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
     args: [{ name: "json", type: "bool", required: false, desc: "structured per-key stats list" }],
     json: true,
     read: true,
+  },
+  // ---- model (ADR-0001 model profiles, flow P5) -----------------------------
+  // One model's capability profile. `show` reads disk only; `probe` sends about
+  // a dozen short requests to an OpenAI-compatible provider and stores what it
+  // measured. It spends real tokens and never runs on its own.
+  {
+    module: "model",
+    command: "model show",
+    summary: "One model's resolved capability profile: API, window, effort, cache, price and quirks, each with its source.",
+    intent: ["профиль модели", "что keryx знает о модели", "model capability profile", "keryx model show"],
+    args: [
+      { name: "<provider>/<model>", type: "string", required: true, desc: "the model to show" },
+      { name: "json", type: "bool", required: false, desc: "the resolved profile as JSON" },
+    ],
+    json: true,
+    read: true,
+  },
+  {
+    module: "model",
+    command: "model probe",
+    summary: "Measure an OpenAI-compatible model on the wire (effort values, cache reads, unknown-field handling, Responses availability) and store the results with source \"measured\".",
+    intent: ["проверить модель", "измерить возможности модели", "probe a model", "keryx model probe"],
+    args: [
+      { name: "<provider>/<model>", type: "string", required: true, desc: "the model to probe" },
+      { name: "json", type: "bool", required: false, desc: "the probe report as JSON" },
+      { name: "no-save", type: "bool", required: false, desc: "measure and report, store nothing" },
+    ],
+    json: true,
+    sideEffects: [
+      "sends about a dozen short requests to the provider, spending real tokens",
+      "writes the measured fields (source: \"measured\") to the per-user model-profile store unless --no-save",
+    ],
   },
   // ---- external (flow 346) -------------------------------------------------
   // The EXTERNAL switch: block/allow sending private work (code, diffs, CI

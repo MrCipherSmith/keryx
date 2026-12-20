@@ -49,6 +49,8 @@ export const GROUP_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map
   ["providers", ["list", "status", "cross-family", "test", "remove"]],
   // commands/routing.ts:373-393
   ["routing", ["list", "set", "unset", "trust", "profile", "stats"]],
+  // commands/model.ts modelCommand
+  ["model", ["show", "probe"]],
   // commands/external.ts:142-150
   ["external", ["on", "off", "status", "list"]],
   // commands/auth.ts:24-36

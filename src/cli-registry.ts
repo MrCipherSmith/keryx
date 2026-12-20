@@ -76,6 +76,7 @@ import { versionCommand } from "./commands/version";
 import { workspaceCommand } from "./commands/workspace";
 import { providersCommand } from "./commands/providers";
 import { printRoutingHelp, routingCommand } from "./commands/routing";
+import { modelCommand, printModelHelp } from "./commands/model";
 import { externalCommand } from "./commands/external";
 import { authCommand } from "./commands/auth";
 import { retentionCommand } from "./commands/retention";
@@ -149,6 +150,8 @@ export const CLI_ROUTES: Record<string, (rest: string[]) => Promise<void> | void
   ref: refCommand,
   providers: providersCommand,
   routing: routingCommand,
+  // ADR-0001 model profiles, flow P5: the capability profile of one model; `probe` spends real tokens and runs only when typed.
+  model: modelCommand,
   external: externalCommand,
   auth: authCommand,
   serve: serveCommand,
@@ -332,6 +335,12 @@ export const USAGE_BODY = `Usage:
   keryx routing trust
   keryx routing profile list [--json]
   keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>
+  keryx routing profile set <provider>/<model> --api|--max-output|--compact-at|--effort-default|--effort-levels <value>
+  keryx routing profile set <provider>/<model> --cache-mode|--cache-read-ratio|--cache-write-ratio <value>
+  keryx routing profile set <provider>/<model> --quirk <name>=<value> | --capability <path>=<json>
+  keryx model show <provider>/<model> [--json] The resolved capability profile, every field with its source
+  keryx model probe <provider>/<model> [--json] [--no-save]
+                                               Measure an OpenAI-compatible model on the wire (real tokens; only when typed)
   keryx external on [--project] | off [--project]
                                                Block/allow sending private work (code, diffs, CI logs, prompts) to Jev/TypeSafe and other listed providers/models
   keryx external status [--json]              Effective on/off, source, Jev credential availability, and what is blocked right now
@@ -541,6 +550,7 @@ Commands:
   sync      Reconcile graph/wiki/memory with the current code, and wire the git hooks
   providers Providers this operator has configured, and cross-family review eligibility
   routing   Category -> model routing table (list, set, unset, trust) and the model-profile catalogue (profile list, profile set)
+  model     One model's capability profile: show it with sources, or probe an OpenAI-compatible model on the wire
   external  Keep private work in-house: block Jev/TypeSafe and other listed providers/models (on, off, status, list)
   auth      Subscription login (SuperGrok, ChatGPT Plus/Pro, GitHub Copilot) and API-key status
   orient    Emit a bounded graph + wiki startup block, or install it as a turn-start hook
@@ -716,6 +726,7 @@ const RICH_GROUP_HELP: ReadonlyMap<string, (rest: readonly string[]) => void> = 
 >([
   ["hub", printHubHelp],
   ["routing", () => printRoutingHelp()],
+  ["model", () => printModelHelp()],
   ["flow", () => printFlowHelp()],
   ["trigger", () => printTriggerHelp()],
   ["serve-mcp", () => printServeMcpHelp()],

@@ -2118,6 +2118,7 @@ keryx routing unset <category> [--user|--project]
 keryx routing trust
 keryx routing profile list [--json]
 keryx routing profile set <provider>/<model> --tier|--price-in|--price-out|--context|--priority <value>
+keryx routing profile set <provider>/<model> <capability flag> <value> [<flag> <value>]...
 keryx routing stats [--json]
 ```
 
@@ -2130,6 +2131,7 @@ keryx routing stats [--json]
 | `trust` | — | Print `routing.config.json`'s entries and approve its current content, so the project layer starts applying. |
 | `profile list` | `--json` | Every stored model profile: strength tier, input/output price per million tokens, context length, priority, each field's source, and availability. |
 | `profile set` | `<provider>/<model>`, `--tier`\|`--price-in`\|`--price-out`\|`--context`\|`--priority <value>` | An operator correction to one profile field — stored with `source: "operator"`, never overwritten by a later refresh. |
+| `profile set` | `<provider>/<model>`, `--api`, `--max-output`, `--compact-at`, `--effort-default`, `--effort-levels`, `--cache-mode`, `--cache-read-ratio`, `--cache-write-ratio`, `--quirk <name>=<value>`, `--capability <path>=<json>` | Capability profile fields (ADR-0001 model profiles). Several flags in one call; every value is checked against the profile schema first, and nothing is written if one is refused. Stored with `source: "operator"`, which outranks a measured, reported or curated value. See [`model`](#model). |
 | `stats` | `--json` | Real measured task cost per `(provider, model, category)`: sample count, median tokens/task, median cost/task (or `unknown`), success rate. See "Real task cost" below. |
 
 In the TUI, `/routing` opens a list+detail modal: the list side shows every
@@ -2307,6 +2309,61 @@ evidence bar (too few samples, or cost unknown on either side), the
 structural, size-based rule decides exactly as before. `/routing`'s list
 shows the per-task cost next to a `derived` row once it is known:
 `auto (derived from anthropic's models) -> anthropic/claude-sonnet-5  ·  ~$0.04/task (n=37)`.
+
+---
+
+## model
+
+One model's **capability profile** (ADR-0001,
+`docs/decisions/model-profiles/ADR-0001-model-capability-profile.md`): the API
+it is called through, its window and compaction point, the reasoning effort
+levels it accepts and how they reach the request, its prompt cache, prices and
+request quirks. Every field resolves from layers, highest first: this session,
+`operator` (`keryx routing profile set`), `measured` (`keryx model probe`),
+`reported` (a live `/models`), `curated` (rows shipped in code), else
+`unknown`.
+
+```
+keryx model show <provider>/<model> [--json]
+keryx model probe <provider>/<model> [--json] [--no-save]
+```
+
+| Subcommand | Flags | Description |
+|---|---|---|
+| `show` | `--json` | The resolved profile: every field, its value and its source; a curated value names the row it came from. Reads disk only. |
+| `probe` | `--json`, `--no-save` | Measures an OpenAI-compatible model on the wire and stores the conclusive results with `source: "measured"`. Runs only when typed. |
+
+`keryx model probe` sends about a dozen short, tool-free requests, so it
+spends real tokens. It never runs in the background, on model selection or
+from `/status`; `/status` only shows a `Probe` row with the command when a
+field the probe can measure is `unknown`. It measures:
+
+- **Window**: what the provider's `/models` reports for the model, stored as
+  `reported`. The probe does not fill a window to find its limit.
+- **Max tokens field**: whether the model takes `max_tokens` or wants
+  `max_completion_tokens` (stored in `quirks`).
+- **Cache**: the same long prompt twice. A cached-token count on the second
+  request stores `cache.mode: auto-prefix`; when only a second pair with
+  `prompt_cache_key` reads from the cache, `cache.mode: key` and
+  `cache.keyTransport: {"body":"prompt_cache_key"}`. No cache read stores
+  nothing.
+- **Unknown body fields**: one request with a field no provider defines.
+  A 400 stores `quirks.rejectsUnknownFields: true`, a 200 `false`.
+- **Effort**: `reasoning_effort` with a bogus value, then with each level.
+  Levels are stored (`reasoning.levels`, with `reasoning.wire:
+  {"kind":"field","path":"reasoning_effort"}`) only when the bogus value is
+  refused — the server validates the field — and every level answered with a
+  200 or a 400. Reasoning token counts per level are reported either way.
+- **Responses API**: whether the model answers on `/v1/responses`, and
+  whether a repeated request with `prompt_cache_key` reads from the cache
+  there. Reported only: the probe never stores `api`.
+
+A measured value never replaces an `operator` value; the probe says when one
+was kept. The probe refuses a provider with its own adapter (Anthropic,
+Gemini, the Codex subscription, native Ollama), a provider with no API key,
+and a private, loopback, link-local or metadata endpoint unless the provider
+opts in, as the chat engine does. When the first chat request fails (auth,
+rate limit, network) nothing is stored.
 
 ---
 
