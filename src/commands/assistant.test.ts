@@ -16,6 +16,7 @@ import type { RunAssistantOptions, RunAssistantResult } from "../assistant/proce
 import type { AssistantRequest } from "../assistant/types";
 import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from "../assistant/shell-audit";
+import { addressBookPath, storeDesktopProjects } from "../assistant/address-book";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -1099,5 +1100,56 @@ describe("audit (assistant v2 P4, ADR-0003)", () => {
     expect(err.join("\n")).toContain("--since takes an ISO date or time");
     expect(process.exitCode).toBe(1);
     await expect(assistantCommand(["audit", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant audit`: --bogus");
+  });
+});
+
+describe("projects (the address book, ADR-0005)", () => {
+  function keryxProject(name: string): string {
+    const folder = path.join(dir, "work", name);
+    mkdirSync(path.join(folder, ".metaproject"), { recursive: true });
+    writeFileSync(path.join(folder, ".metaproject", "index.md"), "# index\n");
+    return folder;
+  }
+
+  test("with no book yet, it builds one, writes it and prints each project's @handle", async () => {
+    const alpha = keryxProject("alpha");
+    storeDesktopProjects(dir, [{ path: alpha, name: "Alpha" }, { path: path.join(dir, "work", "missing") }]);
+    await assistantCommand(["projects", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(existsSync(addressBookPath(dir))).toBe(true);
+    const text = printed();
+    expect(text).toContain("Address book: 1 project,");
+    expect(text).toContain(`@alpha  ${alpha}  [desktop]`);
+    expect(text).toContain("Left out: 1 folder");
+  });
+
+  test("--json prints the stored book; --refresh picks up a new project", async () => {
+    const alpha = keryxProject("alpha");
+    storeDesktopProjects(dir, [{ path: alpha }]);
+    await assistantCommand(["projects", "--dir", dir, "--json"]);
+    const first = JSON.parse(printed()) as { schemaVersion: number; projects: { handle: string; name: string; path: string; sources: string[] }[] };
+    expect(first.schemaVersion).toBe(1);
+    expect(first.projects).toEqual([{ handle: "alpha", name: "alpha", path: alpha, sources: ["desktop"] }]);
+
+    const beta = keryxProject("beta");
+    storeDesktopProjects(dir, [{ path: alpha }, { path: beta }]);
+    out = [];
+    await assistantCommand(["projects", "--dir", dir, "--json"]);
+    expect((JSON.parse(printed()) as { projects: unknown[] }).projects).toHaveLength(1);
+    out = [];
+    await assistantCommand(["projects", "--dir", dir, "--json", "--refresh"]);
+    expect((JSON.parse(printed()) as { projects: { handle: string }[] }).projects.map((entry) => entry.handle)).toEqual(["alpha", "beta"]);
+  });
+
+  test("a stored book it cannot use is refused with the way out", async () => {
+    ensureAssistantDir(dir);
+    writeFileSync(addressBookPath(dir), "{");
+    await assistantCommand(["projects", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("--refresh");
+  });
+
+  test("an unknown flag is refused", async () => {
+    await expect(assistantCommand(["projects", "--dir", dir, "--all"])).rejects.toThrow();
   });
 });

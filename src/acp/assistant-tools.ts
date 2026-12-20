@@ -187,6 +187,11 @@ export interface AcpAssistantToolsInput {
    */
   readonly refreshProjects?: (onWarn: (message: string) => void) => Promise<readonly AssistantProject[]>;
   readonly listSessions: () => Promise<SessionFeed>;
+  /**
+   * The project address book's handles, by resolved folder (ADR-0005, `KERYX_ASSISTANT_ADDRESS_BOOK=1`): what the owner
+   * types after `@`. Absent: `projects_list` shows no handle.
+   */
+  readonly projectHandles?: () => ReadonlyMap<string, string>;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
   /**
@@ -486,24 +491,30 @@ function projectsListTool(deps: AcpAssistantToolsInput): InteractiveTool {
         "Registered projects whose folders no longer exist are not listed; `missingFolders` counts them. " +
         "`warnings` says when a source could not be read whole. Name a project by its path in project_session_send. " +
         `At most ${LIST_ROWS_MAX} projects are returned: \`total\` counts all that match and \`truncated: true\` says some were left out; ` +
-        "pass `filter` (part of a name or path) to find one that was.",
+        "pass `filter` (part of a name or path) to find one that was." +
+        (deps.projectHandles !== undefined
+          ? " A project in the address book carries `handle`: the short name the operator types as `@handle` to mean that project."
+          : ""),
       inputSchema: { type: "object", properties: { filter: FILTER_PROPERTY }, additionalProperties: false },
       risk: "read",
     },
     invoke: async (input) => {
       const filter = listFilter(input);
       if (!filter.ok) return failure(`projects_list refused: ${filter.error}`);
+      const handles = deps.projectHandles?.() ?? new Map<string, string>();
+      const handleOf = (entry: AssistantProject): string | undefined => handles.get(path.resolve(entry.path));
       const warnings: string[] = [];
       const rows: readonly AssistantProject[] = await (deps.refreshProjects ?? (async (onWarn) => deps.listProjects(onWarn)))((message) =>
         warnings.push(message),
       );
       const missingFolders = rows.filter((entry) => entry.gone === true).length;
       const projects = rows
-        .filter((entry) => entry.gone !== true && matches(filter.value, entry.displayName, entry.path, entry.projectId))
+        .filter((entry) => entry.gone !== true && matches(filter.value, entry.displayName, entry.path, entry.projectId, handleOf(entry)))
         .sort((a, b) => a.path.localeCompare(b.path))
         .map((entry) => ({
           name: sanitizeForDisplay(entry.displayName),
           path: sanitizeForDisplay(entry.path),
+          ...(handleOf(entry) !== undefined ? { handle: handleOf(entry) } : {}),
           ...(entry.projectId !== undefined ? { projectId: entry.projectId } : {}),
           registered: entry.registered,
           desktop: entry.desktop,
