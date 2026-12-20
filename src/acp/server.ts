@@ -213,6 +213,7 @@ import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
+import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
 import { withSessionProvider } from "../commands/spawn-deps";
 import { createProvidersHandlers, type AcpProvidersSeams } from "./providers";
 import { createRoutingHandlers } from "./shell-routing";
@@ -3206,18 +3207,28 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       }
       case "reasoning": {
         const model = sessionModel(sessionId, method);
+        const { providerId, modelId } = model.binding;
+        const modelRef = reasoningModelOf({ providerId, modelId });
         if (args.length === 0) {
           const override = reasoningOverrides.get(sessionId);
-          const effort = reasoningFor(sessionId, model) ?? "off";
-          const source = override !== undefined ? "set for this session" : "keryx shell's saved setting or KERYX_REASONING_EFFORT";
-          return `Reasoning effort: ${effort} (${source}). Set with /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>.`;
+          const own = override === undefined ? modelOwnDefaultEffort(modelRef) : undefined;
+          const effort = override ?? own ?? reasoningFor(sessionId, model) ?? "off";
+          const source =
+            override !== undefined
+              ? "set for this session"
+              : own !== undefined
+                ? "this model's own default"
+                : "keryx shell's saved setting or KERYX_REASONING_EFFORT";
+          const support = isReasoningEffortLevel(effort) ? reasoningSupportLine(modelRef, effort) : undefined;
+          return `Reasoning effort: ${effort} (${source}). ${support !== undefined ? `${support}. ` : ""}Set with /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>.`;
         }
         if (!isReasoningEffortLevel(args)) {
           return `Unknown reasoning effort "${args}"; choose one of: ${REASONING_EFFORT_LEVELS.join(", ")}.`;
         }
         reasoningOverrides.set(sessionId, args);
         if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: args } } });
-        return `Reasoning effort: ${args}, from the next turn (this session only).`;
+        const support = reasoningSetLines(modelRef, args, { saved: false });
+        return `Reasoning effort: ${args}, from the next turn (this session only).${support.length > 0 ? ` ${support.join(". ")}.` : ""}`;
       }
       case "status": {
         const model = sessionModel(sessionId, method);

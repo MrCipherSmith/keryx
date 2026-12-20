@@ -2,6 +2,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { busLeasesFromClient, readlineAgentHelpText, runAgentRepl } from "./shell";
 import { waitForRecovery, type AgentDeps, type InteractiveRecovery } from "./agent";
@@ -1293,6 +1294,42 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
     expect(output).toContain("Unknown reasoning effort 'nonsense'");
     // The refusal must not have half-applied: the effort is still the default.
     expect(output).toContain("Reasoning effort: off (default)");
+  });
+
+  // Flow 550 (AC7): after a level is set, the line says what the current model gets, from its profile.
+  describe("what the current model gets (flow 550)", () => {
+    const onModel = (providerId: string, modelId: string): { deps: AgentDeps } => ({
+      deps: fakeDeps({ providerId, modelId, modelProfileDir: path.join(root, "config") }),
+    });
+
+    test("a compat model that clamps the level says what it gets, what was asked and what it accepts", async () => {
+      const output = await repl(["/reasoning medium", "/exit"], onModel("deepseek", "deepseek-v4-pro"));
+      expect(output).toContain("deepseek/deepseek-v4-pro gets high (asked medium; accepts low, high, max)");
+      expect(output).not.toContain("llm-providers.json");
+    });
+
+    test("a model with no known effort field says nothing is sent, and why", async () => {
+      const output = await repl(["/reasoning high", "/exit"], onModel("grok", "grok-4.7"));
+      expect(output).toContain("grok/grok-4.7: no effort is sent \u2014 keryx knows no effort field for this model on its API");
+    });
+
+    test("a native model reports the level it gets", async () => {
+      const output = await repl(["/reasoning high", "/exit"], onModel("anthropic", "claude-opus-4-5"));
+      expect(output).toContain("anthropic/claude-opus-4-5 gets high\n");
+    });
+
+    test("with no argument the support line follows the effective level", async () => {
+      const output = await repl(["/reasoning", "/exit"], onModel("deepseek", "deepseek-v4-pro"));
+      expect(output).toMatch(/Reasoning effort: off \(default\)\s+deepseek\/deepseek-v4-pro: no effort is sent \u2014 reasoning effort is off/);
+    });
+
+    test("a model's own default is the model tier, and a level set over it is said to be replaced after a restart", async () => {
+      const configDir = path.join(root, "config");
+      await setModelCapabilityField("anthropic", "claude-opus-4-5", { path: "reasoning.defaultEffort", value: "low" }, configDir);
+      const output = await repl(["/reasoning", "/reasoning high", "/exit"], onModel("anthropic", "claude-opus-4-5"));
+      expect(output).toContain("Reasoning effort: low (model)");
+      expect(output).toContain("saved as the global default; after a restart this model's own default (low) applies");
+    });
   });
 
   test("BOUNDARY — a valid level and an invalid one take different paths", async () => {

@@ -168,6 +168,7 @@ import {
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
 import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
+import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
@@ -3404,12 +3405,16 @@ export async function runAgentRepl(
         // flag, since there is no per-project default to distinguish here.
         const wanted = rest.trim();
         if (wanted.length === 0) {
+          const model = reasoningModelOf(deps);
           const described = describeReasoningEffortSource({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(configDir).reasoningEffort,
+            modelDefault: modelOwnDefaultEffort(model),
           });
+          const support = reasoningSupportLine(model, described.effort);
           agentIo.onSystem?.(
             `Reasoning effort: ${described.effort} (${described.source})\n` +
+              (support !== undefined ? `${support}\n` : "") +
               `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
           );
         } else if (!isReasoningEffortLevel(wanted)) {
@@ -3428,13 +3433,7 @@ export async function runAgentRepl(
           saveShellConfig({ reasoningEffort: effort }, configDir);
           } });
           agentIo.onSystem?.(`Reasoning effort: ${wanted}\n`);
-          const compatProvider = providerByName(deps.providerId);
-          if (compatProvider !== undefined && compatProvider.reasoning === undefined) {
-            agentIo.onSystem?.(
-              `Note: ${deps.providerId} is OpenAI-compatible with no "reasoning" entry — its reasoning is ` +
-                "configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-            );
-          }
+          for (const line of reasoningSetLines(reasoningModelOf(deps), wanted, { saved: true })) agentIo.onSystem?.(`${line}\n`);
         }
       } else if (command === "/plan") {
         const planArgs = rest.split(/\s+/).filter((p) => p.length > 0);

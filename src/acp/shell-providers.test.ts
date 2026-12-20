@@ -1422,6 +1422,8 @@ test("reasoning updates only its session while provider discovery is pending, su
     const update = { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: "high" } } };
     const changed = await call(h, M.command, { sessionId: first.sessionId, name: "reasoning", args: "high" });
     expect(changed.result?.["text"]).toContain("Reasoning effort: high");
+    // Flow 550 (AC7): the reply also says what this model gets; a model no profile knows is sent no effort.
+    expect(changed.result?.["text"]).toContain("test/test-model: no effort is sent \u2014 keryx does not know which API this model uses");
     expect(h.frames.filter(frame => updateOf(frame)._meta?.keryx?.["reasoningEffort"]).map(frame => frame.params))
       .toEqual([{ sessionId: first.sessionId, update }]);
     expect(configUpdates(h)).toEqual([]);

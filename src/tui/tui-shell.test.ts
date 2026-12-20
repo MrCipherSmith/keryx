@@ -4430,10 +4430,18 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("saveShellConfig({ reasoningEffort: effort });");
   });
 
-  test("an OpenAI-compatible provider with no reasoning config gets a one-line note", () => {
-    expect(branchBlock).toContain("providerByName(currentSel.provider)");
-    expect(branchBlock).toContain("compatProvider.reasoning === undefined");
-    expect(branchBlock).toMatch(/no effect for it/);
+  // Flow 550 (AC7): the stale "configured in llm-providers.json ... no effect" note is gone; the line comes from the
+  // shared helper the readline shell and ACP also use, for the model the session is on.
+  test("a set level reports what the current model gets, through the shared helper, not the stale note", () => {
+    expect(branchBlock).toContain("reasoningSetLines(model, wanted, { saved: true })");
+    expect(branchBlock).toContain("modelId: currentSel.model");
+    expect(branchBlock).not.toMatch(/no effect for it/);
+    expect(branchBlock).not.toContain("llm-providers.json");
+  });
+
+  test("with no argument the model's own default is offered as the model tier, then the support line follows", () => {
+    expect(branchBlock).toContain("modelDefault: modelOwnDefaultEffort(model)");
+    expect(branchBlock).toContain("reasoningSupportLine(model, described.effort)");
   });
 
   test("/reasoning is registered AGENT_ONLY in the shared slash-command registry", () => {

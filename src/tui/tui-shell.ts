@@ -378,6 +378,7 @@ import {
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
 import { withContextWindow } from "../harness/routing/session-capability";
+import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
 import {
   describeCatalogStatus,
   formatCatalogAge,
@@ -9535,13 +9536,17 @@ export async function launchTuiAgentShell(opts: {
       }
     };
     const runReasoningCommand = (wanted: string): void => {
+      const model = reasoningModelOf({ providerId: currentSel.provider, modelId: currentSel.model, modelProfileDir: deps.modelProfileDir });
       if (wanted.length === 0) {
         const described = describeReasoningEffortSource({
           sessionOverride: reasoningOverride,
           globalEffort: loadShellConfig().reasoningEffort,
+          modelDefault: modelOwnDefaultEffort(model),
         });
+        const support = reasoningSupportLine(model, described.effort);
         io.onSystem?.(
           `Reasoning effort: ${described.effort} (${described.source})\n` +
+            (support !== undefined ? `${support}\n` : "") +
             `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
         );
       } else if (!isReasoningEffortLevel(wanted)) {
@@ -9555,13 +9560,7 @@ export async function launchTuiAgentShell(opts: {
           saveShellConfig({ reasoningEffort: effort });
         } });
         io.onSystem?.(`Reasoning effort: ${wanted}\n`);
-        const compatProvider = providerByName(currentSel.provider);
-        if (currentSel.provider !== "openai" && compatProvider !== undefined && compatProvider.reasoning === undefined) {
-          io.onSystem?.(
-            `Note: ${currentSel.provider} is OpenAI-compatible with no "reasoning" entry — its reasoning ` +
-              "is configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-          );
-        }
+        for (const line of reasoningSetLines(model, wanted, { saved: true })) io.onSystem?.(`${line}\n`);
       }
     };
     const applyTheme = (id: ThemeId): void => {
