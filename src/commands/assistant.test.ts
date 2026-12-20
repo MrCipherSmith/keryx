@@ -1073,6 +1073,25 @@ describe("audit (assistant v2 P4, ADR-0003)", () => {
     expect((JSON.parse(printed()) as { records: { command: string }[] }).records.map((r) => r.command)).toEqual(["cd /work/beta && bun test"]);
   });
 
+  test("--from keeps the chat's own or a subagent's commands, and the text names the subagent", async () => {
+    recordCommands();
+    const journal = new ShellAuditJournal({ store: fileShellAuditStore(dir), onError: (m) => { throw new Error(m); }, now: () => new Date("2026-12-20T10:05:00.000Z") });
+    journal.end(journal.start({ sessionId: "chat-1", turnId: "turn-3", subagent: { id: "sub:2", label: "fixer", mode: "general", spawnToolCallId: "call-5" },
+      command: "bun run lint", cwd: "/work/alpha", mode: "trust", approval: { via: "mode" } }), { status: "exited", exitCode: 0, isError: false, output: "" });
+    await assistantCommand(["audit", "--from", "fixer", "--dir", dir]);
+    const text = printed();
+    expect(text).toContain("  $ bun run lint");
+    expect(text).toContain("  by subagent fixer (sub:2, general) from spawn_subagent call call-5 in turn turn-3");
+    expect(text).not.toContain("git status");
+    out.length = 0;
+    await assistantCommand(["audit", "--json", "--from", "chat", "--dir", dir]);
+    expect((JSON.parse(printed()) as { records: { command: string }[] }).records.map((r) => r.command))
+      .toEqual(["cd /work/beta && bun test", "cd /work/alpha && git status"]);
+    await assistantCommand(["audit", "--from", " ", "--dir", dir]);
+    expect(err.join("\n")).toContain("--from takes chat, subagent, or a subagent's label or id");
+    expect(process.exitCode).toBe(1);
+  });
+
   test("an empty journal says so; a --since it cannot read is refused", async () => {
     await assistantCommand(["audit", "--dir", dir]);
     expect(printed()).toBe("No shell commands of the assistant chat are recorded.");

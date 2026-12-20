@@ -1,6 +1,6 @@
 // The assistant chat's shell audit journal (assistant v2 P4, AV-4.3; docs/decisions/assistant-v2/ADR-0003-shell-audit-journal.md).
 //
-// Every `shell_exec` the assistant chat runs leaves two lines, keyed by an audit id: `start` when it was let run (by the
+// Every `shell_exec` the assistant chat runs, or a subagent it spawned runs under its gate, leaves two lines, keyed by an audit id: `start` when it was let run (by the
 // permission mode, or answered on a card) and `end` when its result came back. A command the owner refused leaves a
 // `start` and an `end` whose status is `refused`. The journal is append-only and owner-only, one JSON document per line,
 // so a torn write damages one line, and replay skips what it cannot read.
@@ -46,15 +46,28 @@ export interface ShellAuditApproval {
   readonly at?: string;
 }
 
+/** The subagent that ran a command under the chat's gate (P4 slice 2). Absent: the chat ran it itself. */
+export interface ShellAuditSubagent {
+  /** Its worker id in the process that ran it (`sub:<n>`). */
+  readonly id: string;
+  readonly label: string;
+  readonly mode: string;
+  /** The `spawn_subagent` call the client was shown for it, in the chat turn `turnId`. */
+  readonly spawnToolCallId?: string;
+}
+
 export interface ShellAuditStart {
   readonly id: string;
   readonly sessionId: string;
+  /** The chat turn the command ran in (a subagent's: the turn that spawned it). Absent in records before P4 slice 2. */
+  readonly turnId?: string;
+  readonly subagent?: ShellAuditSubagent;
   /** The process that ran it. */
   readonly pid: number;
   /** The command, redacted and clipped. */
   readonly command: string;
   readonly commandTruncated?: boolean;
-  /** The folder the command ran in (the chat's workspace). */
+  /** The folder the command ran in (the chat's workspace, or the subagent's folder). */
   readonly cwd: string;
   /** The folder a leading `cd <dir> &&` moves to, else `cwd`. */
   readonly project: string;
@@ -143,6 +156,8 @@ export function projectOfCommand(command: string, cwd: string, home: string = os
 
 export interface ShellAuditStartInput {
   readonly sessionId: string;
+  readonly turnId?: string;
+  readonly subagent?: ShellAuditSubagent;
   readonly command: string;
   readonly cwd: string;
   readonly mode: string;
@@ -188,6 +203,8 @@ export class ShellAuditJournal {
     const record: ShellAuditStart = {
       id,
       sessionId: input.sessionId,
+      ...(input.turnId !== undefined ? { turnId: input.turnId } : {}),
+      ...(input.subagent !== undefined ? { subagent: input.subagent } : {}),
       pid: this.pid,
       command,
       ...(truncated ? { commandTruncated: true } : {}),
@@ -232,10 +249,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isSubagent(value: unknown): value is ShellAuditSubagent {
+  return isRecord(value) && typeof value["id"] === "string" && typeof value["label"] === "string" && typeof value["mode"] === "string";
+}
+
 function isStartRecord(value: unknown): value is ShellAuditStart {
   return isRecord(value) && typeof value["id"] === "string" && typeof value["sessionId"] === "string" && typeof value["command"] === "string" &&
     typeof value["cwd"] === "string" && typeof value["project"] === "string" && typeof value["mode"] === "string" &&
-    typeof value["startedAt"] === "string" && isRecord(value["approval"]) && (value["approval"]["via"] === "mode" || value["approval"]["via"] === "card");
+    typeof value["startedAt"] === "string" && isRecord(value["approval"]) && (value["approval"]["via"] === "mode" || value["approval"]["via"] === "card") &&
+    (value["subagent"] === undefined || isSubagent(value["subagent"]));
 }
 
 function isEnd(value: unknown): value is ShellAuditEnd {
@@ -284,7 +306,16 @@ export interface ShellAuditFilter {
   readonly since?: Date;
   /** A folder (the record's project or cwd is it or inside it), or a bare name (the project folder's name). */
   readonly project?: string;
+  /** Who ran it: `chat` (the chat itself), `subagent` (any subagent), else one subagent's label or worker id. */
+  readonly from?: string;
   readonly limit?: number;
+}
+
+/** Whether `record` was run by `from` ({@link ShellAuditFilter.from}). */
+function ranBy(record: ShellAuditRecord, from: string): boolean {
+  if (from === "chat") return record.subagent === undefined;
+  if (from === "subagent") return record.subagent !== undefined;
+  return record.subagent !== undefined && (record.subagent.label === from || record.subagent.id === from);
 }
 
 /** True for `--project` values that name a folder rather than a project's bare name. */
@@ -305,6 +336,7 @@ export function listShellAudit(records: readonly ShellAuditRecord[], filter: She
     : undefined;
   const kept = records.filter((record) => {
     if (since !== undefined && !(Date.parse(record.startedAt) >= since)) return false;
+    if (filter.from !== undefined && !ranBy(record, filter.from)) return false;
     if (project === undefined) return true;
     if (folder !== undefined) return within(record.project, folder) || within(record.cwd, folder);
     return path.basename(record.project) === project;
@@ -362,6 +394,12 @@ function bytesWords(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function subagentWords(subagent: ShellAuditSubagent, turnId: string | undefined): string {
+  const call = subagent.spawnToolCallId === undefined ? "" : ` from spawn_subagent call ${subagent.spawnToolCallId}`;
+  const turn = turnId === undefined ? "" : ` in turn ${turnId}`;
+  return `subagent ${subagent.label} (${subagent.id}, ${subagent.mode})${call}${turn}`;
+}
+
 /** The text `keryx assistant audit` prints. */
 export function renderShellAuditText(records: readonly ShellAuditRecord[], problems: readonly string[] = []): string {
   const lines: string[] = [];
@@ -372,6 +410,7 @@ export function renderShellAuditText(records: readonly ShellAuditRecord[], probl
     const output = end === undefined || end.status === "refused" ? "" : ` · ${bytesWords(end.outputBytes)} output`;
     lines.push(`${record.startedAt}  ${resultWords(end)}  ${approvalWords(record)}${took}${output}`);
     lines.push(`  in ${record.project}${record.project === record.cwd ? "" : ` (cwd ${record.cwd})`}`);
+    if (record.subagent !== undefined) lines.push(`  by ${subagentWords(record.subagent, record.turnId)}`);
     lines.push(`  $ ${record.command.replace(/\n/g, "\n    ")}`);
   }
   for (const problem of problems) lines.push(`note: ${problem}`);

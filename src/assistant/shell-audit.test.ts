@@ -206,3 +206,55 @@ describe("listing", () => {
     );
   });
 });
+
+describe("subagents (P4 slice 2)", () => {
+  const fixer = { id: "sub:3", label: "fixer", mode: "general", spawnToolCallId: "call-9" };
+
+  function threeRecords(): ShellAuditStore {
+    const store = memoryShellAuditStore();
+    const journal = journalOn(store);
+    const own = journal.start({ sessionId: "s1", turnId: "turn-1", command: "git status", cwd: "/ws", mode: "trust", approval: { via: "mode" } });
+    journal.end(own, { status: "exited", exitCode: 0, isError: false, output: "" });
+    const child = journal.start({ sessionId: "s1", turnId: "turn-1", subagent: fixer, command: "bun test", cwd: "/ws/app", mode: "trust", approval: { via: "mode" } });
+    journal.end(child, { status: "exited", exitCode: 1, isError: true, output: "1 fail" });
+    const other = journal.start({ sessionId: "s1", turnId: "turn-2", subagent: { id: "sub:4", label: "scout", mode: "general" }, command: "ls", cwd: "/ws", mode: "ask",
+      approval: { via: "card", requestId: "7", where: "desktop", decision: "deny" } });
+    journal.end(other, { status: "refused", isError: true, output: "" });
+    return store;
+  }
+
+  test("a record keeps the subagent that ran it and the chat turn; the chat's own has no subagent", () => {
+    const { records, problems } = readShellAudit(threeRecords());
+    expect(problems).toEqual([]);
+    expect(records[0]).toMatchObject({ turnId: "turn-1" });
+    expect(records[0]?.subagent).toBeUndefined();
+    expect(records[1]).toMatchObject({ turnId: "turn-1", subagent: fixer, cwd: "/ws/app" });
+  });
+
+  test("--from keeps the chat's own, every subagent's, or one subagent's by label or id", () => {
+    const { records } = readShellAudit(threeRecords());
+    const commands = (from: string) => listShellAudit(records, { from }).map((record) => record.command);
+    expect(commands("chat")).toEqual(["git status"]);
+    expect(commands("subagent")).toEqual(["ls", "bun test"]);
+    expect(commands("fixer")).toEqual(["bun test"]);
+    expect(commands("sub:4")).toEqual(["ls"]);
+    expect(commands("nobody")).toEqual([]);
+  });
+
+  test("the text names the subagent, its spawn call and the turn", () => {
+    const { records } = readShellAudit(threeRecords());
+    const text = renderShellAuditText(listShellAudit(records, { from: "fixer" }));
+    expect(text).toContain("  by subagent fixer (sub:3, general) from spawn_subagent call call-9 in turn turn-1\n");
+    expect(renderShellAuditText(listShellAudit(records, { from: "chat" }))).not.toContain("by subagent");
+  });
+
+  test("a start whose subagent is malformed is skipped as unreadable", () => {
+    const store = memoryShellAuditStore([
+      JSON.stringify({ v: 1, type: "start", record: { id: "x", sessionId: "s", pid: 1, command: "ls", cwd: "/", project: "/", mode: "ask",
+        approval: { via: "mode" }, startedAt: "2026-12-20T10:00:00.000Z", subagent: { id: 3 } } }),
+    ]);
+    const { records, problems } = readShellAudit(store);
+    expect(records).toEqual([]);
+    expect(problems).toEqual(["1 line(s) of the shell audit journal could not be read and were skipped"]);
+  });
+});

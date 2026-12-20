@@ -73,7 +73,7 @@ const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Unti
 import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
-import { createShellAuditTap } from "./assistant-shell-audit";
+import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
@@ -4151,12 +4151,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           finalText += update.content.text;
         }
       };
-      // The assistant chat's own `shell_exec` goes to the shell audit journal (ADR-0003); nothing else is tapped.
+      // The assistant chat's `shell_exec`, and its subagents', go to the shell audit journal (ADR-0003); nothing else is tapped.
       const shellTap = shellAudit === undefined
         ? undefined
         : createShellAuditTap({
             journal: shellAudit,
             sessionId,
+            turnId: hubTurnId,
             cwd: () => deps.tools.find((tool) => tool.definition.name === "shell_exec")?.workingDirectory ?? state.resolvedRoot,
             cardRecord: (requestId) => requestBridge?.states(sessionId, [requestId])[0]?.request,
           });
@@ -4177,6 +4178,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         deps.tools = deps.tools.map((tool) =>
           tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool,
         );
+        // A subagent under the chat's gate reports its own calls to the turn's audit tap (ADR-0003, P4 slice 2).
+        if (shellTap !== undefined) {
+          deps.tools = deps.tools.map((tool) =>
+            tool.definition.name === "spawn_subagent" ? withSubagentToolObserver(tool, shellTap.subagents) : tool,
+          );
+        }
         // A turn starts with a fresh subagent budget, as the shell's turn driver does.
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.

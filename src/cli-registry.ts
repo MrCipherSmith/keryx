@@ -464,8 +464,8 @@ export const USAGE_BODY = `Usage:
                                                Answer a pending request as you (a terminal or Keryx Desktop only)
   keryx assistant revoke <request-id> --reason "<why>"
                                                Mark a recorded operator answer as revoked in the assistant's journal
-  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--json]
-                                               The assistant chat's shell commands, newest first: mode, approval, result
+  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+                                               Shell commands of the assistant chat and its subagents: who, mode, result
   keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>
                                                Set the assistant's own bot token, its chat, allowed users and topic
   keryx assistant config set <key> <value>     Change one assistant setting (deadline, tiers, topic name), validated
