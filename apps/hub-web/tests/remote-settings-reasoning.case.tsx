@@ -7,140 +7,17 @@
 // - Every way the configuration change can stop short of applying ends the wait for the level with a named outcome.
 // - The level in force is read only when the operator asks (`reasoning.show` takes the session's single pending slot on
 //   the Hub), and Save waits while that read holds the slot.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { beforeEach, expect, test, vi } from 'vitest';
-import { HubContext, type HubContextValue } from '../src/app/hub-context';
-import { Settings } from '../src/features/remote/settings';
-import { useController } from '../src/features/remote/shared';
-import { sessionFixture } from './remote-fixtures';
-import { useDraftStore } from '../src/state/drafts';
 import i18n from '../src/i18n';
 import type { Control } from '../src/api/remote';
+import { sessionFixture } from './remote-fixtures';
+import {
+  advanced, availability, baseline, calls, candidate, catalogueWith, chainedSave, claimReady, client, confirms, gets, held, hub, hubEvent, idle, installHub,
+  invokes, machineApplies, machineQueues, options, outcome, pickLevel, puts, record, renderPanel, save, selector, show, whenBusy,
+} from './remote-settings-hub';
 
-const context: HubContextValue = { projectId: 'p', principal: { id: 'human:test', kind: 'human', role: 'operator' }, scopeKey: 1, location: { projectId: 'p', tab: 'sessions' }, navigate: () => undefined, refresh: async () => undefined };
-// A session that starts with `none`, on a model whose own default (`high`) is what its turns send.
-const record: Control['SessionRecord'] = { ...sessionFixture, config: { ...sessionFixture.config, reasoningEffort: 'none' } };
-/** The record the machine publishes once a configuration change applied: one session version and one config version further. */
-const advanced = (from: Control['SessionRecord'], config: Partial<Control['SessionConfig']> = {}, rest: Partial<Control['SessionRecord']> = {}): Control['SessionRecord'] =>
-  ({ ...from, ...rest, version: from.version + 1, config: { ...from.config, ...config, configVersion: from.config.configVersion + 1 } });
-const empty = { type: 'object', additionalProperties: false, properties: {}, required: [] } as const;
-const catalogueWith = (digest: string) => ({ catalogueDigest: digest, entries: [
-  { commandName: 'reasoning.show', summary: 'Read', handlerId: 'native.reasoning.show', inputSchema: empty, resultSchema: { type: 'object' }, mutationClass: 'read',
-    states: ['idle', 'busy', 'paused'], busyPolicy: 'read-only', confirmation: 'none', availability: 'available', reason: 'shared-reasoning-operation' },
-  { commandName: 'reasoning', summary: 'Set', handlerId: 'native.reasoning', inputSchema: { type: 'object', additionalProperties: false, properties: { effort: { type: 'string', maxLength: 16 } }, required: ['effort'] },
-    resultSchema: { type: 'string', maxLength: 32768 }, mutationClass: 'session', states: ['idle', 'busy', 'paused'], busyPolicy: 'reject', confirmation: 'none', availability: 'available', reason: 'shared-native-handler' },
-] });
-type Candidate = Control['RoutingAvailability']['candidates'][number];
-const candidate = (candidateId: string, reasoningEfforts: Candidate['reasoningEfforts']): Candidate =>
-  ({ candidateId, providerId: 'local', modelId: candidateId, reasoningEfforts, available: true, reason: 'none', privacyClass: 'local', costClass: 'local' });
-const availability = (candidates: Candidate[]): Control['RoutingAvailability'] => ({ version: 1, policyDigest: 'a'.repeat(64), capabilityDigest: 'a'.repeat(64), profileIds: ['default'], candidates });
-const routingAvailability = availability([candidate('local', ['none', 'low', 'high']), candidate('other', ['none', 'medium', 'high'])]);
-const outcome = (operationId: string, commandName: string, status: Control['CommandOutcome']['status'], result: Control['CommandOutcome']['result'] = null,
-  errorCode: Control['CommandOutcome']['errorCode'] = null): Control['CommandOutcome'] =>
-  ({ operationId, sessionId: 's', commandName, status, sessionVersion: 3, result, confirmationId: null, errorCode, confirmation: null, runId: null, turnId: null });
-const configReceipt = (status: Control['ConfigReceipt']['status'], configVersion: number | null = null): Control['ConfigReceipt'] =>
-  ({ receiptId: 'receipt', operationId: 'config-op', sessionId: 's', sessionVersion: 4, status, configVersion, effectiveFromTurnOrdinal: configVersion === null ? null : 2,
-    reason: status === 'rejected' ? 'candidate-unavailable' : 'none', confirmation: null });
-const inAMinute = () => new Date(Date.now() + 60_000).toISOString();
-const configCard = (expiresAt: string): Control['CommandConfirmationRequest'] => ({ confirmationId: 'cfg-card', sessionId: 's', operationId: 'config-op', operationDigest: 'a'.repeat(64),
-  policyDigest: 'a'.repeat(64), expectedConfigVersion: 1, proposedConfigDigest: 'b'.repeat(64), controller: { controllerLeaseId: 'lease', expectedControllerVersion: 1 }, actorId: 'human:test',
-  expiresAt, summary: 'Change the session model', costEffect: 'none', privacyEffect: 'none' });
-type Body = Record<string, unknown>;
-const calls: { path: string; method: string; body: Body }[] = [];
-const gets: string[] = [];
-/**
- * The configuration operation as the producer moves it. The Hub answers the PUT `queued`. The host answers a baseline or
- * routing switch `confirmation-required` until the card is allowed (host.ts `switchesModelOrRouting`), and any other change
- * `applied`. An allowed card goes back to `queued` (Hub config.ts) and applies only when the machine applies it.
- */
-type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string };
-let configOp: ConfigOperation | undefined;
-let current: Control['SessionRecord'] = record;
-const switches = (request: Body) => request.baselineCandidateId !== current.config.baselineCandidateId || JSON.stringify(request.routing) !== JSON.stringify(current.config.routing);
-const receiptOf = (operation: ConfigOperation): Control['ConfigReceipt'] => operation.state === 'card'
-  ? { ...configReceipt('confirmation-required'), reason: 'confirmation-required', confirmation: configCard(operation.expiresAt) }
-  : operation.state === 'applied' ? configReceipt('applied', Number(operation.request.expectedConfigVersion) + 1) : configReceipt(operation.state);
-/** What the Hub answers. Each test replaces the parts it drives; the GET of an operation answers what the operation holds now. */
-let hub: {
-  show: (body: Body) => Response | Promise<Response>; showOperation: () => Response; level: (body: Body) => Control['CommandOutcome'];
-  machine: (request: Body) => ConfigOperation['state']; cardExpiresAt: () => string; put: (body: Body) => Response; operation: (operation: ConfigOperation) => Response;
-  confirm: (body: Body) => Response; catalogue: () => Response | Promise<Response>; routing: () => Control['RoutingAvailability'];
-};
-let levelNow: Control['CommandOutcome'] | undefined;
-const invokes = (name?: string) => calls.filter((call) => call.path.endsWith('/commands/invoke') && (name === undefined || call.body.commandName === name));
-const puts = () => calls.filter((call) => call.method === 'PUT');
-const confirms = () => calls.filter((call) => call.path.endsWith('/config/confirm'));
-
-function Probe({ session }: { session: Control['SessionRecord'] }) { const control = useController(session); return <><button onClick={control.claim}>claim</button><Settings record={session} control={control} /></>; }
-let show: (session: Control['SessionRecord']) => void = () => undefined;
-let client = new QueryClient();
-/** What the Hub's event socket does when an operation moves on: the panel's queries are invalidated and fetched again. */
-const hubEvent = () => act(() => client.invalidateQueries());
-/** The machine applies the allowed configuration change; the Hub's event socket tells the panel. */
-const machineApplies = async () => { configOp!.state = 'applied'; await hubEvent(); };
-function renderPanel(session: Control['SessionRecord'] = record) {
-  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  current = session;
-  const tree = (next: Control['SessionRecord']) => <QueryClientProvider client={client}><HubContext.Provider value={context}><Probe session={next} /></HubContext.Provider></QueryClientProvider>;
-  const view = render(tree(session));
-  show = (next) => { current = next; view.rerender(tree(next)); };
-}
-const save = () => screen.getByRole('button', { name: 'Request configuration change' });
-const selector = () => screen.getByLabelText('Reasoning effort');
-const options = () => Array.from(selector().querySelectorAll('option'), (option) => option.value);
-const baseline = (value: string) => fireEvent.change(screen.getByLabelText('Baseline model'), { target: { value } });
-const pickLevel = (value: string) => fireEvent.change(selector(), { target: { value } });
-/** Claim control and wait for a positive sign that the panel is ready: the candidates are listed and Save is enabled. */
-async function claimReady() {
-  fireEvent.click(screen.getByRole('button', { name: 'claim' }));
-  await screen.findByRole('option', { name: 'high' });
-  await waitFor(() => expect(save()).toBeEnabled());
-}
-/**
- * Nothing is left in flight: no query is fetching and no request is being sent. The second wait catches an effect that a
- * settled query triggered: a mutation counts as in flight from the moment it is started.
- */
-async function idle() {
-  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
-  await act(async () => { await Promise.resolve(); });
-  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
-}
-/** A save that switches the model and carries a picked level. `waits`: the level is seen waiting on the configuration change. */
-async function chainedSave({ waits = true }: { waits?: boolean } = {}) {
-  baseline('other');
-  pickLevel('high');
-  fireEvent.click(save());
-  await waitFor(() => expect(puts()).toHaveLength(1));
-  if (waits) expect(await screen.findByText('Sent once the configuration change applies.')).toBeVisible();
-}
-
-beforeEach(async () => {
-  calls.length = 0; gets.length = 0; levelNow = undefined; configOp = undefined; useDraftStore.getState().clearAll(); await i18n.changeLanguage('en');
-  hub = { show: (body) => Response.json(outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: Number(body.expectedConfigVersion) })),
-    showOperation: () => Response.json(outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: 1 })),
-    level: () => outcome('level-op', 'reasoning', 'applied', 'reasoning high'),
-    machine: (request) => switches(request) ? 'card' : 'applied', cardExpiresAt: inAMinute,
-    put: () => Response.json(configReceipt('queued')), operation: (operation) => Response.json(receiptOf(operation)),
-    confirm: (body) => { configOp!.state = body.decision === 'deny' ? 'rejected' : 'queued'; return Response.json(configReceipt('queued')); },
-    catalogue: () => Response.json(catalogueWith('c'.repeat(64))), routing: () => routingAvailability };
-  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
-    const path = String(url); const method = init?.method ?? 'GET';
-    const body = method === 'GET' ? {} : JSON.parse(String(init?.body)) as Body;
-    if (method === 'GET') gets.push(path); else calls.push({ path, method, body });
-    if (path.endsWith('/controller/claim')) return Response.json({ receiptId: 'claim', sessionVersion: 3, lease: sessionFixture.controller });
-    if (path.endsWith('/routing')) return Response.json(hub.routing());
-    if (path.endsWith('/commands')) return hub.catalogue();
-    if (path.endsWith('/commands/invoke') && body.commandName === 'reasoning.show') return hub.show(body);
-    if (path.endsWith('/commands/invoke')) { levelNow = hub.level(body); return Response.json(levelNow); }
-    if (path.endsWith('/operations/level-op')) return Response.json(levelNow);
-    if (path.endsWith('/operations/show')) return hub.showOperation();
-    if (path.endsWith('/config/confirm')) return hub.confirm(body);
-    if (path.endsWith('/config') && method === 'PUT') { configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt() }; return hub.put(body); }
-    if (path.endsWith('/operations/config-op')) return hub.operation(configOp!);
-    return Response.json({});
-  });
-});
+beforeEach(installHub);
 
 test('mounting the panel, claiming control and a config-version bump send no session command', async () => {
   renderPanel();
@@ -194,12 +71,13 @@ test('a touched level with a model switch waits through the configuration card, 
   expect(save()).toBeDisabled();
   await idle();
   expect(invokes()).toEqual([]);
-  // Allowed, the operation goes back to queued until the machine applies it.
+  // Allowed, the operation stays carded on the Hub until the machine applies it, and the level keeps waiting.
   fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
   await waitFor(() => expect(confirms()).toHaveLength(1));
   expect(confirms()[0]!.body).toMatchObject({ confirmationId: 'cfg-card', decision: 'allow-once' });
   await idle();
   expect(screen.getByText('Sent once the configuration change applies.')).toBeVisible();
+  expect(screen.getByText('Change the session model')).toBeVisible();
   expect(invokes()).toEqual([]);
   await machineApplies();
   expect(await screen.findByText('Applied by the local executor')).toBeVisible();
@@ -229,20 +107,26 @@ test('a denied configuration card leaves the level unsent, says so, and frees Sa
 });
 
 test('a configuration card that expires unanswered ends the wait, names it, and frees Save and the read', async () => {
-  hub.cardExpiresAt = () => new Date(Date.now() + 300).toISOString();
-  renderPanel();
-  await claimReady();
-  await chainedSave();
-  expect(await screen.findByText('Change the session model')).toBeVisible();
-  expect(await screen.findByText('Not sent: the configuration change was not confirmed before its card expired.', {}, { timeout: 3000 })).toBeVisible();
-  expect(screen.queryByText('Sent once the configuration change applies.')).toBeNull();
-  expect(save()).toBeEnabled();
-  // Back to the session's own model and level, the read is offered again.
-  baseline('local');
-  pickLevel('');
-  expect(screen.getByRole('button', { name: 'Show level in force' })).toBeEnabled();
-  await idle();
-  expect(invokes()).toEqual([]);
+  // Review r5 (testing-practices F-001): the card's deadline passes on a faked clock.
+  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  try {
+    renderPanel();
+    await claimReady();
+    await chainedSave();
+    expect(await screen.findByText('Change the session model')).toBeVisible();
+    await act(async () => { vi.advanceTimersByTime(59_000); });
+    expect(screen.getByText('Sent once the configuration change applies.')).toBeVisible();
+    await act(async () => { vi.advanceTimersByTime(2_000); });
+    expect(await screen.findByText('Not sent: the configuration change was not confirmed before its card expired.')).toBeVisible();
+    expect(screen.queryByText('Sent once the configuration change applies.')).toBeNull();
+    expect(save()).toBeEnabled();
+    // Back to the session's own model and level, the read is offered again.
+    baseline('local');
+    pickLevel('');
+    expect(screen.getByRole('button', { name: 'Show level in force' })).toBeEnabled();
+    await idle();
+    expect(invokes()).toEqual([]);
+  } finally { vi.useRealTimers(); }
 });
 
 test('a card answer the Hub refuses (409 approval-expired) ends the wait and frees Save', async () => {
@@ -258,11 +142,20 @@ test('a card answer the Hub refuses (409 approval-expired) ends the wait and fre
 });
 
 test('another configuration change applying first ends the wait, and "Use current versions" clears the step', async () => {
-  // Queued at idle on a busy session: the operation stays queued, and the host suspends it once another change applies.
-  hub.machine = () => 'queued';
+  // Review r5 (testing-practices F-006): "Apply at idle" on a busy session. The host asks the card first, queues the
+  // allowed change at idle, and suspends it once another change applies first.
   renderPanel();
   await claimReady();
+  whenBusy('queue-at-idle');
   await chainedSave();
+  expect(puts()[0]!.body).toMatchObject({ busyPolicy: 'queue-at-idle' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Allow once' }));
+  await waitFor(() => expect(confirms()).toHaveLength(1));
+  await machineQueues();
+  // The host queued it: the card is gone and the change waits for an idle boundary.
+  await waitFor(() => expect(screen.queryByText('Change the session model')).toBeNull());
+  expect(screen.getByText('Queued for a safe idle boundary')).toBeVisible();
+  expect(screen.getByText('Sent once the configuration change applies.')).toBeVisible();
   show(advanced(record));
   expect(await screen.findByText('Not sent: another configuration change applied first, so this one will not apply.')).toBeVisible();
   await idle();
@@ -281,7 +174,7 @@ test('the save\'s own change, whose record arrives before its receipt, is not ta
   await waitFor(() => expect(confirms()).toHaveLength(1));
   await idle();
   // The machine applies it, and the new record reaches the panel before any event about the operation.
-  configOp!.state = 'applied';
+  held.configOp!.state = 'applied';
   show(advanced(record, { baselineCandidateId: 'other' }));
   await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
   expect(invokes('reasoning')[0]!.body).toMatchObject({ arguments: { effort: 'high' }, expectedConfigVersion: 2, expectedSessionVersion: 4 });
@@ -337,7 +230,7 @@ test('the level follows with the catalogue the session publishes after the switc
   // The switch changes the catalogue; its new answer is still on its way when the applied record arrives.
   let answer: (response: Response) => void = () => undefined;
   hub.catalogue = () => new Promise<Response>((resolve) => { answer = resolve; });
-  configOp!.state = 'applied';
+  held.configOp!.state = 'applied';
   act(() => { void client.invalidateQueries(); });
   show(advanced(record, { baselineCandidateId: 'other' }));
   expect(await screen.findByText('Applied by the local executor')).toBeVisible();
@@ -357,9 +250,9 @@ test('a touched level alone goes as the reasoning command, with no configuration
   expect(puts()).toEqual([]);
 });
 
-test('the level goes with the reasoning command\'s own busy policy, never the draft\'s "Apply at idle", and a refusal says why', async () => {
+test('the level goes with the reasoning command\'s own busy policy, never the draft\'s "Apply at idle", and a refusal on a busy session says why', async () => {
   hub.level = () => outcome('level-op', 'reasoning', 'rejected', null, 'forbidden');
-  renderPanel();
+  renderPanel({ ...record, state: 'busy' });
   await claimReady();
   fireEvent.change(screen.getByLabelText('When busy'), { target: { value: 'queue-at-idle' } });
   pickLevel('low');
@@ -480,11 +373,13 @@ test('a draft baseline is offered only the levels its routing candidates also pu
   expect(options()).toEqual(['', 'none', 'high']);
 });
 
-test('an unknown routing candidate offers nothing, as on the host', async () => {
+test('an unknown routing candidate offers nothing, as on the host, and the panel names it instead of the levels', async () => {
   renderPanel({ ...record, config: { ...record.config, routing: { ...record.config.routing, candidateIds: ['local', 'gone'] } } });
   fireEvent.click(screen.getByRole('button', { name: 'claim' }));
-  await waitFor(() => expect(save()).toBeEnabled());
+  expect(await screen.findByText('The model gone cannot be used now (unlisted). Choose available models to save.')).toBeVisible();
   expect(options()).toEqual(['']);
+  expect(selector()).toHaveAccessibleDescription('Levels are offered once the configuration can be saved.');
+  expect(save()).toBeDisabled();
 });
 
 test('a pick the draft no longer admits is shown as unavailable, blocks Save and is never sent', async () => {

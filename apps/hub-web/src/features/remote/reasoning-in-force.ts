@@ -1,9 +1,12 @@
+import { useEffect, useState } from 'react';
 import type { Control } from '../../api/remote';
 import { sessionPath, useAppliedReceipt, useRemoteAction, useRemoteQuery } from '../../api/remote-hooks';
 import type { Controller } from './shared';
 
 export type Effort = Control['SessionConfig']['reasoningEffort'];
 const EFFORTS: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+/** The Hub's delivery deadline for a session command (src/hub/remote-v2/commands.ts `sessionCommand`). */
+export const READ_ANSWER_MS = 60_000;
 
 /** The `reasoning.show` result: the level in force and the config version it belongs to. */
 function shownLevel(outcome: Control['CommandOutcome'] | undefined): { effort: Effort; configVersion: number } | undefined {
@@ -43,8 +46,21 @@ export function useReasoningInForce(record: Control['SessionRecord'], control: C
   const entries = catalogue.data?.entries;
   const entry = Array.isArray(entries) ? entries.find((item) => item.commandName === 'reasoning.show') : undefined;
   const configVersion = record.config.configVersion;
-  // A queued read is on its way until the machine answers it, or until the Hub can no longer tell us (the follow failed).
-  const reading = action.isPending || (outcome?.status === 'queued' && !observed.error);
+  // Review r5 (FE4-004): a queued read the machine never answers stops counting as on its way once the Hub's delivery
+  // deadline for a session command has passed since the Hub accepted it. The operator can then read again or save; if the
+  // read still holds the session's slot, the Hub's refusal says so.
+  const acceptedAt = action.submittedAt;
+  const queuedOperation = outcome?.status === 'queued' ? `${outcome.operationId}@${acceptedAt}` : null;
+  const [lapsed, setLapsed] = useState<string | null>(null);
+  useEffect(() => {
+    if (queuedOperation === null) return;
+    const timer = setTimeout(() => setLapsed(queuedOperation), Math.max(0, acceptedAt + READ_ANSWER_MS - Date.now()));
+    return () => clearTimeout(timer);
+  }, [queuedOperation, acceptedAt]);
+  const unanswered = queuedOperation !== null && lapsed === queuedOperation && !observed.error;
+  // A queued read is on its way until the machine answers it, until the Hub can no longer tell us (the follow failed), or
+  // until it went unanswered past the deadline.
+  const reading = action.isPending || (outcome?.status === 'queued' && !observed.error && !unanswered);
   const canRead = control.active && control.binding !== null && entry?.availability === 'available' && catalogue.data !== undefined && !reading;
   function read() {
     const binding = control.binding;
@@ -60,6 +76,7 @@ export function useReasoningInForce(record: Control['SessionRecord'], control: C
     if (!control.active) return { state: 'no-control' };
     if (action.error) return { state: 'failed', error: action.error, code: null };
     if (observed.error) return { state: 'failed', error: observed.error, code: null };
+    if (unanswered) return { state: 'failed', error: null, code: 'unanswered' };
     if (outcome !== undefined && outcome.status !== 'applied' && outcome.status !== 'confirmation-required') return { state: 'failed', error: null, code: outcome.errorCode ?? outcome.status };
     if (shown !== undefined) return { state: 'outdated' };
     if (outcome?.status === 'applied') return { state: 'failed', error: null, code: 'invalid-result' };

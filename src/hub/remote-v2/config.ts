@@ -1,4 +1,5 @@
 import { canonicalDigest,validateArguments, type Control } from "../../remote-control/protocol";
+import { candidateReady, candidatesPublish } from "../../remote-control/level-admission";
 import { fail } from "../domain";
 import type { RemoteRepository } from "./storage";
 import type { HumanAuthority, Projection, SessionRow } from "./model";
@@ -16,10 +17,15 @@ export function configChange(repo: RemoteRepository, auth: HumanAuthority, row: 
   // HTTP acceptance reserves delivery only. The actual SessionHost owns confirmations and idle-boundary application.
   return { receiptId: id(), operationId, sessionId: row.record.sessionId, sessionVersion: row.record.version, status: "queued", configVersion: null, effectiveFromTurnOrdinal: null, reason: "none", confirmation: null };
 }
-function candidates(p: Projection, body: Control["ConfigChange"]) {
+/**
+ * The Hub's admission of a ConfigChange: the profile, then the baseline, the routing candidates and the fallback, each
+ * ready and publishing the change's level. It decides through the shared rule (src/remote-control/level-admission.ts)
+ * and stays looser than routing.validate on purpose: no digest check and no fallback membership; the host refuses those.
+ */
+function candidates(p: Projection, body: Control["ConfigChange"]): void {
   if (!p.profileIds.includes(body.routing.profileId)) fail(409, "candidate-unavailable", "Routing profile unavailable");
-  const ids = new Set([body.baselineCandidateId, ...body.routing.candidateIds, body.routing.fallbackCandidateId]);
-  return [...ids].map((id) => { const candidate = p.candidates.find((c) => c.candidateId === id); if (!candidate || !candidate.available || candidate.reason !== "none" || !candidate.reasoningEfforts.includes(body.reasoningEffort)) fail(409, "candidate-unavailable", "Connected locally permitted candidate required"); return candidate; });
+  const ids = [body.baselineCandidateId, ...body.routing.candidateIds, body.routing.fallbackCandidateId];
+  if (!ids.every((id) => candidateReady(p.candidates, id)) || !candidatesPublish(p.candidates, ids, body.reasoningEffort)) fail(409, "candidate-unavailable", "Connected locally permitted candidate required");
 }
 export function configConfirm(repo: RemoteRepository, auth: HumanAuthority, row: SessionRow, body: Control["CommandConfirmation"], confirmationOperationId: string,authorityValid:(authority:HumanAuthority,projectId:string)=>boolean): Control["ConfigReceipt"] {
   version(row.record.version, body.expectedSessionVersion); held(row, auth, body.controller);
