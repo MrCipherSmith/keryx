@@ -104,13 +104,26 @@ A `general` subagent the chat spawns runs under the chat's gate: its asks reach 
   the current turn's tap wins.
 - The tap keeps the subagents' calls apart from the chat's own (a child's result never closes the chat's call), writes
   the same two lines with `subagent` set and `cwd` the child's folder, and records the approval as the chat's: `mode`
-  (the chat's permission mode, which the child shares) or the card the chat's gate raised. A child runs a call only on
-  a plain yes (`childApprove`), so any other answer is recorded `refused`, as the owner decided for the chat's own.
+  (the chat's permission mode, which the child shares) or the card the chat's gate raised. A subagent's answer is
+  judged like the chat's own: an approval (`true`, or "allow always" `{approved, fingerprint}`) is allowed, anything
+  else is recorded `refused`, as the owner decided for the chat's own (see "Allow always on a subagent's card" below).
 - Hooked at the gate rather than by wrapping the child's io from outside: the child's io is built inside
   `spawn_subagent`, and the gate is already the one channel the parent hands the child; an observer there adds no new
   path for the child to reach the parent.
 
 Project sessions (the `shell` profile) build no tap, so neither their own nor their subagents' commands are recorded.
+
+### Allow always on a subagent's card (fix, flow 555, owner decision 2026-12-20)
+
+Slice 2 found that `childApprove` (spawn-subagent-tool.ts) let a child's call run only on an answer of exactly `true`.
+"Allow always" is the object `{approved: true, fingerprint}` (ACP `allow_always`, and any approver that echoes the
+call's fingerprint), so the person allowed the command, it did not run, and the journal recorded it `refused`. The
+owner decided to fix it in a separate PR. `childApprove` now hands an approval back as the parent's approver gave it,
+and the child's own gate judges it with `isApprovalFor` against the child's call's fingerprint, exactly as the chat's
+gate judges the chat's calls: "always" runs the command, an answer naming another call does not, and whatever the
+approver remembers for "always" (in ACP the client keeps it) is remembered as for the chat. An answer asked or arriving
+after the child was abandoned or aborted is still refused unseen. Calls never offered "always" (a linked project's
+`foreignRoot`, escalated calls) are unchanged. The tap now uses one approval rule for the chat and its subagents.
 External-runtime children (`runtime.kind = "external"`) run outside keryx's tools and are not audited.
 
 ### Out of scope / limits
