@@ -100,3 +100,37 @@ Operator decisions before the round-3 fixes (host question, verbatim answers):
 - 2026-12-20T13:54:21.786Z - task-added: T15: Round-3 fix lane B: one {effort,tier} rule, host compares with the effective level (RR-003), reauthorize keeps the command name, native config tier, lazy sessionState reasoning, candidate-level clamp, restart wording/docs, host/settings tests (review-regression-w1:RR-003 and slice-02 minors)
 - 2026-12-20T13:54:25.554Z - task-added: T16: Round-3 fix lane C: ACP shownReasoning uses the one rule, cached model default for _meta, tier tests (review-performance-w1:F-001, review-testing-practices-w1:F-002, M-ACP-1/2/3)
 - 2026-12-20T13:54:25.897Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16 (was T9, T11, T12, T13) — round-3 fixes must land before review round 3 and the PR
+- 2026-12-20T13:55:40.777Z - task-attempt: T14: started (attempt 1) — dispatched lane A (provider/compat), dispatches/T14.md
+- 2026-12-20T13:55:41.153Z - task-attempt: T15: started (attempt 1) — dispatched lane B (one rule, session, TUI, hub-web, docs), dispatches/T15.md
+- 2026-12-20T14:07:20.366Z - task-done: T14: Round-3 fix lane A: compat requestParams-without-wire report, ProviderPort decorators forward reasoningEffortSent, positive 'nothing sent' tests (review-architecture-w1:F-001/F-002, review-logic-w1:F-002, review-testing-practices-w1:F-001, M-WIRE-5)
+- 2026-12-20T14:45:59.774Z - task-done: T15: Round-3 fix lane B: one {effort,tier} rule, host compares with the effective level (RR-003), reauthorize keeps the command name, native config tier, lazy sessionState reasoning, candidate-level clamp, restart wording/docs, host/settings tests (review-regression-w1:RR-003 and slice-02 minors)
+- 2026-12-20T14:46:00.120Z - task-attempt: T16: started (attempt 1) — dispatched lane C (ACP + remaining decorators), dispatches/T16.md
+- 2026-12-20T15:13:51.917Z - task-done: T16: Round-3 fix lane C: ACP shownReasoning uses the one rule, cached model default for _meta, tier tests (review-performance-w1:F-001, review-testing-practices-w1:F-002, M-ACP-1/2/3)
+
+
+## Review round 3 (2026-12-20)
+
+Package `reviews/2026-12-20-branch-origin-main-r03`, delta e30f44a23..921876592, ingested.
+- 18 reviewer dispatches over two slices, plus review-frontend (required, dispatched after ingest).
+- Findings: 47 (7 major, 18 minor, 22 info). Every round-2 major/minor fix holds, except what remains of RR-003.
+- The verifier confirmed 5 majors by execution: review-architecture-w1:F-001, review-security-code-w2:F-001, review-highload-w2:F-001, review-degradation-w2:F-001 and review-regression-w1:RR-102. The other two majors are duplicates of review-architecture-w1:F-001.
+- The premise judge upheld all 25 findings at minor or above and held none.
+- Mutation:
+  - slice-01: 20 killed, 4 survived;
+  - slice-02: 15 killed, 7 survived;
+  - hub-web: 1 killed, 3 survived.
+- Root of four of the majors: a Hub ConfigChange does not say whether the operator touched the reasoning level, so the host infers a choice from values. That inference produces three errors: a missed choice, a false choice, and drift of the stored level onto models without a default. The fifth major is that the metered gate looks only at the baseline candidate. Separately, the panel's one-shot `reasoning.show` read gates Save.
+- Readiness: the blast-radius gate needs the operator's waiver (91 files cut).
+
+Operator decisions before the round-4 fixes (host question, verbatim answers):
+- Root fix: «Явный флаг (Recommended)».
+  - ConfigChange carries an explicit choice marker. The panel sets it only when the operator touched the selector.
+  - An untouched panel keeps the stored level, not the level in force.
+  - Only the marker or the `reasoning` command chooses.
+  - The metered gate compares the level before and after the change for every metered candidate, including the routed ones.
+- Scope: «Major + minor (Recommended)». The info findings stay open.
+- Clamp: «Вверх до low (Recommended)». A default that is not off is clamped only among levels that reason. On a tie it takes the nearest such level, as the Anthropic and Gemini adapters do.
+- 2026-12-20T16:09:44.876Z - task-added: T17: Round-4 fix lane D: explicit reasoning-choice marker on ConfigChange (protocol, host), metered gate over every metered candidate, clamp up to a reasoning level, cached native default, TUI wording, session test gaps (review-architecture-w1:F-001, review-security-code-w2:F-001, review-highload-w2:F-001, review-degradation-w2:F-001 and slice-02 minors)
+- 2026-12-20T16:09:45.240Z - task-added: T18: Round-4 fix lane E: hub-web panel sends the marker only when touched, Save not gated on reasoning.show, retry and separate states, draft-baseline level, real tests (review-regression-w1:RR-102 and hub-web minors)
+- 2026-12-20T16:09:45.597Z - task-added: T19: Round-4 fix lane F: ACP tier table uses a real /reasoning run, decorator forwarding tests, M3-ACP-5 and M3-DEC-1..3 (review-testing-practices-w1:F-002/F-003)
+- 2026-12-20T16:09:45.957Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19 (was T9, T11, T12, T13, T14, T15, T16) — round-4 fixes must land before review round 4 and the PR
