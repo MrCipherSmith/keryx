@@ -1,6 +1,7 @@
-// The assistant service (assistant v2 P3 slice 1, ADR-0002), end to end: the assistant daemon (`runAssistant`) against
-// the fake Telegram Bot API, hosting the chat as a REAL child process (`keryx acp --profile assistant --fixture`),
-// supervised and restarted by `startAssistantService`. No Desktop stand-in: the service is the chat's only client.
+// The assistant service (assistant v2 P3, ADR-0002), end to end: the assistant daemon (`runAssistant`) against the fake
+// Telegram Bot API, hosting the chat as a REAL child process (`keryx acp --profile assistant --fixture`), supervised and
+// restarted by `startAssistantService`. Slice 2's scenarios attach an app the way Keryx Desktop does: through the
+// service socket, by `keryx assistant attach`'s pipe (`attachToService`), speaking ACP.
 //
 // The child's model replays scripted rounds by call order (the fixture provider, the same event shape as
 // `recordings/*.jsonl`); each child process gets its own rounds, as a restarted process starts counting again.
@@ -9,12 +10,14 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { type AssistantService, interruptedNote, spawnChatChild, startAssistantService } from "../../../src/acp/assistant-service";
+import { PassThrough } from "node:stream";
+import { type AssistantService, interruptedNote, type ServiceFrame, spawnChatChild, startAssistantService } from "../../../src/acp/assistant-service";
+import { attachToService } from "../../../src/commands/assistant";
 import { ACP_CLI } from "../../../src/acp/process-client.test-helpers";
 import { textRound, toolRound, type Round } from "../../../src/acp/shell-profile.test-helpers";
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
 import { runAssistant } from "../../../src/assistant/process";
-import { readServiceState, serviceChatPath } from "../../../src/assistant/service-state";
+import { readServiceState, serviceChatPath, serviceSocketPath } from "../../../src/assistant/service-state";
 import { cardsSent, stubProvider } from "../../../src/assistant/telegram.test-helpers";
 import { FakeBotApi } from "../../../src/remote/fake-bot-api";
 import { OWNER_ID, until } from "../../../src/remote/remote.test-helpers";
@@ -31,7 +34,7 @@ interface Machine {
 }
 
 function newMachine(): Machine {
-  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-service-")));
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "ks-")));
   const dir = path.join(base, "keryx");
   const dataDir = path.join(base, "data");
   mkdirSync(dir, { recursive: true });
@@ -49,7 +52,7 @@ interface Daemon {
 
 /** One run of the assistant daemon with the service on; child N (from 0 over all runs of this machine) replays `children[N]`. */
 let spawnedOnMachine = 0;
-async function startDaemon(machine: Machine, children: readonly Round[][], backoffMs: readonly number[] = [200]): Promise<Daemon> {
+async function startDaemon(machine: Machine, children: readonly Round[][], backoffMs: readonly number[] = [200], waitSec = "1"): Promise<Daemon> {
   const stop = new AbortController();
   let service: AssistantService | undefined;
   const daemon = runAssistant({
@@ -64,6 +67,7 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
         dir: machine.dir,
         cwd: machine.base,
         backoffMs,
+        socketPath: serviceSocketPath(machine.dir),
         logError: () => undefined,
         spawn: () => {
           const index = spawnedOnMachine;
@@ -73,7 +77,7 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
           return spawnChatChild({
             argv: [process.execPath, ACP_CLI, "acp", "--profile", "assistant", "--fixture", fixture, "--data-dir", machine.dataDir],
             cwd: machine.base,
-            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: "1" },
+            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec },
           });
         },
       });
@@ -113,6 +117,66 @@ function firstButton(machine: Machine, cardId: number): string {
   const button = (sent?.inlineKeyboard ?? []).flat().find((b) => "callback_data" in b && typeof b.callback_data === "string");
   if (button === undefined || !("callback_data" in button) || button.callback_data === undefined) throw new Error("the card had no button");
   return button.callback_data;
+}
+
+/** An app attached the way Keryx Desktop is: ACP lines through `keryx assistant attach`'s pipe to the service socket. */
+function desktopApp(machine: Machine) {
+  const input = new PassThrough();
+  const received: ServiceFrame[] = [];
+  let buffered = "";
+  const done = attachToService(serviceSocketPath(machine.dir), {
+    input,
+    output: {
+      write: (chunk) => {
+        buffered += chunk.toString();
+        let newline = buffered.indexOf("\n");
+        while (newline >= 0) {
+          const line = buffered.slice(0, newline).trim();
+          buffered = buffered.slice(newline + 1);
+          if (line !== "") received.push(JSON.parse(line) as ServiceFrame);
+          newline = buffered.indexOf("\n");
+        }
+        return true;
+      },
+    },
+    logError: () => undefined,
+  });
+  let seq = 0;
+  const send = (frame: ServiceFrame): void => {
+    input.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
+  };
+  const request = async (method: string, params: Record<string, unknown>): Promise<ServiceFrame> => {
+    seq += 1;
+    const id = `desktop-${seq}`;
+    send({ id, method, params });
+    await until(() => received.some((f) => f.id === id && f.method === undefined), `the answer to ${method}`, 20_000);
+    return received.find((f) => f.id === id && f.method === undefined) as ServiceFrame;
+  };
+  /** Opens the chat as Desktop does: initialize, its stored id (unknown to the service), then "a new" session. */
+  const open = async (): Promise<string> => {
+    await request("initialize", { protocolVersion: 1, clientCapabilities: { _meta: { keryx: { askUser: true, operatorCards: true, assistantIncoming: true } } } });
+    const stale = await request("session/load", { sessionId: "desktop-own-session", cwd: "~/.keryx/assistant", mcpServers: [] });
+    expect(stale.error?.code).toBe(-32002);
+    const opened = await request("session/new", { cwd: "~/.keryx/assistant", mcpServers: [] });
+    expect(opened.error).toBeUndefined();
+    return (opened.result as { sessionId: string }).sessionId;
+  };
+  const texts = (kind: string): string =>
+    received
+      .filter((f) => f.method === "session/update")
+      .map((f) => f.params?.["update"] as { sessionUpdate?: string; content?: { text?: string } })
+      .filter((u) => u.sessionUpdate === kind)
+      .map((u) => u.content?.text ?? "")
+      .join("");
+  const asks = (): ServiceFrame[] => received.filter((f) => f.method === "_keryx/ask_user" && f.id !== undefined);
+  /** The service or keryx told it a request is settled elsewhere (`$/cancel_request`, or the registry's update). */
+  const withdrawn = (id: unknown): boolean =>
+    received.some(
+      (f) =>
+        (f.method === "$/cancel_request" && f.params?.["requestId"] === id) ||
+        (f.method === "session/update" && (f.params?.["update"] as { sessionUpdate?: string } | undefined)?.sessionUpdate === "_keryx/request"),
+    );
+  return { received, send, request, open, texts, asks, withdrawn, close: () => input.end(), done };
 }
 
 const ASK_FORMAT = toolRound("q1", "ask_user", { question: "Which report format do you want?", options: [{ id: "short", label: "Short" }, { id: "full", label: "Full" }] });
@@ -207,4 +271,70 @@ test("a daemon restart keeps the hosted session: the next run loads it and answe
   machine.api.pushMessage({ fromId: OWNER_ID, text: "when is the deploy?", threadId: daemon.threadId });
   await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("It is on Friday.")), "the answer after the restart", 20_000);
   expect(filesHolding(machine.dataDir, ["remember: deploy is on Friday", "It is on Friday."]).length).toBeGreaterThan(0);
+}, 90_000);
+
+test("Keryx Desktop attaches while a Telegram turn waits on a question: it sees the turn and the card, answers it, and Telegram's card closes", async () => {
+  machine = newMachine();
+  daemon = await startDaemon(machine, [[ASK_FORMAT, textRound("Short report, as chosen in the app.")]], [200], "30");
+  machine.api.pushMessage({ fromId: OWNER_ID, text: "make me a report", threadId: daemon.threadId });
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("Which report format do you want?")), "the question in Telegram", 20_000);
+  const cardId = cardsSent(machine.api).find((m) => m.text.includes("Which report format do you want?"))?.messageId ?? 0;
+
+  const desktop = desktopApp(machine);
+  const sessionId = await desktop.open();
+  expect(sessionId).toBe(daemon.service().status().sessionId as string);
+  // Not refused as busy: the running turn, from the line that began it, and its open card.
+  expect(desktop.texts("user_message_chunk")).toContain("make me a report");
+  await until(() => desktop.asks().length === 1, "the card in the app");
+  const card = desktop.asks()[0] as ServiceFrame;
+  desktop.send({ id: card.id, result: { outcome: "answered", answers: ["short"] } });
+  await until(() => desktop.texts("agent_message_chunk").includes("Short report, as chosen in the app."), "the turn to finish in the app", 20_000);
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("Short report, as chosen in the app.")), "the reply in Telegram", 20_000);
+  await until(() => (machine!.api.message(cardId)?.inlineKeyboard ?? []).length === 0, "Telegram's card to close", 20_000);
+  expect(machine.api.message(cardId)?.text ?? "").not.toContain("Expired");
+  desktop.close();
+  expect(await desktop.done).toBe(0);
+}, 90_000);
+
+test("Telegram answers a card the app also shows: the app's card is withdrawn, and the app's late answer does not count twice", async () => {
+  machine = newMachine();
+  daemon = await startDaemon(machine, [[ASK_FORMAT, textRound("Answered once.")]], [200], "30");
+  const desktop = desktopApp(machine);
+  await desktop.open();
+  machine.api.pushMessage({ fromId: OWNER_ID, text: "make me a report", threadId: daemon.threadId });
+  await until(() => desktop.asks().length === 1, "the card in the app", 20_000);
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("Which report format do you want?")), "the card in Telegram", 20_000);
+  const cardId = cardsSent(machine.api).find((m) => m.text.includes("Which report format do you want?"))?.messageId ?? 0;
+  const card = desktop.asks()[0] as ServiceFrame;
+
+  machine.api.pushCallback({ fromId: OWNER_ID, data: firstButton(machine, cardId), messageId: cardId, threadId: daemon.threadId });
+  await until(() => desktop.withdrawn(card.id), "the app's card to be withdrawn", 20_000);
+  desktop.send({ id: card.id, result: { outcome: "answered", answers: ["full"] } });
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("Answered once.")), "the turn to finish", 20_000);
+  await daemon.service().idle();
+  expect(topicTexts(machine, daemon.threadId).filter((t) => t.includes("Answered once.")).length).toBe(1);
+  expect(desktop.texts("agent_message_chunk")).toContain("Answered once.");
+}, 90_000);
+
+test("attaching and detaching end nothing: the chat answers Telegram before, during and after an app was attached", async () => {
+  machine = newMachine();
+  daemon = await startDaemon(machine, [[textRound("Before the app."), textRound("While the app watches."), textRound("After the app left.")]]);
+  machine.api.pushMessage({ fromId: OWNER_ID, text: "one", threadId: daemon.threadId });
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("Before the app.")), "the first answer", 20_000);
+  await daemon.service().idle();
+
+  const desktop = desktopApp(machine);
+  await desktop.open();
+  expect(desktop.texts("agent_message_chunk")).toContain("Before the app.");
+  await until(() => readServiceState(machine!.dir)?.attached === 1, "the app to count as attached");
+  machine.api.pushMessage({ fromId: OWNER_ID, text: "two", threadId: daemon.threadId });
+  await until(() => desktop.texts("agent_message_chunk").includes("While the app watches."), "the app to see the Telegram turn live", 20_000);
+  expect(desktop.texts("user_message_chunk")).toContain("two");
+
+  desktop.close();
+  expect(await desktop.done).toBe(0);
+  await until(() => readServiceState(machine!.dir)?.attached === 0, "the app to detach");
+  machine.api.pushMessage({ fromId: OWNER_ID, text: "three", threadId: daemon.threadId });
+  await until(() => topicTexts(machine!, daemon!.threadId).some((t) => t.includes("After the app left.")), "the answer after the app left", 20_000);
+  expect(daemon.service().status().restarts).toBe(0);
 }, 90_000);

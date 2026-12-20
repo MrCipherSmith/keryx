@@ -44,3 +44,36 @@ test("a client that is not the assistant service cannot mark its turn unwatched:
   const reply = await h.waitFor((f) => f.id === promptId && f.method === undefined);
   expect(reply.error).toBeUndefined();
 }, 20_000);
+
+test("a client that is not the assistant service is still refused a reload during a turn, and its replays carry no mark", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-service-turn-"));
+  const h = shellHarness({
+    rounds: [toolRound("q1", "ask_user", { question: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }), textRound("Done.")],
+    clientCapabilities: { _meta: { keryx: { askUser: true } } },
+    serverOptions: {
+      profile: "assistant",
+      assistantWorkspace: path.join(dir, "workspace"),
+      shellConfigDir: dir,
+      assistantSessionFeed: { remote: () => [], leases: () => [], presence: () => [] },
+      assistant: { env: {}, dir, relayAvailable: () => false, pollMs: 10, followUpGraceMs: 0 },
+    },
+  });
+  cleanup = async () => {
+    await h.end();
+    rmSync(dir, { recursive: true, force: true });
+  };
+  await h.initialize();
+  const { sessionId } = await h.newSession();
+  const turn = h.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "ask me" }] });
+  const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
+  const busy = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+  const refused = await h.waitFor((f) => f.id === busy && f.method === undefined);
+  expect((refused.error?.data as { condition?: string } | undefined)?.condition).toBe("session-busy");
+  h.respond(ask.id, { result: { outcome: "answered", answers: ["A"] } });
+  await h.waitFor((f) => f.id === turn && f.method === undefined);
+  const reloaded = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+  const loaded = await h.waitFor((f) => f.id === reloaded && f.method === undefined);
+  expect(loaded.error).toBeUndefined();
+  expect(JSON.stringify(h.frames)).toContain("ask me");
+  expect(JSON.stringify(h.frames)).not.toContain('"replay"');
+}, 20_000);
