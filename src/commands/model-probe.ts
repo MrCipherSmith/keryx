@@ -11,7 +11,7 @@
 // whole measurement here. `fetch` is injected; the caller has already resolved
 // the endpoint, the key and the egress rule.
 import { CAPABILITY_EFFORT_LEVELS, type CacheMode, type ModelQuirks, type PartialCapabilities } from "../harness/routing/model-capability";
-import { redactSensitiveText } from "../security/redact";
+import { redactSensitiveText } from "../security/service";
 import type { ReasoningEffortLevel } from "./agent";
 import { extractContextWindow, findModelEntry } from "./model-limits";
 
