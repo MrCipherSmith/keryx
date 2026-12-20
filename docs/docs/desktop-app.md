@@ -434,6 +434,14 @@ pending or red run is refused with the run URL. Without `--push` it prints the
 `release.yml` (it has no manual dispatch), so a pushed tag cannot be reused:
 this gate keeps a tag from going out before the commit's CI is green.
 
+A CLI version also needs the assistant live check: run the five steps in
+`docs/release/assistant-live-check.md` against a real bot, group and Desktop,
+and fill the `### Live check` block (run by, build, result) in the version's
+CHANGELOG section. That section is the GitHub release notes, so the release
+records the check. The helper refuses while the block is missing, still holds
+its placeholders, says `fail`, or says `skipped` without a reason. A
+Desktop-only tag does not need it.
+
 ### Which keryx the app runs
 
 **Settings → Desktop → Which keryx to run** has four sources:
