@@ -38,6 +38,13 @@ import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+import { assistantServiceEnabled } from "../assistant/service-state";
+import { spawnChatChild, startAssistantService } from "../acp/assistant-service";
+import { keryxConfigDir } from "../lib/config-dir";
+import { assistantWorkspaceDir } from "../lib/keryx-home";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+import { selfEntryArgs } from "../lib/self-invocation";
+import path from "node:path";
 import { saveAssistantBotToken } from "../assistant/telegram-config";
 
 const HIDDEN_DIR_FLAG = "--dir";
@@ -700,17 +707,48 @@ async function runRights(args: string[], deps: AssistantCommandDeps): Promise<vo
   fail(`Unknown assistant rights subcommand: ${sub ?? "(none)"}. Use show or set.`);
 }
 
+/**
+ * The assistant service's chat (ADR-0002), when `KERYX_ASSISTANT_SERVICE=1`: `keryx acp --profile assistant` run by this
+ * process as a supervised child, with this process as its only client. Undefined with the flag off, and for a `--dir`
+ * the child cannot be pointed at (the child reads the default config directory, or the one `XDG_DATA_HOME` names).
+ */
+export function assistantServiceHost(
+  dir: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  logError: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
+): RunAssistantOptions["chatHost"] {
+  if (!assistantServiceEnabled(env)) return undefined;
+  const childEnv: Record<string, string | undefined> = { ...env };
+  if (dir !== undefined && path.resolve(dir) !== path.resolve(keryxConfigDir())) {
+    if (path.basename(dir) !== "keryx") {
+      logError(`keryx assistant: the assistant service needs a --dir named "keryx" (its parent becomes XDG_DATA_HOME for the chat process); ${dir} is not, so the chat stays Keryx Desktop's.`);
+      return undefined;
+    }
+    childEnv["XDG_DATA_HOME"] = path.dirname(dir);
+  }
+  const argv = [process.execPath, ...selfEntryArgs(process.argv[1], SAFE_BUN_SPAWN_ARGS), "acp", "--profile", "assistant"];
+  return () =>
+    startAssistantService({
+      ...(dir === undefined ? {} : { dir }),
+      cwd: assistantWorkspaceDir(),
+      spawn: () => spawnChatChild({ argv, env: childEnv, onStderr: (line) => logError(`chat: ${line}`) }),
+      logError,
+      onEvent: (kind, detail) => logError(`keryx assistant service: ${kind}${detail === "" ? "" : ` ${detail}`}`),
+    });
+}
+
 /** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
 async function runForeground(args: string[], deps: AssistantCommandDeps): Promise<void> {
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
+  const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
   const abort = (): void => controller.abort();
   target.once("SIGTERM", abort);
   target.once("SIGINT", abort);
   try {
-    const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal });
+    const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal, ...(chatHost === undefined ? {} : { chatHost }) });
     if (result.ok) return;
     if (result.reason === "already-running") fail(`Assistant is already running (pid ${result.pid}).`);
     else if (result.reason === "invalid-config") fail(`The assistant config is invalid: ${result.detail}`);

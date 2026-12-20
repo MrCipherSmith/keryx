@@ -28,6 +28,8 @@ import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./prov
 import { detectProviders, type DetectedProvider } from "./select";
 import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup } from "./shell";
 import packageJson from "../../package.json" with { type: "json" };
+import { SERVICE_OWNS_CHAT, serviceOwnsChat, serviceParentPids } from "../assistant/service-state";
+import { ASSISTANT_ENV_FLAG } from "../acp/assistant-leg";
 
 export interface ParsedAcpArgs {
   /** `undefined` = no flag: resolved the way `keryx shell` resolves it (see `resolveAcpProvider`). */
@@ -617,7 +619,11 @@ export async function acpCommand(args: string[]): Promise<void> {
     process.exit(2);
   }
   const profile = selectedProfile.profile;
-  const resolution = await resolveAcpProvider(parsed, {
+  // Assistant service (ADR-0002): while a live service owns the assistant chat, only its own child serves it. A chat
+  // anyone else spawned (Keryx Desktop) answers `initialize`, refuses every session with the reason, and reads no
+  // Telegram message (the relay is off in this process). With no service running nothing changes.
+  const serviceOwned = profile === "assistant" && serviceOwnsChat(undefined, serviceParentPids(process.env, process.ppid));
+  const resolution: AcpProviderResolution = serviceOwned ? { kind: "unconfigured", message: SERVICE_OWNS_CHAT } : await resolveAcpProvider(parsed, {
     // The same bounded refresh `keryx shell` runs before any surface builds a
     // provider from a stored grant (K-013).
     refreshGrants: shellGrantRefresh(),
@@ -673,6 +679,7 @@ export async function acpCommand(args: string[]): Promise<void> {
         : { providerUnavailable: resolution.message, providerId: "", modelId: "" }),
       agentInfo: { name: "keryx", version: packageJson.version },
       profile,
+      ...(serviceOwned ? { assistant: { env: { ...process.env, [ASSISTANT_ENV_FLAG]: "0" } } } : {}),
       ...(profile === "shell" && process.env.KERYX_DESKTOP_TELEGRAM_PREVIEW === "1" ? { telegramSessionEnabled: true } : {}),
       // The shell profile's `spawn_subagent` builds a child's provider the way `keryx shell` does.
       makeProvider: realMakeProvider(() => {}),

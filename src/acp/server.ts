@@ -3746,6 +3746,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // client's prompt: `telegram` is keryx's own host-verified label.
     const fromAssistant = shellProfile && origin === undefined && wake === undefined && terminalResults === undefined &&
       (obj["_meta"] as { keryx?: { source?: unknown } } | undefined)?.keryx?.source === "assistant";
+    // Assistant service (ADR-0002): its only client marks the turns it starts as watched by nobody in an app, so a
+    // card in one waits the permission/question wait and is then declined, as in a turn a Telegram line started. Read
+    // only from a client that declared itself the service; any other client's mark is ignored.
+    const serviceTurn = profile === "assistant" && origin === undefined && wake === undefined &&
+      (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true &&
+      (obj["_meta"] as { keryx?: { unwatched?: unknown } } | undefined)?.keryx?.unwatched === true;
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -3992,7 +3998,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
     // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
     // waits for its operator, who is there.
-    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : undefined;
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
     if (unwatchedBy !== undefined) {
       const ms = permissionWaitMsOf(options.assistant);
       turn.permissionWait = {

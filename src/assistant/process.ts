@@ -190,6 +190,13 @@ export interface RunAssistantOptions {
   pinWaitMs?: number;
   /** How long the Telegram loop stays stopped after a 409 before it polls again. Default `CONFLICT_RETRY_MS`. */
   conflictRetryMs?: number;
+  /**
+   * The assistant service (ADR-0002, `KERYX_ASSISTANT_SERVICE=1`): the chat this process hosts, started once the lock is
+   * held and stopped before the Telegram loop. It supervises its own chat process, so starting it does not wait for the
+   * chat, and the Telegram loop runs whether or not the chat is up. Composed by the caller (src/acp/assistant-service.ts),
+   * so this module imports no ACP code. Absent: the chat is Keryx Desktop's, as before.
+   */
+  chatHost?: () => { stop(): Promise<void> };
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -228,8 +235,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   let telegram: TelegramRuntime | undefined;
   let telegramBase: TelegramTick = { state: "not-configured" };
   let reportedState: TelegramTick["state"] | undefined;
+  let chat: { stop(): Promise<void> } | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
+    chat = options.chatHost?.();
 
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a
@@ -261,6 +270,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.telegramTimeoutSec === undefined ? {} : { timeoutSec: options.telegramTimeoutSec }),
         ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
         ...(options.voice === undefined ? {} : { voice: options.voice }),
+        ...(options.chatHost === undefined ? {} : { chatService: true }),
         // A conflict is published when the poller meets it, not when the tick that is running ends (review r2 F-022).
         // Nothing else is: whether Telegram is configured and readable is the tick's to say, and a `running` from the
         // poller (start, a failed cycle, a recovery) must not overwrite a tick that found nothing is posted.
@@ -417,7 +427,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     }
     return { ok: true, ticks };
   } finally {
-    // The Telegram loop stops first: it holds its own lock, and no press may land after this process is gone.
+    // The hosted chat first: a turn it ends may still mirror a line, which the next run posts.
+    await chat?.stop().catch(() => undefined);
+    // Then the Telegram loop: it holds its own lock, and no press may land after this process is gone.
     await telegram?.started.stop();
     removeTelegramRuntimeIfOwnedBy(options.dir, pid);
     removeIfOwnedBy(assistantPidPath(options.dir), pid);
