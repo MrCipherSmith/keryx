@@ -88,6 +88,8 @@ import { ServiceTopics } from "../remote/service-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
+import { lateAnswerNotice, linkedClosure, linkedRecord, registryClosure } from "./registry-closure";
+import type { RequestRecord } from "./request-registry";
 import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
@@ -375,7 +377,13 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         openRows.delete(id);
         continue;
       }
-      const closure = sessionClosure(status.status, status.resolution);
+      const legacy = sessionClosure(status.status, status.resolution);
+      // A row linked to a registry record closes in the record's words (registry-closure.ts); a record not written yet
+      // is waited for on the next pass, within a short grace.
+      const row = readRequest(id, deps.dir);
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      if (linked?.kind === "wait") continue;
+      const closure = linked?.closure ?? legacy;
       const outcome = await editClosed(record, closure.label, closure.closing);
       if (outcome === "failed") {
         const attempts = Math.max(closeAttempts.get(id) ?? 0, record.closeAttempts ?? 0) + 1;
@@ -420,7 +428,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     } catch {
       event("journal-failed", request.id);
     }
-    await editClosed(record, "Expired", "no answer before the session's deadline; it carries on without the assistant");
+    // A linked record already settled elsewhere names how it really ended (registry-closure.ts).
+    const settled = linkedRecord(request, deps.dir);
+    const closure = settled === undefined ? undefined : registryClosure(settled);
+    await editClosed(record, closure?.label ?? "Expired", closure?.closing ?? "no answer before the session's deadline; it carries on without the assistant");
     return true;
   };
 
@@ -429,6 +440,20 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (!dropOrphaned(request, deps.dir)) return false;
     await editClosed(record, "Closed", "the session that asked is gone; nothing waits for this answer");
     return true;
+  };
+
+  /**
+   * A row still pending whose linked registry record was settled elsewhere (its session settled it and has not closed
+   * the row yet): the answer is refused, nothing is written, and the card takes the record's words. The session's own
+   * close of the row follows; the sweep then finds the card already in that state.
+   */
+  const refusedAsSettled = async (request: AssistantRequest, record: EscalationRecord): Promise<RequestRecord | undefined> => {
+    const settled = linkedRecord(request, deps.dir);
+    const closure = settled === undefined ? undefined : registryClosure(settled);
+    if (settled === undefined || closure === undefined) return undefined;
+    event("press-refused-settled", request.id);
+    await editClosed(record, closure.label, closure.closing);
+    return settled;
   };
 
   /** The one place an operator answer is recorded. Every caller has already passed the checks above. */
@@ -488,8 +513,12 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     const record = readEscalation(parsed.requestId, deps.dir);
     if (status.status !== "pending") {
-      const closure = sessionClosure(status.status, status.resolution);
-      await notice(query.id, closure.notice);
+      const legacy = sessionClosure(status.status, status.resolution);
+      const row = readRequest(parsed.requestId, deps.dir);
+      const linked = row.ok ? linkedClosure(row.request, status.resolution, legacy, { ...dirOption, now: now() }) : undefined;
+      const closure = linked?.kind === "settled" ? linked.closure : legacy;
+      // A record settled elsewhere refuses the press naming the state and the place (AV-2.4).
+      await notice(query.id, linked?.kind === "settled" ? lateAnswerNotice(linked.record) : closure.notice);
       // A row closed some other way (the session settled elsewhere) leaves live buttons behind; take them away,
       // unless the message was already put in its final state. Settled, the record is marked, so the sweep does
       // not send the same edit again (review r1 F-001); a transient failure is left to the sweep's bounded retry.
@@ -512,6 +541,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
       await notice(query.id, "This request has expired.");
+      return;
+    }
+    const settledElsewhere = await refusedAsSettled(read.request, record);
+    if (settledElsewhere !== undefined) {
+      await notice(query.id, lateAnswerNotice(settledElsewhere));
       return;
     }
     // A verb the message did not offer, or the kind cannot use, is refused before anything is written.
@@ -794,6 +828,19 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     if (isExpired(read.request, record)) {
       await closeExpired(read.request, record);
+      return;
+    }
+    const settledElsewhere = await refusedAsSettled(read.request, record);
+    if (settledElsewhere !== undefined) {
+      try {
+        await sendToAssistantTopic(
+          { bot: deps.bot, ...dirOption, telegram },
+          { text: lateAnswerNotice(settledElsewhere) },
+          message.message_thread_id === undefined ? undefined : { threadId: message.message_thread_id },
+        );
+      } catch {
+        event("prompt-failed", waiting.requestId);
+      }
       return;
     }
     if (!offeredVerbs(read.request, record).includes("other")) return;

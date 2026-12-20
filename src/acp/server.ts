@@ -25,7 +25,7 @@ import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import { DRIVEN_POLL_MS, DrivenSessions, OPERATOR_TURN_REASON, operatorRelayCard, pendingRequestsOfProject, relayedQuestionNotice, projectRequestNotice, projectRequestRow, projectRequestSummary, readPendingRows } from "./assistant-project-requests";
-import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions } from "./assistant-leg";
+import { assistantSeamOptionsFor, createAssistantSeam, DEFAULT_FOLLOW_UP_GRACE_MS, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, sessionTaskField, stateRefOf, type AcpAssistantOptions, type RegistryAnswerActor } from "./assistant-leg";
 import { AcpHubShares, trackHubPreview } from "./hub-share";
 import { acpSessionSyncUpdates } from "./session-sync-status";
 import { createHubSessionsHandlers, type AcpHubSessionsHost } from "./hub-sessions";
@@ -440,6 +440,9 @@ const KERYX_MCP_RUNTIME: AcpKeryxMcpSource = {
  * turn still running past it loses its persist, as the process is exiting.
  */
 const SHUTDOWN_TURN_GRACE_MS = 2_000;
+
+/** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
+const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 
 /**
  * Shell profile: the most sessions one connection holds before an idle one is
@@ -1163,7 +1166,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
    * Returns false, and tells nobody, when the request is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn"; by: string; where: string; reason?: string }): boolean {
+  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string }): boolean {
     // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
     if (requestBridge?.tracks(requestId) === true) {
       if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
@@ -1179,10 +1182,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * How a request closed by a projected decision is recorded (registry only): answered by the owner where they gave the
    * answer (Telegram, the Hub), or by the assistant; with no answer, withdrawn by keryx, naming whether the wait ran out.
    */
-  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false): Parameters<typeof closeClientRequest>[3] {
-    if (source === "assistant") return { to: "answered", by: "assistant", where: "assistant" };
+  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor): Parameters<typeof closeClientRequest>[3] {
+    // An answer that came through the assistant's broker names where it was given (Telegram, Desktop, the chat).
+    if (source === "assistant") return { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) };
     if (source !== undefined) return { to: "answered", by: "owner", where: source };
-    return { to: "withdrawn", by: "keryx", where: "keryx", reason: kind === "expired" ? "the decision wait timed out" : turnCancelled ? "the turn was cancelled" : "the decision was cancelled" };
+    if (kind === "expired") return deadlineSettled("the decision wait timed out");
+    return { to: "withdrawn", by: "keryx", where: "keryx", reason: turnCancelled ? "the turn was cancelled" : "the decision was cancelled" };
+  }
+
+  /** A wait that ran out (slice 3): the record expires at its deadline, so every surface closes it as expired. */
+  function deadlineSettled(reason: string): NonNullable<Parameters<typeof closeClientRequest>[3]> {
+    return { to: "expired", by: "keryx", where: "deadline", reason };
   }
 
   /** Registry only: one open record for the `session/request_permission` `requestId` raised for `toolCall`. */
@@ -1210,6 +1220,25 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (requestBridge?.tracks(requestId) === true) closeClientRequest("", requestId, reason);
     else if (fallback === "withdraw") clientRequests.withdraw(requestId, reason);
     else clientRequests.cancel(requestId, reason);
+  }
+
+  /**
+   * Registry on: links the broker row an assistant leg posts to the record of the client request `requestId()` names
+   * (one record per owner question, ADR-0001 slice 3), and hears where a broker answer was given. Nothing otherwise.
+   */
+  function registryLink(
+    requestId: () => string | undefined,
+    onAnswered: (actor: RegistryAnswerActor) => void,
+  ): { registryId?: () => string | undefined; onAnswered?: (actor: RegistryAnswerActor) => void } {
+    const bridge = requestBridge;
+    if (bridge === undefined) return {};
+    return {
+      registryId: () => {
+        const id = requestId();
+        return id === undefined ? undefined : bridge.recordIdOf(id);
+      },
+      onAnswered,
+    };
   }
 
   /** The project a project session's registry record names; the assistant chat's records name none. */
@@ -1252,8 +1281,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       } });
     });
     void desktop.then((outcome) => {
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
-      if (outcome.kind !== "result" || !decision.claim("desktop", askUserAnswerFromResult(outcome.result, request))) decision.cancel();
+      const used = outcome.kind === "result" && decision.claim("desktop", askUserAnswerFromResult(outcome.result, request));
+      if (!used) decision.cancel();
+      // Recorded after the claim: a Desktop answer the decision could not use (it settled or went stale first) is
+      // not the tool's answer, so the record does not say answered (ADR-0001, slice 3).
+      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
     }, () => decision.cancel());
     if (turn.controller.signal.aborted) decision.cancel();
     const result = await decision.result;
@@ -1287,7 +1319,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ms: wait.ms,
       ask: (own) => askClientOnce(sessionId, request, turn, own),
       closeOwn: (id) => {
-        closeClientRequest(sessionId, id, "the question wait timed out");
+        closeClientRequest(sessionId, id, "the question wait timed out", deadlineSettled("the question wait timed out"));
       },
       timedOut: () => wait.timedOut(questionLabel(request.question), "question"),
     });
@@ -1316,14 +1348,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       requestBridge?.opened(sessionId, id, request, registryProjectOf(sessionId));
     });
     // An opted-in session also lets the operator answer through the assistant (flow 540); without it this is the plain await.
-    const assistantAsk = assistant?.askLeg({ sessionId, project: registry.get(sessionId)?.resolvedRoot ?? "", sessionName: registry.get(sessionId)?.handle.summary.title, sessionTask: turn?.task, request, stateRef: stateRefOf(sessionId, turn) });
+    let viaBroker: RegistryAnswerActor | undefined;
+    const assistantAsk = assistant?.askLeg({
+      sessionId,
+      project: registry.get(sessionId)?.resolvedRoot ?? "",
+      sessionName: registry.get(sessionId)?.handle.summary.title,
+      sessionTask: turn?.task,
+      request,
+      stateRef: stateRefOf(sessionId, turn),
+      ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
+    });
     const raced = assistantAsk === undefined ? undefined : await raceWithAssistant({
       desktop: desktopAsk,
       assistant: assistantAsk,
       desktopAnswered: (outcome) => desktopAskAnswered(outcome, request),
       // Like the sibling sites: the client is told, so the card it raised for this question closes.
       cancelDesktop: () => {
-        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", by: "assistant", where: "assistant" });
+        if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
       },
     });
     const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
@@ -2057,6 +2098,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const generation = ask.telegramPrompt === undefined ? undefined : currentGeneration;
       if (generation === undefined && currentGeneration !== undefined) void telegramBindings.send(sessionId, currentGeneration, "Waiting for the Desktop operator to review a permission request.").catch(() => false);
       const telegramPrompt = generation === undefined ? undefined : ask.telegramPrompt;
+      /** Registry on: where the answer that came through the assistant's broker was given. */
+      let viaBroker: RegistryAnswerActor | undefined;
       const assistantLeg = assistant === undefined || ask.approval === undefined ? undefined : assistant.approvalLeg({
         sessionId,
         project: registry.get(sessionId)?.resolvedRoot ?? "",
@@ -2067,6 +2110,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ...(ask.approval.meta === undefined ? {} : { meta: ask.approval.meta }),
         reason: ask.toolCall.title ?? ask.approval.tool,
         stateRef: stateRefOf(sessionId, turn),
+        ...registryLink(() => requestId, (actor) => { viaBroker = actor; }),
       });
       if (telegramPrompt !== undefined || hub?.answerable === true || assistantLeg !== undefined) {
         try {
@@ -2082,7 +2126,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               return outcome;
             },
             cancelDesktop: (settledBy, kind) => {
-              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted));
+              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker));
             },
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
@@ -2160,7 +2204,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           ms: wait.ms,
           ask: (own) => askClient(ask, hub, own),
           closeOwn: (id) => {
-            closeClientRequest(sessionId, id, "the permission wait timed out");
+            closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
           timedOut: () => wait.timedOut(ask.toolCall.title ?? ask.toolCall.name ?? "a tool call"),
         });

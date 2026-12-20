@@ -1,9 +1,10 @@
 # ADR-0001: One request registry for owner-facing questions and approvals
 
-- **Status:** Accepted for slices 1 (2026-12-19) and 2 (2026-12-20); behind `KERYX_REQUEST_REGISTRY=1`
+- **Status:** Accepted for slices 1 (2026-12-19), 2 and 3 (2026-12-20); behind `KERYX_REQUEST_REGISTRY=1`
 - **Scope:** `src/assistant/request-registry.ts`, `src/acp/request-registry.ts`, `src/acp/server.ts` (`askClientOnce`,
   `askVettedQuestion`, `askPermissionFor`, `cancelTurn`, `closeClientRequest`), `src/acp/telegram-approval.ts`,
-  `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`
+  `apps/desktop/src/assistant/useAssistantChat.ts`, `apps/desktop/src/session/useAcpSession.ts`; slice 3: `src/acp/assistant-leg.ts`,
+  `src/assistant/answer-provider.ts`, `src/assistant/broker.ts`, `src/assistant/callbacks.ts`, `src/assistant/registry-closure.ts`
 - **Relates to:** assistant v2 PRD P2 (AV-2.1–2.6), retrospective L3, PR #1644 (`closeClientRequest`)
 
 ## Context
@@ -88,10 +89,9 @@ The broker inbox stays the arbiter for its own rows and is **not** the registry'
 - It has no `withdrawn`/`expired` history, only `pending → resolved`.
 - Its exactly-once resolution is already correct and durable. Duplicating it would give two arbiters.
 
-So the broker adapter (a later slice) will **mirror**: the session that `submitRequest`s also `open`s a registry
-record with `source.kind:"project-session"` and the broker id as a reference; whoever wins `resolveRequest`'s O_EXCL
-writes the `answered` transition; a lost race gets the registry's refusal text. The decision journal
-(`decisions.jsonl`) stays as the audit of the decider and is not replaced.
+So the broker adapter (slice 3) **mirrors**: a broker row is one projection of the session's own record, linked by
+`registryId` on the row; the broker's O_EXCL winner decides the answer and the session records where it was given (see
+slice 3 below). The decision journal (`decisions.jsonl`) stays as the audit of the decider and is not replaced.
 
 ### Restart
 
@@ -144,24 +144,76 @@ views, and both now act on `_keryx/request`. Telegram topics and the Hub are clo
 which this slice does not touch; the broker and its rows are untouched (slice 3). So the v1 update is not sent for a
 tracked request, and no surface needed both.
 
+### Slice 3: the broker adapter and the Telegram card
+
+**Record linking (decision).** A broker row is *not* a second record. Every row reaches the broker through an assistant
+leg of a request the session already tracks (`askPermissionFor`'s race, `askClientOnce`'s `raceWithAssistant`), so the
+leg stamps the row with the session record's id (`AssistantRequest.registryId`; validated as `[A-Za-z0-9-]{1,64}`, left
+out of the broker's secret gate because keryx minted it). A row raised again under a new id (`operatorOnly`) keeps the
+same `registryId`. Escalations (the daemon posting a row to Telegram) and relayed answers (`project_request_answer`,
+`keryx assistant answer`) are projections of that one record and open none; the `relay` / `telegram-escalation` source
+kinds stay unused. Two records for one owner question would need a cross-record rule for which one the card follows,
+which is exactly the disagreement the registry exists to remove.
+
+**Who writes the transition (decision).** The record lives in the memory of the session's process, and only the
+owning process settles a record (the "many processes" note below), so the *session* records the transition, from the
+broker's verdict: the broker's O_EXCL winner decides which answer stands, the session's leg reads the resolution's
+`reason` and the record names its place. The daemon, the CLI and the assistant chat never write the record.
+
+| Broker resolution (winner of `resolveRequest`) | Transition the session records |
+|---|---|
+| `answered`, operator, `telegram` (a press or an Other reply) | `answered` (owner, telegram) |
+| `answered`, operator, `desktop` (`keryx assistant answer`, Desktop's Status panel) | `answered` (owner, desktop) |
+| `answered`, operator, `assistant-chat-confirmed` | `answered` (owner, assistant-chat) |
+| `answered`, assistant, `assistant-chat` (`project_request_answer`) | `answered` (assistant, assistant-chat) |
+| session settled first (Desktop card, session topic, Hub, cancel); its `dropped` close of the row wins | whatever the session recorded; a crossing press then finds the row closed |
+| row `dropped` by the daemon (deadline, undelivered, orphaned) | none: the session falls back to its other legs and the record stays open |
+
+Wired: `brokerAnswerActor` (`assistant-leg.ts`) maps the resolution; `askViaAssistant` returns its `reason` as `via`
+only for a linked row (flag off: the result is byte-identical); the server's `registryLink` gives the leg the record id
+and hears the actor, and `registrySettledAs` / `askClientOnce`'s close use it instead of the old (assistant, assistant).
+
+**Deadlines are `expired` (decision, closes the slice-1 "Timeout state" question).** The projected decision's deadline
+(`raceProjectedApproval` `kind:"expired"`, the vetted question's 5 min) and the waits of a turn nobody watches (the
+permission and question waits) are recorded `expired` (keryx, where `deadline`), so Desktop, the chat and Telegram all
+say the same word. `withdrawn` is left for closes with no deadline (cancel, decline, a child stopped).
+
+**The Telegram card from the record.** `registry-closure.ts` reads the linked record from the journal (read-only; the
+daemon never writes it) and gives the card's words: "Answered in Telegram / Keryx Desktop / the assistant chat / the
+Hub", "Closed without an answer", "Expired". Today's detail line is kept where it names the same place ("allowed by you
+in Keryx Desktop"). The assistant chat's own question answered on its Desktop card reads "Answered in the assistant
+chat", as before. Used by the sweep's close of a row its session closed, by `closeExpired`, and by a press. A row whose
+record still reads `open` just after the row closed is retried for `REGISTRY_SETTLE_GRACE_MS` (10 s): the session writes
+the row's close and the record's transition one after the other. An unlinked row (flag off) keeps today's text.
+
+**A late press (AV-2.4).** A press or an Other reply on a row whose linked record is settled is refused before anything
+is written: "Already answered in Keryx Desktop (10:01 UTC). Your answer was not delivered." This covers the window
+where the session settled the record and has not yet closed the row; nothing is written, and the session's own close
+follows.
+
+**The vetted question race (fixed).** `askVettedQuestion` now records after the claim: a Desktop answer the projected
+decision could not use (settled elsewhere, past its deadline, turn gone) is `withdrawn` (keryx, session, "the Desktop
+answer came after the question was settled; it was not used"), via `settleFromOutcome(..., unused)`; the tool's decline
+and the record agree.
+
 ### Next slices
 
-1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2, above).
-2. Broker adapter: `submitRequest` / `resolveRequest` mirrored as above; Telegram escalations and relayed answers
-   (`project_request_answer`) as `relay` records.
-3. Telegram renderer: a card edits itself from `settled` events ("answered in Desktop at …").
-4. Desktop project view (`useAcpSession.ts`) and card queue render from `_keryx/request`; reconnect catch-up from
-   the journal (AV-2.3: `list({state:"open"})` plus events since the last seen line).
-5. Cross-process event delivery (daemon ↔ ACP) when P3 makes the assistant one service.
-6. Remove `_keryx/telegram/decision {closed}`, per-surface close handling and the five close sites (AV-2.6).
+1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).
+2. ~~Broker adapter and the Telegram card from the record~~ (slice 3).
+3. Desktop card queue (`dialogQueue.ts`) renders from `_keryx/request`, with reconnect catch-up from the journal
+   (AV-2.3: `list({state:"open"})` plus events since the last seen line).
+4. Cross-process events (daemon ↔ ACP ↔ Desktop) when P3 makes the assistant one service, replacing the journal reads
+   and the grace above.
+5. Remove the v1 paths (AV-2.6): `_keryx/telegram/decision {closed}`, per-surface close handling, the five close
+   sites, and the row-only closing words in `escalation.ts`.
 
 ## Open questions (conservative choice taken)
 
 - **Desktop decline.** Desktop answers a declined card and a card dropped by its own teardown with the same
   `{outcome:"cancelled"}`; the slice records both as `withdrawn` (by `owner`, where `desktop`), not as an answer.
   Should an explicit decline be `answered` with a declined value? Needs a distinct Desktop reply.
-- **Timeout state.** The permission wait running out is recorded as `withdrawn` (keryx withdrew the card), keeping
-  `expired` for records whose source is gone (restart). The PRD allows either reading.
+- **Timeout state (settled in slice 3).** Every wait that runs out is `expired` at `deadline`; `expired` at `restart`
+  stays for records whose source is gone.
 - **Journal growth.** No compaction yet; past the 64 MiB read bound a reload starts empty and reports it. Rotation
   with open records carried forward is a follow-up.
 - **Journal failure policy.** A failed append keeps the in-memory transition (see above). The opposite policy
@@ -176,9 +228,18 @@ tracked request, and no surface needed both.
   these carry no decision of the owner. They keep their own late-answer listeners. Should they become a third kind?
 - **Who opened a project request.** A project-session record is opened `by: keryx, where: project-session`; the
   session's own model raised it. A finer `by` (the model, a child, a hook) needs the caller to say so.
-- **A Desktop answer the race could not use.** In `askVettedQuestion` a Desktop answer is recorded `answered` before the
-  projected decision claims it; if the decision is no longer current (turn gone), the tool gets a decline while the
-  record says answered. Rare; recording after the claim would need the race to report back.
+- **A Desktop answer the race could not use.** Fixed for `askVettedQuestion` (slice 3). `raceProjectedApproval` still
+  records the Desktop outcome before its own claim; the claim there fails only when the turn is gone, and a cancelled
+  turn withdraws its requests first, so the window is a turn ending by itself between Desktop's answer and the claim.
+  Moving the record after the claim needs the race to report back to the server; left for the AV-2.6 clean-up.
+- **A press that wins the broker after the session settled (slice 3).** If the owner presses in Telegram in the instant
+  after the session settled the record but before its read here, the press wins the broker's O_EXCL and the card reads
+  "Allowed", while the session (already settled) does not use it (journaled as superseded). Closing that window needs the
+  session's record and the broker row to settle together (P3, one service).
+- **The daemon reads the journal per press and per closed row.** Fine at today's sizes; with the 64 MiB bound and no
+  compaction it is the next cost to watch (P3 replaces it with events).
+- **Daemon-side flag.** The daemon follows the row: a row carries `registryId` only when its session ran with the flag,
+  so the daemon needs no flag of its own. Should a daemon with the flag off ignore links? Kept simple: no.
 - **Many processes, one journal.** Desktop runs several `shell` connections and one assistant connection, all
   appending to the same journal; each process holds only the records it loaded at start plus its own. That is enough
   for exactly-once per request (only the owning process settles it), not for AV-2.3's cross-process catch-up (next

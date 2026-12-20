@@ -195,7 +195,8 @@ export interface AskViaAssistantDeps {
 
 export type AskViaAssistantResult =
   | { kind: "not-opted-in" }
-  | { kind: "answered"; answer: AssistantAnswer; decidedBy: "operator" | "assistant" }
+  /** `via`: the resolution's `reason`, where the answer was given (`telegram`, `desktop`, `assistant-chat`, ...). */
+  | { kind: "answered"; answer: AssistantAnswer; decidedBy: "operator" | "assistant"; via?: string }
   | { kind: "fall-back-to-human"; reason: string };
 
 export const DEFAULT_POLL_MS = 500;
@@ -223,6 +224,10 @@ function journalRefusal(request: AssistantRequest, reason: Extract<SubmitResult,
     // The journal cannot be written; the session's own human legs still decide.
   }
 }
+
+/** Where the answer was given, for a row linked to a registry record (the only reader of it): the record names the place. */
+const viaOf = (request: AssistantRequest, reason: string | undefined): { via?: string } =>
+  request.registryId === undefined || reason === undefined ? {} : { via: reason };
 
 export async function askViaAssistant(request: AssistantRequest, deps: AskViaAssistantDeps): Promise<AskViaAssistantResult> {
   if (!deps.optedIn) return { kind: "not-opted-in" };
@@ -261,10 +266,10 @@ export async function askViaAssistant(request: AssistantRequest, deps: AskViaAss
       if (!assistantAnswerFits(assistantMayAnswer(request, undefined, deps.dir), resolution.answer).ok) {
         return { kind: "fall-back-to-human", reason: ASSISTANT_MAY_NOT_ANSWER };
       }
-      return { kind: "answered", answer: resolution.answer, decidedBy: "assistant" };
+      return { kind: "answered", answer: resolution.answer, decidedBy: "assistant", ...viaOf(request, resolution.reason) };
     }
     if (resolution.decidedBy !== "operator") return { kind: "fall-back-to-human", reason: "unattributed-answer" };
-    return { kind: "answered", answer: resolution.answer, decidedBy: "operator" };
+    return { kind: "answered", answer: resolution.answer, decidedBy: "operator", ...viaOf(request, resolution.reason) };
   } catch {
     return { kind: "fall-back-to-human", reason: "ask-failed" };
   }

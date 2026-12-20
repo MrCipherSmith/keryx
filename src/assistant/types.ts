@@ -126,7 +126,16 @@ export interface AssistantRequest {
    * assistant closes the row. Absent on rows written before it.
    */
   askerPid?: number;
+  /**
+   * The request registry record (ADR-0001) this row is one projection of, stamped by a session that runs with
+   * `KERYX_REQUEST_REGISTRY=1`. The row stays the broker's to resolve; the record says where the owner's question was
+   * settled, so the Telegram card and a late press read it (`registry-closure.ts`). Absent otherwise.
+   */
+  registryId?: string;
 }
+
+/** The shape of a registry id a row may carry: a UUID, or any short id of letters, digits and dashes. */
+export const REGISTRY_ID_PATTERN = /^[A-Za-z0-9-]{1,64}$/;
 
 /** The deadline a row is judged by: the shorter of the one its session waits with (when stamped) and `liveMs`. */
 export function rowDeadlineMs(request: Pick<AssistantRequest, "deadlineMs">, liveMs: number): number {

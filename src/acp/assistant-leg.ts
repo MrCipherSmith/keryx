@@ -46,7 +46,7 @@ import { journalDropped } from "../assistant/journal";
 import { editTargets } from "../assistant/edit-paths";
 import { redactSensitiveText } from "../security/service";
 import { assistantRelayAvailable } from "../assistant/telegram-runtime";
-import { ANSWERED_IN_CHAT_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
+import { ANSWERED_CONFIRMED_IN_CHAT_REASON, ANSWERED_IN_CHAT_REASON, ANSWERED_IN_DESKTOP_REASON, ASSISTANT_CHAT_ASKER, CLOSED_UNANSWERED_REASON, REQUEST_ARGS_MAX, SETTLED_BY_SESSION_REASON, type AssistantAsker, type AssistantRequest } from "../assistant/types";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../lib/ask-user-contract";
 import { toolKindFor } from "./agent-io";
 import type { AcpProfile } from "./profile";
@@ -215,6 +215,10 @@ export interface ApprovalLegContext {
   meta?: ApprovalMeta;
   reason: string;
   stateRef: string;
+  /** Registry on (ADR-0001): the record of the session's own request for this call; the row is linked to it. */
+  registryId?: () => string | undefined;
+  /** Registry on: who answered through the broker and where, told just before the leg claims the decision. */
+  onAnswered?: (actor: RegistryAnswerActor) => void;
 }
 
 export type ApprovalLeg = (signal: AbortSignal, claim: (answer: { decision: "allow" | "deny" }) => boolean) => void;
@@ -227,6 +231,35 @@ export interface AskLegContext {
   sessionTask?: string | undefined;
   request: AskUserRequest;
   stateRef: string;
+  /** Registry on (ADR-0001): the record of the session's own question; the row is linked to it. */
+  registryId?: () => string | undefined;
+  /** Registry on: who answered through the broker and where, told just before the leg yields the answer. */
+  onAnswered?: (actor: RegistryAnswerActor) => void;
+}
+
+/** Who settled a request and where, as the request registry records it. */
+export interface RegistryAnswerActor {
+  readonly by: string;
+  readonly where: string;
+}
+
+/**
+ * Where a broker answer was given, as a registry transition: the operator in Telegram, in Keryx Desktop's Status
+ * panel, or through the assistant chat's confirmation card; the assistant chat on its own. The broker's resolution
+ * names the place (`reason`); an answer that names none is recorded as given through the assistant.
+ */
+export function brokerAnswerActor(result: { decidedBy: "operator" | "assistant"; via?: string }): RegistryAnswerActor {
+  if (result.decidedBy === "assistant") return { by: "assistant", where: "assistant-chat" };
+  if (result.via === "telegram") return { by: "owner", where: "telegram" };
+  if (result.via === ANSWERED_IN_DESKTOP_REASON) return { by: "owner", where: "desktop" };
+  if (result.via === ANSWERED_CONFIRMED_IN_CHAT_REASON) return { by: "owner", where: "assistant-chat" };
+  return { by: "owner", where: "assistant" };
+}
+
+/** The registry id a row carries, when the session linked one. */
+function registryField(registryId: (() => string | undefined) | undefined): { registryId?: string } {
+  const id = registryId?.();
+  return id === undefined ? {} : { registryId: id };
 }
 
 export interface AssistantSeam {
@@ -404,11 +437,13 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,
+          ...registryField(context.registryId),
         };
         void relay(request, signal).then((result) => {
           if (result.kind !== "answered" || signal.aborted) return;
           const decision = result.answer.decision;
           if (decision !== "allow" && decision !== "deny") return;
+          context.onAnswered?.(brokerAnswerActor(result));
           // The race settled elsewhere first: the row's answer did not decide the call, and the journal says so.
           if (!claim({ decision })) journalSuperseded(request);
         }).catch(() => undefined);
@@ -462,9 +497,11 @@ export function createAssistantSeam(options: AcpAssistantOptions = {}): Assistan
           ...sessionNameField(context.sessionName),
           ...sessionTaskField(context.sessionTask),
           ...askerField,
+          ...registryField(context.registryId),
         };
         const result = await relay(request, signal);
         if (result.kind !== "answered" || signal.aborted) return undefined;
+        context.onAnswered?.(brokerAnswerActor(result));
         const answer = result.answer;
         if (answer.decision === "deny") return ASK_USER_CANCEL;
         if (answer.decision === "allow") {

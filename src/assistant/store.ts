@@ -24,7 +24,7 @@ import { existsSync, linkSync, readdirSync, statSync, unlinkSync } from "node:fs
 import path from "node:path";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantInboxDir, ensureAssistantDir, INBOX_DIRNAME } from "./paths";
-import { isAssistantAsker, isRequestClass, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
+import { isAssistantAsker, isRequestClass, REGISTRY_ID_PATTERN, type AssistantAnswer, type AssistantRequest, type AssistantResolution, type ResolvedStatus } from "./types";
 
 /** A request id is at most 40 bytes of `[A-Za-z0-9_-]`, so `ast:<verb>:<id>` fits a 64 byte callback. */
 export const REQUEST_ID_MAX_BYTES = 40;
@@ -67,6 +67,9 @@ export function requestProblems(value: unknown): string[] {
   if (typeof value.raisedAt === "string" && Number.isNaN(Date.parse(value.raisedAt))) problems.push("raisedAt is not a date");
   if (value.deadlineMs !== undefined && (typeof value.deadlineMs !== "number" || !Number.isSafeInteger(value.deadlineMs) || value.deadlineMs <= 0)) {
     problems.push("deadlineMs is not a positive whole number");
+  }
+  if (value.registryId !== undefined && (typeof value.registryId !== "string" || !REGISTRY_ID_PATTERN.test(value.registryId))) {
+    problems.push("registryId is not a registry id");
   }
   if (value.askerPid !== undefined && (typeof value.askerPid !== "number" || !Number.isSafeInteger(value.askerPid) || value.askerPid <= 0)) {
     problems.push("askerPid is not a process id");
