@@ -280,7 +280,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Start or stop the background assistant | `keryx assistant start` / `keryx assistant stop`. Stop only signals a process whose command line is `keryx assistant run`. |
 | Its log | The background assistant writes to stderr; Desktop keeps the chat's keryx log as `keryx-acp-assistant.log`. Turn timeouts ("was not answered within …"), model errors and denied cards are logged there. |
 | What it decided | `keryx assistant history` (relayed requests, outcome, where answered). |
-| What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--json]`: every `shell_exec` of the chat, newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
+| What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--from chat\|subagent\|<label>] [--json]`: every `shell_exec` of the chat and of the subagents it spawned (named on the record), newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
 | What waits now | `keryx assistant pending --session <id>` or the Status panel. |
 | The model ran out of money or a key broke | The chat and Telegram show "The model call failed: …". Switch the provider in the chat's model menu, or set the default with `keryx assistant config set-chat-model <provider> <model>`, then **New chat**. |
 | Turn everything off | Start the app with `KERYX_ASSISTANT=0`, or stop the background assistant. Nothing leaves the machine for Telegram then. |

@@ -292,9 +292,9 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     "                                               Answer a pending request as you (a terminal or Keryx Desktop only)\n",
     '  keryx assistant revoke <request-id> --reason "<why>"\n',
     "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
-    // Assistant v2 P4 (ADR-0003): the chat's shell audit journal.
-    "  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--json]\n",
-    "                                               The assistant chat's shell commands, newest first: mode, approval, result\n",
+    // Assistant v2 P4 (ADR-0003): the chat's shell audit journal; slice 2 adds its subagents' commands and --from.
+    "  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]\n",
+    "                                               Shell commands of the assistant chat and its subagents: who, mode, result\n",
     // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
     // chat's own provider and model (review r1 F-064) are written as a pair by config set-chat-model (flow 542).
     "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",

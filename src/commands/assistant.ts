@@ -11,7 +11,8 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
-//   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--json] (the assistant chat's shell_exec, ADR-0003)
+//   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
+//         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -174,9 +175,9 @@ function runHistory(args: string[]): void {
   console.log(args.includes("--json") ? JSON.stringify(view) : renderHistoryText(view).trimEnd());
 }
 
-/** `audit`: the assistant chat's `shell_exec` commands from the shell audit journal, newest first (ADR-0003). */
+/** `audit`: the `shell_exec` commands of the assistant chat and its subagents, from the shell audit journal, newest first (ADR-0003). */
 function runAudit(args: string[]): void {
-  rejectUnknownFlags(args, ["--json", "--since", "--project", HIDDEN_DIR_FLAG], "assistant audit", { valueFlags: ["--since", "--project", HIDDEN_DIR_FLAG] });
+  rejectUnknownFlags(args, ["--json", "--since", "--project", "--from", HIDDEN_DIR_FLAG], "assistant audit", { valueFlags: ["--since", "--project", "--from", HIDDEN_DIR_FLAG] });
   const sinceText = optionValue(args, "--since");
   const since = sinceText === undefined ? undefined : parseSince(sinceText);
   if (sinceText !== undefined && since === undefined) {
@@ -188,8 +189,17 @@ function runAudit(args: string[]): void {
     fail("--project takes a folder or a project name.");
     return;
   }
+  const from = optionValue(args, "--from");
+  if (from !== undefined && from.trim().length === 0) {
+    fail("--from takes chat, subagent, or a subagent's label or id (sub:<n>).");
+    return;
+  }
   const { records, problems } = readShellAudit(fileShellAuditStore(dirOf(args)));
-  const listed = listShellAudit(records, { ...(since === undefined ? {} : { since }), ...(project === undefined ? {} : { project }) });
+  const listed = listShellAudit(records, {
+    ...(since === undefined ? {} : { since }),
+    ...(project === undefined ? {} : { project }),
+    ...(from === undefined ? {} : { from: from.trim() }),
+  });
   if (args.includes("--json")) {
     console.log(JSON.stringify({ records: listed, problems }));
     return;
@@ -884,7 +894,7 @@ Usage:
   keryx assistant pending [--json]
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
-  keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--json]
+  keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -923,13 +933,15 @@ from Keryx Desktop (which sets KERYX_ASSISTANT_ANSWER_FROM=desktop); an agent's 
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.
 
-audit lists the shell commands the assistant chat ran (its own shell_exec, never a project
-session's), newest first: when, the command (secrets redacted), the folder, the permission mode,
-how it was let run (by the mode, or a card and where it was answered, with its request id) and how
-it ended (exit code, killed or timed out, left running as a task). --since keeps the commands
+audit lists the shell commands the assistant chat ran (its own shell_exec and its subagents',
+never a project session's), newest first: when, the command (secrets redacted), the folder, the
+permission mode, how it was let run (by the mode, or a card and where it was answered, with its
+request id), how it ended (exit code, killed or timed out, left running as a task) and, for a
+subagent's, which subagent ran it and the chat turn that spawned it. --since keeps the commands
 started since an ISO date or time or a duration back from now; --project keeps those run in a
-folder (a path) or a project of that name. --json prints the records with the output's byte count
-and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
+folder (a path) or a project of that name; --from keeps the chat's own (chat), every subagent's
+(subagent) or one subagent's (its label or id). --json prints the records with the output's byte
+count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
