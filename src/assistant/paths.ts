@@ -98,6 +98,13 @@ export function assistantRequestsJournalPath(dir?: string): string {
   return path.join(assistantJournalDir(dir), ASSISTANT_REQUESTS_JOURNAL_FILE);
 }
 
+/** The assistant chat's shell audit journal (src/assistant/shell-audit.ts, assistant v2 P4, ADR-0003). */
+export const ASSISTANT_SHELL_AUDIT_JOURNAL_FILE = "shell-audit.jsonl";
+
+export function assistantShellAuditJournalPath(dir?: string): string {
+  return path.join(assistantJournalDir(dir), ASSISTANT_SHELL_AUDIT_JOURNAL_FILE);
+}
+
 /** Which forum topic each project's requests go to (project-topics.ts). */
 export function assistantProjectTopicsPath(dir?: string): string {
   return path.join(assistantDirPath(dir), "project-topics.json");

@@ -34,6 +34,28 @@ export interface InteractiveToolResult {
     full: string;
     render: (savedTo: string | undefined) => string;
   };
+  /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
+  shellRun?: ShellRunFacts;
+}
+
+/**
+ * How one `shell_exec` command ended. The assistant chat's shell audit journal reads it; the model sees `output` only.
+ *
+ *   `exited`       ran to its end; `exitCode` says how
+ *   `killed`       stopped by keryx (`killReason`: idle, over-cap, …)
+ *   `timed-out`    the per-command deadline killed it
+ *   `aborted`      the run's own stop killed it
+ *   `running`      still running as a background task (`taskId`)
+ *   `not-started`  refused or failed before it ran
+ *   `unknown`      its exit status was lost
+ */
+export interface ShellRunFacts {
+  readonly status: "exited" | "killed" | "timed-out" | "aborted" | "running" | "not-started" | "unknown";
+  readonly exitCode?: number;
+  readonly killReason?: string;
+  readonly taskId?: string;
+  /** Bytes the command wrote to stdout and stderr together, when they were counted. */
+  readonly outputBytes?: number;
 }
 
 /**

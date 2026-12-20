@@ -15,6 +15,7 @@ import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
 import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
+import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from "../assistant/shell-audit";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -79,6 +80,7 @@ describe("help and usage errors", () => {
       "status",
       "pending",
       "revoke",
+      "audit",
       "telegram set-token",
       "telegram set-chat",
       "telegram set-users",
@@ -1035,5 +1037,48 @@ describe("run (hidden)", () => {
     await assistantCommand(["run"], { run, signalTarget: target });
     expect(err.join("\n")).toContain("already running (pid 99)");
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("audit (assistant v2 P4, ADR-0003)", () => {
+  function recordCommands(): void {
+    let t = Date.parse("2026-12-20T10:00:00.000Z");
+    const journal = new ShellAuditJournal({ store: fileShellAuditStore(dir), onError: (m) => { throw new Error(m); }, now: () => new Date((t += 60_000)) });
+    const run = (command: string, approval: ShellAuditApproval = { via: "mode" }): void =>
+      journal.end(journal.start({ sessionId: "chat-1", command, cwd: "/home/me/.keryx/assistant", mode: "trust", approval }), { status: "exited", exitCode: 0, isError: false, output: "ok" });
+    run("cd /work/alpha && git status");
+    run("cd /work/beta && bun test", { via: "card", requestId: "acp-agent-2", recordId: "rec-9", by: "owner", where: "desktop", decision: "allow" });
+  }
+
+  test("lists the chat's commands newest first, with the approval and the folder", async () => {
+    recordCommands();
+    await assistantCommand(["audit", "--dir", dir]);
+    const text = printed();
+    expect(text.indexOf("cd /work/beta && bun test")).toBeLessThan(text.indexOf("cd /work/alpha && git status"));
+    expect(text).toContain("exit 0  card: allowed in desktop [request rec-9] (trust)");
+    expect(text).toContain("exit 0  auto (trust)");
+    expect(text).toContain("  in /work/alpha (cwd /home/me/.keryx/assistant)");
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("--json, --project and --since filter and print the records", async () => {
+    recordCommands();
+    await assistantCommand(["audit", "--json", "--project", "alpha", "--dir", dir]);
+    const view = JSON.parse(printed()) as { records: { command: string; end: { outputBytes: number; outputTail: string } }[]; problems: string[] };
+    expect(view.records.map((r) => r.command)).toEqual(["cd /work/alpha && git status"]);
+    expect(view.records[0]?.end).toMatchObject({ outputBytes: 2, outputTail: "ok" });
+    expect(view.problems).toEqual([]);
+    out.length = 0;
+    await assistantCommand(["audit", "--json", "--since", "2026-12-20T10:01:30Z", "--dir", dir]);
+    expect((JSON.parse(printed()) as { records: { command: string }[] }).records.map((r) => r.command)).toEqual(["cd /work/beta && bun test"]);
+  });
+
+  test("an empty journal says so; a --since it cannot read is refused", async () => {
+    await assistantCommand(["audit", "--dir", dir]);
+    expect(printed()).toBe("No shell commands of the assistant chat are recorded.");
+    await assistantCommand(["audit", "--since", "yesterday", "--dir", dir]);
+    expect(err.join("\n")).toContain("--since takes an ISO date or time");
+    expect(process.exitCode).toBe(1);
+    await expect(assistantCommand(["audit", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant audit`: --bogus");
   });
 });

@@ -73,6 +73,8 @@ const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Unti
 import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
+import { createShellAuditTap } from "./assistant-shell-audit";
+import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
   ACP_SHELL_SLASH_COMMANDS,
@@ -407,6 +409,8 @@ export interface AcpServerOptions {
   readonly shellConfigDir?: string;
   /** Test seam: the poll interval of a session's Hub share. The transport's own interval otherwise. */
   readonly hubSharePollMsTestOnly?: number;
+  /** Assistant profile test seam: the shell audit journal's store (ADR-0003). The file under `assistant.dir` otherwise. */
+  readonly shellAuditStoreTestOnly?: ShellAuditStore;
   /** Shell profile test seam for `/delegate`: the external-run port. `createLazyRunExternal` otherwise. */
   /** Test seam: the environment the external-agent gate reads for `/delegate` in a terminal (transport, CI markers). */
   readonly externalGateEnv?: Readonly<Record<string, string | undefined>>;
@@ -720,6 +724,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           options.logError(`acp: session ${sessionId}: ${message}`);
         },
         logError: (message) => options.logError(`acp: ${message}`),
+      })
+    : undefined;
+
+  /**
+   * Assistant v2 P4 (AV-4.3, ADR-0003): the assistant chat's own `shell_exec` is written to the shell audit journal.
+   * Only the assistant profile; a project session's commands are not. A failed write is logged, never the command's.
+   */
+  const shellAudit = profile === "assistant"
+    ? new ShellAuditJournal({
+        store: options.shellAuditStoreTestOnly ?? fileShellAuditStore(options.assistant?.dir),
+        onError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
 
@@ -2070,7 +2085,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
-  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn): AcpPermissionAsker => {
+  /** `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003). */
+  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn, cardRaised?: (tool: string, input: string, requestId: string) => void): AcpPermissionAsker => {
     /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
     const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
@@ -2207,13 +2223,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
+      let own: { requestId?: string } = {};
       try {
         const wait = turn.permissionWait;
-        if (wait === undefined) return await askClient(ask, hub);
+        if (wait === undefined) return await askClient(ask, hub, own);
         // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
         return await raceWithPermissionWait({
           ms: wait.ms,
-          ask: (own) => askClient(ask, hub, own),
+          ask: (waitOwn) => {
+            own = waitOwn;
+            return askClient(ask, hub, waitOwn);
+          },
           closeOwn: (id) => {
             closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
@@ -2221,6 +2241,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         });
       } finally {
         hub?.close();
+        if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);
       }
     };
   };
@@ -4080,16 +4101,26 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           finalText += update.content.text;
         }
       };
+      // The assistant chat's own `shell_exec` goes to the shell audit journal (ADR-0003); nothing else is tapped.
+      const shellTap = shellAudit === undefined
+        ? undefined
+        : createShellAuditTap({
+            journal: shellAudit,
+            sessionId,
+            cwd: () => deps.tools.find((tool) => tool.definition.name === "shell_exec")?.workingDirectory ?? state.resolvedRoot,
+            cardRecord: (requestId) => requestBridge?.states(sessionId, [requestId])[0]?.request,
+          });
       const io = createAcpAgentIo(
         sessionId,
         turnUpdates,
-        askPermissionFor(sessionId, turn),
+        askPermissionFor(sessionId, turn, shellTap?.cardRaised),
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
         // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
         shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
       );
+      shellTap?.attach(io);
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).

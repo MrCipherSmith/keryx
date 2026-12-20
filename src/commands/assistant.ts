@@ -11,6 +11,7 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
+//   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--json] (the assistant chat's shell_exec, ADR-0003)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -30,6 +31,7 @@ import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
+import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
@@ -168,6 +170,29 @@ function runHistory(args: string[]): void {
   rejectUnknownFlags(args, JSON_FLAGS, "assistant history", { valueFlags: [HIDDEN_DIR_FLAG] });
   const view = buildHistoryView(dirOf(args));
   console.log(args.includes("--json") ? JSON.stringify(view) : renderHistoryText(view).trimEnd());
+}
+
+/** `audit`: the assistant chat's `shell_exec` commands from the shell audit journal, newest first (ADR-0003). */
+function runAudit(args: string[]): void {
+  rejectUnknownFlags(args, ["--json", "--since", "--project", HIDDEN_DIR_FLAG], "assistant audit", { valueFlags: ["--since", "--project", HIDDEN_DIR_FLAG] });
+  const sinceText = optionValue(args, "--since");
+  const since = sinceText === undefined ? undefined : parseSince(sinceText);
+  if (sinceText !== undefined && since === undefined) {
+    fail(`--since takes an ISO date or time (2026-12-20, 2026-12-20T10:00:00Z) or a duration (30m, 24h, 7d, 2w), not "${sinceText}".`);
+    return;
+  }
+  const project = optionValue(args, "--project");
+  if (project !== undefined && project.length === 0) {
+    fail("--project takes a folder or a project name.");
+    return;
+  }
+  const { records, problems } = readShellAudit(fileShellAuditStore(dirOf(args)));
+  const listed = listShellAudit(records, { ...(since === undefined ? {} : { since }), ...(project === undefined ? {} : { project }) });
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ records: listed, problems }));
+    return;
+  }
+  console.log(renderShellAuditText(listed, problems).trimEnd());
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -772,6 +797,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "pending") return runPending(rest);
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
+  if (command === "audit") return runAudit(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
@@ -797,6 +823,7 @@ Usage:
   keryx assistant pending [--json]
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
+  keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -833,6 +860,14 @@ from Keryx Desktop (which sets KERYX_ASSISTANT_ANSWER_FROM=desktop); an agent's 
 
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.
+
+audit lists the shell commands the assistant chat ran (its own shell_exec, never a project
+session's), newest first: when, the command (secrets redacted), the folder, the permission mode,
+how it was let run (by the mode, or a card and where it was answered, with its request id) and how
+it ended (exit code, killed or timed out, left running as a task). --since keeps the commands
+started since an ISO date or time or a duration back from now; --project keeps those run in a
+folder (a path) or a project of that name. --json prints the records with the output's byte count
+and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
