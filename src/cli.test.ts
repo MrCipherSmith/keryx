@@ -302,6 +302,15 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     "  keryx assistant config show [--json]         Print the assistant settings as it loads them (never the bot token)\n",
     "  keryx assistant rights show [--json]|set     Show the rights file, or replace it from JSON on stdin (floor checked)\n",
     "  assistant The operator assistant: start, stop, status, pending requests, revoke an answer, its Telegram setup, config and rights\n",
+    // ADR-0001 model profiles, flow P5: the capability fields of `routing profile set`, and `keryx model`,
+    // a brand-new verb, so USAGE_BODY lines and a Commands: summary row.
+    "  keryx routing profile set <provider>/<model> --api|--max-output|--compact-at|--effort-default|--effort-levels <value>\n",
+    "  keryx routing profile set <provider>/<model> --cache-mode|--cache-read-ratio|--cache-write-ratio <value>\n",
+    "  keryx routing profile set <provider>/<model> --quirk <name>=<value> | --capability <path>=<json>\n",
+    "  keryx model show <provider>/<model> [--json] The resolved capability profile, every field with its source\n",
+    "  keryx model probe <provider>/<model> [--json] [--no-save]\n",
+    "                                               Measure an OpenAI-compatible model on the wire (real tokens; only when typed)\n",
+    "  model     One model's capability profile: show it with sources, or probe an OpenAI-compatible model on the wire\n",
   ];
 
   // R700-09: lines the pre-flow fixture already had, whose TEXT changed

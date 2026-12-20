@@ -326,3 +326,17 @@ test("provider-reported window and rate limit appear; missing stays em-dash", ()
   expect(missing.usageRows.some((r) => r.label === "Rate limit")).toBe(false);
   expect(missing.usageRows.some((r) => r.label === "Balance")).toBe(false);
 });
+
+test("ADR-0001 P5: model profile rows follow Routing in the Status tab and the text dump", () => {
+  const snap = buildSessionInfoSnapshot({
+    summary: SUMMARY,
+    modelProfileRows: [
+      { label: "Model profile", value: "api chat-completions (curated) · cache unknown" },
+      { label: "Probe", value: "cache.mode unknown: run `keryx model probe grok/x` to measure" },
+    ],
+  });
+  const labels = snap.sessionRows.map((r) => r.label);
+  expect(labels.slice(labels.indexOf("Routing"), labels.indexOf("Routing") + 3)).toEqual(["Routing", "Model profile", "Probe"]);
+  expect(formatSessionInfoText(snap)).toContain("keryx model probe grok/x");
+  expect(buildSessionInfoSnapshot({ summary: SUMMARY }).sessionRows.some((r) => r.label === "Model profile")).toBe(false);
+});

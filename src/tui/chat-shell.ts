@@ -39,6 +39,7 @@ import type { DetectedProvider } from "../commands/select";
 import { commandsForMode, filterCommands, isHistoryCommand } from "../commands/agent-commands";
 import { loadSessionLimits } from "../commands/model-limits";
 import { withSessionContextWindow } from "../harness/routing/session-capability";
+import { loadModelProfileStatusRows } from "../commands/model-probe-hint";
 import { saveShellConfig } from "../lib/shell-config";
 import { summarizeSubmittedLine } from "../lib/md-blocks";
 import { latestSession } from "../session";
@@ -585,12 +586,18 @@ export async function mountChatShell(
           model: selection.model,
           ...(selection.baseUrl !== undefined ? { baseUrl: selection.baseUrl } : {}),
         });
+        const shownLimits = withSessionContextWindow(limits, { providerId: selection.provider, modelId: selection.model });
         const snapshot = buildSessionInfoSnapshot({
           summary,
           selection,
           version: packageJson.version,
           estimateTokens: estimateContextTokens(seen),
-          limits: withSessionContextWindow(limits, { providerId: selection.provider, modelId: selection.model }),
+          limits: shownLimits,
+          modelProfileRows: loadModelProfileStatusRows({
+            providerId: selection.provider,
+            modelId: selection.model,
+            contextWindow: shownLimits.contextWindow,
+          }),
           sessionText: seen.map((message) => message.content).join("\n"),
           workspaces,
           flows,

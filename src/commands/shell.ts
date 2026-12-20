@@ -169,6 +169,7 @@ import {
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
 import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
 import { modelOwnDefaultEffort, reasoningModelOf, reasoningSetLines, reasoningSupportLine } from "../harness/routing/reasoning-effort-support";
+import { loadModelProfileStatusRows } from "./model-probe-hint";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
 import { AUTONOMOUS_PROFILE, DESK_REVIEW_HEAD, DESK_REVIEW_SHELL, deskReviewOptions, deskReviewRoutingRoot } from "../review/autonomous-profile";
@@ -1144,6 +1145,14 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
           cwd === undefined
             ? [[], []]
             : await Promise.all([loadInspectorWorkspaces(cwd), loadInspectorFlows(cwd)]);
+        const shownLimits = withSessionContextWindow(
+          await loadSessionLimits({
+            provider: providerName,
+            model: modelName,
+            ...(baseUrl !== undefined ? { baseUrl } : {}),
+          }),
+          { providerId: providerName, modelId: modelName },
+        );
         system(
           formatSessionInfoText(
             buildSessionInfoSnapshot({
@@ -1151,14 +1160,12 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
               selection: { provider: providerName, model: modelName },
               version: packageJson.version,
               estimateTokens: estimateContextTokens(history),
-              limits: withSessionContextWindow(
-                await loadSessionLimits({
-                  provider: providerName,
-                  model: modelName,
-                  ...(baseUrl !== undefined ? { baseUrl } : {}),
-                }),
-                { providerId: providerName, modelId: modelName },
-              ),
+              limits: shownLimits,
+              modelProfileRows: loadModelProfileStatusRows({
+                providerId: providerName,
+                modelId: modelName,
+                contextWindow: shownLimits.contextWindow,
+              }),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
               flows,
@@ -3196,6 +3203,14 @@ export async function runAgentRepl(
           loadInspectorWorkspaces(cwd),
           loadInspectorFlows(cwd),
         ]);
+        // The probe is for the rate limit and balance; the window is the loop's own.
+        const shownLimits = withContextWindow(
+          await loadSessionLimits({
+            provider: deps.providerId,
+            model: deps.modelId,
+          }),
+          agentContextWindow(deps),
+        );
         agentIo.onSystem?.(
           formatSessionInfoText(
             buildSessionInfoSnapshot({
@@ -3204,14 +3219,13 @@ export async function runAgentRepl(
               version: packageJson.version,
               usage: lastUsage,
               estimateTokens: estimateContextTokens(history),
-              // The probe is for the rate limit and balance; the window is the loop's own.
-              limits: withContextWindow(
-                await loadSessionLimits({
-                  provider: deps.providerId,
-                  model: deps.modelId,
-                }),
-                agentContextWindow(deps),
-              ),
+              limits: shownLimits,
+              modelProfileRows: loadModelProfileStatusRows({
+                providerId: deps.providerId,
+                modelId: deps.modelId,
+                contextWindow: shownLimits.contextWindow,
+                ...(configDir !== undefined ? { dir: configDir } : {}),
+              }),
               sessionText: history.map((message) => message.content).join("\n"),
               workspaces,
               flows,
