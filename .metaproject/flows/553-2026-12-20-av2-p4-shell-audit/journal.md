@@ -1,0 +1,24 @@
+# Flow Journal
+
+- 2026-12-20T15:41:22.464Z - flow created
+- 2026-12-20T15:42:16.781Z - task-added: T5: Shell audit journal module
+- 2026-12-20T15:42:17.138Z - task-added: T6: Tap chat shell_exec in the ACP assistant profile
+- 2026-12-20T15:42:17.500Z - task-added: T7: keryx assistant audit CLI
+- 2026-12-20T15:42:17.860Z - task-added: T8: Tests, ADR-0003, CHANGELOG, docs
+- 2026-12-20T15:42:18.218Z - task-added: T9: Verify: tests, scenarios, typecheck
+- 2026-12-20T15:42:18.599Z - frozen: 4 criteria; checksum recorded
+- 2026-12-20T15:42:18.951Z - started
+- 2026-12-20T15:42:25.174Z - task-done: T1: Collect remaining context
+- 2026-12-20T16:24:41.635Z - ac-confirmed: AC1: bun test src/assistant/shell-audit.test.ts: 13 pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T16:24:42.009Z - ac-confirmed: AC2: bun test src/acp/assistant-shell-audit.test.ts: 7 pass (trust auto, Desktop card with registry record, refused card, registry off, background task, failing journal, shell profile none) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T16:24:42.380Z - ac-confirmed: AC3: bun test src/commands/assistant.test.ts src/cli.test.ts: 180 pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T16:24:42.754Z - ac-confirmed: AC4: src/acp src/remote src/assistant src/commands: 8777 pass, 11 skip, 29 fail - the same 29 fail on clean origin/main (doctor, init, research-sync: git hooks / python3, environmental); scenarios:assistant 21/0; tsc clean; related harness/session/trigger/tui tests 2503/0; ADR-0003, CHANGELOG, cli-reference, guide updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T16:24:43.114Z - task-done: T2: Implement per plan
+- 2026-12-20T16:24:43.468Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-20T16:24:43.825Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-20T16:24:44.183Z - task-done: T5: Shell audit journal module
+- 2026-12-20T16:24:44.539Z - task-done: T6: Tap chat shell_exec in the ACP assistant profile
+- 2026-12-20T16:24:44.899Z - task-done: T7: keryx assistant audit CLI
+- 2026-12-20T16:24:45.263Z - task-done: T8: Tests, ADR-0003, CHANGELOG, docs
+- 2026-12-20T16:24:45.618Z - task-done: T9: Verify: tests, scenarios, typecheck
+- 2026-12-20T16:32:35.003Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1668 (warning: PR is not a draft)
