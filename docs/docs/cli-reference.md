@@ -1460,8 +1460,15 @@ session state and still see recent context about the busy main turn.
   model has its own default effort, which then wins (`/reasoning` and
   `/settings` say so when you set it). Readline (`--no-tui`) has the same
   command.
-- In a native or Hub session, only the session's own `reasoning` command (or a
-  settings-panel change of the level in force) is the session's choice. Until
+- In a native or Hub session, only the session's own `reasoning` command is
+  the session's choice, whether it comes from the CLI, the TUI or the Hub (the
+  Hub panel invokes it as a session command, with the same metered-change
+  confirmation). A Hub config change, such as a model or routing switch, keeps
+  the stored level and never chooses, whatever level it carries, unless a
+  selected model does not offer the stored level: then the change carries a
+  level they all offer, which is stored without becoming the session's choice
+  (the Hub panel asks for that level and then sends it as the `reasoning`
+  command). Until
   then the model's own default effort outranks the level the session started
   with, clamped to the nearest level the session's model publishes, and
   `reasoning`, `/settings` and the Hub panel show the level the next turn

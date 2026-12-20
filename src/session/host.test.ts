@@ -38,14 +38,14 @@ function record(): Control["SessionRecord"] {
     capabilities: { literalText: true, attachments: false, attachmentReason: "typed-artifact-contract-required", commandCatalogue: true, modelRouting: true },
   };
 }
-async function fixture(scripts = [okReply], autoApprove = true, opening = false, now?: () => number, authorizeAction: NonNullable<SessionHostOptions["authorizeAction"]> = async () => true, commandContributions?: NativeCommandContribution[], projectContext?: SessionProjectReadPort, analysis?: NativeRuntimeOptions["analysis"], localOptions: { spawner?: NativeRuntimeOptions["spawner"]; authorizeInspection?: SessionHostOptions["authorizeInspection"]; authorizeOwnedControl?: SessionHostOptions["authorizeOwnedControl"]; privateControlDir?: boolean; allowSubagents?: boolean; providerId?: string; lifecycle?: SessionHostOptions["lifecycle"]; availability?: NativeRuntimeOptions["availability"]; classify?: NativeRuntimeOptions["classify"]; resolveProvider?: NativeRuntimeOptions["resolveProvider"]; onApprove?: () => void; routingEnabled?: boolean; routing?: Control["SessionConfig"]["routing"]; authorizeSelection?: SessionHostOptions["authorizeSelection"]; routingBudgetStore?: NativeRoutingBudgetStore } = {}) {
+async function fixture(scripts = [okReply], autoApprove = true, opening = false, now?: () => number, authorizeAction: NonNullable<SessionHostOptions["authorizeAction"]> = async () => true, commandContributions?: NativeCommandContribution[], projectContext?: SessionProjectReadPort, analysis?: NativeRuntimeOptions["analysis"], localOptions: { spawner?: NativeRuntimeOptions["spawner"]; authorizeInspection?: SessionHostOptions["authorizeInspection"]; authorizeOwnedControl?: SessionHostOptions["authorizeOwnedControl"]; privateControlDir?: boolean; allowSubagents?: boolean; providerId?: string; lifecycle?: SessionHostOptions["lifecycle"]; availability?: NativeRuntimeOptions["availability"]; classify?: NativeRuntimeOptions["classify"]; resolveProvider?: NativeRuntimeOptions["resolveProvider"]; onApprove?: () => void; routingEnabled?: boolean; routing?: Control["SessionConfig"]["routing"]; reasoningEffort?: Control["SessionConfig"]["reasoningEffort"]; authorizeSelection?: SessionHostOptions["authorizeSelection"]; routingBudgetStore?: NativeRoutingBudgetStore } = {}) {
   const root = await mkdtemp(join(tmpdir(), "keryx-native-host-")); roots.push(root);
   const cwd = join(root, "checkout");
   const init = Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }); expect(await init.exited).toBe(0);
   const provider = scriptedProvider(scripts);
   const runtime = createNativeSessionRuntime({ cwd, ...(localOptions.availability === undefined ? {} : { availability: localOptions.availability }), ...(localOptions.classify === undefined ? {} : { classify: localOptions.classify }), ...(localOptions.routingBudgetStore === undefined ? {} : { routingBudgetStore: localOptions.routingBudgetStore }), ...(localOptions.resolveProvider === undefined ? {} : { resolveProvider: localOptions.resolveProvider }), ...(localOptions.allowSubagents ? { allowSubagents: true } : {}), provider: provider.provider, providerId: localOptions.providerId ?? "scripted", modelId: "m", ...(localOptions.spawner === undefined ? {} : { spawner: localOptions.spawner }), ...(analysis === undefined ? {} : { analysis }), ...(commandContributions === undefined ? {} : { commandContributions }), ...(autoApprove ? { approve: async (_name: string, _input: string, meta?: { fingerprint: string }) => { localOptions.onApprove?.(); return { approved: true, ...(meta === undefined ? {} : { fingerprint: meta.fingerprint }) }; } } : {}) });
   const workspace: SessionWorkspacePort = { verify: async () => ({ ok: true, baseline: digest }), checkpoint: async () => ({ ok: true, baseline: digest }) };
-  const initial = record(); initial.config.routing.enabled = localOptions.routingEnabled === true; if (localOptions.routing !== undefined) initial.config.routing = structuredClone(localOptions.routing); if (localOptions.providerId !== undefined) { initial.config.baselineCandidateId = `${localOptions.providerId}:m`; initial.config.routing.candidateIds = [`${localOptions.providerId}:m`]; initial.config.routing.fallbackCandidateId = `${localOptions.providerId}:m`; }
+  const initial = record(); initial.config.routing.enabled = localOptions.routingEnabled === true; if (localOptions.routing !== undefined) initial.config.routing = structuredClone(localOptions.routing); if (localOptions.reasoningEffort !== undefined) initial.config.reasoningEffort = localOptions.reasoningEffort; if (localOptions.providerId !== undefined) { initial.config.baselineCandidateId = `${localOptions.providerId}:m`; initial.config.routing.candidateIds = [`${localOptions.providerId}:m`]; initial.config.routing.fallbackCandidateId = `${localOptions.providerId}:m`; }
   const host = await createSessionHost({ cwd, dataDir: join(root, "state"), record: { ...initial, state: opening ? "opening" : "idle" }, runtime,
     ...(localOptions.privateControlDir ? { controlDir: join(root, "hub-control") } : {}),
     workspace,
@@ -117,23 +117,23 @@ test("busy config changes queue for the next boundary without changing the admit
   try {
     await message(host, "one", "hello");
     const current = await host.inspect();
-    const request: Control["ConfigChange"] = { expectedSessionVersion: current.version, controller: { controllerLeaseId: "controller", expectedControllerVersion: 1 }, expectedConfigVersion: 1, baselineCandidateId: "scripted:m", reasoningEffort: "high", routing: current.config.routing, busyPolicy: "queue-at-idle" };
+    const request: Control["ConfigChange"] = { expectedSessionVersion: current.version, controller: { controllerLeaseId: "controller", expectedControllerVersion: 1 }, expectedConfigVersion: 1, baselineCandidateId: "scripted:m", reasoningEffort: current.config.reasoningEffort, routing: { ...current.config.routing, enabled: true }, busyPolicy: "queue-at-idle" };
     const card = await host.apply({ kind: "config", operationId: "config-one", payloadDigest: canonicalDigest(request), actorId: "human", request });
     expect(card.status).toBe("confirmation-required");
-    if (!("confirmation" in card) || card.confirmation === null) throw new Error("missing metered effort card");
+    if (!("confirmation" in card) || card.confirmation === null) throw new Error("missing routing card");
     const confirmation: Control["CommandConfirmation"] = { expectedSessionVersion: current.version, controller: request.controller,
       confirmationId: card.confirmation.confirmationId, operationDigest: canonicalDigest(request), policyDigest: digest, decision: "allow-once" };
     const queued = await host.apply({ kind: "confirm-command", operationId: "confirm-effort", payloadDigest: canonicalDigest(confirmation), actorId: "human", request: confirmation });
     expect(queued.status).toBe("queued");
-    expect((await host.inspect()).config.reasoningEffort).toBe("none");
+    expect((await host.inspect()).config.routing.enabled).toBe(false);
     expect((await host.queue()).items.some((item) => item.operationId === "config-one")).toBe(true);
     release(); await idle(host);
-    expect((await host.inspect()).config.reasoningEffort).toBe("none");
+    expect((await host.inspect()).config.routing.enabled).toBe(false);
     const idleRecord = await host.inspect();
     const applied = await host.admitQueued("config-one", canonicalDigest(request), { actorId: "human", commandId: "fresh-config-command", commandDigest: digest,
       expectedSessionVersion: idleRecord.version, controller: { controllerLeaseId: "controller", expectedControllerVersion: 1 }, expectedConfigVersion: 1, expiresAt: new Date(Date.now() + 5000).toISOString() });
-    expect(applied.status).toBe("applied"); expect((await host.inspect()).config.reasoningEffort).toBe("high");
-    expect((await host.events()).events.some((event) => event.kind === "turn-admitted" && event.snapshot.config.reasoningEffort === "none")).toBe(true);
+    expect(applied.status).toBe("applied"); expect((await host.inspect()).config.routing.enabled).toBe(true);
+    expect((await host.events()).events.some((event) => event.kind === "turn-admitted" && event.snapshot.config.routing.enabled === false)).toBe(true);
   } finally { release(); await host.dispose("test"); }
 });
 
@@ -570,20 +570,84 @@ function flow550Steps(host: Awaited<ReturnType<typeof createSessionHost>>) {
   };
 }
 
-test("flow 550 (RR-003): the Hub panel turning off the level in force chooses `none`, and the turn sends no effort", async () => {
+// Flow 550 («Командой reasoning»): only the session's `reasoning` command chooses. A ConfigChange (the Hub settings panel, the
+// header's model switch) never chooses and never moves the stored level, whatever level it carries; the Hub sets a level by
+// invoking the `reasoning` command, which is a catalogued session command.
+test("flow 550: a ConfigChange carrying `none` with a model switch chooses nothing and keeps the stored level; the Hub's `reasoning none` command chooses", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
-    const { host, provider, root } = await fixture([okReply, okReply]);
+    await setModelCapabilityField("scripted", "n", { path: "reasoning.defaultEffort", value: "medium" });
+    const onN = scriptedProvider([okReply, okReply]);
+    // The session started at `low` (its unchosen starting level), below the model defaults.
+    const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN), reasoningEffort: "low" });
     try {
       const steps = flow550Steps(host);
-      expect(await steps.shown("show-untouched")).toMatchObject({ effort: "high" });
-      // The panel starts from `high` (the level in force); the user picks `none`, which the config already stores as its starting level.
-      expect((await steps.config("panel-none", { reasoningEffort: "none" }, "confirm")).status).toBe("applied");
+      expect((await steps.config("panel-none-and-n", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "none" }, "confirm")).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(false);
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "low" });
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests[0]?.options?.reasoning).toBe("medium");
+      // The same pick through the Hub's command invocation is the session's choice: it asks (the metered `n` stops reasoning) and `none` is sent.
+      expect((await steps.command("hub-reasoning-none", "reasoning", { effort: "none" }, "confirm")).status).toBe("applied");
       expect(persistedReasoningChosen(root)).toBe(true);
-      expect(await steps.shown("show-chosen")).toMatchObject({ effort: "none" });
-      await message(host, "after-panel", "Say ok"); await idle(host);
-      expect(provider.requests).toHaveLength(1);
-      expect(provider.requests[0]?.options?.reasoning).toBeUndefined();
+      expect((await host.inspect()).config.reasoningEffort).toBe("none");
+      await message(host, "chosen-none", "Say ok"); await idle(host);
+      expect(onN.requests).toHaveLength(2);
+      expect(onN.requests[1]?.options?.reasoning).toBeUndefined();
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: an untouched save carrying another level neither chooses nor moves the stored level, so a model with no default then sends nothing", async () => {
+  await withOwnProfileStore(async () => {
+    // `m` has a default of its own; `n` has none, so on `n` the stored starting level decides.
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const onN = scriptedProvider([okReply]);
+    const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(onN));
+    try {
+      const steps = flow550Steps(host);
+      // The panel starts from the level in force (`high`) and is saved untouched: no level moves, so nothing asks.
+      expect((await steps.config("panel-untouched-high", { reasoningEffort: "high" })).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(false);
+      expect((await host.inspect()).config.reasoningEffort).toBe("none");
+      expect((await steps.config("header-to-n", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n") }, "confirm")).status).toBe("applied");
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests).toHaveLength(1);
+      expect(onN.requests[0]?.options?.reasoning).toBeUndefined();
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: a stale panel save after the model's default was edited does not choose", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const { host, provider, root } = await fixture([okReply]);
+    try {
+      const steps = flow550Steps(host);
+      expect(await steps.shown("panel-loaded")).toMatchObject({ effort: "high" });
+      // The operator edits the model's default while the panel still shows `high`; the panel is then saved as loaded.
+      await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "low" });
+      expect((await steps.config("stale-save", { reasoningEffort: "high" })).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(false);
+      expect((await host.inspect()).config.reasoningEffort).toBe("none");
+      await message(host, "after-stale", "Say ok"); await idle(host);
+      expect(provider.requests[0]?.options?.reasoning).toBe("low");
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: a routing-only change never chooses, whatever level it carries", async () => {
+  await withOwnProfileStore(async () => {
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
+    const { host, provider, root } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([])));
+    try {
+      const steps = flow550Steps(host);
+      const routing: Control["SessionConfig"]["routing"] = { enabled: false, profileId: "local", candidateIds: ["scripted:m", "scripted:n"], fallbackCandidateId: "scripted:m" };
+      expect((await steps.config("routing-only", { routing, reasoningEffort: "low" }, "confirm")).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(false);
+      expect((await host.inspect()).config).toMatchObject({ routing, reasoningEffort: "none" });
+      await message(host, "after-routing", "Say ok"); await idle(host);
+      expect(provider.requests[0]?.options?.reasoning).toBe("high");
     } finally { await host.dispose("test"); }
   });
 });
@@ -608,13 +672,65 @@ test("flow 550 (RR-003): a panel save that re-sends the level in force chooses n
   });
 });
 
-/** Two metered candidates: `scripted:m` (the fixture's own provider) and `scripted:n`, sent through `provider`. */
-function twoCandidates(provider: ReturnType<typeof scriptedProvider>): Pick<NativeRuntimeOptions, "availability" | "resolveProvider"> {
-  const availability: Control["RoutingAvailability"] = { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: ["m", "n"].map((modelId) => ({
-    candidateId: `scripted:${modelId}`, providerId: "scripted", modelId, reasoningEfforts: ["none", "low", "medium", "high"], available: true, reason: "none", privacyClass: "approved-egress", costClass: "metered" })) };
+type Published = Control["RoutingCandidate"]["reasoningEfforts"];
+/** Two metered candidates: `scripted:m` (the fixture's own provider) and `scripted:n`, sent through `provider`, each publishing `efforts`. */
+function twoCandidates(provider: ReturnType<typeof scriptedProvider>, efforts: { m?: Published; n?: Published } = {}): Pick<NativeRuntimeOptions, "availability" | "resolveProvider"> {
+  const availability: Control["RoutingAvailability"] = { version: 1, policyDigest: digest, capabilityDigest: digest, profileIds: ["local"], candidates: (["m", "n"] as const).map((modelId) => ({
+    candidateId: `scripted:${modelId}`, providerId: "scripted", modelId, reasoningEfforts: efforts[modelId] ?? ["none", "low", "medium", "high"], available: true, reason: "none", privacyClass: "approved-egress", costClass: "metered" })) };
   return { availability, resolveProvider: () => provider.provider };
 }
 const onlyCandidate = (candidateId: string): Control["SessionConfig"]["routing"] => ({ enabled: false, profileId: "local", candidateIds: [candidateId], fallbackCandidateId: candidateId });
+
+// Flow 550 («Вынужденная смена»): when a candidate of the changed config does not publish the stored level, the change may
+// carry another level; the host stores it without making it the session's choice. Otherwise the stored level stays.
+const upToHigh: Published = ["none", "low", "medium", "high"];
+const upToXhigh: Published = ["none", "low", "medium", "high", "xhigh"];
+test("flow 550: a model switch to a model that does not publish the stored `xhigh` stores the carried `high` and chooses nothing", async () => {
+  await withOwnProfileStore(async () => {
+    // `n` has no default of its own, so the stored level is what a turn on `n` sends.
+    const onN = scriptedProvider([okReply]);
+    const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN, { m: upToXhigh, n: upToHigh }), reasoningEffort: "xhigh" });
+    try {
+      const steps = flow550Steps(host);
+      expect((await steps.config("forced-high", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "high" }, "confirm")).status).toBe("applied");
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "high" });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests[0]?.options?.reasoning).toBe("high");
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: a forced level keeps an earlier choice a choice, and a routing set that does not publish the stored level forces it too", async () => {
+  await withOwnProfileStore(async () => {
+    const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([]), { m: upToXhigh, n: upToHigh }));
+    try {
+      const steps = flow550Steps(host);
+      expect((await steps.command("chose-xhigh", "reasoning", { effort: "xhigh" }, "confirm")).status).toBe("applied");
+      expect(persistedReasoningChosen(root)).toBe(true);
+      // The baseline stays on `m`, which publishes `xhigh`; the routing set adds `n`, which does not.
+      const routing: Control["SessionConfig"]["routing"] = { enabled: false, profileId: "local", candidateIds: ["scripted:m", "scripted:n"], fallbackCandidateId: "scripted:m" };
+      expect((await steps.config("routing-forced", { routing, reasoningEffort: "medium" }, "confirm")).status).toBe("applied");
+      expect((await host.inspect()).config).toMatchObject({ routing, reasoningEffort: "medium" });
+      expect(persistedReasoningChosen(root)).toBe(true);
+    } finally { await host.dispose("test"); }
+  });
+});
+
+test("flow 550: the same carry keeps the stored `xhigh` when the new model publishes it", async () => {
+  await withOwnProfileStore(async () => {
+    const onN = scriptedProvider([okReply]);
+    const { host, root } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, { ...twoCandidates(onN, { m: upToXhigh, n: upToXhigh }), reasoningEffort: "xhigh" });
+    try {
+      const steps = flow550Steps(host);
+      expect((await steps.config("carried-high", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "high" }, "confirm")).status).toBe("applied");
+      expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "xhigh" });
+      expect(persistedReasoningChosen(root)).toBe(false);
+      await message(host, "on-n", "Say ok"); await idle(host);
+      expect(onN.requests[0]?.options?.reasoning).toBe("xhigh");
+    } finally { await host.dispose("test"); }
+  });
+});
 
 test("flow 550: a model switch carries the stored level over and never chooses, from the Hub header and from the model command", async () => {
   await withOwnProfileStore(async () => {

@@ -218,6 +218,49 @@ test('a level change that needs confirmation shows the card and answers it as th
   expect(calls.find((call) => call.path.endsWith('/commands/confirm'))?.body).toMatchObject({ confirmationId: 'card', decision: 'allow-once' });
 });
 
+// Flow 550 («Вынужденная смена»): a session on `other` at `medium`, which `local` does not offer. Switching the baseline to
+// `local` keeps `other` in the routing set, so the levels both offer are `none` and `high`.
+const onOther: Control['SessionRecord'] = { ...sessionFixture, config: { ...sessionFixture.config, baselineCandidateId: 'other', reasoningEffort: 'medium',
+  routing: { ...sessionFixture.config.routing, candidateIds: ['other'], fallbackCandidateId: 'other' } } };
+
+test('a level the selected models offer, picked when they do not offer the session level, travels in the configuration change and then as the reasoning command', async () => {
+  renderPanel(onOther);
+  await claimReady();
+  fireEvent.change(screen.getByLabelText('Baseline model'), { target: { value: 'local' } });
+  fireEvent.change(selector(), { target: { value: 'high' } });
+  expect(save()).toBeEnabled();
+  expect(screen.queryByText(/do not offer the session level/)).toBeNull();
+  fireEvent.click(save());
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  // The Hub admits the change only with a level every candidate publishes: the pick, which the host stores without making it a choice.
+  expect(puts()[0]!.body).toMatchObject({ baselineCandidateId: 'local', reasoningEffort: 'high', expectedConfigVersion: 1, expectedSessionVersion: 3,
+    routing: { candidateIds: ['other'], fallbackCandidateId: 'other' } });
+  await settle();
+  expect(invokes()).toEqual([]);
+  // Once the change applied and the panel holds its record, the pick goes as the reasoning command and becomes the session's choice.
+  show(advanced(onOther, { baselineCandidateId: 'local', reasoningEffort: 'high' }));
+  await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
+  expect(invokes('reasoning')[0]!.body).toMatchObject({ commandName: 'reasoning', arguments: { effort: 'high' }, expectedConfigVersion: 2, expectedSessionVersion: 4 });
+});
+
+test('when the selected models do not offer the session level and nothing is picked, Save is disabled and the hint asks for a level they offer', async () => {
+  renderPanel(onOther);
+  await claimReady();
+  fireEvent.change(screen.getByLabelText('Baseline model'), { target: { value: 'local' } });
+  expect(save()).toBeDisabled();
+  expect(selector()).toHaveAccessibleDescription('Pick a level the selected models offer.');
+  expect(screen.getByText('The selected models do not offer the session level medium. Pick a level they offer to save.')).toBeVisible();
+  // The selector offers only the levels every selected model publishes.
+  expect(Array.from(selector().querySelectorAll('option'), (option) => option.value)).toEqual(['', 'none', 'high']);
+  fireEvent.click(save());
+  await settle();
+  expect(puts()).toEqual([]);
+  expect(invokes()).toEqual([]);
+  // Picking an offered level enables Save.
+  fireEvent.change(selector(), { target: { value: 'none' } });
+  expect(save()).toBeEnabled();
+});
+
 for (const status of [409, 500] as const) {
   test(`a read answered ${status} shows the error, Save still works, and "Read again" recovers (RR-102)`, async () => {
     hub.show = () => Response.json({ error: { code: status === 409 ? 'session-busy' : 'internal', message: 'refused' } }, { status });

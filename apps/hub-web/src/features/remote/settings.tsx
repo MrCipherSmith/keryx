@@ -21,17 +21,20 @@ export function Confirmation({card,record,control,kind}:{card:Control['CommandCo
 type SettingsDraft = { sessionVersion: number; configVersion: number; baselineCandidateId: string; reasoningEffort: Effort | null;
   routing: Control['SessionConfig']['routing']; busyPolicy: 'reject' | 'queue-at-idle' };
 /**
- * One save is up to two operations. The configuration change always carries the stored level, which the host keeps; the
- * level the operator picked travels as the `reasoning` command, the only operation that makes it the session's choice.
+ * One save is up to two operations. The configuration change carries the stored level, which the host keeps; the level
+ * the operator picked travels as the `reasoning` command, the only operation that makes it the session's choice. When the
+ * selected models do not offer the stored level (owner «Вынужденная смена»), the change carries the pick instead, which the
+ * host stores without making it a choice, and the `reasoning` command then makes it one.
  * With both, the level waits until the configuration change has applied (the Hub admits one pending operation per
  * session), and a configuration change that does not apply leaves the level unsent.
  */
 type SaveChain = { level: Effort; afterConfig: boolean; phase: 'waiting' | 'sent' | 'skipped' };
 const sameRouting = (a: Control['SessionConfig']['routing'], b: Control['SessionConfig']['routing']) => a.enabled === b.enabled
   && a.profileId === b.profileId && a.fallbackCandidateId === b.fallbackCandidateId && [...a.candidateIds].sort().join('\n') === [...b.candidateIds].sort().join('\n');
-function LevelHint({ level, picked, switching, command }: { level: LevelInForce; picked: boolean; switching: boolean; command: boolean }) {
+function LevelHint({ level, picked, switching, command, mustPick }: { level: LevelInForce; picked: boolean; switching: boolean; command: boolean; mustPick: boolean }) {
   const { t } = useTranslation('remote');
   if (!command) return <>{t('reasoningNoCommand')}</>;
+  if (mustPick) return <>{t('reasoningMustPick')}</>;
   if (picked) return <>{t('reasoningPicked')}</>;
   if (switching) return <>{t('reasoningAfterSwitch')}</>;
   if (level.state === 'known') return <>{t('reasoningInForce', { level: level.effort })}</>;
@@ -58,9 +61,14 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
   // A pick the panel knows changes nothing (the stored level, already in force on this model) is not sent.
   const sendsLevel = pick !== null && !(pick === stored && !switching && inForce.level.state === 'known' && inForce.level.effort === pick);
   const sendsConfig = !sendsLevel || configChanges;
-  // The Hub refuses a configuration change whose candidates do not publish the level it carries, and that is the stored level.
-  const storedUnpublished = sendsConfig && [draft.baselineCandidateId, ...draft.routing.candidateIds, draft.routing.fallbackCandidateId]
-    .some(id => { const item = routing.data?.candidates.find(c => c.candidateId === id); return item !== undefined && !item.reasoningEfforts.includes(stored); });
+  // The Hub refuses a configuration change whose candidates do not publish the level it carries. When they do not publish the
+  // stored level, the change carries the operator's pick, so Save waits for a pick every selected model offers.
+  const targets = [draft.baselineCandidateId, ...draft.routing.candidateIds, draft.routing.fallbackCandidateId];
+  const offeredByAll = (effort: Effort) => targets.every(id => { const item = routing.data?.candidates.find(c => c.candidateId === id); return item === undefined || item.reasoningEfforts.includes(effort); });
+  const storedUnpublished = sendsConfig && !offeredByAll(stored);
+  const offered = (candidate?.reasoningEfforts ?? []).filter(effort => !storedUnpublished || offeredByAll(effort));
+  const carried = storedUnpublished && pick !== null && offered.includes(pick) ? pick : null;
+  const mustPick = storedUnpublished && carried === null;
   const saving = action.isPending || level.isPending || chain?.phase === 'waiting';
   function sendLevel(effort: Effort, sessionVersion: number, configVersion: number) {
     if (!control.binding || catalogue.data === undefined) return;
@@ -73,7 +81,7 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
     if (!sendsConfig && pick !== null) { action.reset(); setChain({ level: pick, afterConfig: false, phase: 'sent' }); sendLevel(pick, draft.sessionVersion, draft.configVersion); return; }
     level.reset(); setChain(sendsLevel && pick !== null ? { level: pick, afterConfig: true, phase: 'waiting' } : null);
     action.mutate({ method: 'PUT', path: path + '/config', body: { expectedSessionVersion: control.advanceVersion(draft.sessionVersion), controller: control.binding,
-      expectedConfigVersion: draft.configVersion, baselineCandidateId: draft.baselineCandidateId, reasoningEffort: stored, routing: draft.routing,
+      expectedConfigVersion: draft.configVersion, baselineCandidateId: draft.baselineCandidateId, reasoningEffort: carried ?? stored, routing: draft.routing,
       busyPolicy: draft.busyPolicy } satisfies Control['ConfigChange'] });
   }
   // The level follows once the configuration change has applied and this panel holds the record it produced.
@@ -107,13 +115,13 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
         ))}
       </Select>
     </Field>
-    <Field label={t('reasoning')} hint={<LevelHint level={inForce.level} picked={sendsLevel} switching={switching} command={catalogue.data === undefined || reasoningEntry !== undefined} />}>
-      <Select value={pick ?? ''} disabled={reasoningEntry === undefined} onChange={event => {
-        const effort = candidate?.reasoningEfforts.find(value => value === event.target.value);
+    <Field label={t('reasoning')} hint={<LevelHint level={inForce.level} picked={sendsLevel} switching={switching} command={catalogue.data === undefined || reasoningEntry !== undefined} mustPick={mustPick} />}>
+      <Select value={pick !== null && offered.includes(pick) ? pick : ''} disabled={reasoningEntry === undefined} onChange={event => {
+        const effort = offered.find(value => value === event.target.value);
         setDraft({ ...draft, reasoningEffort: effort ?? null });
       }}>
         <option value="">{t('reasoningKeep')}</option>
-        {candidate?.reasoningEfforts.map(effort => <option key={effort} value={effort}>{effort}</option>)}
+        {offered.map(effort => <option key={effort} value={effort}>{effort}</option>)}
       </Select>
     </Field>
     {readFailure && <Notice tone="error">{readFailure.code === null ? errorMessage(readFailure.error) : t('reasoningReadRefused', { code: readFailure.code })}</Notice>}
@@ -124,8 +132,8 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
     <Field label={t('fallback')}><Select value={draft.routing.fallbackCandidateId} onChange={e => setDraft({ ...draft, routing: { ...draft.routing, fallbackCandidateId: e.target.value } })}>{routing.data?.candidates.map(c => <option key={c.candidateId} value={c.candidateId} disabled={!c.available}>{c.providerId}/{c.modelId}</option>)}</Select></Field>
     <Field label={t('busyPolicy')}><Select value={draft.busyPolicy} onChange={e => setDraft({ ...draft, busyPolicy: e.target.value === 'queue-at-idle' ? 'queue-at-idle' : 'reject' })}><option value="reject">{t('reject')}</option><option value="queue-at-idle">{t('queueAtIdle')}</option></Select></Field>
     {stale && <Notice>{t('stale')}<Button variant="secondary" onClick={() => setDraft({ ...draft, reasoningEffort: null, sessionVersion: record.version, configVersion: record.config.configVersion })}>{t('rebase')}</Button></Notice>}
-    {storedUnpublished && <Notice tone="error">{t('storedLevelUnpublished', { level: stored })}</Notice>}
-    <Button disabled={!control.active || stale || saving || !candidate?.available || draft.routing.candidateIds.length === 0 || storedUnpublished || (sendsLevel && reasoningEntry === undefined)} onClick={save}>{t('saveConfig')}</Button>
+    {mustPick && <Notice tone="error">{t('storedLevelUnpublished', { level: stored })}</Notice>}
+    <Button disabled={!control.active || stale || saving || !candidate?.available || draft.routing.candidateIds.length === 0 || mustPick || (sendsLevel && reasoningEntry === undefined)} onClick={save}>{t('saveConfig')}</Button>
     {chain?.afterConfig && <p className="text-sm font-medium">{t('configStep')}</p>}
     <ActionFeedback action={{ ...action, data: receipt, error: action.error ?? observed.error }} />
     {receipt?.confirmation && <Confirmation card={receipt.confirmation} record={record} control={control} kind="config" />}

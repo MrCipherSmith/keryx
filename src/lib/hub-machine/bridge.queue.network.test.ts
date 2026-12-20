@@ -13,6 +13,11 @@ async function settled(attempt:()=>Promise<Response>){let response!:Response;awa
 function queuedWorkspaceCommand(log:string[]):NativeCommandContribution{return {entry:{commandName:'risk',summary:'Queued workspace fixture',handlerId:'native.fixture.risk',inputSchema:{type:'object',additionalProperties:false,properties:{},required:[]},resultSchema:{type:'string',maxLength:32768},mutationClass:'workspace',states:['idle'],busyPolicy:'queue-at-idle',confirmation:'none',availability:'available',reason:'explicit-test-fixture'},async execute(){log.push('command');return {actual:true};}};}
 async function reauthorize(s:Session,lease:Control['ControllerLease'],item:Control['QueueItem']){return settled(async()=>{const current=await s.read();const page=await s.queue();const now=page.items.find(i=>i.queueItemId===item.queueItemId)!;return s.post(`/queue/${item.queueItemId}/reauthorize`,{expectedSessionVersion:current.version,expectedQueueVersion:page.queueVersion,expectedItemVersion:now.version,queueItemId:item.queueItemId,originalOperationId:item.operationId,expectedConfigVersion:current.config.configVersion,controller:s.binding(lease),association:{mode:'ad-hoc',profileConsentVersion:1}});});}
 
+/** Answers a configuration change's confirmation card with allow-once, pinned to the session as it is now. */
+async function allowConfig(s:Session,lease:Control['ControllerLease'],operationId:string){
+ const shown=await wait(()=>s.operation<Control['ConfigReceipt']>(operationId),v=>v.status==='confirmation-required');
+ await success(await settled(async()=>{const c=await s.read();return s.post('/config/confirm',{expectedSessionVersion:c.version,controller:s.binding(lease),confirmationId:shown.confirmation!.confirmationId,operationDigest:shown.confirmation!.operationDigest,policyDigest:shown.confirmation!.policyDigest,decision:'allow-once'});}));
+}
 const states=async(s:Session)=>(await s.queue()).items.filter(i=>i.state!=='removed').sort((a,b)=>a.position-b.position).map(i=>[i.kind,i.state]);
 test('controller claim refreshes pins when an applied native release overtakes its captured snapshot',async()=>{
  const m=await h.machine();const s=m.session,first=(await s.claim()).lease;
@@ -76,7 +81,9 @@ test('R2.1 a mixed queue across a controller generation change keeps FIFO, suspe
  const first=(await s.claim()).lease;const turn=await s.turn(first,'Busy behind an approval');await s.approval(turn.runId!);
  // Behind the busy run: a literal message, a queued configuration and a queued workspace command, then a replacement of the message.
  const message=await s.turn(first,'Queued literal message');expect(message.status).toBe('queued');
- expect((await success<Control['ConfigReceipt']>(await settled(async()=>{const c=await s.read();return s.post('/config',{expectedSessionVersion:c.version,expectedConfigVersion:1,controller:s.binding(first),baselineCandidateId:'scripted:m',reasoningEffort:'low',routing:c.config.routing,busyPolicy:'queue-at-idle'},undefined,'PUT');}))).status).toBe('queued');
+ // Flow 550: a configuration change keeps the stored level, so the queued change turns routing on; a routing change asks first, and the allowed change queues.
+ const queuedConfig=await success<Control['ConfigReceipt']>(await settled(async()=>{const c=await s.read();return s.post('/config',{expectedSessionVersion:c.version,expectedConfigVersion:1,controller:s.binding(first),baselineCandidateId:'scripted:m',reasoningEffort:'none',routing:{...c.config.routing,enabled:true},busyPolicy:'queue-at-idle'},undefined,'PUT');}));expect(queuedConfig.status).toBe('queued');
+ await allowConfig(s,first,queuedConfig.operationId);await wait(s.queue,v=>v.items.some(i=>i.operationId===queuedConfig.operationId&&i.state==='queued'));
  expect((await success<Control['CommandOutcome']>(await settled(()=>s.invoke(first,'risk',{},{busyPolicy:'queue-at-idle',association:{mode:'ad-hoc',profileConsentVersion:1}})))).status).toBe('queued');
  const original=(await wait(s.queue,v=>v.items.length>=3)).items.find(i=>i.operationId===message.operationId)!;
  await success(await settled(async()=>{const c=await s.read();const p=await s.queue();const it=p.items.find(i=>i.queueItemId===original.queueItemId)!;return s.post(`/queue/${original.queueItemId}`,{expectedSessionVersion:c.version,controller:s.binding(first),expectedQueueVersion:p.queueVersion,expectedItemVersion:it.version,text:'Replacement literal message',queueItemId:original.queueItemId},undefined,'PATCH');}));
@@ -93,7 +100,9 @@ test('R2.1 a mixed queue across a controller generation change keeps FIFO, suspe
  await Bun.sleep(500);expect(await states(s)).toEqual([['message','suspended'],['config','queued'],['command','queued']]);expect(m.provider.requests).toHaveLength(1);expect(log).toEqual([]);expect((await s.read()).config.configVersion).toBe(1);
  expect((await reauthorize(s,second,suspended[0]!)).status).toBe(200);
  // The message turn runs once with the replacement text, then the configuration applies once; the command pinned to the old configuration is suspended again.
- await wait(()=>states(s),v=>v[1]?.[1]==='applied'&&v[2]?.[1]==='suspended');const config=await s.read();expect(config.config.configVersion).toBe(2);expect(config.config.reasoningEffort).toBe('low');
+ // The reauthorized configuration is a new operation, so its routing change asks again before it applies.
+ const replacement=(await s.queue()).items.find(i=>i.kind==='config'&&i.state==='queued')!;await allowConfig(s,second,replacement.operationId);
+ await wait(()=>states(s),v=>v[1]?.[1]==='applied'&&v[2]?.[1]==='suspended');const config=await s.read();expect(config.config.configVersion).toBe(2);expect(config.config.routing.enabled).toBe(true);expect(config.config.reasoningEffort).toBe('none');
  expect(m.provider.requests).toHaveLength(2);expect(JSON.stringify(m.provider.requests[1])).toContain('Replacement literal message');expect(JSON.stringify(m.provider.requests[1])).not.toContain('Queued literal message');expect(log).toEqual([]);
  const pinned=(await s.queue()).items.find(i=>i.kind==='command'&&i.state==='suspended')!;expect((await reauthorize(s,second,pinned)).status).toBe(200);
  await wait(async()=>log.length,v=>v===1);const admitted=await wait(async()=>(await s.queue()).items.find(i=>i.kind==='command'&&i.state==='admitted'),v=>v!==undefined);expect((await wait(()=>s.operation<Control['CommandOutcome']>(admitted!.operationId),v=>v.status==='applied')).result).toBe('{"actual":true}');await Bun.sleep(300);

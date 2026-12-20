@@ -664,27 +664,26 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     const request = operation.request;
     let status: Control["ConfigReceipt"]["status"] = "applied"; let reason: Control["ConfigReceipt"]["reason"] = "none";
     let queuedItem: Control["QueueItem"] | undefined;
+    // Flow 550 («Командой reasoning»): only the session's `reasoning` command chooses the level, whether it comes from the CLI,
+    // the TUI or the Hub's command invocation; the host never infers a choice from the level a change carries. Every other
+    // change (a direct ConfigChange from the Hub panel or header, the model and routing commands) never chooses and keeps the
+    // stored level, whatever level it carries, so an untouched save or a model switch can never choose or move it.
+    // «Вынужденная смена»: when a candidate of the changed config (baseline, routing set and fallback, the set the Hub checks)
+    // does not publish the stored level, the change may carry another one. It is stored without becoming the session's choice,
+    // and the metered gate below still compares what each metered candidate sends before and after.
+    const choosesReasoning = configCommandNameOf(operation.operationId) === "reasoning";
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
+    const publishesStoredLevel = () => { const candidates = routing.availability().candidates;
+      return [proposed.baselineCandidateId, ...proposed.routing.candidateIds, proposed.routing.fallbackCandidateId]
+        .every((id) => candidates.find((candidate) => candidate.candidateId === id)?.reasoningEfforts.includes(record.config.reasoningEffort) === true); };
     const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
-      reasoningEffort: proposed.reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+      reasoningEffort: choosesReasoning || !publishesStoredLevel() ? proposed.reasoningEffort : record.config.reasoningEffort, routing: proposed.routing,
+      policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
     const switchesModelOrRouting = config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing);
-    // Flow 550: the level the next turn sends under the current config (the model's own default unless the session chose),
-    // in the config's vocabulary. A change of level is measured against it, never against the config's stored starting level.
-    let inForce: Control["SessionConfig"]["reasoningEffort"] | undefined;
-    const levelInForce = () => { if (inForce === undefined) { const { effort } = options.runtime.reasoningEffort(record.config); inForce = effort === "off" ? "none" : effort; } return inForce; };
-    // The `reasoning` command always chooses, even the level in force; the model and routing commands carry the level over
-    // and never choose. A direct config change (the Hub settings panel, which starts from the level in force) chooses only
-    // when it changes the level in force. One that also switches the model or routing and re-sends the stored level (the Hub
-    // header's model switch) carries the level over like the model command, so a save that re-sends the starting level never chooses.
-    // The cheap conjuncts come first: the level in force reads the model's profile.
-    const commandName = configCommandNameOf(operation.operationId);
-    let chooses: boolean | undefined;
-    const choosesReasoning = () => chooses ??= commandName === "reasoning" || (commandName === undefined
-      && !(config.reasoningEffort === record.config.reasoningEffort && switchesModelOrRouting) && config.reasoningEffort !== levelInForce());
     // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, the
     // baseline and the routing set before or after the change, compared under the current config and under the changed one.
     const meteredLevelChanges = () => {
-      const after = reasoningChosen || choosesReasoning();
+      const after = reasoningChosen || choosesReasoning;
       const reachable = new Set([record.config.baselineCandidateId, ...record.config.routing.candidateIds, config.baselineCandidateId, ...config.routing.candidateIds]);
       return routing.availability().candidates.some((candidate) => candidate.costClass === "metered" && reachable.has(candidate.candidateId)
         && options.runtime.reasoningEffort(record.config, candidate.candidateId, reasoningChosen).effort !== options.runtime.reasoningEffort(config, candidate.candidateId, after).effort);
@@ -698,12 +697,10 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if (request.busyPolicy === "queue-at-idle") { status = "queued"; queuedItem = addQueue(operation, "config", null, null); record.version++; }
       else { status = "rejected"; reason = "busy"; }
     } else {
-      // Decided before the model switch commits: the level in force is the one under the config this change replaces.
-      const choosesNow = choosesReasoning();
       if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
       const inheritedRestriction = restriction();
       const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
-        commit: () => { record.config = config; if (choosesNow) reasoningChosen = true; } });
+        commit: () => { record.config = config; if (choosesReasoning) reasoningChosen = true; } });
       if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
       else { record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal }); }
     }
