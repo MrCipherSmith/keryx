@@ -9,9 +9,9 @@
   "id": "560",
   "slug": "assistant-popup-in-desktop-s-chat-compos",
   "title": "Assistant @ popup in Desktop's chat composer (address book slice 3)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T20:45:11.298Z",
-  "updatedAt": "2026-12-20T20:48:01.084Z",
+  "updatedAt": "2026-12-20T20:48:58.849Z",
   "source": {
     "type": "description",
     "ref": null
@@ -40,7 +40,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1676"
   },
   "outcomeAuthor": "agent",
   "tasks": [
@@ -172,6 +172,11 @@
       "at": "2026-12-20T20:48:01.084Z",
       "event": "ac-confirmed",
       "detail": "AC5: tsc root+desktop clean, scenarios:assistant 32 pass, ADR and CHANGELOG updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:48:58.849Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1676 (warning: PR is not a draft) (base: main)"
     }
   ],
   "origin": {
@@ -255,5 +260,6 @@
       "criterion": "AC5",
       "acChecksum": "sha256:93e93073ce73a5c247023b033d9a0e7951fc08b276dde144d1be2518a96b0705"
     }
-  ]
+  ],
+  "baseBranch": "main"
 }
