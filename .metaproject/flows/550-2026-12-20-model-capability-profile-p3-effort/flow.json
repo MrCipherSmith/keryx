@@ -11,7 +11,7 @@
   "title": "Model capability profile P3: reasoning effort through the profile",
   "status": "in-progress",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-20T10:02:44.725Z",
+  "updatedAt": "2026-12-20T11:41:52.503Z",
   "source": {
     "type": "description",
     "ref": null
@@ -87,7 +87,10 @@
       "origin": "scaffold",
       "status": "todo",
       "dependsOn": [
-        "T9"
+        "T9",
+        "T11",
+        "T12",
+        "T13"
       ],
       "attempts": {
         "count": 0,
@@ -231,6 +234,58 @@
       "evidenceRefs": [],
       "budget": {},
       "disposition": "completed"
+    },
+    {
+      "id": "T11",
+      "title": "Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T11:41:10.038Z",
+            "outcome": "started",
+            "detail": "fix lane A dispatched (dispatches/T11.md)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T12",
+      "title": "Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T11"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T13",
+      "title": "Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "README and cli-reference precedence and OpenAI-compatible wording, ADR rollout P5 merged, CHANGELOG default-change note"
     }
   ],
   "history": [
@@ -361,6 +416,36 @@
       "at": "2026-12-20T10:02:44.725Z",
       "event": "task-done",
       "detail": "T9: Static checks, native inventory, related tests (AC9)"
+    },
+    {
+      "at": "2026-12-20T11:40:30.358Z",
+      "event": "task-added",
+      "detail": "T11: Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests"
+    },
+    {
+      "at": "2026-12-20T11:40:30.716Z",
+      "event": "task-added",
+      "detail": "T12: Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps"
+    },
+    {
+      "at": "2026-12-20T11:40:31.074Z",
+      "event": "task-added",
+      "detail": "T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note"
+    },
+    {
+      "at": "2026-12-20T11:40:31.438Z",
+      "event": "task-depends-set",
+      "detail": "T4: dependsOn T9, T11, T12, T13 (was T9) — review round 1 fixes must land before the PR"
+    },
+    {
+      "at": "2026-12-20T11:41:10.038Z",
+      "event": "task-attempt",
+      "detail": "T11: started (attempt 1) — fix lane A dispatched (dispatches/T11.md)"
+    },
+    {
+      "at": "2026-12-20T11:41:52.503Z",
+      "event": "task-done",
+      "detail": "T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note"
     }
   ],
   "acKinds": {

@@ -1450,10 +1450,12 @@ session state and still see recent context about the busy main turn.
 
 - `/reasoning [off|minimal|low|medium|high|xhigh|max]` sets the session's
   thinking effort for the main agent turn; no argument prints the resolved
-  level and which tier it came from. Precedence, highest first: this
-  session's `/reasoning` override, then `KERYX_REASONING_EFFORT`, then the
-  persisted `reasoningEffort` in the shell config, then `off` (no reasoning
-  requested — the default). Setting it also persists to the shell config, so
+  level, which tier it came from and what the current model gets.
+  Precedence, highest first: this session's `/reasoning` override, then the
+  model's own default effort from its capability profile (`keryx routing
+  profile set <provider>/<model> --effort-default <level>`), then
+  `KERYX_REASONING_EFFORT`, then the persisted `reasoningEffort` in the shell
+  config, then `off` (no reasoning requested — the default). Setting it also persists to the shell config, so
   it survives a restart. Readline (`--no-tui`) has the same command.
 - Each native provider maps the requested level onto its own knob and clamps
   a level it does not support to the nearest one it does, rather than
@@ -1482,12 +1484,18 @@ session state and still see recent context about the busy main turn.
     use `thinkingLevel` (`low` or `high` — `medium` clamps to `high`);
     older or unrecognized model ids use `thinkingBudget`, a token budget per
     level. No effort requested means no `thinkingConfig` at all.
-  - **Custom OpenAI-compatible providers ignore this control.** Their
-    reasoning shape is configured per-provider in `llm-providers.json`
-    instead — see
+  - **OpenAI-compatible providers** get the level when the model's
+    capability profile names the request field it goes in
+    (`reasoning.wire`). Built-in facts cover DeepSeek, Z.AI, Moonshot K3,
+    Groq, Cerebras, MiniMax (`api.minimax.io`) and OpenRouter; for any
+    other model `keryx model probe <provider>/<model>` measures and stores
+    the field, or `keryx routing profile set` writes it. The level is
+    clamped to the levels the profile lists. With no field known, nothing
+    is sent, and `/reasoning <level>` says so for the current model. Other
+    reasoning shapes are configured per-provider in `llm-providers.json` —
+    see
     [Custom-provider reasoning configuration](#custom-provider-reasoning-configuration)
-    below. `/reasoning <level>` still prints a note naming the active
-    provider when it has no `reasoning` entry there.
+    below.
 - **Output budget.** The main turn's per-request output-token budget
   defaults to 8192 — the tightest hard ceiling among currently supported
   providers (DeepSeek's OpenAI-compatible `max_tokens` cap). Precedence,

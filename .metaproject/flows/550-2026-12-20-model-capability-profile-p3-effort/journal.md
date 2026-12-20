@@ -48,3 +48,25 @@
 - `src/lib/import-policy.live.test.ts` (the ratchet that fails on PR #1662): 15 pass, 0 fail on this branch.
 - Known merge conflicts with PR #1662 (merge-tree): src/commands/shell.ts, src/tui/tui-shell.ts and the two native-coverage files; resolve after #1662 merges.
 - 2026-12-20T10:02:44.725Z - task-done: T9: Static checks, native inventory, related tests (AC9)
+
+## Phase 3 gates (2026-12-20)
+
+- `keryx health run`: PASS, score 91, no gate condition.
+- code-verifier: PASS — tsc 0 errors, check:static exit 0 (eslint . included), native coverage releaseReady 153/153, related tests 4025 pass / 7 skip / 0 fail over 192 files, import-policy 15/0, no routing file imports commands/agent.
+- First-green gate (operator, question tool, 2026-12-20): "Ревью и PR". Not picked, kept as follow-ups: compat profile cache refreshed mid-session; TUI settings modal `model` tier; hermetic ACP /reasoning test (reads the real model-profiles.json).
+- 2026-12-20T11:40:30.358Z - task-added: T11: Review round 1 fixes A: /reasoning and the compat engine read one profile (base URL, API, native clamps, single sent-rule, stamp-keyed cache, reserved wire keys) plus their tests
+- 2026-12-20T11:40:30.716Z - task-added: T12: Review round 1 fixes B: native/Hub session source, settings and ACP status views with the model tier, curated unknown guard, host and loop test gaps
+- 2026-12-20T11:40:31.074Z - task-added: T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note
+- 2026-12-20T11:40:31.438Z - task-depends-set: T4: dependsOn T9, T11, T12, T13 (was T9) — review round 1 fixes must land before the PR
+
+## Review round 1 (2026-12-20)
+
+Package `reviews/2026-12-20-branch-origin-main`, head d56460dea, 8 reviewers on Opus 5.5 plus logic wave 2, early verifier, review-premise.
+- Tests: tests-to-run 389 files 6296 pass / 12 skip / 0 fail; the 12 changed test files 684 pass / 0 fail (`research-evidence/verify-changed-tests-1.txt`; the tests-to-run list held none of them).
+- Findings: 40 (0 blocker, 17 major, 14 minor, 9 info); 6 distinct majors, all confirmed by execution.
+- Premise: 23 upheld, 8 owner-decision. Operator answers (host question, 2026-12-20): native-adapter report gap → uphold (fix in P3); compat profile cache → uphold (fix in this PR; asked twice, the first wording lacked the finding ids); hermetic ACP /reasoning test → uphold.
+- Operator answer on the native/Hub runtime: "Только явный (Recommended)" — only a level set by the reasoning command counts as the session's choice; the initial config level follows the normal precedence.
+- Not run this round: mutation pass (deferred to the fix-round head); 98 of 488 blast-radius candidates beyond the cap.
+- Fix tasks: T11 (report and engine read one profile), T12 (session source, views, test gaps), T13 (docs).
+- 2026-12-20T11:41:10.038Z - task-attempt: T11: started (attempt 1) — fix lane A dispatched (dispatches/T11.md)
+- 2026-12-20T11:41:52.503Z - task-done: T13: Review round 1 fixes C: README and cli-reference precedence, ADR rollout P5 merged, CHANGELOG default-change note

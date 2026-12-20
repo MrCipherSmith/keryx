@@ -220,8 +220,8 @@ measurement and may be dropped.
 | P2b (OpenAI model facts) | Merged: [#1661](https://github.com/MrCipherSmith/keryx/pull/1661) (`444f39543`) |
 | P3 | This flow (550); PR pending |
 | P4 | Not started |
-| P5 | In progress in a separate session |
-| P6 | Not started; waits for P5 |
+| P5 | Merged: [#1662](https://github.com/MrCipherSmith/keryx/pull/1662) (`792e97a96`) |
+| P6 | Not started |
 
 The sources behind the provider wire facts are in
 [provider-capability-sources-2026-12-19.md](provider-capability-sources-2026-12-19.md).
