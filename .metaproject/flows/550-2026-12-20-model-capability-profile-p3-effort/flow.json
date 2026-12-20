@@ -1,0 +1,317 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "550",
+  "slug": "model-capability-profile-p3-effort",
+  "title": "Model capability profile P3: reasoning effort through the profile",
+  "status": "in-progress",
+  "createdAt": "2026-12-20T09:19:39.356Z",
+  "updatedAt": "2026-12-20T09:27:53.913Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:0fc7cf365d69d819c68d68c8b3ed6cb44adfb40bf0c53ddfcc39ed5b22e6fa51",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "context collected by the orchestrator: context.md"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5-T7 (split by concern)"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded: each implement task carries its own tests (AC test files)"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [
+        "T9"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Vocabulary leaf in src/lib and effort precedence resolved in the agent loop (AC1, AC2)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T09:25:55.709Z",
+            "outcome": "started",
+            "detail": "550-T5"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "Compat engine sends effort per reasoning.wire; make-provider resolver; curated effort rows (AC3, AC4, AC5)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T09:25:56.078Z",
+            "outcome": "started",
+            "detail": "550-T6"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "reasoningEffortSupport and /reasoning reporting in shell, TUI and ACP (AC6, AC7)",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T8",
+      "title": "ADR rollout status, provider research file, CHANGELOG (AC8)",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-20T09:25:56.425Z",
+            "outcome": "started",
+            "detail": "550-T8"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "Static checks, native inventory, related tests (AC9)",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6",
+        "T7",
+        "T8"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T09:19:39.356Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T09:25:09.069Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T09:25:09.444Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T09:25:09.839Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T09:25:10.588Z",
+      "event": "task-added",
+      "detail": "T5: Vocabulary leaf in src/lib and effort precedence resolved in the agent loop (AC1, AC2)"
+    },
+    {
+      "at": "2026-12-20T09:25:11.265Z",
+      "event": "task-added",
+      "detail": "T6: Compat engine sends effort per reasoning.wire; make-provider resolver; curated effort rows (AC3, AC4, AC5)"
+    },
+    {
+      "at": "2026-12-20T09:25:11.884Z",
+      "event": "task-added",
+      "detail": "T7: reasoningEffortSupport and /reasoning reporting in shell, TUI and ACP (AC6, AC7)"
+    },
+    {
+      "at": "2026-12-20T09:25:12.366Z",
+      "event": "task-added",
+      "detail": "T8: ADR rollout status, provider research file, CHANGELOG (AC8)"
+    },
+    {
+      "at": "2026-12-20T09:25:13.081Z",
+      "event": "task-added",
+      "detail": "T9: Static checks, native inventory, related tests (AC9)"
+    },
+    {
+      "at": "2026-12-20T09:25:13.475Z",
+      "event": "task-depends-set",
+      "detail": "T4: dependsOn T9 (was empty) — review runs after verification"
+    },
+    {
+      "at": "2026-12-20T09:25:39.332Z",
+      "event": "frozen",
+      "detail": "10 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T09:25:39.850Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T09:25:55.709Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 550-T5"
+    },
+    {
+      "at": "2026-12-20T09:25:56.078Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 550-T6"
+    },
+    {
+      "at": "2026-12-20T09:25:56.425Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — 550-T8"
+    },
+    {
+      "at": "2026-12-20T09:27:53.913Z",
+      "event": "task-done",
+      "detail": "T8: ADR rollout status, provider research file, CHANGELOG (AC8)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/lib/reasoning-effort.test.ts src/harness/routing/model-capability-resolve.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/reasoning-effort-turn.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat/openai-compat-effort.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/reasoning-effort-support.test.ts"
+    },
+    "AC7": {
+      "kind": "judged"
+    },
+    "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun run check:static && bun scripts/verify-native-coverage.ts --check"
+    },
+    "AC10": {
+      "kind": "judged"
+    }
+  }
+}

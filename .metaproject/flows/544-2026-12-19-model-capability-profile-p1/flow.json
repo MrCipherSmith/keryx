@@ -11,7 +11,7 @@
   "title": "Model capability profile P1: schema, measured source, family patterns, layered resolver, curated rows mirroring today's tables (ADR-0001 model profiles)",
   "status": "in-progress",
   "createdAt": "2026-12-19T18:45:15.561Z",
-  "updatedAt": "2026-12-19T19:16:16.219Z",
+  "updatedAt": "2026-12-20T09:14:23.944Z",
   "source": {
     "type": "description",
     "ref": null
@@ -208,6 +208,11 @@
       "at": "2026-12-19T19:16:16.219Z",
       "event": "ac-confirmed",
       "detail": "AC7: bun run check:static (eslint, tsc, tsc scripts) passes at bdc3ff488 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T09:14:23.944Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (owner named by the operator in chat 2026-12-20)"
     }
   ],
   "acKinds": {
@@ -318,5 +323,10 @@
       "criterion": "AC7",
       "acChecksum": "sha256:06d80c92dcaad27b77fac4992b72f596eb5cdafeccf9ee5fa8761267d9e51599"
     }
-  ]
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  }
 }

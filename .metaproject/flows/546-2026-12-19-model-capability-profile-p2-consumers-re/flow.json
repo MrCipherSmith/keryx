@@ -11,7 +11,7 @@
   "title": "Model capability profile P2: consumers read the resolved profile",
   "status": "implemented",
   "createdAt": "2026-12-19T20:15:16.935Z",
-  "updatedAt": "2026-12-19T21:34:42.428Z",
+  "updatedAt": "2026-12-20T09:14:24.670Z",
   "source": {
     "type": "description",
     "ref": null
@@ -431,6 +431,11 @@
       "at": "2026-12-19T21:34:42.428Z",
       "event": "implemented",
       "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1660 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-20T09:14:24.670Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (owner named by the operator in chat 2026-12-20)"
     }
   ],
   "acKinds": {
@@ -571,5 +576,10 @@
       "criterion": "AC9",
       "acChecksum": "sha256:658263bcf453820621b5d3a7c2ce425993ba55e5f4784199509ec46ed8c61483"
     }
-  ]
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  }
 }

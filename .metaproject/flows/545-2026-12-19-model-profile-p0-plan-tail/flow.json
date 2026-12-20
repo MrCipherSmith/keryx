@@ -11,7 +11,7 @@
   "title": "Model profile P0: move the execution plan out of the system prompt",
   "status": "implemented",
   "createdAt": "2026-12-19T18:48:15.359Z",
-  "updatedAt": "2026-12-19T20:00:08.412Z",
+  "updatedAt": "2026-12-20T09:14:24.306Z",
   "source": {
     "type": "description",
     "ref": null
@@ -49,6 +49,10 @@
     "AC9": {
       "at": "2026-12-19T20:00:05.179Z",
       "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC8": {
+      "at": "2026-12-20T09:13:44.255Z",
+      "note": "PR #1656 head 6e12ba125: 22 checks SUCCESS, 4 SKIPPED (gh pr view statusCheckRollup, 2026-12-20); merged as edc699665"
     }
   },
   "pr": {
@@ -215,6 +219,16 @@
       "at": "2026-12-19T20:00:08.412Z",
       "event": "implemented",
       "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1656 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-20T09:13:44.255Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: PR #1656 head 6e12ba125: 22 checks SUCCESS, 4 SKIPPED (gh pr view statusCheckRollup, 2026-12-20); merged as edc699665 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T09:14:24.306Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (owner named by the operator in chat 2026-12-20)"
     }
   ],
   "acKinds": {
@@ -341,6 +355,22 @@
       },
       "criterion": "AC9",
       "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-20T09:13:44.255Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
     }
-  ]
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  }
 }

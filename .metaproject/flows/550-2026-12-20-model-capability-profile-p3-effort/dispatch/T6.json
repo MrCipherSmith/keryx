@@ -1,0 +1,82 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "550",
+  "dispatch_id": "550-T6",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Compat engine sends effort per reasoning.wire; make-provider resolver; curated effort rows (AC3, AC4, AC5)",
+    "description": "Plan sections 3 and 4. (a) src/harness/provider/make-provider.ts: give the compat grant an optional resolver `reasoningProfile?: (modelId: string) => ModelCapabilityProfile | undefined`, built on loadModelCapabilityProfile(name, modelId, { baseUrl: resolvedBaseUrl, dir: opts.configDir }) and cached per model id (Map); a throw resolves to undefined. (b) src/harness/provider/compat/openai-compat-provider.ts: when request.options?.reasoning is a non-empty string other than 'off', ask the resolver; if profile.reasoning.wire.value is { kind: 'field', path } write effectiveReasoningEffort(profile, requested) (from model-capability-resolve.ts) at that dotted path in the payload (path 'reasoning_effort' -> top-level key; 'reasoning.effort' -> nested object, merged with an existing object at that key) BEFORE the existing requestParams merge so an explicit custom requestParams still wins. Send nothing when effectiveReasoningEffort returns undefined or 'off', when the wire is unknown or not 'field', or when there is no resolver. (c) src/harness/routing/model-capability-curated.ts: add effort rows exactly as plan.md section 4 lists them, each with `reasoning.levels`, `reasoning.wire` and, for DeepSeek, `reasoning.clamp`; `mirrors` names the official page and '(checked 2026-12-20)'. URLs: DeepSeek https://api-docs.deepseek.com/api/create-chat-completion; Z.AI https://docs.z.ai/api-reference/llm/chat-completion; Moonshot https://platform.kimi.com/docs/api/chat; Groq https://console.groq.com/docs/reasoning; Cerebras https://inference-docs.cerebras.ai/api-reference/chat-completions; MiniMax https://platform.minimax.io/docs/guides/text-models-matrix (host-matched row: provider '*', host 'api.minimax.io'); OpenRouter https://openrouter.ai/docs/use-cases/reasoning-tokens (wire only, path 'reasoning.effort'; levels come from the vendor family \u2014 verify with a test that openrouter 'deepseek/deepseek-v4-pro' resolves DeepSeek's levels and OpenRouter's wire, and that an unknown-family OpenRouter model has a wire but unknown levels so nothing is sent). Provider ids: deepseek, zai and zai-coding, moonshot, groq, cerebras, openrouter (see src/lib/provider-registry.ts). No row for grok or github-copilot; add a test that they resolve to no wire. Do not add reasoning.defaultEffort. Update the curated snapshot test if it snapshots resolved families (`bun test --update-snapshots` only for the snapshots your rows change; inspect the diff). Tests: new src/harness/provider/compat/openai-compat-effort.test.ts (wire written at top-level and nested paths; clamp applied; nothing sent for off/absent/unknown levels/non-field wire/no resolver; requestParams override wins), additions to src/harness/routing/model-capability-curated.test.ts for every new row. Existing provider tests must pass unchanged (byte-identical requests where no wire applies).",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC3: The compat engine writes the effort at the profile's `field` wire path (top-level `reasoning_effort` or nested `reasoning.effort`) with the level `effectiveReasoningEffort` returns; it sends no effort when the request asks for none or `off`, when the model's levels are unknown or empty, or when the wire is not `field`; a provider's explicit `reasoning.requestParams` still overrides it. [verify: exec `bun test src/harness/provider/compat/openai-compat-effort.test.ts`]",
+    "AC4: Curated rows give DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras and MiniMax (api.minimax.io) models a `reasoning_effort` wire with the levels their official pages state, each row naming the page and the date 2026-12-20; OpenRouter gets a `reasoning.effort` wire with levels from the vendor family; grok and github-copilot resolve to no wire. [verify: exec `bun test src/harness/routing/model-capability-curated.test.ts`]",
+    "AC5: Requests stay byte-identical where nothing new applies: native adapters (Anthropic, OpenAI, Gemini, Ollama) and compat models with no declared wire; the existing provider request tests pass unchanged. [verify: exec `bun test src/harness/provider`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T6.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/harness/provider/compat/openai-compat-provider.ts",
+    "src/harness/provider/make-provider.ts",
+    "src/harness/routing/model-capability-curated.ts",
+    "src/harness/routing/model-capability-resolve.ts",
+    "src/harness/routing/model-capability.ts",
+    "src/harness/routing/model-capability-curated.test.ts",
+    "src/harness/provider/compat/openai-compat-reasoning.test.ts",
+    "src/lib/provider-registry.ts",
+    "/Users/Goodea/goodea/keryx-handoffs/Model capability profile/provider-capability-sources-2026-12-19.md"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T6.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts && pwd && git branch --show-current` (expect feat-/model-profile-p3-effort); run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Other workers edit other files of this same checkout in parallel: touch only the files your task names; do not reformat or revert files you did not change.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep (a hook refuses them). Long command output through `keryx ctx run -- <cmd>`.",
+    "Run tests with an empty git template: `GIT_TEMPLATE_DIR=$(mktemp -d) bun test <files>`. Run only the tests related to your files, not the full suite.",
+    "Do not touch src/commands/**, src/tui/**, src/acp/**, src/lib/reasoning-effort.ts (T5) or docs/CHANGELOG (T8). model-capability.ts and model-capability-resolve.ts are read-only for you (T5 changes their imports).",
+    "Only facts in the research file section 'Effort on Chat Completions, re-checked 2026-12-20' may become rows; do not add levels a page does not state."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-20T09:26:39Z",
+    "created_by": "flow-orchestrator"
+  }
+}
