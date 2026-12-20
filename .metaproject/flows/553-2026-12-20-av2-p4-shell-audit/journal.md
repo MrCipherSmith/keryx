@@ -21,3 +21,4 @@
 - 2026-12-20T16:24:44.899Z - task-done: T7: keryx assistant audit CLI
 - 2026-12-20T16:24:45.263Z - task-done: T8: Tests, ADR-0003, CHANGELOG, docs
 - 2026-12-20T16:24:45.618Z - task-done: T9: Verify: tests, scenarios, typecheck
+- 2026-12-20T16:32:35.003Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1668 (warning: PR is not a draft)

@@ -9,9 +9,9 @@
   "id": "553",
   "slug": "av2-p4-shell-audit",
   "title": "Assistant v2 P4 slice 1: shell_exec audit journal (AV-4.3)",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T15:41:22.464Z",
-  "updatedAt": "2026-12-20T16:24:45.618Z",
+  "updatedAt": "2026-12-20T16:32:35.003Z",
   "source": {
     "type": "description",
     "ref": null
@@ -36,7 +36,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1668"
   },
   "baseBranch": "main",
   "owner": {
@@ -298,6 +298,11 @@
       "at": "2026-12-20T16:24:45.618Z",
       "event": "task-done",
       "detail": "T9: Verify: tests, scenarios, typecheck"
+    },
+    {
+      "at": "2026-12-20T16:32:35.003Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1668 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {
