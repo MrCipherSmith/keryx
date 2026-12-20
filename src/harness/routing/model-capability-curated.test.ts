@@ -343,6 +343,48 @@ describe("published Anthropic figures", () => {
   });
 });
 
+describe("published OpenAI figures", () => {
+  const load = (providerId: string, modelId: string): ModelCapabilityProfile =>
+    loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
+
+  test.each([
+    ["gpt-6.3-astra", 8, 40, 0.05],
+    ["gpt-6.2-sol", 2, 10, 0.05],
+    ["gpt-6.1-sol", 2, 10, 0.05],
+    ["gpt-6.1-terra", 1, 5, 0.05],
+    ["gpt-6-luna", 0.1, 0.5, 0.1],
+    ["gpt-5.6", 5, 30, 0.1],
+    ["gpt-5.6-terra", 2, 12, 0.1],
+    ["gpt-5.6-luna", 0.2, 1.2, 0.1],
+  ] as const)("%s: price, window and cache ratios", (modelId, input, output, ratio) => {
+    const { price, cache, context } = load("openai", modelId);
+    expect({
+      input: price.input.value,
+      output: price.output.value,
+      readRatio: cache.readRatio.value,
+      writeRatio: cache.writeRatio.value,
+      rewriteReadRatio: cache.rewriteReadRatio.value,
+      window: context.window.value,
+    }).toEqual({ input, output, readRatio: ratio, writeRatio: 1.25, rewriteReadRatio: ratio, window: 1_050_000 });
+  });
+
+  test("an OpenAI model with no published row keeps the family ratios and no window", () => {
+    const profile = load("openai", "gpt-5.5");
+    expect(profile.cache.readRatio.value).toBe(0.5);
+    expect(rewriteGateReadRatio(profile)).toBe(0.25);
+    expect(profile.context.window.value).toBe("unknown");
+  });
+
+  test("openai-codex gpt-6.1-sol has Codex's 500k window, a live figure wins, and no API price or ratio applies", () => {
+    const profile = load("openai-codex", "gpt-6.1-sol");
+    expect(profile.context.window).toMatchObject({ value: 500_000, source: "curated" });
+    expect(profile.price.input.value).toBe("unknown");
+    expect(profile.cache.readRatio.value).toBe(0.5);
+    const live = loadModelCapabilityProfile("openai-codex", "gpt-6.1-sol", { dir: EMPTY_DIR, reported: { "context.window": 372_000 } });
+    expect(live.context.window).toMatchObject({ value: 372_000, source: "reported" });
+  });
+});
+
 // --- Anthropic ----------------------------------------------------------------
 
 const ANTHROPIC_MODEL_IDS = [

@@ -284,10 +284,28 @@ const CURATED_SEED: Readonly<Record<string, Readonly<Record<string, CuratedEntry
     // https://platform.claude.com/docs/en/models/haiku-4-5/overview, checked 2026-12-20.
     "claude-haiku-4-5": { tier: "light", priceInputPerMillion: 1, priceOutputPerMillion: 5, contextLength: 200_000 },
   },
+  // Standard short-context prices and the API window. Above 272k input tokens
+  // OpenAI bills input and cache at 2x and output at 1.5x for the whole request;
+  // one price per model is held here, so that tier is not modelled. Cache ratios
+  // are in `model-capability-curated.ts`.
   openai: {
-    "gpt-5.6": { tier: "deep", priceInputPerMillion: 1.25, priceOutputPerMillion: 10, contextLength: 400_000 },
-    "gpt-5.6-terra": { tier: "standard", priceInputPerMillion: 0.5, priceOutputPerMillion: 4, contextLength: 300_000 },
-    "gpt-5.6-luna": { tier: "light", priceInputPerMillion: 0.15, priceOutputPerMillion: 0.6, contextLength: 200_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.3-astra, checked 2026-12-20.
+    "gpt-6.3-astra": { tier: "deep", priceInputPerMillion: 8, priceOutputPerMillion: 40, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.2-sol, checked 2026-12-20.
+    "gpt-6.2-sol": { tier: "deep", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.1-sol, checked 2026-12-20.
+    "gpt-6.1-sol": { tier: "deep", priceInputPerMillion: 2, priceOutputPerMillion: 10, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6.1-terra, checked 2026-12-20.
+    "gpt-6.1-terra": { tier: "standard", priceInputPerMillion: 1, priceOutputPerMillion: 5, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-6-luna, checked 2026-12-20.
+    "gpt-6-luna": { tier: "light", priceInputPerMillion: 0.1, priceOutputPerMillion: 0.5, contextLength: 1_050_000 },
+    // `gpt-5.6` is OpenAI's alias for gpt-5.6-sol:
+    // https://developers.openai.com/api/docs/models/gpt-5.6-sol, checked 2026-12-20.
+    "gpt-5.6": { tier: "deep", priceInputPerMillion: 5, priceOutputPerMillion: 30, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-5.6-terra, checked 2026-12-20.
+    "gpt-5.6-terra": { tier: "standard", priceInputPerMillion: 2, priceOutputPerMillion: 12, contextLength: 1_050_000 },
+    // https://developers.openai.com/api/docs/models/gpt-5.6-luna, checked 2026-12-20.
+    "gpt-5.6-luna": { tier: "light", priceInputPerMillion: 0.2, priceOutputPerMillion: 1.2, contextLength: 1_050_000 },
   },
   gemini: {
     "gemini-3.7-flash": { tier: "light", priceInputPerMillion: 0.3, priceOutputPerMillion: 2.5, contextLength: 1_000_000 },

@@ -545,18 +545,19 @@ exports[`resolved profile per curated family (empty store) openai 1`] = `
       "value": "key",
     },
     "readRatio": {
-      "pattern": "openai/*",
+      "pattern": "openai/gpt-5.6",
       "source": "curated",
-      "value": 0.5,
+      "value": 0.1,
     },
     "rewriteReadRatio": {
-      "pattern": "*openai*/*",
+      "pattern": "openai/gpt-5.6",
       "source": "curated",
-      "value": 0.25,
+      "value": 0.1,
     },
     "writeRatio": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openai/gpt-5.6",
+      "source": "curated",
+      "value": 1.25,
     },
   },
   "context": {
@@ -571,18 +572,18 @@ exports[`resolved profile per curated family (empty store) openai 1`] = `
     },
     "window": {
       "source": "curated",
-      "value": 400000,
+      "value": 1050000,
     },
   },
   "modelId": "gpt-5.6",
   "price": {
     "input": {
       "source": "curated",
-      "value": 1.25,
+      "value": 5,
     },
     "output": {
       "source": "curated",
-      "value": 10,
+      "value": 30,
     },
   },
   "providerId": "openai",
