@@ -1,0 +1,366 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "553",
+  "slug": "av2-p4-shell-audit",
+  "title": "Assistant v2 P4 slice 1: shell_exec audit journal (AV-4.3)",
+  "status": "in-progress",
+  "createdAt": "2026-12-20T15:41:22.464Z",
+  "updatedAt": "2026-12-20T16:24:45.618Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:716c23ada98f55decd463a804cf2ad1864ad514178b52c731adfffa4e0897094",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T16:24:41.635Z",
+      "note": "bun test src/assistant/shell-audit.test.ts: 13 pass"
+    },
+    "AC2": {
+      "at": "2026-12-20T16:24:42.008Z",
+      "note": "bun test src/acp/assistant-shell-audit.test.ts: 7 pass (trust auto, Desktop card with registry record, refused card, registry off, background task, failing journal, shell profile none)"
+    },
+    "AC3": {
+      "at": "2026-12-20T16:24:42.380Z",
+      "note": "bun test src/commands/assistant.test.ts src/cli.test.ts: 180 pass"
+    },
+    "AC4": {
+      "at": "2026-12-20T16:24:42.753Z",
+      "note": "src/acp src/remote src/assistant src/commands: 8777 pass, 11 skip, 29 fail - the same 29 fail on clean origin/main (doctor, init, research-sync: git hooks / python3, environmental); scenarios:assistant 21/0; tsc clean; related harness/session/trigger/tui tests 2503/0; ADR-0003, CHANGELOG, cli-reference, guide updated"
+    }
+  },
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "ADR-0001, PRD/spec P4, agent-io.ts, server.ts asker, shell-exec-tool.ts and the registry bridge read"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T5",
+      "title": "Shell audit journal module",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T6",
+      "title": "Tap chat shell_exec in the ACP assistant profile",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T7",
+      "title": "keryx assistant audit CLI",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T8",
+      "title": "Tests, ADR-0003, CHANGELOG, docs",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    },
+    {
+      "id": "T9",
+      "title": "Verify: tests, scenarios, typecheck",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "done in this slice; see journal and ACs"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T15:41:22.464Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T15:42:16.781Z",
+      "event": "task-added",
+      "detail": "T5: Shell audit journal module"
+    },
+    {
+      "at": "2026-12-20T15:42:17.138Z",
+      "event": "task-added",
+      "detail": "T6: Tap chat shell_exec in the ACP assistant profile"
+    },
+    {
+      "at": "2026-12-20T15:42:17.500Z",
+      "event": "task-added",
+      "detail": "T7: keryx assistant audit CLI"
+    },
+    {
+      "at": "2026-12-20T15:42:17.860Z",
+      "event": "task-added",
+      "detail": "T8: Tests, ADR-0003, CHANGELOG, docs"
+    },
+    {
+      "at": "2026-12-20T15:42:18.218Z",
+      "event": "task-added",
+      "detail": "T9: Verify: tests, scenarios, typecheck"
+    },
+    {
+      "at": "2026-12-20T15:42:18.599Z",
+      "event": "frozen",
+      "detail": "4 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T15:42:18.951Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T15:42:25.174Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T16:24:41.635Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test src/assistant/shell-audit.test.ts: 13 pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:24:42.009Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test src/acp/assistant-shell-audit.test.ts: 7 pass (trust auto, Desktop card with registry record, refused card, registry off, background task, failing journal, shell profile none) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:24:42.380Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test src/commands/assistant.test.ts src/cli.test.ts: 180 pass (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:24:42.754Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: src/acp src/remote src/assistant src/commands: 8777 pass, 11 skip, 29 fail - the same 29 fail on clean origin/main (doctor, init, research-sync: git hooks / python3, environmental); scenarios:assistant 21/0; tsc clean; related harness/session/trigger/tui tests 2503/0; ADR-0003, CHANGELOG, cli-reference, guide updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T16:24:43.114Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T16:24:43.468Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T16:24:43.825Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T16:24:44.183Z",
+      "event": "task-done",
+      "detail": "T5: Shell audit journal module"
+    },
+    {
+      "at": "2026-12-20T16:24:44.539Z",
+      "event": "task-done",
+      "detail": "T6: Tap chat shell_exec in the ACP assistant profile"
+    },
+    {
+      "at": "2026-12-20T16:24:44.899Z",
+      "event": "task-done",
+      "detail": "T7: keryx assistant audit CLI"
+    },
+    {
+      "at": "2026-12-20T16:24:45.263Z",
+      "event": "task-done",
+      "detail": "T8: Tests, ADR-0003, CHANGELOG, docs"
+    },
+    {
+      "at": "2026-12-20T16:24:45.618Z",
+      "event": "task-done",
+      "detail": "T9: Verify: tests, scenarios, typecheck"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/shell-audit.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-shell-audit.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/commands/assistant.test.ts src/cli.test.ts"
+    },
+    "AC4": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T16:24:41.635Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:716c23ada98f55decd463a804cf2ad1864ad514178b52c731adfffa4e0897094"
+    },
+    {
+      "at": "2026-12-20T16:24:42.008Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:716c23ada98f55decd463a804cf2ad1864ad514178b52c731adfffa4e0897094"
+    },
+    {
+      "at": "2026-12-20T16:24:42.380Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:716c23ada98f55decd463a804cf2ad1864ad514178b52c731adfffa4e0897094"
+    },
+    {
+      "at": "2026-12-20T16:24:42.753Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:716c23ada98f55decd463a804cf2ad1864ad514178b52c731adfffa4e0897094"
+    }
+  ]
+}
