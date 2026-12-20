@@ -1682,17 +1682,50 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   }
 
+  /** The live sessions of this machine, from the session feed. */
+  const liveSessionFeed = () =>
+    listLiveSessions({
+      ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+      ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+      ...options.assistantSessionFeed,
+    });
+
+  /**
+   * `_keryx/assistant/address_book` (assistant profile, ADR-0005 slice 3): what Desktop's `@` popup lists. Projects come
+   * from the stored book; sessions from the session feed by id, project and source only (a session's name is other
+   * processes' text and is not sent). With the flag off, or no book yet, the lists are empty.
+   */
+  async function handleAddressBook(): Promise<{
+    enabled: boolean;
+    projects: { handle: string; name: string; path: string; worktree?: true; stale?: true }[];
+    sessions: { sessionId: string; project: string; source: string }[];
+  }> {
+    if (!addressBookEnabled()) return { enabled: false, projects: [], sessions: [] };
+    const read = readAddressBook(addressBookDir());
+    const projects = read.ok
+      ? read.book.projects.map((entry) => ({
+          handle: entry.handle,
+          name: entry.name,
+          path: entry.path,
+          ...(entry.worktree ? { worktree: true as const } : {}),
+          ...(entry.stale ? { stale: true as const } : {}),
+        }))
+      : [];
+    let sessions: { sessionId: string; project: string; source: string }[] = [];
+    try {
+      sessions = (await liveSessionFeed()).sessions.map((row) => ({ sessionId: row.sessionId, project: row.project, source: row.source }));
+    } catch (error) {
+      options.logError(`acp: live sessions could not be read for the address book: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { enabled: true, projects, sessions };
+  }
+
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
     ...(addressBookEnabled() ? { addressBook: true } : {}),
-    listSessions: () =>
-      listLiveSessions({
-        ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
-        ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
-        ...options.assistantSessionFeed,
-      }),
+    listSessions: liveSessionFeed,
     // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
@@ -5137,6 +5170,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
               ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
+              ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantAddressBook]: () => handleAddressBook() } : {}),
               ...(providers?.requests ?? {}),
               ...createRoutingHandlers({
                 requireInitialized,

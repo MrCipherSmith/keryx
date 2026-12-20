@@ -40,6 +40,8 @@ export interface AssistantStatusProps {
    * again at once instead of waiting for its next poll. The first value is not a change.
    */
   refreshSignal?: unknown;
+  /** A request to show in its detail (picked in the chat's `@` popup); each new value opens it, a new `n` opens it again. */
+  focusRequest?: { id: string; n: number } | null;
   /** Opens Settings → Assistant, where the background assistant is controlled; no link is shown without it. */
   onOpenSettings?: () => void;
   /** Reads the history; the platform call unless a test or host gives its own. */
@@ -54,7 +56,7 @@ export interface AssistantStatusProps {
  */
 export function AssistantStatus({
   load = assistantStatus, pollMs = POLL_MS, loadPending = assistantPending, pendingPollMs = PENDING_POLL_MS, answer = assistantAnswer,
-  visible = true, refreshSignal, onOpenSettings, loadHistory,
+  visible = true, refreshSignal, focusRequest, onOpenSettings, loadHistory,
 }: AssistantStatusProps) {
   const [status, setStatus] = useState<AssistantStatusView | null>(null);
   const [pending, setPending] = useState<PendingView[]>([]);
@@ -160,6 +162,24 @@ export function AssistantStatus({
     setOpen(null);
     opener.current?.focus();
   };
+
+  // The detail of a request picked in the chat's `@` popup: the row in the list now, else one read of the list.
+  const shownRequest = useRef(focusRequest);
+  useEffect(() => {
+    if (!focusRequest || Object.is(shownRequest.current, focusRequest)) return;
+    shownRequest.current = focusRequest;
+    let stale = false;
+    const show = (rows: readonly PendingView[]) => {
+      const row = rows.find((p) => p.id === focusRequest.id);
+      if (!row || stale) return false;
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setOpen(row);
+      return true;
+    };
+    if (!show(pending)) void loadPending().then(show, () => false);
+    return () => { stale = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusRequest]);
 
   useEffect(() => {
     const was = shown.current;

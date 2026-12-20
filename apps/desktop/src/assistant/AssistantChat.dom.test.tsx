@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import { registerDom, unregisterDom } from "../test/dom";
-import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo } from "../platform/assistant";
+import type { AssistantStatusView, AssistantChatListeners, AssistantStartInfo, PendingView } from "../platform/assistant";
 import { SEND_RETRY_DEADLINE_MS, type AssistantChatHost, type AssistantChatOptions, type DesktopProjectSource } from "./useAssistantChat";
 
 let React: typeof import("react");
@@ -105,6 +105,9 @@ class FakeAssistant {
   registryOff = false;
   /** Every `_keryx/requests` query a view sent. */
   registryQueries: Json[] = [];
+  /** What `_keryx/assistant/address_book` answers; null is a keryx too old for it (-32601). */
+  addressBook: Json | null = null;
+  addressBookCalls = 0;
   /** The session of every prompt keryx received, in order. */
   promptSessions: string[] = [];
   /** Everything a view sent to keryx, rejected sends included (a view that lost the chat may still try). */
@@ -349,6 +352,10 @@ class FakeAssistant {
       case "_keryx/assistant/desktop_projects":
         this.desktopProjects.push(p);
         return;
+      case "_keryx/assistant/address_book":
+        this.addressBookCalls += 1;
+        if (this.addressBook === null) return this.emit({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: `Method not found: ${msg.method}` } });
+        return this.reply(msg.id, this.addressBook);
       case "_keryx/assistant/incoming_undelivered":
         this.undelivered.push(p);
         return;
@@ -381,7 +388,7 @@ let activeFake: FakeAssistant | null = null;
 
 const CHAT_OPTIONS: AssistantChatOptions = { busyRetryMs: 5, sendRetryPollMs: 5, sendRetryDeadlineMs: 2_000 };
 
-async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; visible?: boolean; chatOptions?: AssistantChatOptions } = {}): Promise<Mounted> {
+async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Promise<AssistantStatusView>; loadPending?: () => Promise<PendingView[]>; visible?: boolean; chatOptions?: AssistantChatOptions } = {}): Promise<Mounted> {
   const el = document.createElement("div");
   document.body.append(el);
   const root = createRoot(el);
@@ -390,7 +397,8 @@ async function mount(fake: FakeAssistant, label: string, opts: { load?: () => Pr
   const chatOptions = opts.chatOptions ?? CHAT_OPTIONS;
   const render = async (visible = true) => {
     await React.act(async () => {
-      root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible} />);
+      root.render(<AssistantView chatHost={host} chatOptions={chatOptions} load={load} pollMs={3_600_000} visible={visible}
+        {...(opts.loadPending ? { loadPending: opts.loadPending } : {})} />);
     });
   };
   const m: Mounted = {
@@ -1400,4 +1408,145 @@ test("AV-0.4: a project session's reply has no Edit action, the owner's own mess
   const own = rows.find((r) => r.textContent?.includes("ask the project"))!;
   expect(edits(reply)).toHaveLength(0);
   expect(edits(own)).toHaveLength(1);
+});
+
+// ADR-0005 slice 3: the `@` popup above the chat input.
+const BOOK = {
+  enabled: true,
+  projects: [
+    { handle: "alpha", name: "alpha", path: "/dev/alpha" },
+    { handle: "beta", name: "Beta app", path: "/dev/beta" },
+  ],
+  sessions: [{ sessionId: "p-1", project: "/dev/alpha", source: "claude" }],
+};
+const options = (el: Element) => Array.from(el.querySelectorAll<HTMLElement>('.assistant-chat [role="option"]'));
+const key = async (el: Element, k: string) => {
+  await React.act(async () => {
+    composer(el).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true }));
+  });
+};
+async function typeRaw(el: Element, value: string) {
+  const area = composer(el);
+  await React.act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    setter.call(area, value);
+    area.setSelectionRange(value.length, value.length);
+    area.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+test("@ popup: with the address book on it lists projects, waiting requests and running sessions; Enter inserts the project's handle", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = BOOK;
+  const a = await mount(fake, "project-1", { loadPending: async () => STATUS.pending });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "@");
+  await waitFor(() => options(a.el).length > 0);
+  const sections = Array.from(a.el.querySelectorAll(".assistant-chat .slash-group")).map((g) => g.textContent);
+  expect(sections).toEqual(["Projects", "Waiting on you", "Running"]);
+  expect(a.el.querySelector('.assistant-chat [role="listbox"]')?.getAttribute("aria-label")).toBe("Project mentions");
+  const rows = options(a.el).map((o) => o.textContent);
+  expect(rows).toContain("@alphaalpha");
+  expect(rows).toContain("@betaBeta app · beta");
+  // The running session is shown with its project's handle.
+  expect(options(a.el).at(-1)?.textContent).toContain("@alpha");
+  expect(composer(a.el).getAttribute("aria-activedescendant")).toBe(options(a.el)[0]!.id);
+  await key(a.el, "ArrowDown");
+  await key(a.el, "Enter");
+  expect(composer(a.el).value).toBe("@beta ");
+  expect(options(a.el)).toHaveLength(0);
+});
+
+test("@ popup: typing filters the projects by handle or name; Escape closes it", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = BOOK;
+  const a = await mount(fake, "project-1", { loadPending: async () => [] });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "ask @bet");
+  await waitFor(() => options(a.el).length > 0);
+  expect(options(a.el).map((o) => o.textContent)).toEqual(["@betaBeta app · beta"]);
+  await key(a.el, "Tab");
+  expect(composer(a.el).value).toBe("ask @beta ");
+  await typeRaw(a.el, "ask @beta @al");
+  await waitFor(() => options(a.el).length > 0);
+  await key(a.el, "Escape");
+  expect(options(a.el)).toHaveLength(0);
+});
+
+test("@ popup: a click on a project inserts its handle", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = BOOK;
+  const a = await mount(fake, "project-1", { loadPending: async () => [] });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "@");
+  await waitFor(() => options(a.el).length > 0);
+  await React.act(async () => {
+    options(a.el)[0]!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  });
+  expect(composer(a.el).value).toBe("@alpha ");
+});
+
+test("@ popup: a running session inserts its project's handle", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = { ...BOOK, projects: [BOOK.projects[0]!] };
+  const a = await mount(fake, "project-1", { loadPending: async () => [] });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "@");
+  await waitFor(() => options(a.el).length === 2);
+  await key(a.el, "ArrowDown");
+  await key(a.el, "Enter");
+  expect(composer(a.el).value).toBe("@alpha ");
+});
+
+test("@ popup: a waiting request opens its detail, and the @ leaves the text", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = { ...BOOK, sessions: [] };
+  const a = await mount(fake, "project-1", { loadPending: async () => STATUS.pending });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "see @");
+  await waitFor(() => options(a.el).length === 3);
+  const request = options(a.el).find((o) => o.textContent?.includes("Bash"))!;
+  await React.act(async () => {
+    request.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+  });
+  expect(composer(a.el).value).toBe("see ");
+  await waitFor(() => document.body.querySelector('[role="dialog"]') !== null);
+  expect(text(document.body.querySelector('[role="dialog"]')!)).toContain("Bash");
+});
+
+test("@ popup: it stays closed when keryx has the address book off", async () => {
+  const off = new FakeAssistant();
+  off.addressBook = { enabled: false, projects: [], sessions: [] };
+  const a = await mount(off, "project-1", { loadPending: async () => STATUS.pending });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "@");
+  await waitFor(() => off.addressBookCalls > 0);
+  await settle();
+  expect(options(a.el)).toHaveLength(0);
+  expect(composer(a.el).hasAttribute("aria-expanded")).toBe(false);
+});
+
+test("@ popup: a keryx too old for the method opens nothing, and Enter still sends", async () => {
+  const old = new FakeAssistant();
+  const b = await mount(old, "project-1", { loadPending: async () => STATUS.pending });
+  await waitFor(ready(b));
+  await typeRaw(b.el, "@");
+  await waitFor(() => old.addressBookCalls > 0);
+  await settle();
+  expect(options(b.el)).toHaveLength(0);
+  // Enter still sends: nothing is held by a popup that is not there.
+  await typeRaw(b.el, "@ hi");
+  await key(b.el, "Enter");
+  await waitFor(() => old.prompts.length === 1);
+});
+
+test("@ popup: an empty book and no requests show nothing", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = { enabled: true, projects: [], sessions: [] };
+  const a = await mount(fake, "project-1", { loadPending: async () => [] });
+  await waitFor(ready(a));
+  await typeRaw(a.el, "@");
+  await waitFor(() => fake.addressBookCalls > 0);
+  await settle();
+  expect(options(a.el)).toHaveLength(0);
 });
