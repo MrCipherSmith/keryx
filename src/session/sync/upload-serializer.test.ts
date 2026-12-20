@@ -7,6 +7,8 @@ import { redactSensitiveText } from "../../security/redact";
 import { readPendingHistory } from "../preservation";
 import { COLLAPSED_HEADER } from "../prune";
 import { createSession, persistHistory } from "../store";
+import type { NormalizedMessage } from "../../harness/provider/types";
+import { duePlanNotes } from "../plan-notes";
 import { EMPTY_CONTEXT_DIGEST, EMPTY_PREFIX_DIGEST, canonicalLine, contextDigest, decideArchiveUpload, prefixDigest } from "./canonical";
 import { buildSyncFixtureSession, type SyncFixtureSession } from "./fixture.test-support";
 import { collectCheckoutGitState } from "./git-state";
@@ -461,6 +463,26 @@ describe("serializeSessionForUpload on hand-written session directories", () => 
     expect(upload.skippedLines).toBe(0);
     expect(JSON.stringify(upload)).not.toContain("Anchors");
     expect(JSON.stringify(upload)).not.toContain("slateFrame");
+  });
+
+  test("a plan note and its reminder, as the store writes them, are withheld from both files and counted", () => {
+    const root = mkdtempSync(path.join(tmpdir(), "keryx-sync-plan-"));
+    roots.push(root);
+    const history: NormalizedMessage[] = [{ role: "user", content: "kept question" }];
+    history.push(...duePlanNotes(history, "Current execution plan (revision 1):\n- secret-step [pending]: A", "plan-reminder-text", "2026-01-01T00:00:00.000Z"));
+    history.push({ role: "assistant", content: "kept answer" });
+    const handle = createSession({ cwd: realpathSync(root), dataDir: path.join(realpathSync(root), "data"), provider: "p", model: "m" });
+    persistHistory(handle, history);
+
+    const upload = serializeSessionForUpload(handle.dir);
+
+    expect(upload.archive.lines.map((entry) => entry.content)).toEqual(["kept question", "kept answer"]);
+    expect(upload.context.lines.map((entry) => entry.content)).toEqual(["kept question", "kept answer"]);
+    expect(upload.withheldLines).toBe(4);
+    expect(upload.skippedLines).toBe(0);
+    for (const text of ["Current execution plan", "secret-step", "plan-reminder-text", "planNote"]) {
+      expect(JSON.stringify(upload)).not.toContain(text);
+    }
   });
 
   test("a corrupt line is skipped and counted, in either file", () => {

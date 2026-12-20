@@ -164,7 +164,7 @@ export interface SessionUpload {
    * A diagnostic count: no upload outcome reports it yet, so such a line is left out of the Hub copy silently.
    */
   skippedLines: number;
-  /** Working-memory frame lines of either file, left on the machine on purpose. A diagnostic count, as `skippedLines` is. */
+  /** Working-memory frame and plan note lines of either file, left on the machine on purpose. A diagnostic count, as `skippedLines` is. */
   withheldLines: number;
 }
 
@@ -611,8 +611,8 @@ function toUploadLines(text: string, scrub: (text: string) => string): { lines: 
       continue;
     }
     const stored = parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
-    if (stored?.slateFrame === true) {
-      withheld += 1; // a working-memory frame: built from the slate, which is never carried
+    if (stored?.slateFrame === true || typeof stored?.planNote === "string") {
+      withheld += 1; // a working-memory frame or a plan note: built from the slate or the plan, which are never carried
       continue;
     }
     const line = stored === undefined ? undefined : toUploadLine(stored, scrub);

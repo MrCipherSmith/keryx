@@ -15,6 +15,7 @@ import {
   openSession,
   persistCompacted,
   persistHistory,
+  exportSessionMarkdown,
   projectKeyFromPath,
   resolveProjectRoot,
   shortSessionId,
@@ -22,6 +23,13 @@ import {
   requestFromPrompt,
 } from "./index";
 import { readSlate, writeSlate } from "./slate";
+import { runAgentTurn } from "../commands/agent";
+import { callRound, collectingIo, makeDeps, okReply, scriptedProvider } from "../commands/agent.test-helpers";
+import { executionPlanTools } from "../harness/tool/builtin/execution-plan-tool";
+import { builtinReadOnlyTools } from "../harness/tool/builtin/interactive-tools";
+import type { NormalizedMessage, NormalizedRequest } from "../harness/provider/types";
+import { setExecutionPlan } from "./execution-plan";
+import { duePlanNotes } from "./plan-notes";
 
 function tempData(): string {
   return mkdtempSync(path.join(tmpdir(), "keryx-session-"));
@@ -1165,6 +1173,85 @@ test("a user message's source mark (assistant, telegram) is written to the trans
       ["hand unknown", undefined],
       ["hand model", undefined],
     ]);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+// --- Plan notes: the execution plan as the model was shown it lives in the history ---
+
+/** A request's messages without the append times, which no provider is sent. */
+const asSent = (messages: NormalizedRequest["messages"]) => messages.map(({ ts: _ts, ...message }) => message);
+
+test("plan notes survive save and resume, and the resumed turn's request extends the previous turn's last one", async () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-plan-resume-"));
+  try {
+    writeFileSync(path.join(proj, "a.txt"), "alpha\n");
+    const created = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const dir = created.handle.dir;
+    await setExecutionPlan(dir, { expectedRevision: 0, items: [{ id: "implement", title: "Implement it", status: "in_progress" }] });
+    const tools = [...builtinReadOnlyTools(proj), ...executionPlanTools(() => dir)];
+    const slateSession = { dir, cwd: proj, opened: true };
+    const controlNonce = "resume-nonce";
+    // One note after the operator's line (merged into it), one after a tool result (a message of its own).
+    const first = scriptedProvider(
+      [
+        callRound("r", "read_file", JSON.stringify({ path: "a.txt" })),
+        callRound("u", "plan_update", JSON.stringify({ expectedRevision: 1, updates: [{ itemId: "implement", status: "completed" }] })),
+        okReply,
+      ],
+      { exhausted: "empty" },
+    );
+    const history = created.history;
+    await runAgentTurn(collectingIo().io, makeDeps(first.provider, { tools, controlNonce, maxRounds: 10 }), history, "work", { slateSession });
+    const saved = history.filter((message) => message.planNote !== undefined);
+    expect(saved).toHaveLength(2);
+    persistHistory(created.handle, history, { provider: "p", model: "m" });
+
+    const resumed = openSession({ cwd: proj, dataDir, resumeId: created.handle.summary.id });
+    for (const loaded of [resumed.history, resumed.archive]) {
+      expect(loaded.filter((message) => message.planNote !== undefined).map((m) => [m.planNote, m.content, m.provenance, m.injected])).toEqual(
+        saved.map((m) => [m.planNote, m.content, m.provenance, m.injected]),
+      );
+    }
+
+    const second = scriptedProvider([okReply], { exhausted: "empty" });
+    await runAgentTurn(collectingIo().io, makeDeps(second.provider, { tools, controlNonce, maxRounds: 10 }), resumed.history, "again", { slateSession });
+
+    const last = first.requests.at(-1)!;
+    const next = second.requests[0]!;
+    expect(next.systemInstruction).toBe(last.systemInstruction);
+    expect(asSent(next.messages).slice(0, last.messages.length)).toEqual(asSent(last.messages));
+    // The unchanged plan is not appended a second time.
+    expect(resumed.history.filter((message) => message.planNote !== undefined)).toHaveLength(2);
+  } finally {
+    rmSync(proj, { recursive: true, force: true });
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test("a plan note never names the session: not its title, not its stored request", () => {
+  const dataDir = tempData();
+  const proj = mkdtempSync(path.join(tmpdir(), "keryx-plan-title-"));
+  try {
+    const notes: NormalizedMessage[] = duePlanNotes([], "Current execution plan (revision 1):\n- a [pending]: A", "catch up", "t");
+    const only = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const untitled = persistHistory(only.handle, notes);
+    expect(untitled.summary.title).toBe("New session");
+    expect(untitled.summary.request).toBeUndefined();
+
+    // A rewind or a compaction can leave a note ahead of the first line the operator typed.
+    const mixed = openSession({ cwd: proj, dataDir, provider: "p", model: "m" });
+    const titled = persistHistory(mixed.handle, [...notes, { role: "user", content: "fix the parser" }]);
+    expect(titled.summary.title).toBe("fix the parser");
+    expect(titled.summary.request).toBe("fix the parser");
+
+    const exported = exportSessionMarkdown(proj, mixed.handle.summary.id, dataDir);
+    expect(exported).toContain("fix the parser");
+    expect(exported).not.toContain("Current execution plan");
+    expect(exported).not.toContain("catch up");
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });

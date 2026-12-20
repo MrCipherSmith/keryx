@@ -271,6 +271,18 @@ export interface NormalizedMessage {
    */
   injected?: true;
   /**
+   * Harness-made: the execution plan, or the reminder that it is stale, as the model was shown it
+   * (`src/session/plan-notes.ts`). Stored like `injected`; never shown in a transcript and never
+   * uploaded. `content` holds no control marker: the request adds it.
+   */
+  planNote?: "plan" | "reminder";
+  /**
+   * Request-only: `true` on the wire form of a plan note that does not follow a user message. It
+   * is never stored in history. An adapter whose wire format wants alternating turns merges it
+   * into the preceding user-role turn.
+   */
+  requestNote?: true;
+  /**
    * Assistant only: the tool calls this turn emitted.
    *
    * Without this the assistant's own turn was absent from every subsequent

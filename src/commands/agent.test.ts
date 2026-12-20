@@ -320,8 +320,12 @@ test("runAgentTurn with planFollowThrough opted in: injects the current plan and
   await runAgentTurn(collected.io, deps, history, "hello", { slateSession });
 
   expect(requests).toHaveLength(2);
-  expect(requests[0]?.systemInstruction).toContain("Current execution plan (revision 1)");
-  expect(requests[0]?.systemInstruction).toContain("implement [in_progress]");
+  // The plan rides at the tail of the request, never in the system instruction.
+  expect(requests[0]?.systemInstruction).not.toContain("Current execution plan");
+  const firstMessage = requests[0]?.messages.at(-1)?.content;
+  expect(firstMessage).toStartWith("hello");
+  expect(firstMessage).toContain("Current execution plan (revision 1)");
+  expect(firstMessage).toContain("implement [in_progress]");
   // Flow 347 T6 (AC9): the follow-through nudge is "harness" provenance, not
   // "project" — it is the shell's own synthesized control nudge.
   expect(history.some((message) => message.provenance === "harness" && message.content.includes("actionable items remain"))).toBe(true);

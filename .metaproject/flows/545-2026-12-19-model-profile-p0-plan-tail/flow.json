@@ -1,0 +1,346 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "545",
+  "slug": "model-profile-p0-plan-tail",
+  "title": "Model profile P0: move the execution plan out of the system prompt",
+  "status": "implemented",
+  "createdAt": "2026-12-19T18:48:15.359Z",
+  "updatedAt": "2026-12-19T20:00:08.412Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-19T20:00:02.805Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC2": {
+      "at": "2026-12-19T20:00:03.160Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC3": {
+      "at": "2026-12-19T20:00:03.530Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC4": {
+      "at": "2026-12-19T20:00:03.863Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC5": {
+      "at": "2026-12-19T20:00:04.186Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC6": {
+      "at": "2026-12-19T20:00:04.507Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC7": {
+      "at": "2026-12-19T20:00:04.841Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    },
+    "AC9": {
+      "at": "2026-12-19T20:00:05.179Z",
+      "note": "targeted tests pass on the pushed branch (head 6228337d7)"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1656"
+  },
+  "baseBranch": "main",
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-19T18:49:30.484Z",
+            "outcome": "started"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-19T18:48:15.359Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-19T18:49:25.730Z",
+      "event": "frozen",
+      "detail": "8 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-19T18:49:26.046Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-19T18:49:30.176Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-19T18:49:30.484Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1)"
+    },
+    {
+      "at": "2026-12-19T19:10:25.268Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-19T19:10:25.618Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-19T19:31:33.113Z",
+      "event": "ac-updated",
+      "detail": "Parent session relaxed the brief's 'never persist the plan into history' constraint: review showed that notes held outside history were lost on /compact copy and in-process reload. Plan notes are now hidden harness messages in history (AC2 reworded, AC9 added)."
+    },
+    {
+      "at": "2026-12-19T20:00:02.473Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-19T20:00:02.805Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:03.160Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:03.530Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:03.863Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:04.186Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:04.508Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:04.841Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:05.179Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: targeted tests pass on the pushed branch (head 6228337d7) (signed: agent: flow 545 session [stated])"
+    },
+    {
+      "at": "2026-12-19T20:00:08.412Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1656 (warning: PR is not a draft)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent-plan-notes.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent-plan-notes.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/request-note.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/session/plan-notes.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/commands/agent.test.ts src/commands/agent-plan-staleness.test.ts src/acp/plan-staleness.test.ts"
+    },
+    "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-19T20:00:02.805Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:03.160Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:03.530Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:03.863Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:04.186Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:04.507Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:04.841Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    },
+    {
+      "at": "2026-12-19T20:00:05.179Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "agent: flow 545 session",
+        "basis": "stated",
+        "source": "`--signed-by` flag"
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:fbcfea76f122596808f107df37acde3deb0888abc239148cb3f5b54aff0d4610"
+    }
+  ]
+}

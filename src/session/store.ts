@@ -171,6 +171,7 @@ interface TranscriptLine {
   trailStep?: number;
   packed?: true;
   slateFrame?: true;
+  planNote?: "plan" | "reminder";
   /** Flow 523 review AR2-001: keryx's continuation line of a terminal-results turn (see `NormalizedMessage`). */
   terminalContinuation?: true;
   /** Flow 534: the line came from a restore, and its spilled output stayed on the origin machine (see `NormalizedMessage`). */
@@ -697,6 +698,7 @@ function serializeJsonl(history: readonly NormalizedMessage[], checkpointTs: str
       ...(m.trailStep !== undefined ? { trailStep: m.trailStep } : {}),
       ...(m.packed === true ? { packed: true as const } : {}),
       ...(m.slateFrame === true ? { slateFrame: true as const } : {}),
+      ...(m.planNote !== undefined ? { planNote: m.planNote } : {}),
       ...(m.role === "user" && m.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
       ...(m.restored === true ? { restored: true as const } : {}),
       ...(m.outputWithheld === true ? { outputWithheld: true as const } : {}),
@@ -846,6 +848,7 @@ function readJsonl(file: string): NormalizedMessage[] {
           : {}),
         ...(o.packed === true ? { packed: true as const } : {}),
         ...(o.slateFrame === true ? { slateFrame: true as const } : {}),
+        ...(o.role === "user" && (o.planNote === "plan" || o.planNote === "reminder") ? { planNote: o.planNote } : {}),
         ...(o.role === "user" && o.terminalContinuation === true ? { terminalContinuation: true as const } : {}),
         ...(o.restored === true ? { restored: true as const } : {}),
         ...(o.outputWithheld === true ? { outputWithheld: true as const } : {}),
@@ -1483,6 +1486,7 @@ export function exportSessionMarkdown(cwd: string, sessionId: string, dataDir?: 
     "",
   ].filter((l) => l.length > 0);
   for (const m of history) {
+    if (m.planNote !== undefined) continue;
     lines.push(`## ${m.role}`, "", m.content, "");
   }
   return lines.join("\n");

@@ -3,6 +3,7 @@
 
 import type { AgentDeps, AgentIO } from "./agent";
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription } from "../harness/provider/types";
+import { EXECUTION_PLAN_STALE_NOTE } from "../session/execution-plan";
 
 export type Script = Partial<NormalizedEvent>[];
 
@@ -78,3 +79,18 @@ export function callRound(id: string, name: string, input: string): Script {
 }
 
 export const okReply: Script = [{ kind: "text_delta", text: "done" }, { kind: "model_end" }];
+
+/** The plan as the request has it: the newest plan note, plus a catch-up reminder sent after it. "" without one. */
+export function latestPlanNote(request: Pick<NormalizedRequest, "messages">): string {
+  let reminder = "";
+  for (let i = request.messages.length - 1; i >= 0; i--) {
+    const content = request.messages[i]!.content;
+    const at = content.lastIndexOf("Current execution plan");
+    if (at >= 0) {
+      const note = content.slice(at);
+      return reminder === "" || note.includes(EXECUTION_PLAN_STALE_NOTE) ? note : `${note}\n${reminder}`;
+    }
+    if (content.includes(EXECUTION_PLAN_STALE_NOTE)) reminder = EXECUTION_PLAN_STALE_NOTE;
+  }
+  return "";
+}

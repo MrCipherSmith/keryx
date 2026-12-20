@@ -7,14 +7,17 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { createSession, persistHistory } from "../session";
+import { latestPlanNote } from "../commands/agent.test-helpers";
 import { EXECUTION_PLAN_STALE_NOTE, EXECUTION_PLAN_STALE_ROUNDS, setExecutionPlan } from "../session/execution-plan";
 import { ACP_AGENT_METHODS } from "./protocol";
 import { driveTurn, shellHarness, textRound, toolRound, updates, type Round } from "./shell-profile.test-helpers";
 
 const READS = EXECUTION_PLAN_STALE_ROUNDS + 2;
 
-function recordingProvider(rounds: readonly Round[]): { provider: ProviderPort; systems: string[] } {
+function recordingProvider(rounds: readonly Round[]): { provider: ProviderPort; systems: string[]; plans: string[] } {
   const systems: string[] = [];
+  // Per request: the newest plan note it carries, "" without one.
+  const plans: string[] = [];
   let call = 0;
   const provider: ProviderPort = {
     describe: () => ({
@@ -33,6 +36,7 @@ function recordingProvider(rounds: readonly Round[]): { provider: ProviderPort; 
     }),
     stream: (request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> => {
       systems.push(request.systemInstruction ?? "");
+      plans.push(latestPlanNote(request));
       const events = rounds[call] ?? [];
       call += 1;
       return (async function* () {
@@ -41,7 +45,7 @@ function recordingProvider(rounds: readonly Round[]): { provider: ProviderPort; 
       })();
     },
   };
-  return { provider, systems };
+  return { provider, systems, plans };
 }
 
 test("an ordinary ACP turn sees its plan and, once the plan stalls, the stale-plan note", async () => {
@@ -56,7 +60,7 @@ test("an ordinary ACP turn sees its plan and, once the plan stalls, the stale-pl
     ...Array.from({ length: READS }, (_, i) => toolRound(`r${i}`, "read_file", { path: `f${i}.txt` })),
     textRound("done"),
   ];
-  const { provider, systems } = recordingProvider(rounds);
+  const { provider, systems, plans } = recordingProvider(rounds);
   const h = shellHarness({ serverOptions: { provider } });
   try {
     for (let i = 0; i < READS; i++) writeFileSync(path.join(h.projectDir, `f${i}.txt`), `file ${i}\n`, "utf8");
@@ -68,18 +72,20 @@ test("an ordinary ACP turn sees its plan and, once the plan stalls, the stale-pl
     await h.end();
   }
 
-  expect(systems).toHaveLength(READS + 2);
+  expect(plans).toHaveLength(READS + 2);
+  // The plan rides in the messages; the system instruction never changes with it.
+  expect(systems.some((system) => system.includes("Current execution plan"))).toBe(false);
   // Round 1 runs before plan_set: no plan yet. Every later round carries the snapshot.
-  expect(systems[0]).not.toContain("Current execution plan");
-  expect(systems.slice(1).every((system) => system.includes("Current execution plan (revision 1)"))).toBe(true);
+  expect(plans[0]).toBe("");
+  expect(plans.slice(1).every((plan) => plan.includes("Current execution plan (revision 1)"))).toBe(true);
   // Round 2 takes the baseline; the note appears once the plan has been unchanged for the whole window.
   const firstStale = 1 + EXECUTION_PLAN_STALE_ROUNDS;
-  expect(systems.slice(0, firstStale).some((system) => system.includes(EXECUTION_PLAN_STALE_NOTE))).toBe(false);
-  expect(systems.slice(firstStale).every((system) => system.endsWith(EXECUTION_PLAN_STALE_NOTE))).toBe(true);
+  expect(plans.slice(0, firstStale).some((plan) => plan.includes(EXECUTION_PLAN_STALE_NOTE))).toBe(false);
+  expect(plans.slice(firstStale).every((plan) => plan.endsWith(EXECUTION_PLAN_STALE_NOTE))).toBe(true);
 }, 60_000);
 
 test("an editor-profile turn on a loaded session that holds a plan reads none of it", async () => {
-  const { provider, systems } = recordingProvider([toolRound("r0", "read_file", { path: "f0.txt" }), textRound("done")]);
+  const { provider, systems, plans } = recordingProvider([toolRound("r0", "read_file", { path: "f0.txt" }), textRound("done")]);
   const h = shellHarness({ profile: "editor", serverOptions: { provider } });
   try {
     writeFileSync(path.join(h.projectDir, "f0.txt"), "file 0\n", "utf8");
@@ -103,6 +109,7 @@ test("an editor-profile turn on a loaded session that holds a plan reads none of
     expect(systems).toHaveLength(2);
     // The editor profile has no plan tools: its turns are given no plan to keep, and no `[plan]` notes about it.
     expect(systems.some((system) => system.includes("Current execution plan"))).toBe(false);
+    expect(plans.every((plan) => plan === "")).toBe(true);
     const replyText = updates(h.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join("");
     expect(replyText).toContain("done");
     expect(replyText).not.toContain("[plan]");

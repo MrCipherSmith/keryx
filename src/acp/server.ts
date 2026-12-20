@@ -4605,6 +4605,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // `user_message_chunk` a client would draw it as part of what the person typed. The live turn
         // sends the client nothing for it either.
         if (isRestoreOriginNoteLine(message)) continue;
+        // A plan note is keryx's own, for the model only; the live turn sends the client nothing for it either.
+        if (message.planNote !== undefined) continue;
         const injected = isInjectedUserMessage(message);
         // Harness control messages are context for the model, not operator input.
         // Injected delegate and terminal notes retain their replay contracts below.
