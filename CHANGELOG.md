@@ -28,6 +28,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - The assistant address book is on by default: the chat knows every keryx project on the machine and `@` names one. With it on, the chat asks on a card before it opens a new session in a project, in every permission mode.
 - One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
 - The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same, also when the machine's name changes with the network (before, each name got a topic of its own). It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
+- The Desktop and the TUI pre-select a recommended answer only in the journal arm that preselects; elsewhere nothing is selected and one Enter answers nothing.
 
 ### Fixed
 

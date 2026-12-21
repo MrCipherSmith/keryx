@@ -43,6 +43,8 @@ export function clientAnswersAskUser(capabilities: AcpClientCapabilities | undef
 /** The request keryx sends for one `ask_user` call. Extras the spec does not name ride in `_meta.keryx`. */
 export function askUserParams(sessionId: AcpSessionId, request: AskUserRequest): KeryxAskUserParams {
   const recommended = request.options.find((option) => option.recommended === true);
+  // The journal's arm decides this flag (`journalAsk`); it travels as it was set, so the screen shows what the arm recorded.
+  const preselected = request.options.find((option) => option.preselected === true);
   return {
     sessionId,
     question: request.question,
@@ -52,6 +54,7 @@ export function askUserParams(sessionId: AcpSessionId, request: AskUserRequest):
       keryx: {
         allowFreeform: request.allowFreeform === true,
         ...(recommended !== undefined ? { recommended: recommended.label } : {}),
+        ...(preselected !== undefined ? { preselected: preselected.label } : {}),
         ...(request.irreversible === true ? { irreversible: true } : {}),
         ...(request.untrustedContent === true ? { untrustedContent: true } : {}),
       },

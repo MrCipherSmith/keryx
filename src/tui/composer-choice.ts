@@ -553,7 +553,9 @@ function presentComposerChoice(
     let ownInput: InstanceType<OpenTui["InputRenderable"]> | undefined;
     let ownNote: Text | undefined;
 
-    let selected = initialChoiceSelection(options);
+    // The own-answer row (appended last, no preselection flag) is not an option to judge: it must not turn a
+    // "nothing highlighted" menu into one that highlights the first row, which one Enter would answer.
+    let selected = initialChoiceSelection(request.options);
 
     dock.visible = true;
     const openedAt = Date.now();

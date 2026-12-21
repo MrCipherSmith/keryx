@@ -283,6 +283,8 @@ export interface AskUserRequest {
   _meta?: {
     keryx?: {
       recommended?: string;
+      /** Label of the option the recommendation journal's arm preselects; absent: nothing starts checked. */
+      preselected?: string;
       allowFreeform?: boolean;
       irreversible?: boolean;
       untrustedContent?: boolean;
