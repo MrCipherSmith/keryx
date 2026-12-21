@@ -107,6 +107,8 @@ export interface AssistantChatOptions {
 const BUSY_RETRY_MS = 2000;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
+/** New chat, while the assistant service runs the chat. */
+const SAME_CHAT = "While the assistant runs in the background it has one chat, shared with Telegram, so this is still the same chat.";
 /** A message written in the assistant's Telegram topic (`KERYX_ACP_EXTENSION_METHODS.assistantIncoming`). */
 const INCOMING_METHOD = "_keryx/assistant/incoming";
 /** A Telegram message this view took and then could not send: keryx tells its topic to send it again. */
@@ -461,8 +463,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (!current()) return;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
         sessionId = r.sessionId;
-        dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
-        void applyDefaultMode(client, sessionId, r.modes);
+        if (r._meta?.keryx?.hostedChat === true) {
+          const outcome = await loadSession(client, gen, sessionId);
+          if (!current()) return;
+          if (outcome !== "loaded") throw new Error(`The assistant chat could not be opened (${loadError.current || outcome}). Restart to try again.`);
+        } else {
+          dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+          void applyDefaultMode(client, sessionId, r.modes);
+        }
       }
       l.sessionId = sessionId;
       host.sessions.write(sessionId);
@@ -563,6 +571,11 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
       if (l.client !== client) return false;
       if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
+      if (r._meta?.keryx?.hostedChat === true && r.sessionId === previous) {
+        // The chat on screen is the service's only one: leave it as it is, and say why nothing new opened.
+        dispatch({ t: "banner", level: "warn", text: SAME_CHAT });
+        return true;
+      }
       dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
       void applyDefaultMode(client, r.sessionId, r.modes);
       // What Stop left in the queue goes with the operator into the new chat, paused: they send it or delete it.

@@ -48,6 +48,12 @@ afterEach(async () => {
   box = undefined;
 });
 
+/** Open the hosted chat as Desktop does: `session/new` names it, `session/load` shows it. */
+async function openChat(app: ReturnType<typeof attachApp>) {
+  const named = await app.request("session/new", { cwd: "~", mcpServers: [] });
+  return app.request("session/load", { sessionId: (named.result as { sessionId: string }).sessionId, cwd: "~", mcpServers: [] });
+}
+
 test("an app attaches: it gets the chat's own initialize, opens the hosted chat with its history, and detaching ends nothing", async () => {
   box = newBox();
   const b = box;
@@ -68,6 +74,14 @@ test("an app attaches: it gets the chat's own initialize, opens the hosted chat 
   expect(stale.error?.code).toBe(-32002);
   const opened = await app.request("session/new", { cwd: "~", mcpServers: [] });
   expect((opened.result as { sessionId?: string }).sessionId).toBe(service.status().sessionId);
+  // It only names the chat that was already there and tells the app to load it; the replay comes with the load, once.
+  expect((opened.result as { _meta?: { keryx?: { hostedChat?: boolean } } })._meta?.keryx?.hostedChat).toBe(true);
+  expect(app.texts("user_message_chunk")).toBe("");
+  await app.request("session/load", { sessionId: service.status().sessionId, cwd: "~", mcpServers: [] });
+  expect(app.texts("user_message_chunk").split("hello from Telegram")).toHaveLength(2);
+  // "New chat" in an app that shows the chat replays nothing over it.
+  await app.request("session/new", { cwd: "~", mcpServers: [] });
+  expect(app.texts("user_message_chunk").split("hello from Telegram")).toHaveLength(2);
   // The replay went to the app that opened the chat, not to the other one.
   expect(app.texts("user_message_chunk")).toContain("hello from Telegram");
   expect(app.texts("agent_message_chunk")).toContain("Hi from Telegram's turn.");
@@ -91,7 +105,7 @@ test("an app's prompt joins the queue and is answered to it; the other apps see 
   const other = attachApp(service);
   for (const app of [typing, other]) {
     await app.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-    await app.request("session/new", { cwd: "~", mcpServers: [] });
+    await openChat(app);
   }
   const sessionId = service.status().sessionId as string;
   const reply = await typing.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "from the desktop" }], _meta: { keryx: { unwatched: true } } });
@@ -117,7 +131,7 @@ test("an app that attaches during a turn sees the turn so far and its open card,
 
   const late = attachApp(service);
   await late.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-  const opened = await late.request("session/new", { cwd: "~", mcpServers: [] });
+  const opened = await openChat(late);
   // Not refused as busy: the reload shows the running turn, beginning with the line that started it.
   expect(opened.error).toBeUndefined();
   expect(late.texts("user_message_chunk")).toContain("make me a report");
@@ -139,7 +153,7 @@ test("two apps hold the same card: the first answer settles it, the other app's 
   const second = attachApp(service);
   for (const app of [first, second]) {
     await app.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-    await app.request("session/new", { cwd: "~", mcpServers: [] });
+    await openChat(app);
   }
   queueIncoming(b.dir, "make me a report");
   await until(() => first.requests("_keryx/ask_user").length === 1 && second.requests("_keryx/ask_user").length === 1, "the card in both apps");
@@ -173,7 +187,7 @@ test("an app's turn while the chat process restarts: it gets an error, stays att
   await until(() => service!.status().state === "running", "the chat");
   const app = attachApp(service);
   await app.request("initialize", { protocolVersion: 1, clientCapabilities: {} });
-  await app.request("session/new", { cwd: "~", mcpServers: [] });
+  await openChat(app);
   const sessionId = service.status().sessionId as string;
   const pending = app.request("session/prompt", { sessionId, prompt: [{ type: "text", text: "long job" }] });
   await until(() => held.asked() === 1, "the turn to start");

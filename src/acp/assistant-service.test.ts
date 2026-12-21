@@ -6,11 +6,14 @@ import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { listMirror, queueIncoming } from "../assistant/chat-mailbox";
+import { ensureAssistantDir } from "../assistant/paths";
 import { readServiceState, serviceChatPath } from "../assistant/service-state";
+import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { until } from "../remote/remote.test-helpers";
-import { type AssistantService, interruptedNote, startAssistantService } from "./assistant-service";
+import { type AssistantService, interruptedNote, NEW_SESSION_NOTE, startAssistantService } from "./assistant-service";
 import { type Box, fakeChild, handshakeAnswers, heldProvider, inProcessChat, newBox } from "./assistant-service.test-helpers";
 import { acpModelChoice } from "./models";
+import { ACP_AGENT_METHODS } from "./protocol";
 import { recordingProvider, removeFixtureFiles, textRound, toolRound, type Round } from "./shell-profile.test-helpers";
 
 const mirrorTexts = (box: Box): string[] => listMirror(box.dir).map((entry) => entry.text);
@@ -241,4 +244,57 @@ test("the chat's question in a turn the service started is declined at the quest
   await until(() => model.requests.length === 2, "the model's second round, after the declined question");
   await service.idle();
   expect(notes.some((line) => line.includes("A turn the assistant service started cannot keep the chat waiting longer."))).toBe(true);
+}, 20_000);
+
+// Found live, 2026-12-21: a killed chat process's lease reads as held for 15 s, and the next process, up after 1 s,
+// was refused the session and started a new one, so the chat forgot everything.
+const leasedOnce = (refusals: number) => {
+  const loads: unknown[] = [];
+  let left = refusals;
+  const child = () =>
+    fakeChild((frame, reply) => {
+      if (frame["method"] !== ACP_AGENT_METHODS.sessionLoad) return void handshakeAnswers(frame, reply);
+      loads.push((frame["params"] as { sessionId: string }).sessionId);
+      left -= 1;
+      reply(left >= 0 ? { id: frame["id"], error: { code: -32603, message: "it is open in instance x", data: { reason: "session-leased" } } } : { id: frame["id"], result: {} });
+    }).conn;
+  return { child, loads };
+};
+
+test("a kept session the crashed process still holds is loaded again until its lease lapses, not replaced", async () => {
+  box = newBox();
+  const b = box;
+  ensureAssistantDir(b.dir);
+  writeOwnerOnlyFileAtomic(serviceChatPath(b.dir), JSON.stringify({ sessionId: "kept", queue: [] }));
+  const { child, loads } = leasedOnce(3);
+  service = startAssistantService({ ...FAST, leaseRetryMs: 5, dir: b.dir, cwd: b.base, spawn: child });
+  await until(() => service!.status().state === "running", "the chat once the lease lapsed");
+  expect(loads).toEqual(["kept", "kept", "kept", "kept"]);
+  expect(service.status()).toMatchObject({ sessionId: "kept", restarts: 0 });
+  expect(mirrorTexts(b)).toEqual([]);
+}, 20_000);
+
+test("a kept session that stays held past the wait is replaced, and the owner is told the chat starts over", async () => {
+  box = newBox();
+  const b = box;
+  ensureAssistantDir(b.dir);
+  writeOwnerOnlyFileAtomic(serviceChatPath(b.dir), JSON.stringify({ sessionId: "kept", queue: [] }));
+  const { child } = leasedOnce(Number.MAX_SAFE_INTEGER);
+  service = startAssistantService({ ...FAST, leaseRetryMs: 5, leaseWaitMs: 40, dir: b.dir, cwd: b.base, spawn: child });
+  await until(() => service!.status().state === "running", "the chat on a new session");
+  expect(service.status().sessionId).toBe("s1");
+  expect(mirrorTexts(b)).toEqual([NEW_SESSION_NOTE]);
+}, 20_000);
+
+test("a stop while the kept session is still held keeps it as the session to load next time", async () => {
+  box = newBox();
+  const b = box;
+  ensureAssistantDir(b.dir);
+  writeOwnerOnlyFileAtomic(serviceChatPath(b.dir), JSON.stringify({ sessionId: "kept", queue: [] }));
+  const { child, loads } = leasedOnce(Number.MAX_SAFE_INTEGER);
+  service = startAssistantService({ ...FAST, leaseRetryMs: 5, dir: b.dir, cwd: b.base, spawn: child });
+  await until(() => loads.length >= 2, "the wait for the lease");
+  await service.stop();
+  expect(JSON.parse(readFileSync(serviceChatPath(b.dir), "utf8"))).toMatchObject({ sessionId: "kept" });
+  expect(mirrorTexts(b)).toEqual([]);
 }, 20_000);

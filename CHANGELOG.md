@@ -13,8 +13,13 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+### Added
+
+- `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (behind `KERYX_ASSISTANT_SERVICE=1`).
+
 ### Fixed
 
+- Assistant service (behind `KERYX_ASSISTANT_SERVICE=1`), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.
 - Assistant address book (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`), found in a live check: a live session is now found in every project of the book, not only in projects registered from the CLI, so `@project` relays to it instead of offering a new session; keryx's note on the mentions no longer appears in the operator's message when the chat is reopened; the new-session card names the project by its `@handle`. In the `@` popup, projects of the same name show their paths, a long request keeps its detail visible, and projects and sessions show without waiting for the requests.
 - The `@` popup no longer needs the assistant daemon: with no stored address book, or an outdated one, the chat rebuilds it when the popup opens (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`).
 

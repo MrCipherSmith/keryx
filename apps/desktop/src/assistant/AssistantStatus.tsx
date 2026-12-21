@@ -6,6 +6,7 @@ import { errMessage } from "../lib/format";
 import {
   assistantAnswer, assistantPending, assistantStatus,
   type AssistantStatusView, type AssistantTelegramView, type PendingView,
+  type ChatServiceView,
 } from "../platform/assistant";
 import { AssistantHistory, type AssistantHistoryProps } from "./AssistantHistory";
 import { PendingRequestCard } from "./PendingRequestCard";
@@ -46,6 +47,31 @@ export interface AssistantStatusProps {
   onOpenSettings?: () => void;
   /** Reads the history; the platform call unless a test or host gives its own. */
   loadHistory?: AssistantHistoryProps["load"];
+}
+
+const CHAT_SERVICE_LABEL: Record<ChatServiceView["state"], string> = {
+  starting: "Starting",
+  running: "Runs in the background, also with Keryx closed",
+  restarting: "Restarting",
+  "waiting-for-desktop-chat": "Waiting for another Keryx window to close its own assistant chat",
+  stopped: "Stopped",
+};
+
+/** The chat the background process hosts, and how many apps show it. */
+function ChatServiceRow({ service }: { service: ChatServiceView }) {
+  const running = service.state === "running";
+  return (
+    <div className="settings-row">
+      <div className="settings-row-text">
+        <div className="settings-row-title">Assistant chat</div>
+        <div className="settings-row-help">
+          {CHAT_SERVICE_LABEL[service.state] ?? service.state}. Open in {service.attached} {service.attached === 1 ? "app" : "apps"}.
+          {service.restarts > 0 ? ` Restarted ${service.restarts} ${service.restarts === 1 ? "time" : "times"}${service.lastExit ? `, last exit: ${service.lastExit}` : ""}.` : ""}
+        </div>
+      </div>
+      <Badge tone={running ? "ok" : "warn"}>{running ? "running" : "not ready"}</Badge>
+    </div>
+  );
 }
 
 /**
@@ -227,6 +253,7 @@ export function AssistantStatus({
                 </div>
                 <Badge tone={status.running ? "ok" : "neutral"}>{status.running ? "running" : "stopped"}</Badge>
               </div>
+              {status.chatService ? <ChatServiceRow service={status.chatService} /> : null}
               <div className="settings-row">
                 <div className="settings-row-text">
                   <div className="settings-row-title">Telegram</div>

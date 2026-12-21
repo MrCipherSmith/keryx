@@ -32,6 +32,7 @@ import { chatListening, queueMirror } from "../assistant/chat-mailbox";
 import { ensureAssistantDir } from "../assistant/paths";
 import { processIsAlive } from "../assistant/telegram-runtime";
 import { removeServiceState, SERVICE_PARENT_ENV, serviceChatPath, type ServiceChildState, writeServiceState } from "../assistant/service-state";
+import { SESSION_LEASE_STALE_MS } from "../session/lease";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_AGENT_METHODS, ACP_CANCEL_REQUEST_METHOD, ACP_CLIENT_METHODS, ACP_PROTOCOL_VERSION, KERYX_REQUEST_UPDATE } from "./protocol";
 
@@ -84,6 +85,9 @@ export const DEFAULT_STABLE_MS = 60_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 60_000;
 const DEFAULT_STOP_GRACE_MS = 5_000;
 const DEFAULT_BUSY_RETRY_MS = 1_000;
+const DEFAULT_LEASE_RETRY_MS = 1_000;
+/** A crashed process's session lease reads live until its last heartbeat is this old; twice that covers it. */
+const DEFAULT_LEASE_WAIT_MS = 2 * SESSION_LEASE_STALE_MS;
 const DEFAULT_DESKTOP_WAIT_POLL_MS = 1_000;
 /** The error a request gets when the child ended before answering it. */
 const CONNECTION_LOST = -32099;
@@ -108,6 +112,9 @@ export interface AssistantServiceOptions {
   readonly handshakeTimeoutMs?: number;
   readonly stopGraceMs?: number;
   readonly busyRetryMs?: number;
+  /** How often a kept session another process still holds is tried again, and for how long. */
+  readonly leaseRetryMs?: number;
+  readonly leaseWaitMs?: number;
   readonly desktopWaitPollMs?: number;
   /** Whether a chat Desktop spawned is open now (it reads the inbox): the service then waits. `chatListening` otherwise. */
   readonly desktopChatOpen?: () => boolean;
@@ -176,6 +183,9 @@ function quoteOf(text: string): string {
   const line = text.replace(/\s+/g, " ").trim();
   return line.length <= NOTE_QUOTE_MAX ? line : `${line.slice(0, NOTE_QUOTE_MAX - 1)}…`;
 }
+
+/** What the owner is told when the kept session is lost to a new one. */
+export const NEW_SESSION_NOTE = "The assistant could not reopen its last chat session, so it started a new one and does not remember the earlier conversation.";
 
 /** What the owner is told about a turn that a restart interrupted (ADR-0002, decision 1). */
 export function interruptedNote(text: string): string {
@@ -482,6 +492,24 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     }
   };
 
+  /**
+   * Load the kept session. A chat process that crashed leaves its session lease behind, and the lease reads as held
+   * until its last heartbeat is old enough, so a load refused for that reason is tried again until the lease lapses.
+   */
+  const loadKeptSession = async (sessionId: string): Promise<ServiceFrame> => {
+    const child = connection;
+    const giveUpAt = Date.now() + (options.leaseWaitMs ?? DEFAULT_LEASE_WAIT_MS);
+    for (let waiting = false; ; waiting = true) {
+      const loaded = await request(ACP_AGENT_METHODS.sessionLoad, { sessionId, cwd: options.cwd, mcpServers: [] });
+      const reason = (loaded.error?.data as { reason?: unknown } | undefined)?.reason;
+      if (reason !== "session-leased" || Date.now() >= giveUpAt) return loaded;
+      if (!waiting) event("session-leased", "waiting for the last chat process's hold to end");
+      await sleep(options.leaseRetryMs ?? DEFAULT_LEASE_RETRY_MS, stopping.signal);
+      // A stop, or this child's end, ends the wait with the kept session still the one to load next time.
+      if (stopping.signal.aborted || connection !== child) throw new Error("the wait for the kept session was cut short");
+    }
+  };
+
   /** Initialize, then load the kept session or open a new one. Throws when the child cannot serve. */
   const handshake = async (): Promise<void> => {
     const init = await request(ACP_AGENT_METHODS.initialize, {
@@ -491,11 +519,12 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
     if (init.error !== undefined) throw new Error(`initialize: ${init.error.message}`);
     initResult = init.result;
     if (chat.sessionId !== undefined) {
-      const loaded = await request(ACP_AGENT_METHODS.sessionLoad, { sessionId: chat.sessionId, cwd: options.cwd, mcpServers: [] });
+      const loaded = await loadKeptSession(chat.sessionId);
       if (loaded.error === undefined) return;
       if (loaded.error.code === CONNECTION_LOST) throw new Error(loaded.error.message);
       logError(`assistant service: the kept session could not be loaded, a new one starts: ${loaded.error.message}`);
       event("session-new", "load refused");
+      tellOwner(NEW_SESSION_NOTE);
     }
     const created = await request(ACP_AGENT_METHODS.sessionNew, { cwd: options.cwd, mcpServers: [] });
     const id = (created.result as { sessionId?: unknown } | undefined)?.sessionId;
@@ -591,11 +620,16 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
           toApp(no, { id: frame.id, result: initResult });
           return;
         case ACP_AGENT_METHODS.sessionNew:
+          // There is one chat, so "a new session" only names it, and `hostedChat` tells the app to load it. Nothing is
+          // replayed here: an app that does not know the id yet would drop it, and one that shows the chat would show
+          // it twice.
+          toApp(no, { id: frame.id, result: { sessionId: chat.sessionId, _meta: { keryx: { hostedChat: true } } } });
+          return;
         case ACP_AGENT_METHODS.sessionLoad: {
-          // There is one chat. "A new session" opens it; a load of another id is a session the service does not host,
-          // so the app opens "a new" one, which is this chat, and keeps its id from then on.
+          // A load of another id is a session the service does not host: the app then asks for "a new" one, which is
+          // this chat, and keeps its id from then on.
           const asked = frame.params?.["sessionId"];
-          if (frame.method === ACP_AGENT_METHODS.sessionLoad && asked !== chat.sessionId) {
+          if (asked !== chat.sessionId) {
             toApp(no, { id: frame.id, error: { code: UNKNOWN_SESSION, message: `Unknown ACP session: ${String(asked)}`, data: { sessionId: asked } } });
             return;
           }
