@@ -1,3 +1,4 @@
+import { commandEnded } from "./command-status";
 import { initialMessageDelivery } from "./message-delivery";
 import type { ManagedExecutionPort } from "./managed-execution";
 import { isStopOnlyCommand, validateOwnedControl } from "./owned-control";
@@ -82,6 +83,8 @@ export function createRemoteControl(ports: RemotePorts) {
     for (const socket of browsers) if (socket.data.kind === "browser" && socket.data.projectId === projectId && ports.authorityValid(socket.data.authority, projectId, true)) send(socket, { v: 2, type: "resource-changed", projectId, resource, resourceId, version: resourceVersion });
   }
   function invalidateMachine(m:MachineRecord) { for(const projectId of m.projectIds) invalidate(projectId,"machine",m.machineId,m.notificationVersion??0); }
+  /** Everything an open panel shows of a session whose slot or queue Hub itself changed. */
+  function invalidateSession(projectId: string, sessionId: string) { const row = store.remote.get<SessionRow>("remote_session", sessionId); if (row) for (const resource of ["session", "config", "controller", "queue"] as const) invalidate(projectId, resource, sessionId, row.notificationVersion ?? 0); }
   function invalidateRun(runId: unknown, machineId?: string) { const run = typeof runId === "string" ? store.remote.get<RunRow>("remote_run", runId) : undefined; if (run && (!machineId || run.machineId === machineId)) invalidate(run.projectId, "run", run.runId, run.notificationVersion ?? 0); }
   const unsubscribeStore = store.subscribe((state, previous) => {
     for (const project of state.projects) if (project.contextRevision !== previous.projects.find((p) => p.id === project.id)?.contextRevision) {
@@ -111,7 +114,7 @@ export function createRemoteControl(ports: RemotePorts) {
       return {deliveries,expired};
     });
     for (const delivery of outgoing.deliveries) send(delivery.socket, { v: 2, type: delivery.command.frameType, messageId: id(), epoch: delivery.epoch, payload: delivery.command.envelope });
-    for(const change of outgoing.expired){const row=store.remote.get<SessionRow>('remote_session',change.sessionId);if(row)for(const resource of ['session','config','controller','queue'] as const)invalidate(change.projectId,resource,change.sessionId,row.notificationVersion??0);if(change.runId){const run=store.remote.get<RunRow>('remote_run',change.runId);if(run)for(const resource of ['run','approval'] as const)invalidate(change.projectId,resource,change.runId,run.notificationVersion??0);}}
+    for(const change of outgoing.expired){invalidateSession(change.projectId,change.sessionId);if(change.runId){const run=store.remote.get<RunRow>('remote_run',change.runId);if(run)for(const resource of ['run','approval'] as const)invalidate(change.projectId,resource,change.runId,run.notificationVersion??0);}}
 
   }
   async function handle(request: Request): Promise<Response | undefined> {
@@ -199,7 +202,9 @@ export function createRemoteControl(ports: RemotePorts) {
       });
       for (const [machineId, socket] of machines) if (store.remote.get<MachineRecord>("remote_machine", machineId)?.revoked) socket.close(1008, "Authorization changed");
       if(p[0]==='machines'&&p[1]&&p[2]==='revoke'){const changed=store.remote.get<MachineRecord>('remote_machine',p[1]);if(changed)invalidateMachine(changed);}
-      if(p[0]==='machines'&&p[1]&&p[2]==='resolve-run')invalidateRun((input as {runId?:unknown}|undefined)?.runId,p[1]);
+      if(p[0]==='machines'&&p[1]&&p[2]==='resolve-run'){const runId=(input as {runId?:unknown}|undefined)?.runId;invalidateRun(runId,p[1]);
+        // A lost resolution also frees the session's slot and suspends its queue: an open panel reads both again.
+        const resolved=typeof runId==='string'?store.remote.get<RunRow>('remote_run',runId):undefined;if(resolved)invalidateSession(resolved.projectId,resolved.sessionId);}
       if (p[0] === "projects" && p[1]) { if (p[2] === "sessions" && p[3]) { const currentSession = store.remote.get<SessionRow>("remote_session", p[3]); if (currentSession) invalidate(p[1], p[4] === "controller" ? "controller" : p[4] === "queue" ? "queue" : p[4] === "config" || p[4] === "routing" ? "config" : "session", p[3], currentSession.notificationVersion??0); } else { const changedRun = p[2] === "runs" && p[3] ? store.remote.get<RunRow>("remote_run", p[3]) : undefined; invalidate(p[1], p[2] === "runs" ? p[4] === "approvals" ? "approval" : "run" : "session", p[3] ?? p[1], changedRun?.notificationVersion ?? 0); } }
       dispatch(); return response;
     });
@@ -356,7 +361,7 @@ export function createRemoteControl(ports: RemotePorts) {
         const b = control("AuthorizeCommand", input); const command = repo.get<StoredCommand>("remote_command", p[3]);
         if (!command || command.machineId !== m.machineId || !current.projectIds.includes(command.projectId) || command.envelope.commandDigest !== b.commandDigest || Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId)) fail(403, "forbidden", "Command authority expired or changed");
         const envelope = command.envelope;
-        if (["applied", "admitted", "rejected", "not-applied", "unknown", "expired-unconfirmed"].includes(command.status)) fail(409, "stale-reference", "Command is already terminal or requires reconciliation");
+        if (commandEnded(command.status) || command.status === "admitted" || command.status === "unknown") fail(409, "stale-reference", "Command is already terminal or requires reconciliation");
         if (("target" in envelope ? sessionCommandDigest(envelope) : runCommandDigest(envelope)) !== envelope.commandDigest || envelope.authorizedBy !== command.authority.actor.id) fail(409, "payload-conflict", "Stored immutable command integrity changed");
         const expectedTarget: Control["CommandTarget"] = "target" in envelope ? envelope.target : { scope: "run", sessionId: envelope.sessionId, runId: envelope.runId, turnId: envelope.turnId, expectedRunVersion: envelope.expectedRunVersion, expectedSessionVersion: envelope.expectedSessionVersion };
         if (canonicalDigest(expectedTarget) !== canonicalDigest(b.target)) fail(409, "stale-reference", "Authorization target differs from immutable command");

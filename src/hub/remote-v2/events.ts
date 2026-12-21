@@ -1,8 +1,9 @@
 import { confirmMessageDelivery, observeMessageDelivery } from "./message-delivery";
 import {observeClosureReceipt,settleClosure} from './closure';
 import {applicationObserved} from './application-proof';
-import {releaseQueuedAttempt} from './queue-retry';
-import { misfiledQueueRow, parseQueueRequest } from "./queue-request";
+import {releaseQueuedAttempt,restoreQueued} from './queue-retry';
+import { knownNonApplication, type ReceiptPayload } from "./command-status";
+import { claimedQueueRow, misfiledQueueRow, parseQueueRequest } from "./queue-request";
 import {observeLocalCessation,type ReleasedControllerRow} from "./controller-recovery";
 import { LIMITS, canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, validateArguments, type FrameOf, type Control } from "../../remote-control/protocol";
 import { fail } from "../domain";
@@ -12,7 +13,6 @@ import { commandRunId, control, endRun, projectionKey, saveSession } from "./gua
 import { redact } from "./results";
 import { addReportedUsage } from "./chat-usage";
 import type { ConfirmationRow, CommandConfirmationRow } from "./config";
-type ReceiptPayload = FrameOf<"command-receipt">["payload"] | FrameOf<"session-command-receipt">["payload"];
 export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"]): number {
   const row = repo.get<SessionRow>("remote_session", event.sessionId);
   if (!row || row.record.machineId !== m.machineId || row.record.projectId !== event.projectId || row.record.checkoutId !== event.checkoutId || !m.projectIds.includes(event.projectId)) fail(403, "scope-denied", "Session event ownership denied");
@@ -119,7 +119,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
   else if (event.kind === "queue-changed") {
     const operation = resolveEventOperation(repo, m.machineId, event.projectId, event.sessionId, event.item.operationId);
     const item = { ...event.item, operationId: operation.id };
-    if (operation.messageDelivery && item.kind === "message") {
+    if (item.kind === "message") {
       if (item.state === "queued" || item.state === "suspended") {
         confirmMessageDelivery(operation, { status: "hub-accepted", queued: true, queueItemId: item.queueItemId, reason: null });
       } else if (item.state === "removed" || item.state === "rejected") {
@@ -127,7 +127,8 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
           status: item.state === "removed" ? "queue-removed" : "machine-rejected",
           queued: false, queueItemId: item.queueItemId,
         });
-        // Review r7: refused for good at its admission. The turn's receipt says only that the attempt was not applied, so the message fails here.
+        // Review r7, r8: refused for good at its admission. The turn's receipt says only that the attempt was not applied, so the message fails
+        // here: the one that was sent, or the reauthorization that replaced it, which holds no message delivery of its own.
         if (item.state === "rejected") {
           operation.status = 409;
           operation.deliveryFailure = { error: { code: "machine-rejected", message: "The machine refused the queued message before starting it; nothing was started" } };
@@ -136,15 +137,21 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
       repo.put("remote_operation", operation.id, operation);
     }
     const accepted = row.pending && repo.get<StoredCommand>("remote_command", row.pending.commandId);
-    if (accepted && accepted.operationId === operation.id && "target" in accepted.envelope && accepted.envelope.target.scope==="session" && item.state !== "rejected") { accepted.status = "admitted"; repo.put("remote_command", accepted.envelope.commandId, accepted, { machineId: m.machineId, projectId: event.projectId, sessionId: event.sessionId, seq: accepted.envelope.hubSequence }); }
+    // An item the machine ended or suspended while its admission was on the way says nothing of that admission: its refusal still settles the slot.
+    if (accepted && accepted.operationId === operation.id && "target" in accepted.envelope && accepted.envelope.target.scope==="session" && item.state !== "rejected" && item.state !== "suspended") { accepted.status = "admitted"; repo.put("remote_command", accepted.envelope.commandId, accepted, { machineId: m.machineId, projectId: event.projectId, sessionId: event.sessionId, seq: accepted.envelope.hubSequence }); }
     const existing = repo.get<QueueRow>("remote_queue", item.queueItemId);
     if (existing && (existing.sessionId !== event.sessionId || existing.item.version > item.version)) fail(409, "stale-version", "Queue projection regressed");
     if (event.queueVersion < row.record.queueVersion) fail(409, "stale-version", "Queue revision regressed");
+    // An edit keeps the message's item and operation and raises its version. One whose admission had ended is a new text to send: it gives its
+    // claim back, reads as queued again and goes out without the pause of the refusals before it (review r8).
+    const edited = existing?.item.operationId === item.operationId && item.kind === "message" && item.state === "queued" && item.version > existing.item.version;
+    const resent = edited && !claimedQueueRow(repo, existing);
+    if (resent) restoreQueued(repo, operation, existing);
     const replacement = validateControl("QueueReauthorize", operation.request);
     let request: QueueRow["request"];
     if (replacement.ok) {
       const source = repo.get<QueueRow>("remote_queue", replacement.value.queueItemId);
-      if (!source || source.item.operationId !== replacement.value.originalOperationId || item.replacesOperationId !== source.item.operationId || item.position !== source.item.position || item.text !== source.item.text || item.kind !== source.item.kind) fail(409, "stale-reference", "Replacement queue lineage differs from original owned item");
+      if (!source || source.item.operationId !== replacement.value.originalOperationId || item.replacesOperationId !== source.item.operationId || item.position !== source.item.position || (!edited && item.text !== (existing ?? source).item.text) || item.kind !== source.item.kind) fail(409, "stale-reference", "Replacement queue lineage differs from original owned item");
       // The replacement carries its source's request under the reauthorization's pins. The request keeps its own shape, so the
       // replacement of a misfiled item (review r5 root B) is misfiled too: listed and removable, never delivered.
       const stored = parseQueueRequest(source.request);
@@ -167,7 +174,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
       }
     }
     if (item.kind === "message" && !misfiledQueueRow({ item, request })) request = { ...control("MessageSubmit", request), text: item.text ?? "" };
-    const queued: QueueRow = { item, sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, authority: { actor: { id: operation.actorId, kind: "human", role: "operator" }, sessionDigest: operation.sessionDigest }, controller: request.controller, request, payloadDigest: operation.payloadDigest, ...(existing?.admissionCommandId ? { admissionCommandId: existing.admissionCommandId } : {}), ...(existing&&existing.item.operationId===operation.id?{...(existing.admissionReceipt!==undefined?{admissionReceipt:existing.admissionReceipt}:{}),...(existing.retryAfter!==undefined?{retryAfter:existing.retryAfter,retryAfterSessionCursor:existing.retryAfterSessionCursor,retries:existing.retries}:{})}:{}), ...("association" in request && request.association ? { association: request.association } : {}) };
+    const queued: QueueRow = { item, sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, authority: { actor: { id: operation.actorId, kind: "human", role: "operator" }, sessionDigest: operation.sessionDigest }, controller: request.controller, request, payloadDigest: operation.payloadDigest, ...(existing && !resent ? deliveryOf(existing, operation.id) : {}), ...("association" in request && request.association ? { association: request.association } : {}) };
     repo.put("remote_queue", item.queueItemId, queued, { sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, seq: item.position });
     row.record.queueVersion = event.queueVersion;
   } else if (event.kind === "message") {
@@ -177,6 +184,12 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
   }
   settleClosure(repo,row);
   repo.put("remote_session_event", key, event, { projectId: event.projectId, machineId: m.machineId, sessionId: event.sessionId, seq: event.sessionEventSeq }); row.record.sessionEventCursor = event.sessionEventSeq; saveSession(repo, row); return event.sessionEventSeq;
+}
+/** What Hub's own deliveries of an item have left on its row: a projection of the item keeps it. The receipt and the pause belong to one operation. */
+function deliveryOf(row: QueueRow, operationId: string): Partial<Pick<QueueRow, "admissionCommandId" | "admissionReceipt" | "retryAfter" | "retries">> {
+  const { admissionCommandId, admissionReceipt, retryAfter, retries } = row;
+  return { ...(admissionCommandId === undefined ? {} : { admissionCommandId }),
+    ...(row.item.operationId !== operationId ? {} : { ...(admissionReceipt === undefined ? {} : { admissionReceipt }), ...(retryAfter === undefined ? {} : { retryAfter }), ...(retries === undefined ? {} : { retries }) }) };
 }
 function receiptRequest<K extends "ConfigChange" | "CommandInvoke">(repo:RemoteRepository,machine:MachineRecord,event:Pick<Control["SessionEvent"],"sessionId"|"projectId"|"checkoutId">,operation:OperationRecord,kind:K):Control[K]{
   const replacement=validateControl("QueueReauthorize",operation.request);
@@ -263,16 +276,6 @@ export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: Fr
   repo.put("remote_event", key, { event, payloadDigest: canonicalDigest(raw), retained: true, ...(logBytes === undefined ? {} : { logBytes }) } satisfies StoredRunEvent, { projectId: run.projectId, machineId: m.machineId, sessionId: run.sessionId, runId: run.runId, seq: event.localSeq }); run.lastLocalSeq = event.localSeq; run.notificationVersion = (run.notificationVersion ?? 0) + 1; repo.put("remote_run", run.runId, run, { projectId: run.projectId, machineId: m.machineId, sessionId: run.sessionId, runId: run.runId }); return event.localSeq;
 }
 /**
- * Does this receipt say the command never applied, so its session fence settles now? `rejected` is a delivery refusal: the machine
- * refused before starting it (a delivery receipt means received/admitted/rejected, never started), so nothing applied whatever the
- * code. That includes recovery-required, e.g. a claim or resume a restarted machine cannot re-host before the operator's
- * release-resolved-run step: the human retries after that step instead of meeting session-busy. `not-applied` follows an attempted
- * application, and with recovery-required its effect is not known, so that fence stays.
- */
-function knownNonApplication(p: ReceiptPayload): boolean {
-  return p.status === "rejected" || (p.status === "not-applied" && p.errorCode !== "recovery-required");
-}
-/**
  * Review r7 (RR-502): a machine released before its refusals carried their cause answers a refused queue removal with `not-applied` and
  * `recovery-required`. A removal's refusal is always a guard's, but the same answer also closes a command whose effect a crash left
  * unknown, so the slot is freed only on the machine's own recorded refusal of exactly this removal, which it publishes as an event.
@@ -356,7 +359,7 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
   if (digest !== command.envelope.commandDigest) fail(409, "payload-conflict", "Stored command integrity changed");
   if (command.receipt && canonicalDigest(command.receipt) !== canonicalDigest(p) && ["applied", "rejected", "not-applied"].includes((command.receipt as {status:string}).status)) fail(409, "payload-conflict", "Terminal command receipt changed");
   observeMessageReceipt(repo, command, p);
-  const stillQueued = releaseQueuedAttempt(repo,command,frame,authorityValid?.(command.authority,command.projectId)===true);
+  const stillQueued = releaseQueuedAttempt(repo,command,p,authorityValid?.(command.authority,command.projectId)===true);
   if (knownNonApplication(p) && command.status !== "admitted" && command.status !== "applied") {
     const row = repo.get<SessionRow>("remote_session", targetSession);
     if (row?.pending?.commandId === p.commandId) {

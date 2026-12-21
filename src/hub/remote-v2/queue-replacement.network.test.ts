@@ -112,6 +112,8 @@ test('review r5 root B: a message or command item whose request is of another ki
  const page=await success<Control['QueuePage']>(await f.call(`${q.s.path}/queue`,{cookie:f.cookie}));const listed=page.items.find(i=>i.queueItemId==='native-message')!;
  const edited=await f.call(`${q.s.path}/queue/native-message`,{method:'PATCH',cookie:f.cookie,body:{expectedSessionVersion:5,controller:q.controller,expectedQueueVersion:page.queueVersion,expectedItemVersion:listed.version,text:'edited',queueItemId:'native-message'}});
  expect(edited.status).toBe(409);expect(await edited.json()).toMatchObject({error:{code:'invalid-arguments'}});
+ // Suspended, as after a serve restart, it is removable all the same (mutant M8-HUB-39): no reauthorization could free it.
+ await q.emit(12,{kind:'queue-changed',queueVersion:4,item:{...command,state:'suspended',version:2}});await q.emit(13,{kind:'session-state',session:{...q.record,queueVersion:4,sessionEventCursor:13}});
  expect((await success<Control['SessionOperationReceipt']>(await q.remove('native-command'))).kind).toBe('remove-queue');
  expect(((await q.s.peer.next('session-command')).payload as FrameOf<'session-command'>['payload']).kind).toBe('remove-queue');
 });
