@@ -188,6 +188,30 @@ test("AC14 keyboard Project Status control uses observed value and surfaces a co
   expect(host.textContent).toContain("Another update changed this item to Review");
 });
 
+test("moving an issue offers Undo, which moves it back through the same request", async () => {
+  localStorage.setItem(account + ".source", "project");
+  localStorage.setItem(account + ".project", JSON.stringify({owner: "demo", number: 18}));
+  const { ToastProvider } = await import("../components/Toasts");
+  const moves: unknown[] = [];
+  const request = (async (_cwd: string, _account: string, action: IssuesAction, args: object) => {
+    if (action === "viewer") return { viewer };
+    if (action === "project") return { ...page([{ issue, itemId: "item", optionId: "todo" }]),
+      project: {id:"p",number:18,owner:"demo",title:"Issues test project",fieldId:"status",canWrite:true,
+        options: [{id:"todo",name:"Todo"},{id:"done",name:"Done"}]} };
+    if (action === "move") { moves.push(args); return {viewer,itemId:"item",optionId:(args as {optionId:string}).optionId,outcome:"updated"}; }
+    throw new Error("Unexpected " + action);
+  }) as unknown as typeof requestIssues;
+  await act(async () => { root.render(createElement(ToastProvider, null, createElement(Board, { cwd: "/fixture", login: viewer.login, request,
+    onSettings: () => {}, onWork: async () => {} }))); });
+  const select = host.querySelector<HTMLSelectElement>(".issue-move")!;
+  await act(async () => { select.value = "done"; select.dispatchEvent(new Event("change", { bubbles:true })); });
+  expect(moves).toHaveLength(1);
+  await click(button("Undo"));
+  expect(moves).toHaveLength(2);
+  expect(moves[1]).toMatchObject({ itemId: "item", expectedOptionId: "done", optionId: "todo" });
+  expect(host.querySelector('[aria-label="Todo"] .flow-card')?.textContent).toContain(issue.title);
+});
+
 test("AC11 busy session leaves its Flow openable and its unsent preparation retryable from board, list, and detail", async () => {
   let bound = false;
   let accepted = false;
