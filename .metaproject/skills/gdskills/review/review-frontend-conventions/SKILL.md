@@ -55,6 +55,7 @@ project-specific guide was found.
 - Theme colors and spacing come from local tokens, not ad hoc literals.
 - Use the established UI kit and wrapper layer; do not bypass shared wrappers without a reason.
 - Reuse existing icons/assets before adding new ones.
+- Keryx Desktop changes (`apps/desktop/src/**`) are checked against `.metaproject/rules/stacks/desktop-ui.mdc` (tokens only, one primary action per view, shared components, reduced motion, undo on queue removals); its Review severities apply.
 
 ### TypeScript
 
