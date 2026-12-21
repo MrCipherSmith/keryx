@@ -18,7 +18,7 @@ Hub accepts one change of a session at a time and answers every other one with `
 |---|---|---|
 | The command never arrived, or was refused | The operation failed with the refusal's code (`command-expired` when it never arrived in time). Nothing was applied. A run it was to start is `rejected`. | Send it again if you still want it. |
 | The command was applied | The operation as applied, with its effect. It ran once. | Nothing. |
-| The command started, and nobody knows how it ended | The operation stays `recovery-required` and the session stays busy. `recover` lists the command under `unresolved`. | [Step 5](#5-settle-a-session-command-whose-effect-is-not-known). For a run, [steps 2 to 4](#2-confirm-the-absence-of-the-runs-processes). |
+| The command started, and nobody knows how it ended | The operation stays `recovery-required` and the session stays busy. `recover` lists the command under `unresolved`. With `"truncated":true` the list may be incomplete, for example because Hub could not be asked: run `recover` again. | [Step 5](#5-settle-a-session-command-whose-effect-is-not-known). For a run, [steps 2 to 4](#2-confirm-the-absence-of-the-runs-processes). |
 
 So with a session that stays busy, first make sure that the machine is connected. Never unpair the machine for it.
 
@@ -203,9 +203,9 @@ It prints `"kind":"settled-crashed-command"` with `commandId`, `sessionId`, `com
 
 After it, the existing guarded re-host works unchanged: when the run's steps 2 to 4 are done (if a run was in flight), the human's next controller claim, renewal or resume brings the session back `recovery-required` on its re-verified owned baseline, with the crashed daemon's native lease taken over only on its recorded identity, and a resume makes it idle.
 
-Hub then frees the session in every outcome. After `unknown` the operation keeps reading `recovery-required`, now with the message that it is not known whether it was applied and that it can no longer take effect. Freeing the session is safe for two reasons: the conditions above show that nothing applies the command any more, and Hub never authorizes or sends again a command it has a final receipt for. The settlement waits (`replay-gap`) until Hub has every record this ledger holds of the session, so no late record of the command can follow.
+Hub then frees the session in every outcome. After `unknown` the operation keeps reading `recovery-required`, now with the message that it is not known whether it was applied and that it can no longer take effect. Freeing the session is safe for two reasons: the conditions above show that nothing applies the command any more, and Hub never authorizes a command it has a final receipt for, nor asks about it again once the session is free. The settlement waits (`replay-gap`) until Hub has every record this ledger holds of the session, so no late record of the command can follow.
 
-Settling a command as `unknown` needs a Hub that knows this settlement. An older Hub keeps the session busy. After the Hub is updated, `recover` lists the command again, and settling it with a new request id frees the session.
+You settle a command once. If the report to Hub is lost, or the Hub is too old to know this settlement, the session stays busy for now. The machine reports the settlement again by itself on its next connection, for an old Hub on the first one after its update, and that frees the session. `recover` no longer lists a settled command. One exception: a command settled as `unknown` with an older Keryx was reported without this mark. While the session still waits for it, `recover` lists it, and settling it once more with a new request id frees the session.
 
 ### Replay
 
