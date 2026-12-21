@@ -40,12 +40,15 @@ const buttons = () => Array.from(host.querySelectorAll<HTMLButtonElement>(".what
 
 test("draws one line of clauses, each a button that opens its target", async () => {
   const opened: WaitTarget[] = [];
-  await React.act(() => root.render(<WhatWaitsLine clauses={clauses} onOpen={target => opened.push(target)} />));
+  const handedClauses: string[] = [];
+  await React.act(() => root.render(<WhatWaitsLine clauses={clauses} onOpen={(target, clause) => { opened.push(target); handedClauses.push(clause.id); }} />));
   expect(line()?.getAttribute("aria-label")).toBe("Waiting on you");
   expect(buttons().map(b => b.textContent)).toEqual(["2 reviews wait for you", "1 flow is blocked", "1 session asks you"]);
   expect(line()?.textContent).toBe("2 reviews wait for you·1 flow is blocked·1 session asks you");
   for (const button of buttons()) await React.act(() => button.click());
   expect(opened).toEqual(["reviews", "flows", "sessions"]);
+  // The clause itself reaches the handler, so "blocked" and "next step" can open different filtered views.
+  expect(handedClauses).toEqual(["reviews", "flows-blocked", "sessions"]);
 });
 
 test("draws nothing when nothing waits", async () => {
