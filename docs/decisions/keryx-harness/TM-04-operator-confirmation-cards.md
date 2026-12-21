@@ -148,6 +148,8 @@ A flow completion token minted from a Desktop card is signed `desktop-card-token
 
 What a `desktop-card` proves: the ACP client that declared `operatorCards` answered "allow once" to this card's permission request, once, in the session that asked. With Keryx Desktop as the client, that is a click on Yes in the app window.
 
+Update 2026-12-21 (#1537): Desktop shows the card above the message box instead of in a dialog, and it no longer takes focus, so No is not focused in advance. The guarantees are the same: Yes takes a click or a deliberate move to it, Enter on the card does nothing, and Esc with focus inside the card declines.
+
 What it does not prove, beyond §4:
 
 - **That the client is Keryx Desktop.** `operatorCards` is a declaration. Any program that speaks ACP over the pipe can declare it and answer its own permission requests. keryx does not authenticate the client. A `desktop-card` is as strong as the process that started `keryx acp`.

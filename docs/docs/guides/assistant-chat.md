@@ -180,7 +180,7 @@ If the agent process exits, the view shows the error and a **Restart** action th
 
 ## Answer approvals
 
-An approval from the assistant chat appears as a card in the chat. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
+An approval from the assistant chat appears as a card above the chat's message box. It does not take focus: click a button, or move focus into the card, where Esc denies and Enter allows once. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
 
 A request from a project session reaches Telegram later than Desktop, because the model writes its suggested answer first. In the 0.6.11 release check this took 17 to 19 seconds. The chat's own questions and approvals are posted without that wait.
 
