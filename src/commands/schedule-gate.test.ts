@@ -1,0 +1,81 @@
+// Flow 562 (AC7): drafting a schedule with a gate. The gate is pinned into the entry the
+// operator confirms, shown on the card, refused on a digest/review or when it names the
+// project, and reachable from `keryx schedule add --gate`.
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { draftSchedule, type ScheduleRequest } from "../trigger/schedules";
+import { requestFromArgs } from "./schedule";
+
+const HOST = { backend: "cron" as const, run: async () => ({ code: 0, stdout: "", stderr: "" }) };
+let root = "";
+let aside = "";
+
+beforeEach(async () => {
+  root = await mkdtemp(path.join(tmpdir(), "keryx-schedule-gate-"));
+  aside = await mkdtemp(path.join(tmpdir(), "keryx-schedule-gate-aside-"));
+});
+afterEach(async () => {
+  await rm(root, { recursive: true, force: true });
+  await rm(aside, { recursive: true, force: true });
+});
+
+function request(extra: Partial<ScheduleRequest>): ScheduleRequest {
+  return { name: "gated", cadence: "every 4 hours", prompt: "work the items", provider: "anthropic", model: "m", ...extra };
+}
+
+describe("draftSchedule with a gate", () => {
+  test("the gate is pinned into the stored entry and named on the card", async () => {
+    const file = path.join(aside, "find-work.sh");
+    await writeFile(file, "#!/bin/sh\necho item\n", "utf8");
+    await chmod(file, 0o755);
+    const drafted = await draftSchedule(request({ gate: { command: ["/bin/sh", file], timeoutSeconds: 30, fallbackIntervalMinutes: 120 } }), { projectRoot: root, host: HOST });
+    expect(drafted.ok).toBe(true);
+    if (!drafted.ok) return;
+    const gate = (drafted.draft.entry["action"] as { gate?: Record<string, unknown> }).gate;
+    expect(gate?.["argv"]).toEqual(["/bin/sh", file]);
+    expect(gate?.["timeoutSeconds"]).toBe(30);
+    expect(gate?.["fallbackIntervalMinutes"]).toBe(120);
+    expect(Object.keys((gate?.["argPins"] as Record<string, unknown>) ?? {})).toEqual(["1"]);
+    const card = drafted.draft.card.join("\n");
+    expect(card).toContain("gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network");
+    expect(card).toContain(file);
+    expect(card).toContain("30s timeout");
+    expect(card).toContain("at most every 120 min");
+  });
+
+  test("a gate that names the project is refused at draft time", async () => {
+    const drafted = await draftSchedule(request({ gate: { command: ["/bin/sh", path.join(root, "x.sh")] } }), { projectRoot: root, host: HOST });
+    expect(drafted.ok).toBe(false);
+    if (drafted.ok) return;
+    expect(drafted.problems.some((p) => p.includes("names this project"))).toBe(true);
+  });
+
+  test("a gate on a review is refused", async () => {
+    const drafted = await draftSchedule(request({ prompt: "", review: { ref: "https://github.com/o/r/pull/1" }, gate: { command: ["/bin/sh"] } }), { projectRoot: root, host: HOST });
+    expect(drafted.ok).toBe(false);
+  });
+
+  test("no gate: the entry carries no gate field (schedules without a gate are unchanged)", async () => {
+    const drafted = await draftSchedule(request({}), { projectRoot: root, host: HOST });
+    expect(drafted.ok).toBe(true);
+    if (!drafted.ok) return;
+    expect("gate" in (drafted.draft.entry["action"] as Record<string, unknown>)).toBe(false);
+    expect(drafted.draft.card.join("\n")).not.toContain("gate (");
+  });
+});
+
+describe("keryx schedule add --gate flags", () => {
+  const base = ["--name", "g", "--every", "hourly", "--prompt", "p", "--provider", "anthropic", "--model", "m"];
+  test("--gate, --gate-arg (in order), --gate-timeout, --gate-fallback-minutes, --gate-fail-on", () => {
+    const parsed = requestFromArgs([...base, "--gate", "gh", "--gate-arg", "pr", "--gate-arg=--state=open", "--gate-timeout", "20", "--gate-fallback-minutes", "90", "--gate-fail-on", "^ERROR"]);
+    expect(parsed.gate).toEqual({ command: ["gh", "pr", "--state=open"], timeoutSeconds: 20, fallbackIntervalMinutes: 90, failOn: ["^ERROR"] });
+  });
+  test("a dashed argument in the space form is refused (it could read as --yes)", () => {
+    expect(() => requestFromArgs([...base, "--gate", "gh", "--gate-arg", "--yes"])).toThrow(/--gate-arg=--yes/);
+  });
+  test("gate options without --gate are refused", () => {
+    expect(() => requestFromArgs([...base, "--gate-arg", "x"])).toThrow(/belong to a gate/);
+  });
+});

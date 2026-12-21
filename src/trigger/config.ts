@@ -47,7 +47,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
-import type { BinaryPin } from "./granted-binary";
+import type { BinaryPin, FilePin } from "./granted-binary";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
 import { grantedToolProblems } from "./granted-tools";
@@ -136,7 +136,46 @@ export interface AgentTaskAction {
    * `keryx review run --autonomous` on one pull request. Covered by `confirmedHash`.
    */
   readonly review?: ReviewConfig;
+  /**
+   * Flow 562: an optional command run before the model turn to find work. Covered by
+   * `confirmedHash` like every other field, so editing it after confirmation refuses the
+   * run. Never on a digest or a review.
+   */
+  readonly gate?: AgentTaskGate;
 }
+
+/**
+ * Flow 562 (AC7, AC8): a schedule's gate. keryx runs it before the model turn, OUTSIDE
+ * the sandbox, as the operator, the way it runs a granted tool: `execFile` (no shell),
+ * the confirmed argv, an empty keryx-owned working directory, a timeout and an output cap.
+ * Its program is pinned like a granted binary, and every absolute-path argument naming a
+ * file is pinned too, so swapping the script it runs refuses the run (`grants-changed`).
+ */
+export interface AgentTaskGate {
+  /** `argv[0]` is the program's absolute path; the rest are its arguments, passed verbatim. */
+  readonly argv: readonly string[];
+  /** The pin of `argv[0]` (and of its interpreter when it is a `#!` script). */
+  readonly pin: BinaryPin;
+  /** Per argument index (as a string), the pin of the file that argument names. */
+  readonly argPins?: Readonly<Record<string, FilePin>>;
+  /** Wall-clock limit for one gate run. Default {@link DEFAULT_GATE_TIMEOUT_SECONDS}. */
+  readonly timeoutSeconds?: number;
+  /** A failed gate falls back to one full run at most once per this many minutes. Default {@link DEFAULT_GATE_FALLBACK_MINUTES}. */
+  readonly fallbackIntervalMinutes?: number;
+  /** Output patterns (regular expressions) that make an exit-0 gate a failure. */
+  readonly failOn?: readonly string[];
+}
+
+export const DEFAULT_GATE_TIMEOUT_SECONDS = 600;
+export const MAX_GATE_TIMEOUT_SECONDS = 3600;
+export const DEFAULT_GATE_FALLBACK_MINUTES = 60;
+export const MAX_GATE_FALLBACK_MINUTES = 10_080;
+/** A gate's stdout past this many bytes is a failure (`output-cap`). */
+export const GATE_MAX_STDOUT_BYTES = 64 * 1024;
+const GATE_MAX_ARGS = 32;
+const GATE_MAX_ARG_CHARS = 1000;
+const GATE_MAX_FAIL_ON = 10;
+const GATE_MAX_PATTERN_CHARS = 200;
 
 /**
  * Flow 301: `allowlist` reaches only `domains` through the loopback domain proxy —
@@ -496,6 +535,93 @@ function agentTaskProblems(raw: Record<string, unknown>): string[] {
   // Flow 389: the optional digest block, validated against this action's own grants.
   problems.push(...digestConfigProblems(raw.digest, grants !== null && typeof grants === "object" && !Array.isArray(grants) ? (grants as Record<string, unknown>) : undefined));
   problems.push(...reviewConfigProblems(raw.review, raw as { digest?: unknown }));
+  if (raw.gate !== undefined) {
+    if (raw.digest !== undefined || raw.review !== undefined) {
+      problems.push("action.gate: a gate belongs to a free-form agent task — not to a digest or a review");
+    }
+    problems.push(...gateProblems(raw.gate));
+  }
+  return problems;
+}
+
+/** True for a well-formed file pin: absolute realpath, hex sha256, optional numeric inode and mtime. */
+function filePinOk(d: unknown): boolean {
+  const f = d as { realpath?: unknown; sha256?: unknown; ino?: unknown; mtimeMs?: unknown } | null;
+  return (
+    f !== null &&
+    typeof f === "object" &&
+    typeof f.realpath === "string" &&
+    path.isAbsolute(f.realpath) &&
+    typeof f.sha256 === "string" &&
+    /^[0-9a-f]{64}$/.test(f.sha256) &&
+    (f.ino === undefined || typeof f.ino === "number") &&
+    (f.mtimeMs === undefined || typeof f.mtimeMs === "number")
+  );
+}
+
+/** True for a well-formed {@link BinaryPin}: a file pin, plus an interpreter pin with its command for a `#!` script. */
+function binaryPinOk(d: unknown): boolean {
+  const interp = (d as { interpreter?: unknown } | null)?.interpreter as { command?: unknown } | undefined;
+  return filePinOk(d) && (interp === undefined || (filePinOk(interp) && typeof interp.command === "string"));
+}
+
+/** Flow 562: every problem with an `action.gate` block; empty means valid. */
+export function gateProblems(value: unknown): string[] {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return ["action.gate: must be an object {argv, pin}"];
+  const raw = value as Record<string, unknown>;
+  const problems: string[] = [];
+  const argv = raw.argv;
+  if (!Array.isArray(argv) || argv.length === 0 || argv.length > GATE_MAX_ARGS) {
+    problems.push(`action.gate.argv: must be an array of 1-${GATE_MAX_ARGS} strings — the program's absolute path, then its arguments`);
+  } else if (!argv.every((a) => typeof a === "string" && a.length > 0 && a.length <= GATE_MAX_ARG_CHARS && !a.includes("\0"))) {
+    problems.push(`action.gate.argv: every element must be a non-empty string of at most ${GATE_MAX_ARG_CHARS} characters, with no NUL`);
+  } else if (!path.isAbsolute(argv[0] as string)) {
+    problems.push("action.gate.argv[0]: must be the program's absolute path (it is pinned when the schedule is confirmed)");
+  }
+  if (!binaryPinOk(raw.pin)) problems.push("action.gate.pin: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?, interpreter?}");
+  if (raw.argPins !== undefined) {
+    if (raw.argPins === null || typeof raw.argPins !== "object" || Array.isArray(raw.argPins)) {
+      problems.push("action.gate.argPins: must be an object mapping an argument index to a file pin");
+    } else {
+      for (const [index, pin] of Object.entries(raw.argPins as Record<string, unknown>)) {
+        const i = Number(index);
+        const arg = Array.isArray(argv) ? argv[i] : undefined;
+        if (!/^[1-9][0-9]*$/.test(index) || typeof arg !== "string" || !path.isAbsolute(arg)) {
+          problems.push(`action.gate.argPins.${index}: must name an argument (1 or more) that is an absolute path`);
+        } else if (!filePinOk(pin)) {
+          problems.push(`action.gate.argPins.${index}: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?}`);
+        }
+      }
+    }
+  }
+  const intIn = (v: unknown, lo: number, hi: number): boolean => Number.isSafeInteger(v) && (v as number) >= lo && (v as number) <= hi;
+  if (raw.timeoutSeconds !== undefined && !intIn(raw.timeoutSeconds, 1, MAX_GATE_TIMEOUT_SECONDS)) {
+    problems.push(`action.gate.timeoutSeconds: must be an integer from 1 to ${MAX_GATE_TIMEOUT_SECONDS} when present`);
+  }
+  if (raw.fallbackIntervalMinutes !== undefined && !intIn(raw.fallbackIntervalMinutes, 1, MAX_GATE_FALLBACK_MINUTES)) {
+    problems.push(`action.gate.fallbackIntervalMinutes: must be an integer from 1 to ${MAX_GATE_FALLBACK_MINUTES} when present`);
+  }
+  if (raw.failOn !== undefined) {
+    if (!Array.isArray(raw.failOn) || raw.failOn.length > GATE_MAX_FAIL_ON) {
+      problems.push(`action.gate.failOn: must be an array of at most ${GATE_MAX_FAIL_ON} patterns`);
+    } else {
+      for (const pattern of raw.failOn) {
+        if (typeof pattern !== "string" || pattern.length === 0 || pattern.length > GATE_MAX_PATTERN_CHARS) {
+          problems.push(`action.gate.failOn: every pattern must be a non-empty string of at most ${GATE_MAX_PATTERN_CHARS} characters`);
+          continue;
+        }
+        try {
+          new RegExp(pattern, "m");
+        } catch (error) {
+          problems.push(`action.gate.failOn: "${pattern}" is not a valid regular expression (${error instanceof Error ? error.message : String(error)})`);
+        }
+      }
+    }
+  }
+  const known = new Set(["argv", "pin", "argPins", "timeoutSeconds", "fallbackIntervalMinutes", "failOn"]);
+  for (const key of Object.keys(raw)) {
+    if (!known.has(key)) problems.push(`action.gate.${key}: unknown field`);
+  }
   return problems;
 }
 
@@ -556,22 +682,8 @@ function grantsProblems(grants: Record<string, unknown>): string[] {
   if (digests === null || typeof digests !== "object" || Array.isArray(digests)) {
     problems.push("action.grants.binDigests: must be an object");
   } else {
-    const filePinOk = (d: unknown): boolean => {
-      const f = d as { realpath?: unknown; sha256?: unknown; ino?: unknown; mtimeMs?: unknown } | null;
-      return (
-        f !== null &&
-        typeof f === "object" &&
-        typeof f.realpath === "string" &&
-        path.isAbsolute(f.realpath) &&
-        typeof f.sha256 === "string" &&
-        /^[0-9a-f]{64}$/.test(f.sha256) &&
-        (f.ino === undefined || typeof f.ino === "number") &&
-        (f.mtimeMs === undefined || typeof f.mtimeMs === "number")
-      );
-    };
     for (const [program, digest] of Object.entries(digests as Record<string, unknown>)) {
-      const interp = (digest as { interpreter?: unknown } | null)?.interpreter as { command?: unknown } | undefined;
-      if (!filePinOk(digest) || (interp !== undefined && (!filePinOk(interp) || typeof interp.command !== "string"))) {
+      if (!binaryPinOk(digest)) {
         problems.push(`action.grants.binDigests.${program}: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?, interpreter?}`);
       }
     }
@@ -733,6 +845,19 @@ function normalizeAgentTask(action: AgentTaskAction): AgentTaskAction {
     report: { keep: action.report?.keep ?? DEFAULT_AGENT_TASK_REPORT_KEEP },
     ...(action.digest !== undefined ? { digest: normalizeDigestConfig(action.digest) as DigestConfig } : {}),
     ...(action.review !== undefined ? { review: normalizeReviewConfig(action.review) as ReviewConfig } : {}),
+    ...(action.gate !== undefined ? { gate: normalizeGate(action.gate) } : {}),
+  };
+}
+
+/** A validated gate, copied (the stored entry is never shared with the run). Defaults are applied where it is used. */
+function normalizeGate(gate: AgentTaskGate): AgentTaskGate {
+  return {
+    argv: [...gate.argv],
+    pin: gate.pin,
+    ...(gate.argPins !== undefined ? { argPins: { ...gate.argPins } } : {}),
+    ...(gate.timeoutSeconds !== undefined ? { timeoutSeconds: gate.timeoutSeconds } : {}),
+    ...(gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: gate.fallbackIntervalMinutes } : {}),
+    ...(gate.failOn !== undefined ? { failOn: [...gate.failOn] } : {}),
   };
 }
 
