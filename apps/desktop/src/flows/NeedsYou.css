@@ -1,0 +1,16 @@
+/* The "Needs you" list above the flow lanes. */
+.needs-you {
+  flex: none; margin: var(--sp-3) var(--sp-5) 0; padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg);
+}
+.needs-you h2 { margin: 0 0 var(--sp-1); font-size: var(--fs-md); font-weight: 600; }
+.needs-you ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.needs-you-row {
+  display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; padding: var(--sp-1) var(--sp-2);
+  border: 0; border-radius: var(--r-md); background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: default;
+}
+.needs-you-row:hover { background: var(--bg-hover); }
+.needs-you-row:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }
+.needs-you-row .flow-id { color: var(--fg-muted); }
+.needs-you-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.needs-you-reason { color: var(--fg-muted); font-size: var(--fs-sm); white-space: nowrap; }
