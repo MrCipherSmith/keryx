@@ -9,6 +9,7 @@ export const id = () => randomUUID();
 /** The run a command addresses: a start-turn's own run or a run-scoped command's target; none for a session-scoped command. */
 export function commandRunId(envelope: StoredCommand["envelope"]): string | undefined { return "target" in envelope ? (envelope.target.scope === "run" ? envelope.target.runId : undefined) : envelope.runId; }
 /** Ends a run Hub itself decides is over: announces the new state, stamps terminalAt once, saves the run and frees its run capacity. */
+export const TERMINAL_RUN: ReadonlySet<RunRow["state"]> = new Set<RunRow["state"]>(["succeeded", "failed", "cancelled", "rejected", "lost"]);
 export function endRun(repo: RemoteRepository, run: RunRow, state: RunRow["state"]): void {
   run.state = state; run.version++; run.notificationVersion = (run.notificationVersion ?? 0) + 1; run.terminalAt ??= iso();
   repo.put("remote_run", run.runId, run); repo.releaseRunCapacity(run.runId);

@@ -61,6 +61,7 @@ export function createRemoteReader(store: HubStore, deps: SessionDependencies, c
         controller?.controllerLeaseId === receipt.value.lease.controllerLeaseId &&
         controller.version === receipt.value.lease.version && controller.state === "held" });
     }
+    if (suffix === "refused-events" && !p[5]) return json({ refusedEvents: row.refusedEvents ?? [] });
     if (suffix === "opening-status" && !p[5]) {
       const opening = store.remote.all<StoredCommand>("remote_command", { projectId, sessionId: row.record.sessionId }).find(command => command.envelope.kind === "create-session");
       const operation = opening && store.remote.get<OperationRecord>("remote_operation", opening.operationId);

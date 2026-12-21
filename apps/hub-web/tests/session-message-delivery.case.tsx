@@ -134,6 +134,13 @@ async function invalidateFromMachine(client: QueryClient, ...resources: ("sessio
   await act(async () => { await client.invalidateQueries({ predicate: query => matches(query.queryKey) }); });
 }
 
+test("whatever part of a session changed, its list of reports the Hub could not record is read again", () => {
+  for (const [resource, resourceId, reads] of [["session", "s", true], ["queue", "s", true], ["history", "s", true], ["config", "s", true], ["controller", "s", true], ["session", "other", false], ["run", "s", false]] as const) {
+    const batch = new InvalidationBatch(); batch.add({ type: "resource-changed", v: 2, resource, resourceId, projectId: "p", version: 1 });
+    expect(batch.take(1, "p")([1, "p", "remote", "refused-events", "s"])).toBe(reads);
+  }
+});
+
 test("Hub acceptance appears in chat before native execution and then yields to one durable message", async () => {
   const { client, history } = await sendOriginal();
   expect(await history.findByText("Accepted by Hub")).toBeVisible();

@@ -20,8 +20,10 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
     }else{
       const stored=repo.terminalEvent<import("./events").StoredRunEvent>(run.runId,run.state),event=stored?.event;
       const explicitNonadmission=(command.status==="not-applied"||command.status==="rejected")&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
+      // The machine itself reported that the run was rejected before any native start, for example a command whose card nobody allowed.
+      const neverStarted=explicitNonadmission||run.state==="rejected"&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
       if(!event){if(run.state!=="rejected"||!explicitNonadmission)return false;}
-      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!explicitNonadmission)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
+      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!neverStarted)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
     }
     launches.add(run.commandId);
   }
@@ -48,7 +50,7 @@ export function sessionHold(repo:RemoteRepository,row:SessionRow):SessionHold {
 /** Accept only deescalation after the owning local process measured actual cessation. */
 export function observeLocalCessation(repo:RemoteRepository,row:SessionRow,m:MachineRecord,event:Extract<Control["SessionEvent"],{kind:"controller-changed"}>):void {
   const previous=row.record.controller, receipt=event.receipt, lease=receipt.lease, proof=row.closedProof;
-  if (!previous || !["held","expired"].includes(previous.state) || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.epoch!==m.epoch || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || localRelease(repo,row)!=="accepted") fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
+  if (!previous || !["held","expired"].includes(previous.state) || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || localRelease(repo,row)!=="accepted") fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
   if(receipt.sessionVersion!==row.record.version+1 || lease.version!==previous.version+1 || canonicalDigest({...lease,version:previous.version,state:previous.state})!==canonicalDigest(previous) || lease.state!=="released") fail(409,"stale-reference","Local cessation cannot change controller ownership or extend authority");
   if(repo.get("remote_controller_release",lease.controllerLeaseId)||repo.get("remote_operation",lease.controllerLeaseId)||repo.get("remote_command",lease.controllerLeaseId))fail(409,"payload-conflict","Controller release provenance alias already occupied");
   repo.put("remote_controller_release",lease.controllerLeaseId,{source:"local-cessation",receipt,eventSeq:event.sessionEventSeq,closedEventSeq:proof.eventSeq,epoch:m.epoch,ledgerId:m.ledgerId,receivedAt:new Date().toISOString()} satisfies ReleasedControllerRow,{projectId:row.record.projectId,machineId:m.machineId,sessionId:row.record.sessionId});

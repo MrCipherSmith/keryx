@@ -1271,6 +1271,33 @@ test("human-confirmed execution commands preserve exact payload and run associat
   } finally { await host.dispose("test"); }
 });
 
+for (const ending of ["cancel", "plan"] as const) test(`a refused answer reports no session event and leaves the card; ${ending} then ends the waiting command's run`, async () => {
+  let calls = 0;
+  const contribution: NativeCommandContribution = { entry: { commandName: "risk", summary: "Waiting fixture", handlerId: "native.fixture.waiting",
+    inputSchema: { type: "object", additionalProperties: false, properties: {}, required: [] }, resultSchema: { type: "string", maxLength: 32768 },
+    mutationClass: "workspace", states: ["idle"], busyPolicy: "reject", confirmation: "human", availability: "available", reason: "local-fixture" },
+    async execute() { calls++; return "done"; } };
+  const { host } = await fixture([okReply], true, false, undefined, async () => true, [contribution]);
+  try {
+    const current = await host.inspect(), catalogue = await host.catalogue(), controller = { controllerLeaseId: "controller", expectedControllerVersion: 1 };
+    const invoke = (commandName: string, args: Control["CommandInvoke"]["arguments"]): Control["CommandInvoke"] => ({ expectedSessionVersion: current.version, controller, expectedConfigVersion: 1, catalogueDigest: catalogue.catalogueDigest, commandName, arguments: args, busyPolicy: "reject" });
+    const association = { mode: "ad-hoc" as const, profileConsentVersion: 1 }, request = invoke("risk", {});
+    const card = await host.apply({ kind: "command", operationId: "waiting", payloadDigest: canonicalDigest(request), actorId: "human", runId: "run-waiting", turnId: "turn-waiting", association, request });
+    if (!("confirmation" in card) || card.confirmation === null) throw new Error("missing execution card");
+    const asked = (await host.inspect()).sessionEventCursor;
+    const wrong: Control["CommandConfirmation"] = { expectedSessionVersion: current.version, controller, confirmationId: card.confirmation.confirmationId, operationDigest: "0".repeat(64), policyDigest: digest, decision: "allow-once" };
+    expect((await host.apply({ kind: "confirm-command", operationId: "wrong-answer", payloadDigest: canonicalDigest(wrong), actorId: "human", request: wrong })).status).toBe("rejected");
+    // The delivery receipt carries the refusal. As an event it would name a command no catalogue has, which Hub cannot apply.
+    expect((await host.inspect()).sessionEventCursor).toBe(asked);
+    if (ending === "cancel") expect(await host.cancel({ runId: "run-waiting", turnId: "turn-waiting", actorId: "human", request: { expectedRunVersion: 1, expectedSessionVersion: current.version, controller, reason: "not needed" } })).toMatchObject({ status: "stopped" });
+    else { const plan = invoke("plan.set", { enabled: true }); expect((await host.apply({ kind: "command", operationId: "plan-on", payloadDigest: canonicalDigest(plan), actorId: "human", request: plan })).status).toBe("applied"); }
+    const events = (await host.events({ cursor: asked })).events;
+    expect(events[0]).toMatchObject({ kind: "command-outcome", outcome: { operationId: "waiting", status: "rejected", runId: "run-waiting", turnId: "turn-waiting" } }); expect(events.at(-1)?.kind).toBe("session-state");
+    const late: Control["CommandConfirmation"] = { ...wrong, operationDigest: canonicalDigest(request) };
+    expect((await host.apply({ kind: "confirm-command", operationId: "late-answer", payloadDigest: canonicalDigest(late), actorId: "human", request: late })).status).toBe("rejected"); expect(calls).toBe(0);
+  } finally { await host.dispose("test"); }
+});
+
 test("actual model context tools reread each checkout's scoped canonical cache on subsequent turns", async () => {
   let first = "project-one-old"; let second = "project-two-old";
   const port = (read: () => string): SessionProjectReadPort => ({ source: "hub-canonical", listFlows: async () => [], readFlow: async (id) => ({ id }), readContext: async () => ({ body: read() }) });
