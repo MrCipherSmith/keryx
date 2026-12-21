@@ -98,7 +98,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const eventLog: Control["SessionEvent"][] = [];
   const publicHistory: Control["SessionMessage"][] = [];
   const queueItems: Control["QueueItem"][] = [];
-  const pendingQueueCount = () => queueItems.filter((item) => item.state === "queued" || item.state === "suspended").length;
+  const pendingItems = () => queueItems.filter((item) => item.state === "queued" || item.state === "suspended");
+  const pendingQueueCount = () => pendingItems().length;
   const queuedOperations = new Map<string, SessionHostOperation>();
   const queuedConfigurations = new Map<string, Control["ConfigChange"]>();
   const queuedCommands = new Map<string, Control["CommandInvoke"]>();
@@ -1505,6 +1506,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       events: structuredClone(values), cursor: values.at(-1)?.sessionEventSeq ?? after, hasMore: eventLog.some((event) => event.sessionEventSeq > (values.at(-1)?.sessionEventSeq ?? after)), retainedFromCursor: eventLog[0]?.sessionEventSeq ?? 0, gap: eventLog.length > 0 && after + 1 < eventLog[0]!.sessionEventSeq }); },
     catalogue: async () => catalogue(), routingAvailability: async () => routing.availability(),
     async queue(query) { const result = page(queueItems, query); return { items: structuredClone(result.values), queueVersion: record.queueVersion, cursor: result.cursor, hasMore: result.hasMore }; },
+    async pendingQueue() { return { items: structuredClone(pendingItems()), queueVersion: record.queueVersion }; },
     apply(operation) { const result = serialized(async (releaseMutation) => {
       const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor; const receipt = await apply(operation, releaseMutation);
       if (!prior) {

@@ -155,7 +155,10 @@ export interface SessionHostPort {
   events(query?: SessionPageQuery): Promise<Control["SessionEventPage"]>;
   catalogue(): Promise<Control["CommandCatalogue"]>;
   routingAvailability(): Promise<Control["RoutingAvailability"]>;
+  /** Every item ever queued, a page at a time. Work still to be done is read with `pendingQueue`: it can lie past the first page. */
   queue(query?: SessionPageQuery): Promise<Control["QueuePage"]>;
+  /** All queued and suspended items, of which a session holds at most LIMITS.pendingSessionItems. */
+  pendingQueue(): Promise<Pick<Control["QueuePage"], "items" | "queueVersion">>;
   apply(operation: SessionHostOperation): Promise<SessionHostReceipt>;
   subscribe(afterCursor: number, sink: (event: Control["SessionEvent"]) => void): () => void;
   dispose(reason?: string): Promise<void>;

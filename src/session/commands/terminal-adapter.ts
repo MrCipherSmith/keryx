@@ -218,7 +218,7 @@ export interface TerminalSessionReads {
   readSession(sessionId: string): Promise<Control["SessionRecord"]>;
   readInventory(): Promise<{ inventoryVersion: number; checkouts: readonly { checkoutId: string; headSha: string }[] }>;
 }
-type TerminalHost = Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "queue"> & Partial<TerminalSessionReads>;
+type TerminalHost = Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "pendingQueue"> & Partial<TerminalSessionReads>;
 /**
  * The local terminal owner's authority. `work` is the operator's explicit work mode (spec 3.1: ad-hoc coding needs an explicit
  * operator work mode; Flow work pins its Flow): a workspace-class command runs as one new local run of this session under it,
@@ -296,7 +296,7 @@ export function createTerminalSessionAdapter(host: TerminalHost, authority: Term
   };
   /** The named qN item of this session's pending queue, edited or removed through the frozen queue operation under its exact versions. */
   const applyQueue = async (action: TerminalQueueAction) => {
-    const current = await host.inspect(); const page = await host.queue();
+    const current = await host.inspect(); const page = await host.pendingQueue();
     // One numbering for both actions: the queued items and, since it can be removed (host.ts remove-queue), a suspended configuration change.
     // Any other suspended item is reauthorized, so it has no number here; an edit that names a configuration change is refused by the host.
     const reachable = (entry: Control["QueueItem"]) => entry.state === "queued" || (entry.state === "suspended" && entry.kind === "config");

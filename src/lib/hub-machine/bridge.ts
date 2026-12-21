@@ -723,7 +723,7 @@ export class MachineBridge {
             const application = await this.connection!.authorization(command.commandId, { commandDigest: command.commandDigest, policyDigest: profile.policyDigest, target: { scope: 'run', sessionId, runId: command.runId, turnId: command.turnId, expectedSessionVersion: command.expectedSessionVersion, expectedRunVersion: command.expectedRunVersion }, controller: command.controller }, command.authorizedBy);
             this.ledger!.markStarting(e.hubId, command.commandId, this.daemonId);
             const publishStart = () => { this.runEvent(command.runId, { kind: 'state', state: 'received', reasonCode: 'none' }); this.runEvent(command.runId, { kind: 'state', state: 'starting', reasonCode: 'none' }); };
-            const queued = (await hosted.host.queue()).items.find(item => item.operationId === req.messageId && item.state === 'queued');
+            const queued = (await hosted.host.pendingQueue()).items.find(item => item.operationId === req.messageId && item.state === 'queued');
             let result;
             if (queued) {
                 const original = this.ledger!.operation(req.messageId, sessionId);
@@ -775,7 +775,7 @@ export class MachineBridge {
                 body: unknown;
             } | undefined;
             if (command.kind === 'reauthorize-queue') {
-                const item = (await hosted.host.queue()).items.find(item => item.queueItemId === command.body.queueItemId && item.operationId === command.body.originalOperationId && item.state === 'suspended');
+                const item = (await hosted.host.pendingQueue()).items.find(item => item.queueItemId === command.body.queueItemId && item.operationId === command.body.originalOperationId && item.state === 'suspended');
                 const source = item && this.ledger!.operation(item.operationId, sessionId);
                 if (!item || !source)
                     throw new MachineError('recovery-required');
@@ -799,7 +799,7 @@ export class MachineBridge {
                 this.runs.set(target.runId, { command: { sessionId, runId: target.runId, turnId: target.turnId, projectId: command.projectId, checkoutId: command.checkoutId, commandDigest: command.commandDigest, association }, hosted, operationId, logBytes: 0, poolNonce: slot.nonce });
             }
             const application = await this.connection!.authorization(command.commandId, { commandDigest: command.commandDigest, policyDigest: profile.policyDigest, target: command.target, controller: op.request.controller }, command.authorizedBy);
-            const queuedWork = op.kind === 'config' || op.kind === 'command' ? (await hosted.host.queue()).items.find(item => item.operationId === operationId && item.kind === (op.kind === 'config' ? 'config' : 'command') && item.state === 'queued') : undefined;
+            const queuedWork = op.kind === 'config' || op.kind === 'command' ? (await hosted.host.pendingQueue()).items.find(item => item.operationId === operationId && item.kind === (op.kind === 'config' ? 'config' : 'command') && item.state === 'queued') : undefined;
             const originalWork = queuedWork ? this.ledger!.operation(operationId, sessionId) : null;
             if (queuedWork) {
                 const original = originalWork && validateControl(op.kind === 'config' ? 'ConfigChange' : 'CommandInvoke', originalWork.body);
