@@ -212,6 +212,11 @@ export interface ProviderReplayItem {
    * stored before the field existed.
    */
   producer?: { provider: string; model: string };
+  /**
+   * What the item was written after, set for a model whose thinking is tied to it
+   * (`bound-thinking.ts`): a digest of everything before it, and of the thinking block before it.
+   */
+  boundTo?: { prefix: string; previous?: string };
 }
 
 /**

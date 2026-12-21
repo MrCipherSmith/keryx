@@ -3,6 +3,7 @@
 // `stream` builds the request with it, collects the round's replay item with it, and
 // `describe` reports from it. Pure.
 import type { ModelCapabilityProfile } from "../../routing/model-capability";
+import { bindThinking, replayItemsByData, type ThinkingBinding } from "../bound-thinking";
 import type { NormalizedMessage, ProviderReplayItem } from "../types";
 
 /** The operator's own `reasoning` config of a custom provider (`CustomCompatProvider.reasoning`, `src/lib/provider-config.ts`). */
@@ -142,6 +143,28 @@ export function resolveAssistantReplay(
   return item !== undefined && isNonEmpty(item.data) ? { content: message.content, extra: { [field]: item.data } } : plain;
 }
 
+/**
+ * For a model whose thinking is bound to what stood before it: `wire` without the
+ * `reasoning_details` that no longer fit, and what the reply's own will be bound to.
+ */
+export function boundReasoningDetails(
+  wire: readonly Record<string, unknown>[],
+  source: readonly NormalizedMessage[],
+  tools: readonly unknown[] | undefined,
+): { messages: Record<string, unknown>[]; next: ThinkingBinding } {
+  const items = replayItemsByData(source);
+  const parts = wire.map((message) => {
+    const { reasoning_details: details, ...rest } = message;
+    const item = details === undefined ? undefined : items.get(details);
+    return { message, item, rest };
+  });
+  const { sendable, next } = bindThinking(
+    { tools },
+    parts.map(({ item, rest }) => ({ thinking: item === undefined ? [] : [item], rest })),
+  );
+  return { messages: parts.map(({ message, item, rest }) => (item === undefined || sendable.has(item) ? message : rest)), next };
+}
+
 // --- Merging streamed `reasoning_details` ---------------------------------------
 
 type DetailBlock = Record<string, unknown>;
@@ -209,6 +232,8 @@ export class CompatReplayCollector {
   constructor(
     private readonly reasoning: CompatReasoning,
     private readonly producer: ReplayProducer,
+    /** What the round's reasoning is written after, for a model that checks it. */
+    private readonly boundTo?: ThinkingBinding,
   ) {}
 
   /** `delta.reasoning` / `delta.reasoning_content`, before any tag stripping. */
@@ -258,6 +283,7 @@ export class CompatReplayCollector {
       kind: ECHO_FIELD[replay],
       data,
       ...(acceptsAnyProducer(this.reasoning) ? {} : { producer: this.producer }),
+      ...(this.boundTo === undefined ? {} : { boundTo: this.boundTo }),
     };
   }
 

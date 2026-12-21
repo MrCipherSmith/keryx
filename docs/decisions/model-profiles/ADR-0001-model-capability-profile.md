@@ -219,7 +219,7 @@ measurement and may be dropped.
 | P2 | Merged: [#1660](https://github.com/MrCipherSmith/keryx/pull/1660) (`95cc005d6`) |
 | P2b (OpenAI model facts) | Merged: [#1661](https://github.com/MrCipherSmith/keryx/pull/1661) (`444f39543`) |
 | P3 | Flow 550: [#1685](https://github.com/MrCipherSmith/keryx/pull/1685) |
-| P4 | Flow 563: in review |
+| P4 | Merged, #1694 |
 | P5 | Merged: [#1662](https://github.com/MrCipherSmith/keryx/pull/1662) (`792e97a96`) |
 | P6 | Dropped with the numbers (2026-12-21), see below |
 
@@ -230,6 +230,10 @@ P3 scope as built:
 
 - Native adapters kept their own clamps; P4 moved them to the profile.
 - No model has a curated `reasoning.defaultEffort`; a default comes only from the operator.
+
+Flow 564 adds the quirk `thinkingBoundToPrefix`: Claude models that refuse a thinking
+block when anything before it changed. A request to them leaves such blocks out
+(`src/harness/provider/bound-thinking.ts`).
 
 P4 scope as built:
 

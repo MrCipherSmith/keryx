@@ -61,8 +61,11 @@ exports[`resolved profile per curated family (empty store) anthropic adaptive 1`
   },
   "providerId": "anthropic",
   "quirks": {
-    "source": "unknown",
-    "value": "unknown",
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
   },
   "reasoning": {
     "clamp": {
@@ -164,8 +167,11 @@ exports[`resolved profile per curated family (empty store) anthropic budget 1`] 
   },
   "providerId": "anthropic",
   "quirks": {
-    "source": "unknown",
-    "value": "unknown",
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
   },
   "reasoning": {
     "clamp": {
@@ -275,8 +281,11 @@ exports[`resolved profile per curated family (empty store) anthropic 4-6 without
   },
   "providerId": "anthropic",
   "quirks": {
-    "source": "unknown",
-    "value": "unknown",
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
   },
   "reasoning": {
     "clamp": {
@@ -2173,8 +2182,11 @@ exports[`resolved profile per curated family (empty store) gateway anthropic ven
   },
   "providerId": "openrouter",
   "quirks": {
-    "source": "unknown",
-    "value": "unknown",
+    "pattern": "anthropic/*",
+    "source": "curated",
+    "value": {
+      "thinkingBoundToPrefix": false,
+    },
   },
   "reasoning": {
     "clamp": {
