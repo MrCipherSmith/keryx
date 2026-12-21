@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { canonicalDigest, type Control, type FrameOf } from "../../remote-control/protocol";
 import { openHubStore } from "../store";
 import { expirePendingCommands } from "./delivery";
-import type { StoredCommand } from "./model";
+import type { RunRow, SessionRow, StoredCommand } from "./model";
 import type { EventRefusal } from "./refused-events";
 import { admittedSession, appliedController, D, fixture, hubSessionPending, subscribeBrowser, success, type Fixture } from "./fixture.test-support";
 /**
@@ -151,7 +151,7 @@ test("a start whose delivery time ran out goes on when the machine reports it af
   expect(await c.run(run.runId)).toMatchObject({ state: "received" }); expect(await c.operation(run.operationId)).toMatchObject({ status: 200 });
 });
 
-test("a run step Hub cannot follow leaves the run unknown with its reason, and a contradicted end keeps the first end", async () => {
+test("a run step Hub cannot follow leaves the run unknown with its reason", async () => {
   const c = await controlled(); const run = await c.turn();
   expect(await c.emitRun(run, { kind: "state", state: "paused", reasonCode: "none" })).toMatchObject({ error: "stale-reference", acknowledged: 1 });
   expect(await c.run(run.runId)).toMatchObject({ state: "unknown", incident: "refused-run-state", lastLocalSeq: 1 });
@@ -180,6 +180,19 @@ test("a cancel that did not stop the run lets it go on to its question and its e
   const c = await controlled(); const run = await running(c);
   for (const step of ["cancelling", "waiting-approval", "running", "succeeded"]) expect(await run.state(step)).toMatchObject({ error: undefined });
   expect(await c.run(run.runId)).toMatchObject({ state: "succeeded" }); expect(await c.refused()).toEqual([]);
+});
+
+test("a machine that does not say `running` again after an answered question may still report success", async () => {
+  const c = await controlled(); const run = await running(c);
+  for (const step of ["cancelling", "waiting-approval", "succeeded"]) expect(await run.state(step)).toMatchObject({ error: undefined });
+  expect(await c.run(run.runId)).toMatchObject({ state: "succeeded" });
+});
+
+test("a run settled by its own state keeps the mark of another report that is still missing", async () => {
+  const c = await controlled(); const run = await running(c); const outcome = { kind: "approval-outcome", approvalId: "nobody-asked", decision: "deny", application: "not-applied" };
+  await c.emitRun(run, outcome); await run.state("received"); expect(await c.run(run.runId)).toMatchObject({ state: "unknown", incident: "refused-run-event" });
+  expect(await run.state("running")).toMatchObject({ error: undefined }); expect(await c.run(run.runId)).toMatchObject({ state: "running", incident: "refused-run-event" });
+  await run.state("received"); await c.emitRun(run, outcome); expect(await run.state("succeeded")).toMatchObject({ error: undefined }); expect(await c.run(run.runId)).toMatchObject({ state: "succeeded", incident: "refused-run-event" });
 });
 
 test("a run Hub could not follow is settled by its own later end, not by another native run's, and an end is never taken back", async () => {
@@ -237,9 +250,64 @@ test("a close waits for the unresolved run only, not for a command that waits on
   } finally { browser.socket.close(); }
 });
 
+test("the release a machine reported right after a waiting close applies with it", async () => {
+  const c = await controlled(); const run = await c.turn(); await c.emitRun(run, { kind: "state", state: "received", reasonCode: "none" });
+  c.peer.send("command-receipt", { commandId: run.command.commandId, hubSequence: run.command.hubSequence, sessionId: c.common.sessionId, runId: run.runId, observedRunVersion: 1, status: "admitted", errorCode: "none" });
+  await c.state({ state: "busy", activeRunId: run.runId, activeTurnId: run.turnId, nextTurnOrdinal: 2 });
+  // The lease has run out by now, which is what lets the machine's owner release it.
+  const lease = { ...(await c.read()).controller!, expiresAt: soon(-1) }; const store = openHubStore(f.dataDir);
+  store.writeTransaction((_state, repo) => { const row = repo.get<SessionRow>("remote_session", c.common.sessionId)!; row.record.controller = lease; repo.put("remote_session", c.common.sessionId, row); }); store.close();
+  expect(await c.state({ state: "closed", activeRunId: null, activeTurnId: null, controller: lease })).toMatchObject({ error: "recovery-required" });
+  const receipt = { receiptId: "released", sessionVersion: (await c.read()).version + 2, lease: { ...lease, state: "released", version: lease.version + 1 } };
+  expect(await c.emit({ kind: "controller-changed", receipt })).toMatchObject({ error: "recovery-required", acknowledged: 6 });
+  expect(await c.emitRun(run, { kind: "state", state: "rejected", reasonCode: "none" })).toMatchObject({ error: undefined });
+  expect(await c.read()).toMatchObject({ state: "closed", version: receipt.sessionVersion, sessionEventCursor: 6, controller: { state: "released", version: receipt.lease.version } });
+  expect(await c.operation(lease.controllerLeaseId)).toMatchObject({ status: 200, body: receipt });
+});
+
 test("a close also settles when the start it waited for expires undelivered", async () => {
   const c = await controlled(); const run = await c.turn(); expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" });
   const store = openHubStore(f.dataDir); store.writeTransaction((_state, repo) => { const command = repo.get<StoredCommand>("remote_command", run.command.commandId)!; delete command.deliveredAt; command.envelope.expiresAt = soon(-1); repo.put("remote_command", run.command.commandId, command); }); store.close();
   c.peer.send("heartbeat", { daemonId: "daemon-1" }); await c.peer.next("heartbeat-ack");
   expect(await c.run(run.runId)).toMatchObject({ state: "rejected" }); expect(await c.read()).toMatchObject({ state: "closed" });
+});
+
+test("a lease renewal the machine refuses while Hub's session lags behind it frees the slot", async () => {
+  const c = await controlled(); const held = (await c.read()).controller!;
+  expect(await c.state({ controller: { ...held, actorId: "someone-else" } })).toMatchObject({ error: "stale-reference" }); expect(await c.read()).toMatchObject({ state: "recovery-required", version: 2 });
+  await success(await f.call(`${c.path}/controller/renew`, { method: "POST", cookie: f.cookie, body: { expectedSessionVersion: 2, expectedControllerVersion: held.version, controllerLeaseId: held.controllerLeaseId, requestedLeaseSeconds: 60, mode: "renew" } }));
+  const command = (await c.peer.next("session-command")).payload as FrameOf<"session-command">["payload"]; expect(c.pending()).toBe(true);
+  const receipt = async (observedSessionVersion: number) => { c.peer.send("session-command-receipt", { commandId: command.commandId, hubSequence: command.hubSequence, sessionId: c.common.sessionId, observedSessionVersion, status: "rejected", receiptId: "stale-renewal", errorCode: "stale-version" }); c.peer.send("heartbeat", { daemonId: "daemon-1" }); await c.peer.next("heartbeat-ack"); };
+  // An older version than Hub's proves nothing about the session as it is now.
+  await receipt(1); expect((await c.peer.next("error")).payload).toMatchObject({ code: "stale-reference" }); expect(c.pending()).toBe(true); await receipt(3); expect(c.pending()).toBe(false);
+  expect(await c.state({ controller: held })).toMatchObject({ error: undefined }); expect(await c.read()).toMatchObject({ state: "idle", version: 4 });
+});
+
+test("a close does not end a command the machine has admitted, whatever its card said", async () => {
+  const c = await controlled([risk]); const waiting = await c.waitingCommand(); await c.state();
+  const store = openHubStore(f.dataDir), { snapshot } = store.remote.get<RunRow>("remote_run", waiting.runId)!; store.close();
+  expect(await c.emit({ kind: "turn-admitted", runId: waiting.runId, turnId: waiting.turnId, turnOrdinal: 1, snapshot, association: adHoc })).toMatchObject({ error: undefined });
+  expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" }); expect(await c.read()).toMatchObject({ state: "recovery-required" });
+  expect((await c.run(waiting.runId)).state).not.toBe("rejected");
+});
+
+test("a close waits for a person's decision on the run and applies with it, and nothing reopens it", async () => {
+  const c = await controlled(); const run = await running(c); await c.emitRun(run, { kind: "state", state: "unknown", reasonCode: "none", nativeIdentity: run.identity });
+  expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" });
+  const { version } = await c.run(run.runId) as unknown as { version: number }, machine = `/hub/v2/machines/${c.machine.machineId}`;
+  const report = { ...c.common, runId: run.runId, turnId: run.turnId, ledgerId: "ledger-1", daemonId: "daemon-1", commandDigest: run.command.commandDigest, expectedRunVersion: version, observation: "confirmed-stopped", observedAt: new Date().toISOString() };
+  const receipt = await success<Control["ReconciliationReceipt"]>(await f.call(`${machine}/reconciliations`, { method: "POST", token: c.machine.secret, origin: null, body: report }));
+  await success(await f.call(`${machine}/resolve-run`, { method: "POST", cookie: f.cookie, body: { runId: run.runId, expectedRunVersion: version, localReconciliationId: receipt.reconciliationId, decision: "lost", reason: "absent" } }));
+  expect(await c.run(run.runId)).toMatchObject({ state: "lost" }); expect(await c.read()).toMatchObject({ state: "closed" });
+  expect(await c.emit({ kind: "message", message: { messageId: "far", sessionId: c.common.sessionId, historyCursor: 7, role: "assistant", text: "after a hole", createdAt: new Date().toISOString(), runId: null, turnId: null } })).toMatchObject({ error: "replay-gap", acknowledged: 5 });
+  expect(await c.read()).toMatchObject({ state: "closed" });
+});
+
+test("a question Hub cannot use is kept without the secret in its text", async () => {
+  const c = await controlled([risk]); const other = await c.waitingCommand(); await c.state(); const run = await c.turn();
+  const question = { kind: "approval-request", approvalId: "taken", actionFingerprint: D, policyDigest: D, expiresAt: soon(), summary: "curl -H 'Authorization: Bearer fixture-token'", localRequired: false };
+  // The question's name already belongs to another run, so the store itself refuses it.
+  expect(await c.emitRun(other, question)).toMatchObject({ error: undefined }); expect(await c.emitRun(run, question)).toMatchObject({ error: "stale-reference", acknowledged: 1 });
+  const { events } = await success<{ events: Array<{ summary?: string }> }>(await f.call(`/hub/v2/projects/${f.project.id}/runs/${run.runId}/events?after=0`, { cookie: f.cookie }));
+  expect(events).toMatchObject([{ summary: "curl -H 'Authorization: Bearer [REDACTED]'" }]);
 });

@@ -727,6 +727,9 @@ export class MachineBridge {
                 applied = result.value.status === 'stopped';
                 // The run already ended with a known outcome before the stop applied (its session moved on): too late to cancel, nothing to recover.
                 const ended = this.runs.get(command.runId)?.terminal;
+                // A refused cancel stopped nothing: the run goes on and reports its states again.
+                if (run && !ended && result.value.status === 'rejected')
+                    run.cancelling = false;
                 finishedFirst = (result.value.status === 'too-late' || result.value.status === 'rejected') && ended !== undefined && ended.outcome !== 'unknown';
             }
             const receipt: FrameOf<'command-receipt'>['payload'] = { commandId: command.commandId, hubSequence: command.hubSequence, sessionId, runId: command.runId, status: applied ? 'applied' : 'not-applied', observedRunVersion: command.expectedRunVersion, errorCode: applied ? 'none' : command.kind === 'answer-approval' ? 'approval-not-applied' : finishedFirst ? 'stale-reference' : 'recovery-required' };

@@ -15,9 +15,9 @@ export type EventRefusal = { runId?: string; seq: number; kind: string; code: st
 export type Ingested = { seq: number; error?: string } | { seq?: undefined; error: string };
 type Reason = Pick<EventRefusal, "code" | "message">;
 const LISTED_REFUSALS = 20;
-const REFUSED_RUN_EVENT = "refused-run-event";
-/** The run is unknown only because Hub could not follow one of its own states, so a later state of the same native run says where it is. */
-export const REFUSED_RUN_STATE = "refused-run-state";
+const REFUSED_RUN_EVENT = "refused-run-event", REFUSED_RUN_STATE = "refused-run-state";
+/** The run's own later state, or a person, said where it is. A fact of it that is still missing keeps its mark. */
+export function settleRefusedState(run: RunRow): void { delete run.stateRefused; if (run.incident === REFUSED_RUN_STATE) delete run.incident; }
 /** Applies in a nested transaction, so a refusal leaves nothing half-written. Overload and unexpected failures still fail the frame, which the machine resends. */
 export function refusalOf(repo: RemoteRepository, apply: () => void): Reason | undefined {
   try { repo.atomic(apply); return undefined; }
@@ -65,7 +65,8 @@ export function keepRefusedSessionEvent(repo: RemoteRepository, m: MachineRecord
     if (queued?.sessionId === event.sessionId && queued.item.state === "queued" && !queued.admissionCommandId) { queued.item = { ...queued.item, state: "suspended" }; repo.put("remote_queue", queued.item.queueItemId, queued); }
   }
   // The close is a fact; only a run Hub cannot account for keeps it out of the record. It applies once that run is resolved.
-  if (event.kind === "session-state" && event.session.state === "closed" && reason.code === "recovery-required") row.waitingClose = event;
+  if (event.kind === "session-state" && event.session.state === "closed" && reason.code === "recovery-required") { row.waitingClose = event; delete row.waitingRelease; }
+  if (event.kind === "controller-changed" && row.waitingClose?.sessionEventSeq === event.sessionEventSeq - 1) row.waitingRelease = event;
   if (row.record.state !== "closed" || event.kind === "session-state") { row.record = { ...row.record, state: "recovery-required" }; delete row.closedProof; }
   storeSessionEvent(repo, m, row, event);
 }
@@ -80,8 +81,10 @@ export function storeSessionEvent(repo: RemoteRepository, m: MachineRecord, row:
 export function keepRefusedRunEvent(repo: RemoteRepository, m: MachineRecord, event: FrameOf<"run-event">["payload"], reason: Reason): void {
   const run = repo.get<RunRow>("remote_run", event.runId)!, row = repo.get<SessionRow>("remote_session", event.sessionId);
   // The cut text of a log is a gap the run already shows. Anything else is a fact this run's record misses.
-  if (event.kind !== "log") run.incident ??= REFUSED_RUN_EVENT;
-  if (event.kind === "state" && !TERMINAL_RUN.has(run.state)) { run.state = "unknown"; run.incident = REFUSED_RUN_STATE; run.version++; run.observedAt = event.observedAt; }
+  const lostState = event.kind === "state" && !TERMINAL_RUN.has(run.state);
+  if (lostState) run.incident ??= REFUSED_RUN_STATE;
+  else if (event.kind !== "log" && (run.incident === undefined || run.incident === REFUSED_RUN_STATE)) run.incident = REFUSED_RUN_EVENT;
+  if (lostState) { run.state = "unknown"; run.stateRefused = true; run.version++; run.observedAt = event.observedAt; }
   if (event.kind === "log") run.chatUsageGap = true;
   // A log chunk Hub has no room for is a gap in the page, not a stored line.
   const kept = event.kind === "log" ? { ...event, text: "" } : event.kind === "approval-request" ? { ...event, summary: redact(event.summary) } : event;

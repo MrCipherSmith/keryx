@@ -11,7 +11,7 @@ import { commandRunId, control, endRun, projectionKey, saveSession, TERMINAL_RUN
 import { redact } from "./results";
 import { addReportedUsage } from "./chat-usage";
 import type { ConfirmationRow, CommandConfirmationRow } from "./config";
-import { REFUSED_RUN_STATE, keepRefusedRunEvent, keepRefusedSessionEvent, observeRefusedAnswer, refusalOf, storeRunEvent, storeSessionEvent, type Ingested } from "./refused-events";
+import { keepRefusedRunEvent, keepRefusedSessionEvent, observeRefusedAnswer, refusalOf, settleRefusedState, storeRunEvent, storeSessionEvent, type Ingested } from "./refused-events";
 type ReceiptPayload = FrameOf<"command-receipt">["payload"] | FrameOf<"session-command-receipt">["payload"];
 /** `observe` runs with the event: what it refuses is refused as a whole. */
 export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"], observe?: () => void): Ingested {
@@ -25,11 +25,15 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
   if (refusal) keepRefusedSessionEvent(repo, m, event, refusal);
   return { seq: event.sessionEventSeq, ...(refusal ? { error: refusal.code } : {}) };
 }
-/** Applies a close Hub could not record while a run of the session was unresolved. True when it did. */
+/** Applies a close Hub could not record while a run of the session was unresolved, and the release it proves. True when it did. */
 export function settleWaitingClose(repo: RemoteRepository, m: MachineRecord, sessionId: string): boolean {
   const row = repo.get<SessionRow>("remote_session", sessionId), waiting = row?.waitingClose;
   if (!row || !waiting || row.record.machineId !== m.machineId) return false;
-  return refusalOf(repo, () => { applySessionEvent(repo, m, row, { ...waiting, sessionEventSeq: row.record.sessionEventCursor }); saveSession(repo, row); }) === undefined;
+  const cursor = row.record.sessionEventCursor, release = row.waitingRelease;
+  // The release is proved by the exact event before it, so then the close is applied at its own place, not at the current one.
+  if (release && refusalOf(repo, () => { for (const event of [waiting, release]) { applySessionEvent(repo, m, row, event); row.record.sessionEventCursor = event.sessionEventSeq; } row.record.sessionEventCursor = cursor; saveSession(repo, row); }) === undefined) return true;
+  const fresh = repo.get<SessionRow>("remote_session", sessionId)!;
+  return refusalOf(repo, () => { applySessionEvent(repo, m, fresh, { ...waiting, sessionEventSeq: cursor }); saveSession(repo, fresh); }) === undefined;
 }
 function applySessionEvent(repo: RemoteRepository, m: MachineRecord, row: SessionRow, event: Control["SessionEvent"]): void {
   if (event.kind === "session-state") {
@@ -46,7 +50,7 @@ function applySessionEvent(repo: RemoteRepository, m: MachineRecord, row: Sessio
     if (next.version < row.record.version) fail(409, "stale-version", "Applied machine projection regressed");
     if (next.workspaceBaseline === "0".repeat(64) && next.state !== "opening") fail(409, "workspace-conflict", "Measured baseline required for ready session");
     if(next.state==='closed')row.closedProof={eventSeq:event.sessionEventSeq,epoch:m.epoch,ledgerId:m.ledgerId,receivedAt:new Date().toISOString()};else delete row.closedProof;
-    delete row.waitingClose;
+    delete row.waitingClose; delete row.waitingRelease;
     // The machine's own applied projection supersedes Hub's overlay of a human lost resolution, except one that agrees with it: a crashed
     // session the restarted machine re-hosted stays recovery-required without the lost run (a controller change may precede its resume).
     row.record = { ...next, sessionEventCursor: event.sessionEventSeq }; row.baselineVerified = next.state !== "opening";
@@ -198,9 +202,10 @@ function resolveEventOperation(repo: RemoteRepository, machineId: string, projec
   return operation;
 }
 function updateOperation(repo: RemoteRepository, operationId: string, response: unknown) { const operation = repo.get<OperationRecord>("remote_operation", operationId); if (!operation) fail(409, "stale-reference", "Operation not owned by Hub"); operation.response = response; operation.status=200; delete operation.deliveryFailure; repo.put("remote_operation", operationId, operation, { projectId: operation.projectId, sessionId: operation.sessionId }); }
-// A cancel the host refused, or that came too late, moves nothing: the run goes on from `cancelling` as from the state before it.
+// A cancel the host refused, or that came too late, moves nothing: the run goes on from `cancelling` as from the state before it. Such a
+// machine does not report `running` again after an answered question, so a waiting run may also be reported as succeeded.
 const transitions: Record<RunRow["state"], Set<RunRow["state"]>> = {
-  dispatching: new Set(["received", "rejected", "unknown"]), received: new Set(["starting", "rejected", "unknown"]), starting: new Set(["running", "failed", "unknown"]), running: new Set(["waiting-approval", "paused", "cancelling", "succeeded", "failed", "unknown"]), "waiting-approval": new Set(["running", "paused", "cancelling", "failed", "unknown"]), paused: new Set(["running", "cancelling", "failed", "unknown"]), cancelling: new Set(["cancelled", "running", "waiting-approval", "paused", "succeeded", "failed", "unknown"]), unknown: new Set(), succeeded: new Set(), failed: new Set(), cancelled: new Set(), rejected: new Set(), lost: new Set(),
+  dispatching: new Set(["received", "rejected", "unknown"]), received: new Set(["starting", "rejected", "unknown"]), starting: new Set(["running", "failed", "unknown"]), running: new Set(["waiting-approval", "paused", "cancelling", "succeeded", "failed", "unknown"]), "waiting-approval": new Set(["running", "paused", "cancelling", "succeeded", "failed", "unknown"]), paused: new Set(["running", "cancelling", "succeeded", "failed", "unknown"]), cancelling: new Set(["cancelled", "running", "waiting-approval", "paused", "succeeded", "failed", "unknown"]), unknown: new Set(), succeeded: new Set(), failed: new Set(), cancelled: new Set(), rejected: new Set(), lost: new Set(),
 };
 /**
  * Hub calls a delivered start unknown when its delivery time ran out unanswered. The machine's first word on that run is the missing
@@ -209,7 +214,7 @@ const transitions: Record<RunRow["state"], Set<RunRow["state"]>> = {
  */
 function observedState(repo: RemoteRepository, run: RunRow, event: Extract<FrameOf<"run-event">["payload"], { kind: "state" }>): RunRow["state"] {
   if (run.state !== "unknown") return run.state;
-  if (run.incident === REFUSED_RUN_STATE && run.nativeIdentity && canonicalDigest(event.nativeIdentity) === canonicalDigest(run.nativeIdentity)) { delete run.incident; return "running"; }
+  if (run.stateRefused && run.nativeIdentity && canonicalDigest(event.nativeIdentity) === canonicalDigest(run.nativeIdentity)) { settleRefusedState(run); return "running"; }
   if (run.lastLocalSeq !== 0) return run.state;
   const command = repo.get<StoredCommand>("remote_command", run.commandId), operation = command && repo.get<OperationRecord>("remote_operation", command.operationId);
   if (command?.status === "unknown") { command.status = "received"; repo.put("remote_command", run.commandId, command); }
@@ -360,8 +365,10 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
   if (knownNonApplication(p) && command.status !== "admitted" && command.status !== "applied") {
     const row = repo.get<SessionRow>("remote_session", targetSession);
     if (row?.pending?.commandId === p.commandId) {
+      // After a projection Hub could not record, the machine is ahead of Hub until its next one. Its refusal still applied nothing.
+      const lagging = row.record.state === "recovery-required" && row.refusedEvents?.some((refusal) => refusal.kind === "session-state");
       if (row.record.machineId !== machine.machineId || row.record.projectId !== command.projectId
-        || (frame.type === "session-command-receipt" && frame.payload.observedSessionVersion !== row.record.version)) fail(409, "stale-reference", "Rejection requires the same applied session projection");
+        || (frame.type === "session-command-receipt" && frame.payload.observedSessionVersion !== row.record.version && !(lagging && frame.payload.observedSessionVersion > row.record.version))) fail(409, "stale-reference", "Rejection requires the same applied session projection");
       delete row.pending; delete row.pendingController; saveSession(repo, row);
       if (frame.type === "session-command-receipt") failRejectedDelivery(repo, command, frame.payload);
     }

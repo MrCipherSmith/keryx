@@ -1132,7 +1132,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
           if (active !== undefined || !authorized(operation) || opened.lease.checkLost()) throw new SessionHostError("lifecycle-source-authority-changed");
           const verified = await options.workspace.verify(record.workspaceBaseline); if (!verified.ok) throw new SessionHostError("workspace-conflict");
           if (!(await closeSessionServices())) { record.state = "recovery-required"; state(); fenceLease(); throw new SessionHostError("recovery-required"); }
-          syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease); withdrawExecutions(); record.state = "closed"; state(); return structuredClone(record);
+          syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease); withdrawCards(); record.state = "closed"; state(); return structuredClone(record);
         },
         forkNative: async (input) => {
           const args = request.arguments;

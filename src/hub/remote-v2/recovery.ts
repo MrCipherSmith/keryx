@@ -4,6 +4,7 @@ import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
 import type { HumanAuthority, MachineRecord, OperationRecord, QueueRow, RunRow, SessionRow } from "./model";
 import { control, endRun, id, iso, saveSession, scoped, version } from "./guards";
+import { settleRefusedState } from "./refused-events";
 export type ReconciliationRow = { report: Control["ReconciliationReport"]; receipt: Control["ReconciliationReceipt"] };
 /**
  * A crashed session whose only uncertain run a human resolved lost. Hub then delivers a resume although it holds no verified baseline:
@@ -36,7 +37,7 @@ export function resolveRun(state: HubState, repo: RemoteRepository, authority: H
   if (!receipt || !report || receipt.machineId !== machine.machineId || receipt.ledgerId !== machine.ledgerId || receipt.runId !== run.runId || receipt.sessionId !== run.sessionId || receipt.turnId !== run.turnId || receipt.checkoutId !== run.checkoutId || receipt.projectId !== run.projectId || receipt.expectedRunVersion !== run.version || receipt.reportDigest !== canonicalDigest(report) || Date.now() - Date.parse(receipt.receivedAt) > 30000 || report.commandDigest !== run.commandDigest || receipt.observation === "unknown") fail(409, "recovery-required", "Matching fresh local reconciliation required");
   if (run.state !== "unknown") fail(409, "stale-reference", "Only uncertain runs may be resolved");
   if (body.decision === "lost" && receipt.observation !== "confirmed-stopped") fail(409, "recovery-required", "Locally confirmed absence required for lost resolution");
-  run.reconciliationId = receipt.reconciliationId; run.observedAt = report.observedAt;
+  run.reconciliationId = receipt.reconciliationId; run.observedAt = report.observedAt; settleRefusedState(run);
   const lost = receipt.observation !== "owned-running";
   if (lost) endRun(repo, run, "lost");
   else {

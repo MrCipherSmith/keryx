@@ -1,14 +1,17 @@
 import {expect,test} from 'bun:test';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {bridgeHarness,gated,wait,type Machine,type MachineOptions,type Session} from './bridge.test-support';
+import path from 'node:path';
+import {bridgeHarness,gated,newFilePatch,wait,type Machine,type MachineOptions,type Session} from './bridge.test-support';
 import {success} from '../../hub/remote-v2/fixture.test-support';
 import {openHubStore} from '../../hub/store';
 import {expirePendingCommands} from '../../hub/remote-v2/delivery';
-import {okReply} from '../../commands/agent.test-helpers';
+import {callRound,okReply} from '../../commands/agent.test-helpers';
 import type {Control} from '../../remote-control/protocol';
 import type {NativeCommandContribution} from '../../session/commands/handlers';
 import type {MachineBridge} from './bridge';
+import {MachineExecutionPool} from './pool';
+import {currentProcessIdentity} from './process-identity';
 
 /**
  * One session event the Hub refuses used to stop that session's stream for good and, after one dropped connection, to keep the whole
@@ -27,7 +30,7 @@ const risk:NativeCommandContribution={entry:{commandName:'risk',summary:'Fixture
  resultSchema:{type:'string',maxLength:32768},mutationClass:'workspace',states:['idle'],busyPolicy:'reject',confirmation:'human',availability:'available',reason:'explicit-test-fixture'},async execute(){executed++;return 'done';}};
 /** The bridge fields these tests watch or interrupt; nothing under test is replaced. */
 type CommandFrame={payload:{commandId:string;kind:string;expiresAt:string;target?:{runId?:string}}};
-type Inside={command(frame:CommandFrame):Promise<void>;ready:boolean;connection:{socket:WebSocket;authorization(...args:unknown[]):Promise<unknown>};ledger:{appendEvent(stream:string,payload:(seq:number)=>unknown):number};flushOutbox():void};
+type Inside={hosted:Map<string,{host:{cancel(input:{request:{expectedSessionVersion:number}}):Promise<{status:string}>}}>;command(frame:CommandFrame):Promise<void>;ready:boolean;connection:{socket:WebSocket;authorization(...args:unknown[]):Promise<unknown>};ledger:{appendEvent(stream:string,payload:(seq:number)=>unknown):number;recordDaemon(daemon:object):void};flushOutbox():void};
 const inside=(bridge:MachineBridge)=>bridge as unknown as Inside;
 const machine=(options:MachineOptions={})=>h.machine({base,checkouts:2,scripts:Array.from({length:8},()=>okReply),...options});
 const slot=(s:Session)=>h.hubState(db=>(JSON.parse(db.query<{body:string},[string]>('SELECT body FROM remote_session WHERE id=?').get(s.sessionId)!.body) as {pending?:{kind:string}}).pending?.kind??null);
@@ -139,10 +142,13 @@ test('a machine stuck on a refused card answer comes back without an edit of its
  expect(await s.read()).toMatchObject({state:'idle',sessionEventCursor:outcome+1});await runTurn(other,otherLease,'The healthy session works again');
 });
 
+async function closedByOlderHost(m:Machine,s:Session){
+ const record=await s.read();
+ inside(m.bridge).ledger.appendEvent(`session:${s.sessionId}`,seq=>({sessionId:s.sessionId,projectId:s.projectId,checkoutId:'checkout',sessionEventSeq:seq,observedAt:new Date().toISOString(),kind:'session-state',session:{...record,version:record.version+1,state:'closed',sessionEventCursor:seq}}));
+}
 test('a machine stuck on a closed source session comes back, and the Hub ends the run that waited',async()=>{
  const m=await machine({contributions:[risk]});const [s,other]=[m.session,m.sessions[1]!];const lease=await claimed(s);const otherLease=await claimed(other);const {runId}=await waitingCommand(s,lease);
- const record=await s.read(),stream=`session:${s.sessionId}`;
- inside(m.bridge).ledger.appendEvent(stream,seq=>({sessionId:s.sessionId,projectId:s.projectId,checkoutId:'checkout',sessionEventSeq:seq,observedAt:new Date().toISOString(),kind:'session-state',session:{...record,version:record.version+1,state:'closed',sessionEventCursor:seq}}));
+ await closedByOlderHost(m,s);
  await reconnect(m.bridge);
  expect((await s.read()).state).toBe('closed');await commandEnded(m,s,runId);await runTurn(other,otherLease,'The healthy session works again');
 });
@@ -201,4 +207,33 @@ test('the card of a queued change ends with the session, so it cannot be allowed
  expect(await wait(()=>s.operation<{status:string}>(operationId),v=>v.status==='rejected')).toMatchObject({status:'rejected'});expect((await s.read()).config.routing.enabled).toBe(false);
  expect((await s.queue()).items.filter(i=>i.operationId===operationId)).toHaveLength(1);
  await runTurn(s,lease,'The session goes on');await reconnect(m.bridge);await runTurn(other,otherLease,'So does the other one');expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+});
+
+test('a run whose cancel the host refused answers its question and ends as it really ended',async()=>{
+ const m=await machine({checkouts:1,scripts:[callRound('p','apply_patch',newFilePatch('a.txt','x')),okReply,okReply]});const s=m.session;const lease=await claimed(s);
+ const release=gated(m.provider);const turn=await settled<Control['TurnReceipt']>(()=>s.message(lease,'Create a.txt'));const runId=turn.runId!;await s.waitRun(runId,run=>run.state==='running');await free(s);
+ // The session moved on between the Hub's grant and the host's check, so the host sees an old version and refuses.
+ const {host}=inside(m.bridge).hosted.get(s.sessionId)!;const cancel=host.cancel;let refused:string|undefined;
+ host.cancel=async input=>{host.cancel=cancel;const result=await cancel({...input,request:{...input.request,expectedSessionVersion:input.request.expectedSessionVersion-1}});refused=result.status;return result;};
+ await success(await s.cancel(lease,runId));await wait(()=>commands('cancel-run'),all=>all.some(c=>c.receipt!==undefined));expect(refused).toBe('rejected');
+ release();const question=await s.approval(runId);await s.waitRun(runId,run=>run.state==='waiting-approval');await success(await s.answer(lease,runId,question,'allow-once'));
+ const run=await s.waitRun(runId,run=>run.state==='succeeded'&&run.result!==undefined);expect(run).not.toHaveProperty('incident');
+ expect((await s.events(runId)).flatMap(event=>event.kind==='state'?[event.state]:[])).toEqual(['received','starting','running','cancelling','waiting-approval','running','succeeded']);
+ await free(s);await runTurn(s,lease,'A turn after that');await reconnect(m.bridge);expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+});
+
+test('/new ends the card of a configuration change in the session it leaves',async()=>{
+ const m=await machine({checkouts:1});const s=m.session;const lease=await claimed(s);const {operationId,card}=await configCard(s,lease);
+ await settled(()=>s.invoke(lease,'new'));await wait(s.read,v=>v.state==='closed');expect(await wait(()=>s.operation<{status:string}>(operationId),v=>v.status!=='confirmation-required')).toMatchObject({status:'rejected'});
+ const c=await s.read();await s.post('/config/confirm',{expectedSessionVersion:c.version,controller:s.binding(lease),confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision:'allow-once'});await free(s);
+ expect(await s.read()).toMatchObject({state:'closed',config:{routing:{enabled:false}}});await reconnect(m.bridge);expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+});
+
+for(const gone of [true,false])test(`the slot another serve holds for an ended run is ${gone?'freed once that process is gone':'kept while that process may still live'}`,async()=>{
+ const m=await machine({checkouts:1,contributions:[risk]});const s=m.session;const lease=await claimed(s);const {runId}=await waitingCommand(s,lease);
+ // The slot belongs to an earlier daemon of this installation, as after a restart of `keryx serve`.
+ const live=currentProcessIdentity();inside(m.bridge).ledger.recordDaemon({daemonId:'earlier-serve',lockNonce:'earlier-lock',pid:live.pid,pgid:live.pgid,startedAt:gone?`${live.startedAt}-other`:live.startedAt});
+ await closedByOlderHost(m,s);await reconnect(m.bridge);await commandEnded(m,s,runId);
+ const pool=new MachineExecutionPool(path.join(m.state.configDir,'hub-machines','executions.sqlite'));pool.claim({hubId:m.state.hubId,runId,daemonId:'earlier-serve',limit:1});pool.close();expect(await h.poolRows(m.state)).toBe(1);
+ await reconnect(m.bridge);expect(await h.poolRows(m.state)).toBe(gone?0:1);
 });
