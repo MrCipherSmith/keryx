@@ -4,6 +4,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import type { Root } from "react-dom/client";
 import type { PermissionRequest, ToolKind } from "../acp/types";
 import { CHILD_PERMISSION } from "./childChannel.fixture";
+import { ENTER_GUARD_MS } from "./enterGuard";
 import { registerDom, unregisterDom } from "../test/dom";
 
 let root: Root;
@@ -11,13 +12,16 @@ let host: HTMLElement;
 let act: (fn: () => void | Promise<void>) => Promise<void>;
 let React: typeof import("react");
 let PermissionDialog: typeof import("./Approvals").PermissionDialog;
+let AskUserCard: typeof import("./Approvals").AskUserCard;
 
 beforeAll(async () => {
   registerDom();
   React = await import("react");
   const client = await import("react-dom/client");
   act = React.act as unknown as typeof act;
-  PermissionDialog = (await import("./Approvals")).PermissionDialog;
+  const approvals = await import("./Approvals");
+  PermissionDialog = approvals.PermissionDialog;
+  AskUserCard = approvals.AskUserCard;
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -75,5 +79,61 @@ for (const kind of ["other", "execute"] as const) {
 test("a managed child's request keeps its kind's wording, whatever its title says", async () => {
   await show({ ...CHILD_PERMISSION, toolCall: { ...CHILD_PERMISSION.toolCall, title: "project_session_send" } });
   expect(document.body.textContent).toContain("Allow @claude-1 to run a command?");
+  await act(() => root.render(null));
+});
+
+const ASK_OPTIONS = [{ label: "Alpha", description: "the safe one" }, { label: "Beta", description: "the quick one" }];
+
+async function openAsk(keryx: Record<string, unknown>, answers: unknown[]): Promise<HTMLInputElement[]> {
+  const req = { sessionId: "assistant-1", question: "Which way?", options: ASK_OPTIONS, _meta: { keryx } };
+  await act(() =>
+    root.render(React.createElement(AskUserCard, {
+      pending: { id: 2, sessionId: req.sessionId, req, resolve: () => {} },
+      onAnswer: (_pending, result) => answers.push(result),
+    })),
+  );
+  return Array.from(document.querySelectorAll<HTMLInputElement>('.ask-card input[type="radio"]'));
+}
+
+async function pressEnterPastGuard(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ENTER_GUARD_MS + 50));
+  await act(() => {
+    document.querySelector(".ask-card")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+}
+
+test("the arm that preselects: the recommended option opens checked and Enter answers it", async () => {
+  const answers: unknown[] = [];
+  const radios = await openAsk({ recommended: "Beta", preselected: "Beta" }, answers);
+  expect(radios).toHaveLength(2);
+  expect(radios.map((radio) => radio.checked)).toEqual([false, true]);
+  expect(document.querySelector(".ask-card")?.textContent).toContain("Recommended");
+  await pressEnterPastGuard();
+  expect(answers).toEqual([{ outcome: "answered", answers: ["Beta"] }]);
+  await act(() => root.render(null));
+});
+
+test("an arm that does not preselect: a recommended option keeps its mark and focus, nothing is checked, Enter sends nothing", async () => {
+  const answers: unknown[] = [];
+  // The journal's flag is absent in arms B, C and D; `recommended` alone never checks an option.
+  const radios = await openAsk({ recommended: "Beta" }, answers);
+  expect(radios).toHaveLength(2);
+  expect(radios.some((radio) => radio.checked)).toBe(false);
+  expect(document.querySelector(".ask-card")?.textContent).toContain("Recommended");
+  // Focus is not selection: the recommended option's input still takes the autofocus.
+  expect(radios[1]?.hasAttribute("data-autofocus")).toBe(true);
+  const answer = Array.from(document.querySelectorAll<HTMLButtonElement>(".ask-card button")).find((b) => b.textContent?.includes("Answer"));
+  expect(answer?.disabled).toBe(true);
+  await pressEnterPastGuard();
+  expect(answers).toEqual([]);
+  await act(() => root.render(null));
+});
+
+test("an irreversible ask pre-checks nothing, even when the arm marks an option preselected", async () => {
+  const answers: unknown[] = [];
+  const radios = await openAsk({ recommended: "Beta", preselected: "Beta", irreversible: true }, answers);
+  expect(radios.some((radio) => radio.checked)).toBe(false);
+  await pressEnterPastGuard();
+  expect(answers).toEqual([]);
   await act(() => root.render(null));
 });

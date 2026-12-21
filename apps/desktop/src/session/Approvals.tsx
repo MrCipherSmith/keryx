@@ -438,9 +438,11 @@ function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 
   // Free text only when keryx allows it; an older keryx without the extras and no options still needs a field.
   const allowFree = meta?.allowFreeform === true || (meta === undefined && options.length === 0);
   const irreversible = meta?.irreversible === true;
-  // An irreversible question pre-checks nothing: one stray Enter must not pick an answer.
+  // An option starts checked only when keryx says the journal's arm preselected it (`_meta.keryx.preselected`); the
+  // recommended mark and focus alone never check it, and an irreversible question pre-checks nothing.
+  const preselected = meta?.preselected;
   const [picked, setPicked] = useState<string[]>(() =>
-    !irreversible && recommended && options.some((o) => o.label === recommended) ? [recommended] : [],
+    !irreversible && preselected !== undefined && options.some((o) => o.label === preselected) ? [preselected] : [],
   );
   const [free, setFree] = useState("");
 

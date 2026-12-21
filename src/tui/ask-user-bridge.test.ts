@@ -140,6 +140,27 @@ test("a followed recommendation asks nothing more", async () => {
   expect(questions).toEqual(["Pick"]);
 });
 
+/** Pin the drawn arm: one arm gets the whole weight in `.metaproject/decisions.config.json`. */
+async function pinArm(arm: "A" | "B" | "C" | "D"): Promise<void> {
+  const arms = { A: 0, B: 0, C: 0, D: 0, [arm]: 1 };
+  await writeFile(path.join(root, ".metaproject", "decisions.config.json"), JSON.stringify({ arms }), "utf8");
+}
+
+test("Flow 562: the host receives the journal's preselected flag unchanged: arm A marks the recommended option, B, C and D mark none", async () => {
+  for (const arm of ["A", "B", "C", "D"] as const) {
+    await pinArm(arm);
+    const seen: Array<Array<{ id: string; preselected: boolean | undefined }>> = [];
+    setAskUserHost(async (request) => {
+      seen.push(request.options.map((option) => ({ id: option.id, preselected: option.preselected })));
+      return "a";
+    });
+    expect(await journaledAskUser(root)({ question: `Pick ${arm}`, options: OPTIONS })).toBe("a");
+    expect(seen).toHaveLength(1);
+    const preselectedIds = seen[0]?.filter((option) => option.preselected === true).map((option) => option.id);
+    expect(preselectedIds).toEqual(arm === "A" ? ["a"] : []);
+  }
+});
+
 /** Pin the repository salt to one that puts the first decision in (or out of) the reason subsample. */
 async function pinSalt(inSample: boolean): Promise<void> {
   for (let i = 0; i < 1000; i += 1) {
