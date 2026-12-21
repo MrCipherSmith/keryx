@@ -173,7 +173,9 @@ const unknownRuns=()=>h.hubState(db=>db.query<{n:number},[]>("SELECT count(*) n 
 
 for(const kind of ['message','workspace command'] as const)test(`a session whose ${kind} was refused after its deadline still closes, and its machine goes on`,async()=>{
  const m=await machine({contributions:[risk]});const [s,other]=[m.session,m.sessions[1]!];const lease=await claimed(s);const otherLease=await claimed(other);
- const refused=refusedTooLate(m);await settled(()=>kind==='message'?s.message(lease,'Too late'):s.invoke(lease,'risk',{},{association:adHoc}));await refused;await free(s);expect(await unknownRuns()).toBe(1);
+ const refused=refusedTooLate(m);await settled(()=>kind==='message'?s.message(lease,'Too late'):s.invoke(lease,'risk',{},{association:adHoc}));await refused;await free(s);
+ // The refusal itself ends the run Hub had given up as unknown.
+ expect(await unknownRuns()).toBe(0);
  const {operationId}=await close(s,lease);await wait(s.read,v=>v.state==='closed');expect(await wait(()=>s.operation<{status:string}>(operationId),v=>v.status==='applied')).toMatchObject({kind:'close-session'});
  expect(await unknownRuns()).toBe(0);await reconnect(m.bridge);await runTurn(other,otherLease,'The healthy session goes on');expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);expect(executed).toBe(0);
 });

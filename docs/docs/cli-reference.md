@@ -8852,11 +8852,11 @@ keryx hub machine unpair [--hub <hub-id>]
 | `--action` | Flags | What it does |
 |---|---|---|
 | `inspect` (default) | `--session` (optional) | Prints sessions, unresolved commands, recovery claims and uncertain runs as JSON, and changes nothing. Without a running `keryx serve` it prints only the unresolved commands and recovery claims from the durable ledger. |
-| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. |
+| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. Refuses while the Hub waits for the machine's answer or shows unfinished work of the session. |
 | `release-stale-daemon` | _(none)_ | Runs offline. Removes the daemon lock that a crashed `keryx serve` left, only if that daemon is proven gone. |
 | `confirm-run-absence` | `--run`, `--request-id` | Checks that a crashed run's processes are gone and reports it to the Hub. Releases nothing. |
 | `release-resolved-run` | `--run`, `--reconciliation`, `--request-id` | After a person resolved the run in the Hub, releases that run's local fences. |
-| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command a crash left unresolved, and sends the receipt to the Hub. |
+| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command whose effect is not known (after a crash, or when the machine could not tell), and sends the receipt to the Hub, which then takes changes of the session again. |
 
 Every action except `inspect` and `release-stale-daemon` needs `--request-id`, a new id you keep: repeating it returns the recorded result, and reusing it with other flags is `payload-conflict`. The pins and every refusal code are in the [recovery runbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-remote-sessions/recovery-runbook.md).
 

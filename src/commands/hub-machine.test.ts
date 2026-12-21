@@ -58,11 +58,14 @@ test('unpair refuses unresolved command and recovery reports uncertainty without
     const ledger = new MachineLedger(path.join(machineStateDir(stateDir,loadEnrollment(stateDir)!.hubId),'control.sqlite'));
     ledger.claim({ hubId: 'h', commandId: 'c', digest: 'a'.repeat(64), runId: 'r', checkoutId: 'checkout' });
     ledger.markStarting('h', 'c', 'daemon');
+    // A workspace command's row names no run; the listing still says which run it is for.
+    ledger.claim({ hubId: 'h', commandId: 'w', digest: 'b'.repeat(64), runId: null, checkoutId: 'checkout', envelope: { payload: { target: { scope: 'run', runId: 'run-w' } } } });
     ledger.close();
     await expect(hubMachineCommand(['unpair'], { stateDir, env: {}, write: () => { } })).rejects.toThrow('recovery-required');
     const logs: string[] = [];
     await hubMachineCommand(['recover'], { stateDir, write: s => logs.push(s) });
     expect(logs.join('')).toContain('unknown');
+    expect((JSON.parse(logs.join('')) as { unresolved: unknown[] }).unresolved).toMatchObject([{ commandId: 'c', runId: 'r' }, { commandId: 'w', runId: 'run-w' }]);
     expect(loadEnrollment(stateDir)).not.toBeNull();
 });
 test('hub CLI routes machine commands before ordinary Hub flags and preserves watch help', async () => {

@@ -6,7 +6,7 @@ import {authorizeLifecycle} from './lifecycle';
 import {expirePendingCommands} from "./delivery";
 import { retireRunLogs } from "./retention";
 import { admitHello, completeCursorRecovery } from "./replay";
-import { releasedControllerAlias } from "./controller-recovery";
+import { releasedControllerAlias, sessionHold } from "./controller-recovery";
 import { reconcile, resolveRun } from "./recovery";
 import { executionBinding } from "./execution";
 import { drainSessionQueue } from "./queue";
@@ -29,7 +29,7 @@ import { commandReceipt, ingestRunEvent, ingestSessionEvent, settleWaitingClose 
 import type { Ingested } from "./refused-events";
 import { resultUpload } from "./results";
 import { runCommand, sessionCommand } from "./commands";
-export type RemoteSocketData = { kind: "machine"; machineId: string; credentialDigest: string; projectScopeDigest: string; epoch: number; daemonId: string | null; lastHeartbeat: number } | { kind: "browser"; authority: HumanAuthority; request: Request; projectId: string; lastHeartbeat: number };
+export type RemoteSocketData = { kind: "machine"; machineId: string; credentialDigest: string; projectScopeDigest: string; epoch: number; daemonId: string | null; lastHeartbeat: number; asked?: { commandId: string; at: number } } | { kind: "browser"; authority: HumanAuthority; request: Request; projectId: string; lastHeartbeat: number };
 export type RemoteTransportObservation={peer:"machine"|"browser";frameBytes:number;bufferedBytes:number;result:number;closeReason:string|null};
 /** A Hub-started session a person waits on: an approval request was applied as waiting, or a machine event ended its run. */
 export type SessionTransition = { type: "approval-waiting" | "turn-finished"; projectId: string; sessionId: string };
@@ -61,6 +61,8 @@ function runTransition(repo: Pick<HubStore["remote"], "get">, before: RunRow | u
   if (event.kind === "approval-request") return repo.get<ApprovalRow>("remote_approval_projection", event.approvalId)?.status === "waiting" ? { type: "approval-waiting", ...target } : undefined;
   return event.kind === "state" && event.state !== before.state && ["succeeded", "failed", "cancelled"].includes(event.state) ? { type: "turn-finished", ...target } : undefined;
 }
+/** The pause before Hub repeats a question that got no answer: it doubles from the first to the second value. */
+const ASK_MS = 30_000, ASK_LIMIT_MS = 600_000;
 export function createRemoteControl(ports: RemotePorts) {
   const { store } = ports; let transportsClosed = false;
   const trackedTransports = new Set<ServerWebSocket<RemoteSocketData>>();
@@ -112,14 +114,23 @@ export function createRemoteControl(ports: RemotePorts) {
       // A start that was never delivered ends here; it can be what a close still waited for.
       for(const change of expired){const row=change.runId&&repo.get<SessionRow>("remote_session",change.sessionId),owner=row&&repo.get<MachineRecord>("remote_machine",row.record.machineId);if(owner)closeSettled(repo,owner,change.sessionId);}
       const deliveries: { socket: ServerWebSocket<RemoteSocketData>; command: StoredCommand; epoch: number }[] = [];
-      for (const command of repo.dispatchCommands<StoredCommand>()) {
+      for (const command of repo.dispatchCommands<StoredCommand>(iso())) {
         const socket = machines.get(command.machineId), m = repo.get<MachineRecord>("remote_machine", command.machineId);
-        if (!socket || socket.data.kind !== "machine" || !socket.data.daemonId || command.status !== "pending" || Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId) || !m || m.revoked || m.recoveryRequired || m.connectedEpoch !== m.epoch || m.inventoryEpoch !== m.epoch || !m.projectIds.includes(command.projectId)) continue;
+        if (!socket || socket.data.kind !== "machine" || !socket.data.daemonId || !m || m.revoked || m.recoveryRequired || m.connectedEpoch !== m.epoch || m.inventoryEpoch !== m.epoch || !m.projectIds.includes(command.projectId) || !socketAuthorityCurrent(m,socket.data)) continue;
         const sessionId = "target" in command.envelope ? command.envelope.target.sessionId : command.envelope.sessionId;
-        const row = repo.get<SessionRow>("remote_session", sessionId);
-        const projection = row && repo.get<import("./model").Projection>("remote_projection", canonicalDigest([m.machineId, command.projectId, command.envelope.checkoutId, row.record.agentProfileId]));
-        if (!socketAuthorityCurrent(m,socket.data) || !projection || projection.connectionEpoch !== m.epoch || projection.inventoryVersion !== m.inventoryVersion) continue;
-        if (command.deliveryEpoch === m.epoch && command.deliveredAt && Date.now() - Date.parse(command.deliveredAt) < 5000) continue;
+        if (command.status !== "pending") {
+          // One question at a time: the machine holds what it receives in a small buffer until it is ready. One it cannot answer gives way.
+          // The pause after each unanswered one bounds the copies a machine of an earlier release collects over connections that fail before it is ready.
+          const pause = command.unanswered ? Math.min(ASK_LIMIT_MS, ASK_MS * 2 ** (command.unanswered - 1)) : 0;
+          if (command.deliveryEpoch === m.epoch || (socket.data.asked && Date.now() - socket.data.asked.at < 5000) || Date.now() < Date.parse(command.deliveredAt ?? "") + pause) continue;
+          socket.data.asked = { commandId: command.envelope.commandId, at: Date.now() }; command.unanswered = (command.unanswered ?? 0) + 1;
+        } else {
+          if (Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId)) continue;
+          const row = repo.get<SessionRow>("remote_session", sessionId);
+          const projection = row && repo.get<import("./model").Projection>("remote_projection", canonicalDigest([m.machineId, command.projectId, command.envelope.checkoutId, row.record.agentProfileId]));
+          if (!projection || projection.connectionEpoch !== m.epoch || projection.inventoryVersion !== m.inventoryVersion) continue;
+          if (command.deliveryEpoch === m.epoch && command.deliveredAt && Date.now() - Date.parse(command.deliveredAt) < 5000) continue;
+        }
         command.deliveredAt = iso(); command.deliveryEpoch = m.epoch;
         repo.put("remote_command", command.envelope.commandId, command, { projectId: command.projectId, machineId: m.machineId, sessionId, seq: command.envelope.hubSequence });
         deliveries.push({ socket, command, epoch: m.epoch });
@@ -366,6 +377,11 @@ export function createRemoteControl(ports: RemotePorts) {
       const cursor = after + count;
       return json(control("RecoveryPage", { runs:runs.slice(0,count), sessions:sessions.slice(0,count), cursor, hasMore: Math.max(all.length,allSessions.length) > cursor, hubSequence: m.hubSequence }));
     }
+    if (p[2] === "sessions" && p[3] && p[4] === "hold" && p.length === 5 && request.method === "GET") {
+      const row = store.remote.get<SessionRow>("remote_session", p[3]);
+      if (!row || row.record.machineId !== m.machineId || !m.projectIds.includes(row.record.projectId)) fail(404, "not-found", "Session not found");
+      return json(sessionHold(store.remote, row));
+    }
     if (request.method !== "POST") fail(405, "method-not-allowed", "Unsupported machine method");
     const key = mutationKey(request);
     return ports.serialized(async () => store.writeTransaction((_state, repo) => {
@@ -504,6 +520,7 @@ export function createRemoteControl(ports: RemotePorts) {
         }
         if(frame.type==="hello"||frame.type==="inventory"||frame.type==="capability-page") { const m=store.remote.get<MachineRecord>("remote_machine",data.machineId);if(m)invalidateMachine(m); if(frame.type==='inventory'||frame.type==='capability-page')for(const row of store.remote.all<SessionRow>('remote_session',{machineId:data.machineId}))if(frame.type==='inventory'||row.record.projectId===frame.payload.projectId&&row.record.checkoutId===frame.payload.checkoutId&&row.record.agentProfileId===frame.payload.agentProfileId)for(const resource of ['config','command-catalogue'] as const)invalidate(row.record.projectId,resource,row.record.sessionId,row.notificationVersion??0); }
         if (frame.type === "hello" && socket.data.kind === "machine" && !socket.data.daemonId) socket.close(1008, "Local ledger recovery required");
+        if ((frame.type === "session-command-receipt" || frame.type === "command-receipt") && data.asked?.commandId === frame.payload.commandId) delete data.asked;
         if (frame.type === "session-event" || frame.type === "session-command-receipt" || frame.type === "command-receipt" || frame.type === "capability-page" || frame.type === "heartbeat") dispatch();
         if(frame.type==='command-receipt'||frame.type==='session-command-receipt'){
           const changedCommand=store.remote.get<StoredCommand>('remote_command',frame.payload.commandId);

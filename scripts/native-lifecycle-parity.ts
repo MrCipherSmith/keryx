@@ -148,9 +148,10 @@ type HubSession = ReturnType<typeof hubSession>;
  * The terminal adapter's host port backed by Hub: its typed request is delivered through Hub, and it reads the final receipt. A session
  * selection's pins come from the same Hub reads an operator client makes: the selected session's record and this machine's inventory.
  */
-function terminalHost(session: HubSession, reads: TerminalSessionReads): Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "queue"> & TerminalSessionReads {
+function terminalHost(session: HubSession, reads: TerminalSessionReads): Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "pendingQueue"> & TerminalSessionReads {
   return {
-    inspect: () => session.read(), catalogue: () => session.catalogue(), queue: () => session.queue(), ...reads,
+    inspect: () => session.read(), catalogue: () => session.catalogue(), ...reads,
+    pendingQueue: async () => { const page = await session.queue(); return { items: page.items.filter((item) => item.state === "queued" || item.state === "suspended"), queueVersion: page.queueVersion }; },
     async apply(operation) {
       if (operation.kind !== "command") throw new LifecycleParityError("terminal-operation-unsupported", operation.kind);
       const delivered = await session.deliver(operation.operationId, operation.association === undefined ? operation.request : { ...operation.request, association: operation.association });

@@ -290,3 +290,18 @@ test('an operator settlement of a crashed session command is compare-and-set on 
   expect(ledger.claimRunRecovery('settle-1','e'.repeat(64),'command-s','settle-crashed-command')).toEqual({status:'claimed'});expect(()=>ledger.claimRunRecovery('settle-1','e'.repeat(64),'command-other','settle-crashed-command')).toThrow('payload-conflict');
  }finally{ledger.close();}
 });
+
+test('an answer that leaves the effect open is listed until it is settled as lost, which may be recorded once more but never as anything else',()=>{
+ const f=file(),ledger=new MachineLedger(f);
+ try{
+  const answered=(id:string,sessionId:string,scope='session',kind='set-config')=>{ledger.claim({hubId:'hub-a',commandId:id,digest:'d'.repeat(64),runId:null,checkoutId:'checkout-a',daemonId:'daemon-a',hubSequence:0,envelope:{v:2,type:'session-command',payload:{kind,target:{scope,sessionId}}}});ledger.markStarting('hub-a',id,'daemon-a');ledger.finish('hub-a',id,'rejected',{commandId:id,status:'not-applied',receiptId:'r',errorCode:'recovery-required'});};
+  const settle=(id:string,phase:'rejected'|'lost',next:'lost'|'applied',request:string,receiptId=`settled-unknown:${id}`)=>ledger.settleCommand('hub-a',id,{phase,daemon:'daemon-a'},next,{commandId:id,status:'not-applied',receiptId,errorCode:'recovery-required'},request);
+  answered('oldest','session-old');for(let n=0;n<60;n++){answered(`later-${n}`,'session-new');settle(`later-${n}`,'rejected','lost',`settle-${n}`);}
+  expect(ledger.undecidedCommands('hub-a')).toEqual([{id:'oldest',checkout:'checkout-a',sessionId:'session-old'}]);expect(ledger.undecidedCommands('hub-a','session-new')).toEqual([]);
+  // The settlement of an older release, which Hub could not act on.
+  settle('oldest','rejected','lost','first','random-id');expect(ledger.undecidedCommands('hub-a','session-old')).toHaveLength(1);expect(()=>settle('oldest','lost','applied','second')).toThrow('payload-conflict');
+  settle('oldest','lost','lost','third');expect(ledger.undecidedCommands('hub-a')).toEqual([]);
+  // settle-crashed-command takes neither of these, so the list does not send anybody there.
+  answered('of-a-run','session-old','run','invoke-command');answered('creation','session-old','session','create-session');expect(ledger.undecidedCommands('hub-a')).toEqual([]);
+ }finally{ledger.close();}
+});

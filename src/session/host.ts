@@ -41,6 +41,14 @@ const loweredCommandErrorCode = (receipt: Control["ConfigReceipt"]): Control["Co
   receipt.status !== "rejected" ? null : refusalErrorCode(receipt.reason);
 
 export class SessionHostError extends Error { constructor(readonly code: string, options?: ErrorOptions) { super(code, options); this.name = "SessionHostError"; } }
+/** A resume that stopped before it reopened the native session: the session is exactly as it was, so its refusal names the cause. */
+class ResumeRefused extends SessionHostError {
+  readonly reason: "stale-version" | "workspace-conflict" | "busy";
+  constructor(cause: unknown) {
+    const code = cause instanceof SessionHostError ? cause.code : "resume-refused"; super(code, { cause });
+    this.reason = code === "stale-resume-pins" ? "stale-version" : code === "workspace-conflict" ? "workspace-conflict" : "busy";
+  }
+}
 function checked<K extends keyof Control>(name: K, value: unknown): Control[K] {
   const result = validateControl(name, value);
   if (!result.ok) throw new SessionHostError(`invalid-${name}`);
@@ -94,7 +102,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const eventLog: Control["SessionEvent"][] = [];
   const publicHistory: Control["SessionMessage"][] = [];
   const queueItems: Control["QueueItem"][] = [];
-  const pendingQueueCount = () => queueItems.filter((item) => item.state === "queued" || item.state === "suspended").length;
+  const pendingItems = () => queueItems.filter((item) => item.state === "queued" || item.state === "suspended");
+  const pendingQueueCount = () => pendingItems().length;
   const queuedOperations = new Map<string, SessionHostOperation>();
   const queuedConfigurations = new Map<string, Control["ConfigChange"]>();
   const queuedCommands = new Map<string, Control["CommandInvoke"]>();
@@ -357,10 +366,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /**
    * Review r7: the refusal of a guard, decided before the operation touched anything, with the code of its cause. Every guard of `apply`
-   * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close and a resume do not use it: their
-   * refusal carries no code, so Hub's fence stays. For a close that is enough, since Hub takes it out of the session's pending slot and
-   * settles it by its own receipt, and its refusal can follow a stop. For a resume it is not: Hub settles only an applied one, so a refused
-   * resume holds the slot, even one refused before it re-acquired the checkout. That is as on main and is left as it is here.
+   * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close does not use it: its refusal can
+   * follow a stop, and Hub settles it by its own receipt (closure.ts). Hub settles a resume only by a refusal that names its cause, so a
+   * resume uses it up to the moment it reopens the native session; a failure after that keeps Hub's fence.
    *
    * Review r8: Hub took the answer of a card once and takes no other, so the refusal of an answer ends the card it answers (answeredCard)
    * and the card's own refused receipt is the answer's, as for a Deny.
@@ -1057,24 +1065,31 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const resumeOwnedSession = async (request: Control["SessionResume"]): Promise<Control["SessionRecord"]> => {
     // A same-process re-open receives this process's own retained lease handle (lease.ts); unproven cessation stays fenced until explicit recovery.
     // The one exception is a re-hosted crash whose in-flight run a human resolved lost: its owned baseline is re-verified below.
-    if ((record.state === "recovery-required" && !lostResumable) || recovering) throw new SessionHostError("recovery-required");
-    if (active !== undefined || request.expectedSessionVersion !== record.version
-      || request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) throw new SessionHostError("stale-resume-pins");
-    const reacquired = options.workspace.checkoutLease?.reacquire();
+    let reacquired: boolean | undefined;
+    // An open that throws gave back the native lease it took (lease.ts openLeasedSession), so it still precedes every effect.
+    let reopened: ReturnType<typeof openLeasedSession> | undefined;
     try {
+      if ((record.state === "recovery-required" && !lostResumable) || recovering) throw new SessionHostError("recovery-required");
+      if (active !== undefined || request.expectedSessionVersion !== record.version
+        || request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) throw new SessionHostError("stale-resume-pins");
+      reacquired = options.workspace.checkoutLease?.reacquire();
       const verified = await options.workspace.verify(record.workspaceBaseline); if (!verified.ok) throw new SessionHostError("workspace-conflict");
       if (opened.lease.checkLost()) throw new SessionHostError("native-lease-lost");
-      if (opened.lease.released) {
-        const reopened = openLeasedSession({ cwd: options.cwd, resumeId: nativeId, ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }) });
-        unwatchLease(); opened = reopened; handle = reopened.handle; options.onNativeLease?.({ token: opened.lease.owner.token, nativeSessionId: handle.summary.id });
-        history.splice(0, history.length, ...reopened.history); archive.splice(0, archive.length, ...reopened.archive); archiveCursor = history.length;
-        options.runtime.bindSessionDir(handle.dir); unwatchLease = opened.lease.onLost(onLeaseLost);
-        // Close finalized the session services; the resumed owner binds fresh ones, or stays fenced.
-        try { await attachSessionServices(); } catch { lostResumable = false; record.state = "recovery-required"; state(); throw new SessionHostError("recovery-required"); }
-      }
+      if (opened.lease.released) reopened = openLeasedSession({ cwd: options.cwd, resumeId: nativeId, ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }) });
     } catch (cause) {
-      if (reacquired && opened.lease.released) options.workspace.checkoutLease?.release();
-      throw cause;
+      if (reacquired) {
+        // Not given back while the native lease is held: the attempt then left something taken, and that is no plain refusal.
+        if (!opened.lease.released) throw new SessionHostError("recovery-required", { cause });
+        options.workspace.checkoutLease?.release();
+      }
+      throw new ResumeRefused(cause);
+    }
+    if (reopened !== undefined) {
+      unwatchLease(); opened = reopened; handle = reopened.handle; options.onNativeLease?.({ token: opened.lease.owner.token, nativeSessionId: handle.summary.id });
+      history.splice(0, history.length, ...reopened.history); archive.splice(0, archive.length, ...reopened.archive); archiveCursor = history.length;
+      options.runtime.bindSessionDir(handle.dir); unwatchLease = opened.lease.onLost(onLeaseLost);
+      // Close finalized the session services; the resumed owner binds fresh ones, or stays fenced.
+      try { await attachSessionServices(); } catch { lostResumable = false; record.state = "recovery-required"; state(); throw new SessionHostError("recovery-required"); }
     }
     // The lost run is passed for good: it stays lost in history and the session continues from its re-verified baseline.
     lostRun = undefined; lostResumable = false;
@@ -1180,18 +1195,17 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /** The shared `exit` handler only reports a proven close; an unproven one is a typed refusal and the session stays fenced. */
   const closeForCommand = async (): Promise<{ status: "closed" }> => { const closed = await closeOwnedIdleSession(); if (closed.status !== "closed") throw new SessionHostError("recovery-required"); return { status: "closed" }; };
-  const keepsFence = (operation: SessionHostOperation) => operation.kind === "close-session" || operation.kind === "resume-session";
   /** Another payload under an operation id already taken: refused, and not remembered, since the id's own receipt stands. */
-  const mismatched = (operation: SessionHostOperation) => { const receipt = opReceipt(operation, "rejected", "stale-version"); return keepsFence(operation) ? receipt : refusedBeforeEffect(receipt, "payload-conflict"); };
+  const mismatched = (operation: SessionHostOperation) => { const receipt = opReceipt(operation, "rejected", "stale-version"); return operation.kind === "close-session" ? receipt : refusedBeforeEffect(receipt, "payload-conflict"); };
   const apply = async (operation: SessionHostOperation, releaseMutation: () => void = () => {}): Promise<SessionHostReceipt> => {
     const prior = receipts.get(operation.operationId);
     if (prior !== undefined) return prior.digest === operation.payloadDigest ? replayed(operation.operationId) : mismatched(operation);
     if (selecting?.operationId === operation.operationId) { releaseMutation(); return selecting.payloadDigest === operation.payloadDigest ? selecting.done : mismatched(operation); }
     if (!authorized(operation)) {
-      if (keepsFence(operation)) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+      if (operation.kind === "close-session") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
       const code = authorityRefusal(operation); return refuse(operation, code === "stale-version" ? "stale-version" : "forbidden", code);
     }
-    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return keepsFence(operation) ? remember(operation, opReceipt(operation, "rejected", "busy")) : refuse(operation, "busy");
+    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return operation.kind === "close-session" ? remember(operation, opReceipt(operation, "rejected", "busy")) : refuse(operation, "busy");
     if (opened.lease.checkLost()) { options.runtime.detachSession(); record.state = "recovery-required"; lostResumable = false; state(); }
     if (record.state === "recovery-required" && !(lostResumable && operation.kind === "resume-session")) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
     if (operation.kind === "close-session") {
@@ -1208,9 +1222,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }
     if (operation.kind === "resume-session") {
       const request = checked("SessionResume", operation.request);
-      if (active !== undefined) return remember(operation, opReceipt(operation, "rejected", "busy"));
-      if (request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) return remember(operation, opReceipt(operation, "rejected", "stale-version"));
-      try { await resumeOwnedSession(request); } catch { return remember(operation, opReceipt(operation, "rejected", "busy")); }
+      if (active !== undefined) return refuse(operation, "busy");
+      try { await resumeOwnedSession(request); }
+      catch (cause) { return cause instanceof ResumeRefused ? refuse(operation, cause.reason) : remember(operation, opReceipt(operation, "recovery-required", "recovery-required")); }
       return remember(operation, opReceipt(operation, "applied"));
     }
 
@@ -1333,13 +1347,16 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       // today only `goal` and contributed workspace commands). Any other entry is refused here, busy or idle, so no client can
       // queue a `reasoning`, `model` or routing command as a config item. The Hub's invoke route applies the same rule.
       if (entry !== undefined && !entryAdmitsBusyPolicy(entry, request.busyPolicy)) return refuse(operation, "busy");
+      let resumeRefusal: RefusalCode | undefined;
       const lifecycleInput: SessionLifecycleInput = { operationId: operation.operationId, payloadDigest: operation.payloadDigest, actorId: operation.actorId, command: request,
         source: structuredClone(record), readonlyRestriction: restriction(),
         resumeSource: async () => {
           const args = request.arguments;
           if (!authorized(operation) || request.commandName !== "sessions.resume" || !object(args) || args.sessionId !== record.sessionId) throw new SessionHostError("native-resume-binding-mismatch");
           const { sessionId: _sessionId, ...target } = args;
-          return resumeOwnedSession(checked("SessionResume", target));
+          const resume = checked("SessionResume", target);
+          try { return await resumeOwnedSession(resume); }
+          catch (cause) { if (cause instanceof ResumeRefused) resumeRefusal = guardRefusalCode(cause.reason); throw cause; }
         },
         releaseSource: async () => {
           if (active !== undefined || !authorized(operation) || opened.lease.checkLost()) throw new SessionHostError("lifecycle-source-authority-changed");
@@ -1376,7 +1393,10 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         if (active !== undefined || options.lifecycle === undefined) return refuse(operation, "busy");
         if (!opened.lease.released) syncHistory();
         const applied = await options.lifecycle.apply(lifecycleInput);
-        if (!applied.ok) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+        if (!applied.ok) {
+          const refusal = applied.refusal ?? resumeRefusal;
+          return refusal === undefined ? remember(operation, opReceipt(operation, "rejected", "forbidden")) : refuse(operation, "forbidden", refusal);
+        }
         const receipt = checked("SessionOperationReceipt", applied.value);
         const expectedKind = request.commandName === "sessions.fork" ? "fork-session" : request.commandName === "sessions.resume" ? "resume-session" : "create-session";
         if (receipt.operationId !== operation.operationId || receipt.kind !== expectedKind || receipt.sessionId !== receipt.session?.sessionId
@@ -1553,6 +1573,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       events: structuredClone(values), cursor: values.at(-1)?.sessionEventSeq ?? after, hasMore: eventLog.some((event) => event.sessionEventSeq > (values.at(-1)?.sessionEventSeq ?? after)), retainedFromCursor: eventLog[0]?.sessionEventSeq ?? 0, gap: eventLog.length > 0 && after + 1 < eventLog[0]!.sessionEventSeq }); },
     catalogue: async () => catalogue(), routingAvailability: async () => routing.availability(),
     async queue(query) { const result = page(queueItems, query); return { items: structuredClone(result.values), queueVersion: record.queueVersion, cursor: result.cursor, hasMore: result.hasMore }; },
+    async pendingQueue() { return { items: structuredClone(pendingItems()), queueVersion: record.queueVersion }; },
     apply(operation) { const result = serialized(async (releaseMutation) => {
       const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor;
       let receipt: SessionHostReceipt;
@@ -1576,7 +1597,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }); return result; },
     admitQueued(operationId, payloadDigest, authority) { return serialized((releaseMutation) => admitQueued(operationId, payloadDigest, authority, releaseMutation)); },
     nativeSessionId: () => handle.summary.id,
-    recoverExpiredIdle(target) { return serialized(async () => {
+    recoverExpiredIdle(target, refusal) { return serialized(async () => {
       const refused = (code: string) => ({ ok: false as const, error: { code, message: code } });
       const controller = record.controller;
       // Every pin is checked before any effect, so each refusal below leaves the session exactly as it was.
@@ -1587,6 +1608,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if ((controller.state !== "held" && controller.state !== "expired") || Date.parse(controller.expiresAt) > now()) return refused("controller-live");
       if (record.state !== "idle" || record.activeRunId !== null || active !== undefined || selecting !== undefined || inspections.size > 0) return refused("session-not-idle");
       if (opened.lease.released || opened.lease.checkLost()) return refused("native-lease-lost");
+      const outside = await refusal?.();
+      if (outside !== undefined) return refused(outside);
       recovering = true;
       try {
         // Expiry only selects the target. The proof is the same as dispose(): actual owned runtime cessation, measured now, and settled work.

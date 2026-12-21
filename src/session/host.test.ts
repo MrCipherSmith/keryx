@@ -1819,6 +1819,30 @@ test("sessions.resume reuses the exact owned native lease without recursive host
   } finally { await host.dispose(); }
 });
 
+test("a resume names its refusal only when it left nothing taken: not with a checkout it could not give back, and not once the native session is open again", async () => {
+  let checkoutHeld = true, services = 0; const cwd = await mkdtemp(join(tmpdir(), "keryx-native-resume-refused-")); roots.push(cwd); expect(await Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }).exited).toBe(0);
+  let baseline = digest; const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
+    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+  let selfRefusal: unknown;
+  const host = await createSessionHost({ cwd, dataDir: join(cwd, "state"), record: record(), runtime, authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true,
+    workspace: { verify: async (expected) => baseline === expected ? { ok: true, baseline } : { ok: false, reason: "workspace-conflict" } as never, checkpoint: async () => ({ ok: true, baseline }), checkoutLease: { release: () => { checkoutHeld = false; }, reacquire: () => { if (checkoutHeld) return false; checkoutHeld = true; return true; } } },
+    lifecycle: { async apply(input) { try { await input.resumeSource(); } catch (cause) { selfRefusal = cause; } return { ok: false, error: { code: "forbidden", message: "forbidden" } }; }, async list() { return { ok: true, value: [] }; }, async open(input) { return { ok: true, value: input.source }; } } });
+  const controller = { controllerLeaseId: "controller", expectedControllerVersion: 1 };
+  const pins = async () => { const row = await host.inspect(); return { expectedSessionVersion: row.version, controller, expectedHistoryVersion: row.historyVersion, expectedWorkspaceBaseline: digest }; };
+  const resume = async (operationId: string) => { const request = await pins(); return host.apply({ kind: "resume-session", operationId, payloadDigest: canonicalDigest(request), actorId: "human", request }); };
+  try {
+    // The session is open: its native lease is held, so a checkout it takes for the attempt is not given back.
+    baseline = "9".repeat(64); const plain = await resume("changed"); expect([plain.status, provenRefusal(plain)]).toEqual(["rejected", "workspace-conflict"]);
+    checkoutHeld = false; const kept = await resume("changed-and-taken"); expect([kept.status, provenRefusal(kept), checkoutHeld]).toEqual(["recovery-required", undefined, true]);
+    // The same session asked to resume itself: the lifecycle caller gives no cause, the host knows it.
+    const row = await host.inspect(), request: Control["CommandInvoke"] = { commandName: "sessions.resume", arguments: { sessionId: row.sessionId, ...await pins() }, expectedSessionVersion: row.version, expectedConfigVersion: 1, controller, catalogueDigest: (await host.catalogue()).catalogueDigest, busyPolicy: "reject" };
+    const self = await host.apply({ kind: "command", operationId: "changed-self", payloadDigest: canonicalDigest(request), actorId: "human", request }); expect(selfRefusal).toBeInstanceOf(Error); expect([self.status, provenRefusal(self)]).toEqual(["rejected", "workspace-conflict"]);
+    baseline = digest; const close: Control["SessionClose"] = { expectedSessionVersion: (await host.inspect()).version, controller, mode: "when-idle" };
+    expect((await host.apply({ kind: "close-session", operationId: "close", payloadDigest: canonicalDigest(close), actorId: "human", request: close })).status).toBe("applied"); expect(checkoutHeld).toBe(false);
+    const reopened = await resume("half-open"); expect([reopened.status, provenRefusal(reopened)]).toEqual(["recovery-required", undefined]); expect((await host.inspect()).state).toBe("recovery-required"); expect(services).toBe(2);
+  } finally { await host.dispose(); }
+}, 30000);
+
 test("goal continuation reads the admitted canonical Hub Flow without provisioning a local Flow", async () => {
   let reads = 0; const done: Script = [{ kind: "text_delta", text: "GOAL_ROUND_COMPLETE" }, { kind: "model_end" }];
   const verifier: Script = [{ kind: "text_delta", text: '{"achieved":true,"gaps":[]}' }, { kind: "model_end" }];
@@ -2513,7 +2537,7 @@ const stateFile = (root: string) => join(root, "state", "remote-sessions", "sess
 const savedState = (root: string) => JSON.parse(readFileSync(stateFile(root), "utf8")) as Record<string, unknown>;
 const routingOn: Control["SessionConfig"]["routing"] = { enabled: true, profileId: "local", candidateIds: ["scripted:m"], fallbackCandidateId: "scripted:m" };
 
-test("review r7: every guard that refuses before an effect names its cause; a refused close or resume does not", async () => {
+test("review r7: every guard that refuses before an effect names its cause, a resume included; a refused close does not", async () => {
   const { host, provider } = await fixture([okReply]); const release = holdTurns(provider);
   try {
     const codeOf = async (...sent: Parameters<typeof sendsTo> extends [unknown, ...infer Rest] ? Rest : never) => { const receipt = await sendsTo(host, ...sent); expect(receipt.status).toBe("rejected"); return provenRefusal(receipt); };
@@ -2534,10 +2558,8 @@ test("review r7: every guard that refuses before an effect names its cause; a re
     expect(await codeOf("edit-queue", "edit-change", { ...await queuePins(host, "queued-change"), text: "x" })).toBe("invalid-arguments");
     host.setConnected(false); expect(await codeOf("remove-queue", "disconnected", waiting)).toBe("session-busy"); host.setConnected(true);
     expect(await codeOf("close-session", "stale-close", { ...stale, mode: "when-idle" })).toBeUndefined();
-    // A refused resume carries no code from any of its guards: Hub keeps the slot for it, as on main (host.ts `refuse`).
-    const resume = { expectedHistoryVersion: 99, expectedWorkspaceBaseline: digest };
-    expect(await codeOf("resume-session", "stale-resume", resume)).toBeUndefined(); expect(await codeOf("resume-session", "moved-resume", { ...resume, ...stale })).toBeUndefined();
-    expect(await codeOf("resume-session", "moved-resume", resume)).toBeUndefined();
+    expect(await codeOf("resume-session", "stale-resume", { expectedHistoryVersion: 99, expectedWorkspaceBaseline: digest })).toBe("stale-version");
+    expect(await codeOf("resume-session", "moved-resume", { ...stale, expectedHistoryVersion: 1, expectedWorkspaceBaseline: digest })).toBe("stale-version");
     // Nothing above touched the queue.
     expect((await host.queue()).items.map((item) => [item.state, item.version, item.text])).toEqual([["queued", 1, "queued text"], ["queued", 1, null]]);
   } finally { release(); await host.dispose("test"); }

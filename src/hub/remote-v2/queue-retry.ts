@@ -2,7 +2,7 @@ import {canonicalDigest,type Control} from '../../remote-control/protocol';
 import type {RemoteRepository} from './storage';
 import type {StoredCommand,QueueRow,RunRow,SessionRow,OperationRecord} from './model';
 import {knownNonApplication,type ReceiptPayload} from './command-status';
-import {commandRunId,saveSession} from './guards';
+import {commandRunId,saveSession,trustBaseline,unreportedRun} from './guards';
 import {observeMessageDelivery} from './message-delivery';
 /**
  * Refusals whose cause clears by itself. Everything else needs a person: the holder's authority, the machine's local policy, the checkout,
@@ -49,7 +49,7 @@ export function requeueUndelivered(repo:RemoteRepository,row:SessionRow,command:
 /** The run a refused admission reserved never became a turn: it ends and its capacity is free. False when anything says it may have started. */
 function endRefusedAdmission(repo:RemoteRepository,command:StoredCommand,row:SessionRow,runId:string):boolean{
  const run=repo.get<RunRow>('remote_run',runId);
- if(!run||run.commandId!==command.envelope.commandId||run.nativeIdentity||row.record.activeRunId===runId||repo.hasAdmittedTurn(runId)||!['dispatching','received','starting','rejected','failed'].includes(run.state))return false;
+ if(!run||run.commandId!==command.envelope.commandId||run.nativeIdentity||row.record.activeRunId===runId||repo.hasAdmittedTurn(runId)||!(unreportedRun(run)||['received','starting','rejected','failed'].includes(run.state)))return false;
  // Starting included real preparation/classifier activity. Preserve that fact
  // and its usage; never widen the run graph to starting -> rejected.
  const terminal=run.state==='starting'||run.state==='failed'?'failed':'rejected';
@@ -77,6 +77,6 @@ export function releaseQueuedAttempt(repo:RemoteRepository,command:StoredCommand
   else if(queued.item.state==='suspended')restoreQueued(repo,operation,queued);
   else failQueued(repo,operation,outcome==='again'?'forbidden':code);
  }
- if(runId!==undefined&&row.pending?.commandId===envelope.commandId){delete row.pending;delete row.pendingController;saveSession(repo,row);}
+ if(runId!==undefined&&row.pending?.commandId===envelope.commandId){delete row.pending;delete row.pendingController;if(command.status==='unknown')trustBaseline(row);saveSession(repo,row);}
  return true;
 }

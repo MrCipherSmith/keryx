@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fixture, admittedSession, appliedController, hubSessionPending, success, type Fixture } from "./fixture.test-support";
 import { openHubStore } from "../store";
 import { expirePendingCommands } from "./delivery";
+import { trustBaseline } from "./guards";
 import { catalogueDigest, type Control, type FrameOf } from "../../remote-control/protocol";
 import type { QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
 
@@ -79,7 +80,7 @@ test("review r7: an older machine's refused removal frees the slot only on the m
   expect((await removing(q)).sent.commandId).not.toBe(sent.commandId);
 });
 
-test("review r7: a settled refusal observed at an earlier session version frees the slot; one ahead of the projection is refused, and is accepted once its events arrived", async () => {
+test("review r7: a settled answer observed at an earlier session version frees the slot; a refusal ahead of the projection is refused, and is accepted once its events arrived", async () => {
   const q = await queuedBehindTurn("message"); const first = await removing(q);
   await q.state({ version: q.record.version + 1 }); expect(q.pending()).toBe(true);
   q.receipt(first.sent, "not-applied", "stale-version", q.record.version - 1);
@@ -88,10 +89,12 @@ test("review r7: a settled refusal observed at an earlier session version frees 
   expect((await q.s.peer.next("error")).payload).toMatchObject({ code: "stale-reference" }); expect(q.pending()).toBe(true);
   await q.state({ version: q.record.version + 1 }); q.receipt(second.sent, "not-applied", "stale-version");
   await q.until("the freed slot", () => q.pending() === false);
-  // An applied receipt keeps the strict check: at an earlier version it proves nothing about the projection the Hub holds.
-  const third = await removing(q); await q.state({ version: q.record.version + 1 });
-  q.receipt(third.sent, "applied", null, q.record.version - 1, "native-removal"); await q.until("the receipt", () => q.row<StoredCommand>("remote_command", third.sent.commandId).receipt !== undefined);
-  expect(q.pending()).toBe(true);
+  // The same holds for an applied receipt. The machine names the version it read after the change, and Hub takes its events in order: a session
+  // at or past that version has the change. One ahead of the projection keeps the slot until its events arrived.
+  const third = await removing(q); q.receipt(third.sent, "applied", null, q.record.version + 1, "native-removal"); await q.until("the receipt", () => q.row<StoredCommand>("remote_command", third.sent.commandId).receipt !== undefined);
+  expect(q.pending()).toBe(true); await q.state({ version: q.record.version + 1 }); await q.until("the freed slot", () => q.pending() === false);
+  const fourth = await removing(q); await q.state({ version: q.record.version + 1 }); expect(q.pending()).toBe(true);
+  q.receipt(fourth.sent, "applied", null, q.record.version - 1, "late-removal"); await q.until("the freed slot", () => q.pending() === false);
 });
 
 test("review r7: a refusal that arrives after the delivered command expired ends the doubt: the slot is free, the operation names the cause and the session takes work", async () => {
@@ -154,6 +157,11 @@ test("review r7: a reauthorized message goes on with the association its reautho
   await q.emit({ kind: "operation-receipt", receipt: { ...replacement, status: "applied", observedSessionVersion: q.record.version + 1, session: { ...q.record, version: q.record.version + 1 } } }); await q.state({ version: q.record.version + 1 });
   q.receipt(sent, "applied", null, q.record.version, replacement.receiptId);
   expect((await q.s.peer.next("command")).payload).toMatchObject({ kind: "start-turn", body: { request: { association: association(2) } } });
+});
+
+test("the end of an unanswered command restores trust in the measured baseline, but not while a crashed run resolved as lost still puts it in doubt", () => {
+  const row = (state: string, lost: boolean) => { const value = { baselineVerified: false, record: { state }, ...(lost ? { lostRecovery: { runId: "run", reconciliationId: "r" } } : {}) } as unknown as SessionRow; trustBaseline(value); return value.baselineVerified; };
+  expect([row("idle", false), row("opening", false), row("idle", true)]).toEqual([true, false, false]);
 });
 
 const read = async (response: Response) => ({ http: response.status, body: (await response.json()) as { status?: string; error?: { code: string } } });

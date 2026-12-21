@@ -23,7 +23,7 @@ function recordingHost(options: { results?: Results; queue?: Control["QueueItem"
   const host = {
     inspect: async () => structuredClone(record),
     catalogue: async () => catalogue,
-    queue: async (): Promise<Control["QueuePage"]> => ({ items: structuredClone(options.queue ?? []), queueVersion: 4, cursor: 0, hasMore: false }),
+    pendingQueue: async () => ({ items: structuredClone((options.queue ?? []).filter((item) => item.state === "queued" || item.state === "suspended")), queueVersion: 4 }),
     apply: async (operation: SessionHostOperation): Promise<SessionHostReceipt> => {
       operations.push(operation);
       if (operation.kind !== "command") return { receiptId: "receipt", operationId: operation.operationId, sessionId: record.sessionId, kind: operation.kind === "edit-queue" ? "edit-queue" : "remove-queue", status: "applied", observedSessionVersion: record.version, session: structuredClone(record), reason: "none" };
