@@ -15,7 +15,7 @@ import type {
 import type { Project } from "../../api/types";
 import type { Control } from "../../api/remote";
 import { remoteGet, remoteProject } from "../../api/remote";
-import { sessionPath, useAppliedReceipt, useRemoteAction, useRemoteQuery } from "../../api/remote-hooks";
+import { sessionPath, useAppliedReceipt, useRemoteAction, useRemoteQuery, useSessionSlot } from "../../api/remote-hooks";
 import { useHub } from "../../app/hub-context";
 import { Button, EmptyState, Input, Notice, Select } from "../../components/ui";
 import { ControllerPanel } from "./recovery";
@@ -23,7 +23,7 @@ import { ActionFeedback, Feedback, type Controller } from "./shared";
 import { ChatConversation, ChatModelPicker, ChatUsage } from "./chat-composer";
 import type { SessionChatUsage } from "../../../../../src/remote-control/chat-usage";
 import { useCardAnswers } from "./card-answers";
-import { Confirmation, holdsSlot } from "./settings";
+import { Confirmation } from "./settings";
 import { SessionRunContext } from "./session-run-context";
 import "./session-workspace.css";
 
@@ -162,17 +162,16 @@ export function SessionWorkspace({
   );
   const path = sessionPath(record.projectId, record.sessionId);
   const usage = useRemoteQuery<SessionChatUsage>(["session", record.sessionId, "usage"], path + "/usage", usageOpened);
-  const model = useRemoteAction<Control["ConfigReceipt"]>();
+  const model = useRemoteAction<Control["ConfigReceipt"]>({ slotOf: record.sessionId });
   const modelResult = useAppliedReceipt(record, model.data, receipt => receipt.status === "applied" || receipt.status === "rejected");
   const receipt = modelResult.data ?? model.data;
   const modelAnswers = useCardAnswers();
-  // The picker's own change still holds the session's slot on the Hub: another choice would be refused session-busy.
-  const modelHeld = holdsSlot(model.data, receipt, modelResult.error !== null, record, modelAnswers.of(receipt?.confirmation) !== undefined);
+  const slotHeld = useSessionSlot(record);
   const needsConfirmation = receipt?.status === "confirmation-required" && receipt.confirmation !== null;
   const compatibleCandidates = routing.data?.candidates.filter(item => item.available &&
     item.reasoningEfforts.includes(record.config.reasoningEffort)) ?? [];
   function selectModel(candidateId: string) {
-    if (!control.active || !control.binding || record.state !== "idle" || model.isPending || modelHeld ||
+    if (!control.active || !control.binding || record.state !== "idle" || slotHeld ||
         candidateId === record.config.baselineCandidateId ||
         !compatibleCandidates.some(item => item.candidateId === candidateId)) return;
     const current = record.config.routing;
@@ -296,7 +295,7 @@ export function SessionWorkspace({
               id: item.candidateId, label: item.providerId + " / " + item.modelId,
               disabled: !compatibleCandidates.includes(item),
             }))}
-            disabled={!control.active || record.state !== "idle" || model.isPending || modelHeld}
+            disabled={!control.active || record.state !== "idle" || slotHeld}
             onSelect={selectModel} />,
           usage: <ChatUsage usage={usage.data} busy={usageOpened && usage.isPending}
             unavailable={!!usage.error} onOpen={() => { setUsageOpened(true); if (usageOpened) void usage.refetch(); }} />,

@@ -6,13 +6,12 @@ import type { Controller } from './shared';
 export type Effort = Control['SessionConfig']['reasoningEffort'];
 const EFFORTS: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 /**
- * How long the panel counts a queued read as on its way: the Hub's delivery deadline for a session command (the `expiresAt` of
+ * How long the panel shows a queued read as on its way: the Hub's delivery deadline for a session command (the `expiresAt` of
  * src/hub/remote-v2/commands.ts `sessionCommand`). At that deadline the Hub fails a read the machine has not answered
- * (delivery.ts `expirePendingCommands`): as command-expired, with the session's slot freed, when it was not delivered, and as
- * recovery-required, with the slot still held, when it was. The operation read then ends the read here, but only once a Hub
- * event brings it to this panel; past the deadline the read is over on the Hub either way, so the panel stops waiting on its
- * own clock too. The value is a copy: the browser cannot import the Hub's literal, so tests/remote-read-deadline.case.ts
- * fails when the two drift.
+ * (delivery.ts `expirePendingCommands`), as command-expired when it was not delivered and as recovery-required when it was. The
+ * operation read then ends the read here, but only once a Hub event brings it to this panel; past the deadline the panel says so
+ * on its own clock too. Whether the read still holds the session's slot is the Hub's to say (`useSessionSlot`). The value is a
+ * copy: the browser cannot import the Hub's literal, so tests/remote-read-deadline.case.ts fails when the two drift.
  */
 export const READ_ANSWER_MS = 60_000;
 
@@ -42,12 +41,13 @@ export type LevelInForce =
  * `reasoning.show` is a session command: the Hub holds the session's single pending slot for it until the machine
  * answers, and every other operation of the session gets 409 session-busy meanwhile. So nothing reads it on mount or on
  * a config change, and nothing retries it on its own: the operator's `read()` is the only trigger, and a refused read
- * waits for the operator to ask again. Saving never needs it: an untouched panel sends the stored level.
+ * waits for the operator to ask again. Saving never needs it: an untouched panel sends the stored level. `canRead` says that
+ * this read can be made and is not on its way; whether the session's slot is free for it is `useSessionSlot`'s.
  */
 export function useReasoningInForce(record: Control['SessionRecord'], control: Controller): { level: LevelInForce; read: () => void; canRead: boolean } {
   const path = sessionPath(record.projectId, record.sessionId);
   const catalogue = useRemoteQuery<Control['CommandCatalogue']>(['catalogue', record.sessionId], path + '/commands');
-  const action = useRemoteAction<Control['CommandOutcome']>();
+  const action = useRemoteAction<Control['CommandOutcome']>({ slotOf: record.sessionId });
   const observed = useAppliedReceipt(record, action.data, (outcome) => outcome.status !== 'queued');
   const outcome = observed.data ?? action.data;
   const shown = shownLevel(outcome);
@@ -55,8 +55,7 @@ export function useReasoningInForce(record: Control['SessionRecord'], control: C
   const entry = Array.isArray(entries) ? entries.find((item) => item.commandName === 'reasoning.show') : undefined;
   const configVersion = record.config.configVersion;
   // Review r5 (FE4-004): a queued read the machine never answers stops counting as on its way once the Hub's delivery
-  // deadline for a session command has passed since the Hub accepted it. The operator can then read again or save; if the
-  // read still holds the session's slot, the Hub's refusal says so.
+  // deadline for a session command has passed since the Hub accepted it.
   const acceptedAt = action.submittedAt;
   const queuedOperation = outcome?.status === 'queued' ? `${outcome.operationId}@${acceptedAt}` : null;
   const [lapsed, setLapsed] = useState<string | null>(null);

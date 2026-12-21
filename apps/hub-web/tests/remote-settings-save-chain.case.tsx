@@ -12,7 +12,7 @@ import i18n from '../src/i18n';
 import { useDraftStore } from '../src/state/drafts';
 import { sessionFixture } from './remote-fixtures';
 import {
-  advance, advanced, availability, baseline, candidate, catalogueWith, chainedSave, claimReady, client, confirms, fakeClock, fallback, gets, held, hub, hubConfirm,
+  advance, advanced, answeredElsewhere, answerEnds, availability, baseline, candidate, catalogueWith, chainedSave, claimReady, client, confirms, deadlinePasses, fakeClock, fallback, gets, held, hub, hubConfirm,
   hubEvent, idle, installHub, invokes, levelCarded, levelConfirms, machineApplies, machineQueues, options, outcome, pickLevel, puts, queueItemBecomes, record,
   refusal, renderPanel, restoreClock, routingAvailability, save, selectCandidates, selector, show, switched, whenBusy, withController, type Body,
 } from './remote-settings-hub';
@@ -135,8 +135,11 @@ test('an answered change still carded a grace period past its deadline ends the 
     expect(screen.getByText(WAITING)).toBeVisible();
     await advance(2_000);
     expect(await screen.findByText('Not sent: the configuration card was answered, but the change did not apply before the card expired.')).toBeVisible();
-    expect(save()).toBeEnabled();
     await idle();
+    // The machine may still act on the answer it was given: the Hub keeps the slot, and Save with it, until the answer ends.
+    expect(save()).toBeDisabled();
+    await answerEnds();
+    await waitFor(() => expect(save()).toBeEnabled());
     expect(invokes()).toEqual([]);
   } finally { restoreClock(); }
 });
@@ -163,7 +166,7 @@ test('a card the Hub says was answered before (payload-conflict) is not offered 
   try {
     hub.cardExpiresAt = () => new Date(Date.now() + 5_000).toISOString();
     // An earlier answer, from another tab, no longer holds the slot, and the change is still carded.
-    hub.confirm = (body) => { held.configOp!.answer = 'settled'; return hubConfirm(body); };
+    hub.confirm = (body) => { answeredElsewhere(); return hubConfirm(body); };
     renderPanel();
     await claimReady();
     await answeredSave();
@@ -349,7 +352,8 @@ test('a renewal the Hub refuses ends the wait as lost control', async () => {
     hub.renew = () => refusal(409, 'controller-conflict');
     renderPanel();
     await claimReady();
-    await answeredSave();
+    // An unanswered card holds no slot, so the renewal gets past the fence to the lease.
+    await chainedSave();
     expect(screen.getByText(WAITING)).toBeVisible();
     await advance(21_000);
     expect(await screen.findByText('Not sent: this panel lost control of the session.')).toBeVisible();
@@ -601,7 +605,7 @@ test('on a session without a reasoning command the forced pick stays selectable 
 
 // ---- The read the machine never answers (FE4-004) ----
 
-test('a read the machine never answers stops holding the panel once the Hub\'s delivery deadline passes', async () => {
+test('a read the machine never answers reads as unanswered from the Hub\'s delivery deadline on, and holds the panel while the Hub holds the slot for it', async () => {
   fakeClock();
   try {
     hub.show = () => Response.json(outcome('show', 'reasoning.show', 'queued'));
@@ -613,13 +617,17 @@ test('a read the machine never answers stops holding the panel once the Hub\'s d
     await advance(READ_ANSWER_MS - 1_000);
     expect(screen.getByText('Reading the level in force…')).toBeVisible();
     await advance(2_000);
-    expect(await screen.findByText('The session has not answered the read. Read again, or save; the Hub says if the read still holds the session.')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled();
-    expect(save()).toBeEnabled();
-    // The machine answers late: the level shows.
+    expect(await screen.findByText('The session has not answered the read. You can read again, or save, once the Hub no longer holds the session for it.')).toBeVisible();
+    // The Hub delivered the read, so its deadline does not free the session's slot.
+    await idle();
+    expect(screen.getByRole('button', { name: 'Read again' })).toBeDisabled();
+    expect(save()).toBeDisabled();
+    // The machine answers late: the level shows, and the slot is free.
     held.showNow = outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: 1 });
     await hubEvent();
     expect(await screen.findByText('Level in force: high.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled();
+    expect(save()).toBeEnabled();
   } finally { restoreClock(); }
 });
 
@@ -819,7 +827,7 @@ test('the answered card of an earlier save does not keep a later save\'s unanswe
   show(advanced(record));
   expect(await screen.findByText('Not sent: another configuration change applied first, so this one will not apply.')).toBeVisible();
   // The machine refuses the answer: its card is pinned to the older config version. The change stays carded.
-  held.configOp!.answer = 'settled';
+  await answerEnds();
   fireEvent.click(screen.getByRole('button', { name: 'Use current versions' }));
   baseline('other');
   pickLevel('high');
@@ -987,7 +995,11 @@ test('a second read after the first went unanswered is on its way, not unanswere
   fireEvent.click(screen.getByRole('button', { name: 'Show level in force' }));
   expect(await screen.findByText('Reading the level in force…')).toBeVisible();
   await advance(READ_ANSWER_MS + 1_000);
-  fireEvent.click(await screen.findByRole('button', { name: 'Read again' }));
+  expect(await screen.findByText(/has not answered the read/)).toBeVisible();
+  // The Hub fails the read it never delivered and frees the slot.
+  await deadlinePasses('show', false);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled());
+  fireEvent.click(screen.getByRole('button', { name: 'Read again' }));
   expect(await screen.findByText('Reading the level in force…')).toBeVisible();
   expect(screen.queryByText(/has not answered the read/)).toBeNull();
 });

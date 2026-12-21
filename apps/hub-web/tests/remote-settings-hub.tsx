@@ -1,5 +1,5 @@
-// The settings panel under a mock Hub that moves operations as the real Hub and host do (flow 550, review rounds 3 to 5).
-// Shared by remote-settings-reasoning.case.tsx and remote-settings-save-chain.case.tsx.
+// The remote panels under a mock Hub that moves operations, and the session's one pending slot with them, as the real Hub and host do
+// (flow 550, review rounds 3 to 8).
 import { act, configure, fireEvent, getConfig, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ComponentType } from 'react';
@@ -66,32 +66,50 @@ export const gets: string[] = [];
  * machine's next receipt moves it, to `applied` (machineApplies), to `queued` for a change queued at idle on a busy
  * session (machineQueues), or to `rejected` for a denied card.
  */
-export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; answer: CardAnswer; cardId: string };
+export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; cardId: string };
+/** What the mock Hub holds now. Who holds the session's slot is not a field: `slotNow` reads it from the operations. */
+export const held: { configOp: ConfigOperation | undefined; current: Control['SessionRecord']; levelNow: Control['CommandOutcome'] | undefined; showNow: Control['CommandOutcome'] | undefined; queue: Control['QueueItem'][] } =
+  { configOp: undefined, current: record, levelNow: undefined, showNow: undefined, queue: [] };
 /**
  * An answered card: `pending` while the answer's command holds the session's slot, `settled` once the slot is free with the
- * operation still carded: the command expired undelivered (delivery.ts), or the machine refused the answer.
+ * operation still carded. Only the Hub's acceptance and the machine's moves below change it.
  */
-export type CardAnswer = 'none' | 'pending' | 'settled';
-/** What the mock Hub holds now. */
-export const held: { configOp: ConfigOperation | undefined; current: Control['SessionRecord']; levelNow: Control['CommandOutcome'] | undefined; levelAnswer: CardAnswer; showNow: unknown; queue: Control['QueueItem'][] } =
-  { configOp: undefined, current: record, levelNow: undefined, levelAnswer: 'none', showNow: undefined, queue: [] };
+type CardAnswer = 'none' | 'pending' | 'settled';
+type Slot = { operationId: string; kind: string };
+type Followed = 'config-op' | 'level-op' | 'show';
+let answered: { 'config-op': CardAnswer; 'level-op': CardAnswer } = { 'config-op': 'none', 'level-op': 'none' };
+/** The operations whose delivery deadline passed, by the code the Hub fails them with (delivery.ts `expirePendingCommands`). */
+let expired: Partial<Record<Followed, 'command-expired' | 'recovery-required'>> = {};
+/** A lease claim or renewal the Hub accepted, by the session version it applies at; and an operation of somebody else. */
+let claimedAt = 0; let foreign: Slot | null = null;
 /**
- * Whether a configuration change, a level or an answer to one of their cards holds the session's one pending slot: accepted by
- * the Hub and not answered by the machine yet (guards.ts `idleFence`). A change the machine queued has an item in the queue.
- * The mock leaves out the two other holders, a level read and a lease renewal.
+ * The operation that holds the session's one pending slot, or null: accepted by the Hub and not answered by the machine yet. The
+ * mock refuses by it (guards.ts `idleFence`) and answers the panel's slot read by it (read-model.ts), so the two cannot differ, and
+ * a case moves an operation and never the slot. As on the Hub, an operation the machine queued for the idle boundary or started a
+ * run for has left the slot, one the Hub failed undelivered freed it, and one that was delivered and never answered keeps it.
  */
-const slotHeld = () => {
-  const operation = held.configOp; const queued = held.queue.some((item) => item.operationId === 'config-op');
-  return (operation?.state === 'queued' && !queued) || (operation?.state === 'card' && operation.answer === 'pending')
-    || held.levelNow?.status === 'queued' || (held.levelNow?.status === 'confirmation-required' && held.levelAnswer === 'pending');
-};
+function slotNow(): Slot | null {
+  if (foreign) return foreign;
+  const waits = (id: Followed, status: string | undefined) => status === 'queued' && expired[id] !== 'command-expired' && !held.queue.some((item) => item.operationId === id);
+  if (waits('config-op', held.configOp?.state)) return { operationId: 'config-op', kind: 'change-config' };
+  if (held.configOp?.state === 'card' && answered['config-op'] === 'pending') return { operationId: 'config-answer', kind: 'confirm-command' };
+  // `pending`: a command that opens another session, answered by a session operation (lifecycle.ts).
+  if ((waits('level-op', held.levelNow?.status) && !held.levelNow?.runId) || (held.levelNow?.status as string | undefined) === 'pending') return { operationId: 'level-op', kind: 'invoke-command' };
+  if (held.levelNow?.status === 'confirmation-required' && answered['level-op'] === 'pending') return { operationId: 'level-answer', kind: 'confirm-command' };
+  if (waits('show', held.showNow?.status)) return { operationId: 'show', kind: 'invoke-command' };
+  // The machine applied the claim once the session's record shows its version.
+  return held.current.version < claimedAt ? { operationId: 'claim', kind: 'claim-controller' } : null;
+}
+const busy = () => refusal(409, 'session-busy');
+/** An operation as the Hub answers its read: failed at its delivery deadline while the machine had not answered it, or as it stands. */
+const operationNow = (id: Followed, now: { status: string } | undefined) => { const code = expired[id]; return code && now?.status === 'queued' ? refusal(409, code) : Response.json(now); };
 const switches = (request: Body) => request.baselineCandidateId !== held.current.config.baselineCandidateId || JSON.stringify(request.routing) !== JSON.stringify(held.current.config.routing);
 const receiptOf = (operation: ConfigOperation): Control['ConfigReceipt'] => operation.state === 'card'
   ? { ...configReceipt('confirmation-required'), reason: 'confirmation-required', confirmation: configCard(operation.expiresAt, operation.cardId) }
   : operation.state === 'applied' ? configReceipt('applied', Number(operation.request.expectedConfigVersion) + 1) : configReceipt(operation.state);
 /** What the Hub answers. Each test replaces the parts it drives; the GET of an operation answers what the operation holds now. */
 export type MockHub = {
-  show: (body: Body) => Response | Promise<Response>; showOperation: () => Response; level: (body: Body) => Control['CommandOutcome'] | Response; levelOperation: () => Response;
+  slot: () => Response | Promise<Response>; show: (body: Body) => Response | Promise<Response>; showOperation: () => Response; level: (body: Body) => Control['CommandOutcome'] | Response; levelOperation: () => Response;
   machine: (request: Body) => ConfigOperation['state']; cardExpiresAt: () => string; put: (body: Body) => Response | Promise<Response>; operation: (operation: ConfigOperation) => Response;
   confirm: (body: Body) => Response | Promise<Response>; catalogue: () => Response | Promise<Response>; routing: () => Control['RoutingAvailability'];
   levelConfirm: (body: Body) => Response | Promise<Response>; renew: () => Response; routingAnswer: () => Response | Promise<Response>;
@@ -104,18 +122,24 @@ export const hub = {} as MockHub;
  */
 export function hubConfirm(body: Body): Response {
   const operation = held.configOp!;
-  if (slotHeld()) return refusal(409, 'session-busy');
-  if (operation.answer !== 'none') return refusal(409, 'payload-conflict');
-  operation.answer = 'pending';
+  if (slotNow()) return busy();
+  if (answered['config-op'] !== 'none') return refusal(409, 'payload-conflict');
+  answered['config-op'] = 'pending';
   // The machine answers a denied card at once: the change is rejected.
   if (body.decision === 'deny') operation.state = 'rejected';
   return Response.json({ ...receiptOf(operation), status: 'queued', reason: 'none', confirmation: null });
 }
+/** The real Hub's answer to a configuration change (config.ts `configChange`), accepted under the session version it was sent for. */
+export function hubPut(body: Body): Response {
+  if (slotNow()) return busy();
+  held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), cardId: cardId() }; answered['config-op'] = 'none'; delete expired['config-op'];
+  return Response.json({ ...configReceipt('queued'), sessionVersion: Number(body.expectedSessionVersion) });
+}
 /** The real Hub's answer to a level's card (session-operations.ts `invoke`): as above, but a card answered before is stale-reference. */
 export function hubLevelConfirm(): Response {
-  if (slotHeld()) return refusal(409, 'session-busy');
-  if (held.levelAnswer !== 'none') return refusal(409, 'stale-reference');
-  held.levelAnswer = 'pending';
+  if (slotNow()) return busy();
+  if (answered['level-op'] !== 'none') return refusal(409, 'stale-reference');
+  answered['level-op'] = 'pending';
   return Response.json(outcome('level-op', 'reasoning', 'queued'));
 }
 export const invokes = (name?: string) => calls.filter((call) => call.path.endsWith('/commands/invoke') && (name === undefined || call.body.commandName === name));
@@ -132,15 +156,38 @@ export const hubEvent = () => act(() => client.invalidateQueries());
 /** The machine applies the allowed configuration change; the Hub's event socket tells the panel. */
 export const machineApplies = async () => { held.configOp!.state = 'applied'; await hubEvent(); };
 /**
- * The machine queues the allowed change at idle, as the host does on a busy session: the session moves one version (host.ts
- * `applyConfig`) and no config version. The Hub's event socket tells the panel.
+ * The machine queues the allowed change, or the command, for the idle boundary, as the host does on a busy session: the session
+ * moves one version (host.ts `applyConfig`) and no config version. The Hub's event socket tells the panel.
  */
-export const machineQueues = async () => {
-  held.configOp!.state = 'queued';
-  held.queue = [{ queueItemId: 'item', version: 1, kind: 'config', operationId: 'config-op', state: 'queued', position: 1, text: null, commandName: null, expectedConfigVersion: 1, replacesOperationId: null }];
+export const machineQueues = async (kind: 'config' | 'command' = 'config') => {
+  if (kind === 'config') held.configOp!.state = 'queued';
+  held.queue = [{ queueItemId: 'item', version: 1, kind, operationId: kind === 'config' ? 'config-op' : 'level-op', state: 'queued', position: 1, text: null, commandName: null, expectedConfigVersion: 1, replacesOperationId: null }];
   show({ ...held.current, version: held.current.version + 1 });
   await hubEvent();
 };
+/**
+ * The machine starts a run for the command, allowed on its card or not: the slot is free, the session is busy one version on, and
+ * the command's own operation stays as it was, carded or queued, until the run ends.
+ */
+export const machineRuns = async () => {
+  if (held.levelNow?.status === 'confirmation-required') answered['level-op'] = 'settled'; else held.levelNow = { ...held.levelNow!, runId: 'run-1' };
+  show({ ...held.current, version: held.current.version + 1, state: 'busy', activeRunId: 'run-1', activeTurnId: 'turn-1' });
+  await hubEvent();
+};
+/**
+ * The answer to a card ends with the card's operation unchanged: the machine refused the answer, or its command expired before it was
+ * delivered. The slot is free, the operation still reads as carded, and no version moved.
+ */
+export const answerEnds = async () => {
+  for (const id of ['config-op', 'level-op'] as const) if (answered[id] === 'pending') answered[id] = 'settled';
+  await hubEvent();
+};
+/** The delivery deadline of the operation passes on the Hub: undelivered, it fails and frees the slot; delivered, it fails and keeps it. */
+export const deadlinePasses = async (id: Followed, delivered: boolean) => { expired[id] = delivered ? 'recovery-required' : 'command-expired'; await hubEvent(); };
+/** Somebody else's operation takes the session's slot, or (null) leaves it. */
+export const elsewhere = async (slot: Slot | null) => { foreign = slot; await hubEvent(); };
+/** An earlier answer to the configuration card, from another tab, that ended without acting on it. */
+export const answeredElsewhere = () => { answered['config-op'] = 'settled'; };
 /** The host moves the queued change's item to `state` without moving the config version; the Hub projects it. */
 export const queueItemBecomes = async (state: Control['QueueItem']['state']) => { held.queue = held.queue.map((item) => ({ ...item, state, version: item.version + 1 })); await hubEvent(); };
 export function renderPanel(session: Control['SessionRecord'] = record, panel: Shown = Settings) {
@@ -190,16 +237,17 @@ export const switched = () => advanced(record, { baselineCandidateId: 'other' })
 
 /** Resets the mock Hub; call it from each case file's beforeEach. */
 export async function installHub() {
-  cards = 0; calls.length = 0; gets.length = 0; held.levelNow = undefined; held.levelAnswer = 'none'; held.showNow = undefined; held.configOp = undefined; held.queue = [];
+  cards = 0; calls.length = 0; gets.length = 0; held.levelNow = undefined; held.showNow = undefined; held.configOp = undefined; held.queue = [];
+  answered = { 'config-op': 'none', 'level-op': 'none' }; expired = {}; claimedAt = 0; foreign = null;
   useDraftStore.getState().clearAll(); await i18n.changeLanguage('en');
   Object.assign(hub, {
+    slot: () => Response.json({ slot: slotNow() }),
     show: (body) => Response.json(outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: Number(body.expectedConfigVersion) })),
-    showOperation: () => Response.json(held.showNow),
+    showOperation: () => operationNow('show', held.showNow),
     level: (body) => outcome('level-op', 'reasoning', 'applied', 'reasoning ' + String((body.arguments as { effort?: unknown } | undefined)?.effort)),
-    levelOperation: () => Response.json(held.levelNow),
+    levelOperation: () => operationNow('level-op', held.levelNow),
     machine: (request) => switches(request) ? 'card' : 'applied', cardExpiresAt: inAMinute,
-    // The Hub accepts a change under the session version it was sent for.
-    put: (body) => Response.json({ ...configReceipt('queued'), sessionVersion: Number(body.expectedSessionVersion) }), operation: (operation) => Response.json(receiptOf(operation)),
+    put: hubPut, operation: (operation) => operationNow('config-op', receiptOf(operation)),
     // A renewal keeps the lease and its version and moves the session version (sessions.ts `controllerMutation`).
     confirm: hubConfirm, levelConfirm: hubLevelConfirm,
     claim: () => Response.json({ receiptId: 'claim', sessionVersion: 3, lease: sessionFixture.controller }), claimVerified: () => Response.json({ applied: true }),
@@ -210,31 +258,35 @@ export async function installHub() {
     const path = String(url); const method = init?.method ?? 'GET';
     const body = method === 'GET' ? {} : JSON.parse(String(init?.body)) as Body;
     if (method === 'GET') gets.push(path); else calls.push({ path, method, body, key: new Headers(init?.headers).get('idempotency-key') });
-    if (path.endsWith('/controller/claim')) return hub.claim();
+    if (path.endsWith('/slot')) return hub.slot();
+    if (path.endsWith('/sessions/s')) return Response.json(held.current);
+    if (path.endsWith('/controller/claim') || path.endsWith('/controller/renew')) {
+      if (slotNow()) return busy();
+      const answer = path.endsWith('/claim') ? hub.claim() : hub.renew();
+      if (answer.ok) claimedAt = (await answer.clone().json() as { sessionVersion: number }).sessionVersion;
+      return answer;
+    }
     if (path.includes('/controller-claims/')) return hub.claimVerified();
-    if (path.endsWith('/controller/renew')) return hub.renew();
     if (path.endsWith('/routing')) return hub.routingAnswer();
     if (path.endsWith('/commands')) return hub.catalogue();
     if (path.endsWith('/commands/invoke') && body.commandName === 'reasoning.show') {
+      if (slotNow()) return busy();
       const answer = await hub.show(body);
       // The read's operation answers what the read was answered, so a follow reads the same outcome.
-      held.showNow = await answer.clone().json().catch(() => undefined);
+      if (answer.ok) { held.showNow = await answer.clone().json().catch(() => undefined) as typeof held.showNow; delete expired.show; }
       return answer;
     }
     if (path.endsWith('/commands/invoke')) {
-      if (slotHeld()) return refusal(409, 'session-busy');
+      if (slotNow()) return busy();
       const answer = hub.level(body); if (answer instanceof Response) return answer;
-      held.levelNow = answer.status === 'queued' ? { ...answer, sessionVersion: Number(body.expectedSessionVersion) } : answer; held.levelAnswer = 'none';
+      held.levelNow = answer.status === 'queued' ? { ...answer, sessionVersion: Number(body.expectedSessionVersion) } : answer; answered['level-op'] = 'none'; delete expired['level-op'];
       return Response.json(held.levelNow);
     }
     if (path.endsWith('/commands/confirm')) return hub.levelConfirm(body);
     if (path.endsWith('/operations/level-op')) return hub.levelOperation();
     if (path.endsWith('/operations/show')) return hub.showOperation();
     if (path.endsWith('/config/confirm')) return hub.confirm(body);
-    if (path.endsWith('/config') && method === 'PUT') {
-      if (slotHeld()) return refusal(409, 'session-busy');
-      held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), answer: 'none', cardId: cardId() }; return hub.put(body);
-    }
+    if (path.endsWith('/config') && method === 'PUT') return hub.put(body);
     if (path.endsWith('/operations/config-op')) return hub.operation(held.configOp!);
     if (path.includes('/machines?')) return Response.json({ machines: [] });
     if (path.includes('/sessions?after=')) return Response.json({ sessions: [], cursor: 0, hasMore: false });

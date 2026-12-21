@@ -1,6 +1,6 @@
 // Flow 550, review round 7. What the settings panel says and offers while its own operation is with the machine:
 // - an answer to a card whose outcome the Hub never told keeps the card answered, and the operator may send it again;
-// - Save is held while an operation of this panel holds the session's one pending slot on the Hub, and no longer;
+// - Save is held while the Hub says that the session's one pending slot is held, by whatever operation, and no longer;
 // - the operator's own Deny is named as such however fast the machine reports it.
 import { act, fireEvent, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -10,7 +10,7 @@ import { useCardAnswers } from '../src/features/remote/card-answers';
 import { ANSWER_GRACE_MS } from '../src/features/remote/settings';
 import { sessionFixture } from './remote-fixtures';
 import {
-  advance, advanced, baseline, calls, catalogueWith, chainedSave, claimReady, client, confirms, fakeClock, held, hub, hubConfirm, hubEvent, hubLevelConfirm, idle,
+  advance, advanced, answerEnds, baseline, calls, catalogueWith, chainedSave, claimReady, client, confirms, deadlinePasses, elsewhere, fakeClock, held, hub, hubConfirm, hubEvent, hubLevelConfirm, hubPut, idle,
   installHub, invokes, levelCard, levelCarded, levelConfirms, machineApplies, machineQueues, outcome, pickLevel, puts, record, refusal, renderPanel, restoreClock, save, selector, show,
   switched, whenBusy, withController,
 } from './remote-settings-hub';
@@ -187,7 +187,18 @@ test('an answer sent after one whose outcome is unknown is the one that counts, 
   expect([result.current.of(card), result.current.denied(card.operationId)]).toEqual(['unknown', true]);
 });
 
-// ---- Save is held while this panel's operation holds the session's slot ----
+test('a refused answer keeps the operator\'s earlier Deny whose outcome is unknown, also when the card was answered before (mutant M8-WEB-8)', () => {
+  const card = levelCard(FAR);
+  const { result } = renderHook(() => useCardAnswers());
+  act(() => result.current.given(card, 'deny'));
+  act(() => result.current.failed(card, new ApiError(0, 'network-error', '')));
+  act(() => result.current.given(card, 'allow-once'));
+  // The Hub holds an answer already, the lost Deny for all this panel knows: the conflict names no decision, and the Deny still counts.
+  act(() => result.current.failed(card, new ApiError(409, 'payload-conflict', '', { code: 'payload-conflict' })));
+  expect([result.current.of(card), result.current.denied(card.operationId)]).toEqual(['given', true]);
+});
+
+// ---- Save is held while the Hub holds the session's slot ----
 
 test('a configuration change with no level to follow holds Save until the machine answers it, and its card then shows', async () => {
   hub.machine = () => 'queued';
@@ -267,7 +278,130 @@ test('a change the machine queued for the idle boundary holds nothing: current v
   expect(puts()[1]!.body).toMatchObject({ expectedSessionVersion: 4 });
 });
 
-test('a change whose operation can no longer be read stops holding Save, and says why', async () => {
+for (const [name, delivered, code] of [['was never delivered frees Save', false, 'command-expired'], ['was delivered and never answered holds Save on', true, 'recovery-required']] as const) {
+  test(`at its delivery deadline a change that ${name}, and the panel says why`, async () => {
+    hub.machine = () => 'queued';
+    renderPanel();
+    await claimReady();
+    baseline('other');
+    fireEvent.click(save());
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await idle();
+    expect(save()).toBeDisabled();
+    await deadlinePasses('config-op', delivered);
+    expect(await screen.findByRole('alert')).toHaveTextContent(`(${code})`);
+    await idle();
+    // Delivered, it may still have an effect: the Hub refuses every other request of the session until it is resolved.
+    if (delivered) await expectHeld(); else expect(save()).toBeEnabled();
+  });
+}
+
+for (const [name, reply] of [['accepted', undefined], ['whose reply was lost', () => Promise.reject(new TypeError('Failed to fetch'))]] as const) {
+  test(`an answer ${name} that the machine does not act on holds Save until the Hub frees the slot, whatever the card's clock says`, async () => {
+    fakeClock();
+    if (reply) hub.levelConfirm = () => { hubLevelConfirm(); return reply(); };
+    await cardedLevel(inFiveSeconds);
+    await answer('Allow once', levelConfirms);
+    expect(save()).toBeDisabled();
+    await advance(5_000 + ANSWER_GRACE_MS + 1_000);
+    show({ ...held.current });
+    await idle();
+    expect(screen.getByText('Expired')).toBeVisible();
+    await expectHeld();
+    await answerEnds();
+    await waitFor(() => expect(save()).toBeEnabled());
+  });
+}
+
+test('an answer the Hub never recorded holds nothing, though the panel cannot know that it was lost', async () => {
+  hub.confirm = () => Promise.reject(new TypeError('Failed to fetch'));
+  await cardedConfig();
+  await answer('Allow once', confirms);
+  expect(screen.getByText(UNKNOWN)).toBeVisible();
+  expect(save()).toBeEnabled();
+});
+
+test('an answer the machine refused, with no version moved, frees Save and the level read while the card stays on the Hub', async () => {
+  await cardedLevel();
+  await answer('Allow once', levelConfirms);
+  await expectHeld();
+  await answerEnds();
+  await waitFor(() => expect(save()).toBeEnabled());
+  // The operation still reads as carded, and the panel's own answer is still an answer: only the hold is gone.
+  expect(screen.getByText(AWAITING)).toBeVisible();
+  pickLevel('');
+  expect(button('Show level in force')).toBeEnabled();
+});
+
+test('an answered card whose config version moved without it holds nothing', async () => {
+  await cardedConfig();
+  await answer('Allow once', confirms);
+  // Another change applied first: the machine refuses the answer, and the operation stays carded on the Hub.
+  show(advanced(record));
+  await answerEnds();
+  await idle();
+  press('Use current versions');
+  expect(save()).toBeEnabled();
+});
+
+test('a session version that moves says nothing of the slot: Save is held while the Hub still holds it, and free once the answer ended', async () => {
+  await cardedConfig();
+  await answer('Allow once', confirms);
+  // The session's own event arrives before the machine's receipt for the answer.
+  show(withController(record, {}));
+  await hubEvent();
+  await idle();
+  press('Use current versions');
+  await expectHeld();
+  // The receipt: the machine refused the answer. The session and config versions stay where they are.
+  await answerEnds();
+  await waitFor(() => expect(save()).toBeEnabled());
+});
+
+test('an operation of somebody else that holds the session\'s slot holds Save too', async () => {
+  renderPanel();
+  await claimReady();
+  await elsewhere({ operationId: 'other-op', kind: 'edit-queue' });
+  await waitFor(() => expect(save()).toBeDisabled());
+  await expectHeld();
+  await elsewhere(null);
+  await waitFor(() => expect(save()).toBeEnabled());
+});
+
+test('a change whose reply was lost holds Save when the Hub recorded it, with no operation for the panel to follow', async () => {
+  hub.machine = () => 'queued';
+  hub.put = (body) => { hubPut(body); return Promise.reject(new TypeError('Failed to fetch')); };
+  renderPanel();
+  await claimReady();
+  baseline('other');
+  fireEvent.click(save());
+  await waitFor(() => expect(puts()).toHaveLength(1));
+  await idle();
+  await expectHeld();
+  held.configOp!.state = 'applied';
+  await hubEvent();
+  await waitFor(() => expect(save()).toBeEnabled());
+});
+
+test('the panel\'s own lease renewal takes the slot and holds nothing: Save does not flicker with it', async () => {
+  fakeClock();
+  renderPanel();
+  await claimReady();
+  const seen: boolean[] = [];
+  const watcher = new MutationObserver(() => seen.push((save() as HTMLButtonElement).disabled));
+  watcher.observe(save(), { attributes: true, attributeFilter: ['disabled'] });
+  await advance(21_000);
+  await waitFor(() => expect(calls.some((call) => call.path.endsWith('/controller/renew'))).toBe(true));
+  await hubEvent();
+  await idle();
+  // The renewal holds the slot on the Hub: the panel read it so, and offers Save all the same.
+  expect(await client.getQueryData([1, 'p', 'remote', 'session', 's', 'slot'])).toEqual({ slot: { operationId: 'claim', kind: 'claim-controller' } });
+  expect(save()).toBeEnabled();
+  watcher.disconnect();
+  expect(seen).toEqual([]);
+});
+
+test('while the slot cannot be read nothing is held, and the Hub\'s refusal is shown', async () => {
   hub.machine = () => 'queued';
   renderPanel();
   await claimReady();
@@ -275,47 +409,14 @@ test('a change whose operation can no longer be read stops holding Save, and say
   fireEvent.click(save());
   await waitFor(() => expect(puts()).toHaveLength(1));
   await idle();
-  expect(save()).toBeDisabled();
-  // The Hub fails a delivered command nobody answered at its deadline (delivery.ts).
-  hub.operation = () => refusal(409, 'recovery-required');
+  await expectHeld();
+  // The last answer said held; it is not trusted once a newer one cannot be had.
+  hub.slot = () => refusal(500, 'internal');
   await hubEvent();
   await waitFor(() => expect(save()).toBeEnabled());
-  expect(screen.getByRole('alert')).toHaveTextContent('(recovery-required)');
-});
-
-for (const [name, reply] of [['accepted', undefined], ['whose reply was lost', () => Promise.reject(new TypeError('Failed to fetch'))]] as const) {
-  test(`an answer ${name} that the machine never acts on holds Save to the end of the grace period and no longer`, async () => {
-    fakeClock();
-    if (reply) hub.levelConfirm = () => { hubLevelConfirm(); return reply(); };
-    await cardedLevel(inFiveSeconds);
-    await answer('Allow once', levelConfirms);
-    await advance(5_000 + ANSWER_GRACE_MS - 1_000);
-    show({ ...held.current });
-    expect(save()).toBeDisabled();
-    await advance(2_000);
-    show({ ...held.current });
-    expect(save()).toBeEnabled();
-  });
-}
-
-test('an answered card whose config version moved without it holds nothing', async () => {
-  await cardedConfig();
-  await answer('Allow once', confirms);
-  // Another change applied first: the machine refuses the answer, and the operation stays carded on the Hub.
-  held.configOp!.answer = 'settled';
-  show(advanced(record));
-  await idle();
-  press('Use current versions');
-  expect(save()).toBeEnabled();
-});
-
-test('a session version that moves while an answered card waits does not end the hold', async () => {
-  await cardedConfig();
-  await answer('Allow once', confirms);
-  show(withController(record, {}));
-  await idle();
-  press('Use current versions');
-  await expectHeld();
+  fireEvent.click(save());
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(await screen.findByText(/\(session-busy\)/)).toBeVisible();
 });
 
 // ---- The operator's own Deny ----

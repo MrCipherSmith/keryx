@@ -526,7 +526,7 @@ test('a read answered with a result that is not a level is a failure, not a leve
   expect(screen.getByText('The level in force could not be read.')).toBeVisible();
 });
 
-test('a queued read whose operation cannot be followed is a failure, and "Read again" is offered', async () => {
+test('a queued read whose operation cannot be followed is a failure, and "Read again" is offered once the session\'s slot is free', async () => {
   hub.show = () => Response.json(outcome('show', 'reasoning.show', 'queued'));
   hub.showOperation = () => Response.json({ error: { code: 'internal', message: 'lookup failed' } }, { status: 500 });
   renderPanel();
@@ -535,8 +535,14 @@ test('a queued read whose operation cannot be followed is a failure, and "Read a
   expect(await screen.findByText('The level in force could not be read.')).toBeVisible();
   expect(screen.getByText(/\(internal\)$/)).toBeVisible();
   expect(screen.queryByText(/refused the read/)).toBeNull();
+  // The failed follow says nothing of the slot; the Hub does, and still holds it for the read.
+  await idle();
+  expect(screen.getByRole('button', { name: 'Read again' })).toBeDisabled();
+  expect(save()).toBeDisabled();
+  held.showNow = outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: 1 });
+  await hubEvent();
+  await waitFor(() => expect(save()).toBeEnabled());
   expect(screen.getByRole('button', { name: 'Read again' })).toBeEnabled();
-  expect(save()).toBeEnabled();
 });
 
 test('while the read is on its way the panel says so politely, and Save waits for it', async () => {

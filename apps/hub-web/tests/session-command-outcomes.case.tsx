@@ -18,8 +18,8 @@ const entry = (commandName: string) => ({
   mutationClass: "read", states: ["idle", "busy", "paused"], busyPolicy: "read-only", confirmation: "none",
   availability: "available", reason: "none",
 }) as unknown as Control["CommandCatalogueEntry"];
-// `sessionVersion`: the Hub accepted the command under version 2 and the session has moved to 3 since, so a command still
-// queued here (it runs, or waits its turn) no longer holds the session's pending slot, and another one can be sent.
+// A command still queued here runs on the machine, or waits its turn there: the machine answered for it, so it no longer holds the
+// session's pending slot, as the slot read below says, and another one can be sent.
 const outcome = (operationId: string, commandName: string, status: string) =>
   ({ operationId, sessionId: "s", commandName, status, sessionVersion: 2, errorCode: null, result: null, confirmation: null }) as unknown as Control["CommandOutcome"];
 const message = (n: number, role: "human" | "assistant", createdAt: string, text: string) =>
@@ -66,6 +66,7 @@ beforeEach(async () => {
       return Response.json({ messages: page, cursor: page[0]?.historyCursor ?? 0, hasMore: pagedHistory, historyVersion: 1, retainedFromCursor: 0, gap: false });
     }
     if (path.endsWith("/sessions/s/history?before=4")) return Response.json({ messages: messages.slice(0, 3), cursor: 1, hasMore: false, historyVersion: 1, retainedFromCursor: 0, gap: false });
+    if (path.endsWith("/sessions/s/slot")) return Response.json({ slot: null });
     if (path.endsWith("/sessions/s/queue")) return Response.json({ items: [], queueVersion: 0, cursor: 0, hasMore: false });
     if (path.endsWith("/sessions/s/routing")) return Response.json({ version: 1, policyDigest: "a".repeat(64), capabilityDigest: "a".repeat(64), candidates: [], profileIds: [] });
     if (path.endsWith("/sessions/s/commands")) return Response.json({ catalogueVersion: 1, catalogueDigest: "a".repeat(64), capabilityDigest: "a".repeat(64), entries: [entry("status"), entry("help"), { ...entry("copy"), summary: "Copy the latest response", availability: "policy-denied" }] });

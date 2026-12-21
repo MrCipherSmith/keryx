@@ -14,6 +14,7 @@ import {
   useAppliedReceipt,
   useRemoteAction,
   useRemoteQuery,
+  useSessionSlot,
 } from "../../api/remote-hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useHub } from "../../app/hub-context";
@@ -29,7 +30,7 @@ import {
   Select,
   Textarea,
 } from "../../components/ui";
-import { Commands, holdsSlot } from "./settings";
+import { Commands } from "./settings";
 import { chatTurnProofKey, isStaleChatSend, isUncertainChatSend, ownChatTurn, ownChatTurnCandidate, proveOwnChatTurn, type OwnChatTurn } from "./chat-send";
 import { AssociationPicker } from "./association";
 import {
@@ -654,6 +655,8 @@ export function QueueControls({
     ["queue", record.sessionId],
     path + "/queue",
   );
+  // One slot for the whole session: a request of one item's row holds the other rows too.
+  const slotHeld = useSessionSlot(record);
   return (
     <Panel title={t("queue")}>
       <Feedback query={query} />
@@ -665,6 +668,7 @@ export function QueueControls({
           record={record}
           control={control}
           queueVersion={query.data!.queueVersion}
+          slotHeld={slotHeld}
         />
       ))}
     </Panel>
@@ -675,11 +679,13 @@ function QueueRow({
   record,
   control,
   queueVersion,
+  slotHeld,
 }: {
   item: Control["QueueItem"];
   record: Control["SessionRecord"];
   control: Controller;
   queueVersion: number;
+  slotHeld: boolean;
 }) {
   const { t } = useTranslation("remote");
   const hub = useHub();
@@ -692,11 +698,10 @@ function QueueRow({
       queueVersion,
     },
   );
-  const action = useRemoteAction<Control["SessionOperationReceipt"]>();
+  const action = useRemoteAction<Control["SessionOperationReceipt"]>({ slotOf: record.sessionId });
   // The Hub records the request and answers `pending`; the operation itself says whether the machine applied or refused it.
   const followed = useAppliedReceipt(record, action.data, receipt => receipt.status !== "pending");
   const receipt = followed.error ? undefined : followed.data ?? action.data;
-  const unanswered = action.isPending || holdsSlot(action.data, receipt, followed.error !== null, record, false);
   const [association, setAssociation] = useState<
     Control["FlowAssociation"] | null
   >(null);
@@ -708,7 +713,7 @@ function QueueRow({
     sessionPath(record.projectId, record.sessionId) +
     "/queue/" +
     encodeURIComponent(item.queueItemId);
-  const ready = control.active && !stale && !unanswered;
+  const ready = control.active && !stale && !slotHeld;
   const editable = ready && item.state === "queued";
   // The Hub also removes a suspended configuration change (review r6 root F, r7); any other suspended item is only reauthorized.
   const removable = editable || (ready && item.state === "suspended" && item.kind === "config");
