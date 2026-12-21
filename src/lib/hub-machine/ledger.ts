@@ -165,8 +165,8 @@ export class MachineLedger {
     nativeLease(token:string):{daemonId:string;sessionId:string}|null{return this.db.query<{daemonId:string;sessionId:string},[string]>('SELECT daemonId,sessionId FROM machine_native_leases WHERE token=?').get(token);}
     /** A daemon that stopped with every owned stop proven leaves no identity to recover. */
     forgetDaemon(daemonId:string):void{this.db.transaction(()=>{this.db.query('DELETE FROM machine_owned_processes WHERE daemonId=?').run(daemonId);this.db.query('DELETE FROM machine_native_leases WHERE daemonId=?').run(daemonId);this.db.query('DELETE FROM machine_daemons WHERE daemonId=?').run(daemonId);}).immediate();}
-    /** The launch command of a run, matched by the Hub run's immutable command digest. */
-    launchCommand(hub:string,runId:string,digest:string):{id:string;phase:Phase;daemon:string|null;checkout:string}|null{const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND run=? AND digest=?').get(hub,runId,digest);return row?{id:row.id,phase:row.phase==='starting'?'unknown':row.phase,daemon:row.daemon,checkout:row.checkout}:null;}
+    /** The launch command of a run, matched by the Hub run's immutable command digest. A workspace command's row names no run of its own; its digest covers the run it is for. */
+    launchCommand(hub:string,runId:string,digest:string):{id:string;phase:Phase;daemon:string|null;checkout:string}|null{const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND (run=? OR run IS NULL) AND digest=?').get(hub,runId,digest);return row?{id:row.id,phase:row.phase==='starting'?'unknown':row.phase,daemon:row.daemon,checkout:row.checkout}:null;}
     /**
      * Crash recovery claims. Each step only observes or applies exact idempotent changes, so an interrupted claim resumes rather than
      * staying unknown. `runId` names the run, or for `settle-crashed-command` the crashed command.
@@ -182,9 +182,13 @@ export class MachineLedger {
     finishRunRecovery(id:string,digest:string,result:unknown):void{const body=JSON.stringify(result);if(Buffer.byteLength(body)>65536)throw new MachineError('quota-exceeded');if(this.db.query("UPDATE machine_run_recovery SET phase='complete',result=? WHERE id=? AND digest=? AND (result IS NULL OR result=?)").run(body,id,digest,body).changes!==1)throw new MachineError('payload-conflict');}
     runRecoveryClaims():Array<{requestId:string;runId:string;step:string;state:'starting'|'complete'}>{return this.db.query<{id:string;runId:string;step:string;phase:string},[]>('SELECT id,runId,step,phase FROM machine_run_recovery ORDER BY id LIMIT 1000').all().map(row=>({requestId:row.id,runId:row.runId,step:row.step,state:row.phase==='complete'?'complete':'starting'}));}
     reconciliation(reconciliationId:string):{report:Control['ReconciliationReport'];receipt:Control['ReconciliationReceipt']}|null{const row=this.db.query<{report:string;receipt:string},[string]>("SELECT report,receipt FROM machine_reconciliations WHERE json_extract(receipt,'$.reconciliationId')=?").get(reconciliationId);return row?{report:JSON.parse(row.report),receipt:JSON.parse(row.receipt)}:null;}
-    /** After an exact human `lost` resolution only: the launch tombstone is kept, marked lost, and the run's logs enter retention. */
-    resolveLostRun(hub:string,commandId:string,runId:string,reconciliationId:string,now=Date.now()):void{this.db.transaction(()=>{const row=this.stored(hub,commandId);if(!row||row.run!==runId)throw new MachineError('stale-reference');const key=`lost:${commandId}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);if(prior&&prior.value!==reconciliationId)throw new MachineError('payload-conflict');
+    /**
+     * After an exact human `lost` resolution only: the launch tombstone is kept, marked lost, and the run's logs enter retention. What the same
+     * gone daemon still had open on the run, a cancel or an approval answer, is over with it.
+     */
+    resolveLostRun(hub:string,commandId:string,runId:string,reconciliationId:string,now=Date.now()):void{this.db.transaction(()=>{const row=this.stored(hub,commandId);if(!row||(row.run!==null&&row.run!==runId))throw new MachineError('stale-reference');const key=`lost:${commandId}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);if(prior&&prior.value!==reconciliationId)throw new MachineError('payload-conflict');
         if(['received','starting','unknown'].includes(row.phase))this.db.query("UPDATE machine_commands SET phase='lost' WHERE hub=? AND id=?").run(hub,commandId);
+        this.db.query("UPDATE machine_commands SET phase='lost' WHERE hub=? AND run=? AND daemon=? AND phase IN ('received','starting','unknown')").run(hub,runId,row.daemon);
         this.db.query('INSERT OR IGNORE INTO machine_meta(key,value) VALUES(?,?)').run(key,reconciliationId);this.db.query('INSERT OR IGNORE INTO machine_run_terminal(stream,terminalAt) VALUES(?,?)').run(`run:${runId}`,now);}).immediate();}
     /**
      * A launch released after the exact human `lost` resolution of this ledger's own confirmed-stopped receipt (resolveLostRun):
@@ -192,7 +196,7 @@ export class MachineLedger {
      * ledger) is null.
      */
     lostResolution(hub:string,runId:string,digest:string):{commandId:string;daemon:string;reconciliationId:string;expectedRunVersion:number}|null{
-        const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND run=? AND digest=?').get(hub,runId,digest);
+        const row=this.db.query<CommandRow,[string,string,string]>('SELECT * FROM machine_commands WHERE hub=? AND (run=? OR run IS NULL) AND digest=?').get(hub,runId,digest);
         // An admitted launch keeps its applied receipt; an unadmitted one became lost. Either way only resolveLostRun's marker releases it.
         if(!row||(row.phase!=='lost'&&row.phase!=='applied')||row.daemon===null)return null;
         const marker=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(`lost:${row.id}`),local=marker?this.reconciliation(marker.value):null;

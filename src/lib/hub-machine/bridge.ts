@@ -600,17 +600,11 @@ export class MachineBridge {
         const actual = await hosted?.host.inspect();
         if (row.phase === 'received') {
             const reservedRun = frame.type === 'command' ? frame.payload.runId : frame.payload.target.scope === 'run' ? frame.payload.target.runId : undefined;
-            const crashed = row.daemon === null || row.daemon === this.daemonId ? null : this.ledger!.daemonRecord(row.daemon);
-            if (crashed && this.pool!.reservations(this.options.enrollment.hubId).some(slot => slot.runId === reservedRun && slot.daemonId === crashed.daemonId)) {
-                // A crash left this start its capacity and its checkout. The operator's steps free both (confirm-run-absence, release-resolved-run),
-                // and they need the run open in Hub, which a refusal would end: it stays unanswered until they are done.
-                if (c.kind === 'start-turn')
-                    return;
-                // Those steps know no workspace command. This one never began, so once its daemon is proven gone only its slot is left to give back.
-                // A cancel or an approval answer names a run whose capacity is not its own.
-                if (c.kind === 'invoke-command' && this.ownedPresence(crashed, c.checkoutId) === 'absent')
-                    this.pool!.releaseRecovered(this.options.enrollment.hubId, reservedRun!, crashed.daemonId);
-            }
+            // A crash of an earlier daemon left this work its capacity and its checkout. Only the operator's steps free both (confirm-run-absence,
+            // release-resolved-run), and they need the run open in Hub, which a refusal would end: it stays unanswered until they are done.
+            // A cancel or an approval answer only names a run; refusing it ends nothing.
+            if (launchesWork(frame) && row.daemon !== this.daemonId && this.pool!.reservations(this.options.enrollment.hubId).some(slot => slot.runId === reservedRun && slot.daemonId === row.daemon))
+                return;
             // The start marker is written before anything can start, so this attempt never did: its reservation goes whole, the pool slot and the
             // entry that would answer every later turn `machine-busy`. An attempt past the marker keeps both, in the other branch.
             const run = reservedRun === undefined ? undefined : this.runs.get(reservedRun);

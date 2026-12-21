@@ -99,8 +99,8 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
     /**
      * Commands still to be delivered (`pending`), and the delivered ones the machine is asked about again: any without a final answer (it
      * keeps the operation unclear and the session from a local release), and one that still holds a session's slot whatever its answer was,
-     * though one the machine accepted only after its deadline, since until then it may be at work on it. The start of a run a person
-     * resolved as lost is over: its machine may have nothing to say. Hub asks by sending the same immutable envelope. That can only bring
+     * though one the machine accepted only after its deadline, since until then it may be at work on it. A command of a run a
+     * person resolved as lost is over: its machine may have nothing to say. Hub asks by sending the same immutable envelope. That can only bring
      * an answer, never an effect: the machine's ledger answers a command it has decided with the receipt it recorded, it refuses one past
      * its deadline before any effect, and no effect starts without an authorization that Hub refuses for an expired command or one with a
      * final receipt. So neither the author's present authority nor the present inventory matters for it. The command asked about longest
@@ -108,7 +108,7 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
      */
     dispatchCommands<T>(now:string):T[]{return db.query<{body:string},[string]>(`SELECT body FROM remote_command WHERE json_extract(body,'$.status')='pending'
       OR (json_extract(body,'$.deliveredAt') IS NOT NULL AND (
-        (json_extract(body,'$.status') IN ('unknown','expired-unconfirmed') AND id NOT IN (SELECT json_extract(body,'$.commandId') FROM remote_run WHERE json_extract(body,'$.state')='lost' AND json_extract(body,'$.commandId') IS NOT NULL))
+        (json_extract(body,'$.status') IN ('unknown','expired-unconfirmed') AND COALESCE(json_extract(body,'$.envelope.runId'),json_extract(body,'$.envelope.target.runId'),'') NOT IN (SELECT id FROM remote_run WHERE json_extract(body,'$.state')='lost'))
         OR ((json_extract(body,'$.status') NOT IN ('received','admitted') OR json_extract(body,'$.envelope.expiresAt')<=?) AND id IN (SELECT json_extract(body,'$.pending.commandId') FROM remote_session UNION ALL SELECT json_extract(body,'$.pendingClosure.commandId') FROM remote_session))))
       ORDER BY machineId,json_extract(body,'$.status')<>'pending',CASE json_extract(body,'$.status') WHEN 'pending' THEN seq END,json_extract(body,'$.deliveredAt'),seq,id`).all(now).map(r=>JSON.parse(r.body) as T);},
     expiringCommands<T>(now:number):T[]{return db.query<{body:string},[string]>("SELECT body FROM remote_command WHERE json_extract(body,'$.envelope.expiresAt')<=? AND (json_extract(body,'$.status')='pending' OR (COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND json_extract(body,'$.status') IN ('received','admitted') AND (json_extract(body,'$.capacity') IN ('cancel','denial') OR json_extract(body,'$.envelope.kind')='cancel-run'))) ORDER BY machineId,seq,id").all(new Date(now).toISOString()).map(r=>JSON.parse(r.body) as T);},

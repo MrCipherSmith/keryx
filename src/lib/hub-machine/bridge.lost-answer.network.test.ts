@@ -347,33 +347,43 @@ async function dies(m:Machine,id:string,end:()=>void){
 const sentOf=async(kind:string)=>(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind===kind)!.envelope.commandId;
 const phaseOf=(m:Machine,id:string)=>h.sqlite(h.ledgerFile(m.state),db=>db.query<{phase:string},[string]>('SELECT phase FROM machine_commands WHERE id=?').get(id)?.phase);
 
-test('a serve crash after a start took its capacity and before it began keeps the run open for the documented steps, and those free the capacity and the slot',async()=>{
- const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const hold=waitsForHub(m);
- const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cut off before it began')));await hold.reached();const id=await sentOf('start-turn');expect(await phaseOf(m,id)).toBe('received');
- const bridge=await dies(m,id,hold.end);
- expect(await runStates()).toEqual(['unknown']);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
- const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId:runId!}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
+/** The runbook's steps after a serve crash, for one run; they give back its capacity, its checkout and the session's slot. */
+async function recovers(m:Machine,s:Session,bridge:Machine['bridge'],runId:string){
+ const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
  const {reconciliationId,expectedRunVersion}=confirmed.value;await success(await h.post(`/hub/v2/machines/${m.state.machine.machineId}/resolve-run`,{runId,expectedRunVersion,localReconciliationId:reconciliationId,decision:'lost',reason:'The crashed daemon is gone'}));
- expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId:runId!,reconciliationId}})).toMatchObject({ok:true,value:{capacityReleased:true}});
- expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);expect(m.provider.requests).toHaveLength(0);
-},30_000);
+ expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId,reconciliationId}})).toMatchObject({ok:true,value:{capacityReleased:true}});
+ expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);expect(await runStates()).toEqual(['lost']);
+ // Nothing of the run is left open on the machine, and Hub has no question about it.
+ const ledger=h.ledger(m.state);try{expect(ledger.unresolved()).toEqual([]);}finally{ledger.close();}
+ const i=inner({bridge}),receive=i.receive.bind(i),asked:string[]=[];i.receive=async f=>{if(f.payload.commandId!==undefined)asked.push(f.payload.commandId);return receive(f);};away({bridge});await back({bridge});await Bun.sleep(200);expect(asked).toEqual([]);expect(bridge.connected).toBe(true);
+}
+let begun=false,finish=()=>{};
+const slow:NativeCommandContribution={...risk,async execute(){begun=true;await new Promise<void>(resolve=>{finish=resolve;});return {actual:true};}};
+for(const [what,when] of [['start-turn','before it began'],['risk','before it began'],['risk','while it was started'],['risk','while it ran']] as const)
+ test(`AC5 ${what}: a serve crash ${when} keeps its run open for the documented steps, and those free the capacity and the slot`,async()=>{
+  executed=0;begun=false;const running=when==='while it ran';const m=await h.machine({contributions:[running?slow:risk],scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+  const starting=when==='while it was started',before=await known(),hold=running||starting?undefined:waitsForHub(m);let entered=false,stop=()=>{};
+  if(starting)hostOf(m,s).apply=()=>new Promise((_resolve,reject)=>{entered=true;stop=()=>{reject(new Error('serve died'));};});
+  await success(await settled(()=>what==='risk'?s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}}):s.message(lease,'Cut off')));await (hold?hold.reached():wait(async()=>begun||entered,v=>v));if(running)await free(s);
+  const sent=(await h.hubCommands() as unknown as {envelope:Command['envelope']&{target?:{runId?:string}}}[]).find(c=>!before.has(c.envelope.commandId))!.envelope,id=sent.commandId,runId=(sent.runId??sent.target?.runId)!;
+  expect(await phaseOf(m,id)).toBe(running?'applied':starting?'starting':'received');expect(await h.poolRows(m.state)).toBe(1);
+  const bridge=await dies(m,id,()=>{hold?.end();stop();finish();});
+  expect(await runStates()).toEqual(['unknown']);expect(await held(s)).toBe(!running);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
+  await recovers(m,s,bridge,runId);expect(m.provider.requests).toHaveLength(0);expect(executed).toBe(0);
+ },30_000);
 
-test('a workspace command that a serve crash cut off before it began is refused, and its capacity comes back with the slot',async()=>{
- executed=0;const m=await h.machine({contributions:[risk],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const before=await known(),hold=waitsForHub(m);
- const {operationId}=await success<{operationId:string}>(await settled(()=>s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}})));await hold.reached();
- const id=(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='invoke-command'&&!before.has(c.envelope.commandId))!.envelope.commandId;expect(await phaseOf(m,id)).toBe('received');expect(await h.poolRows(m.state)).toBe(1);
- const bridge=await dies(m,id,hold.end);
- await free(s);expect(await wait(runStates,v=>v[0]!=='unknown')).toEqual(['rejected']);expect(await h.poolRows(m.state)).toBe(0);expect(executed).toBe(0);const said=await h.hub().call(`${s.path}/operations/${operationId}`,{cookie:h.hub().cookie});expect((await said.json() as {error:unknown}).error).toMatchObject({message:expect.stringContaining('nothing was applied')});expect(bridge.connected).toBe(true);
-},30_000);
-
-test('a cancel that a serve crash cut off before it began is refused, and the run it names keeps its capacity',async()=>{
- const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const open=gated(m.provider);
- const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Running')));await s.waitRun(runId!,v=>v.state==='running');await free(s);const hold=waitsForHub(m);
- expect((await s.cancel(lease,runId!)).status).toBe(200);await hold.reached();const id=await sentOf('cancel-run');expect(await phaseOf(m,id)).toBe('received');
- await dies(m,id,()=>{hold.end();open();});
- // Left unanswered, its row would refuse the session's return after the operator's steps for the run.
- expect(await phaseOf(m,id)).toBe('rejected');expect((await command(id)).status).toBe('rejected');expect(await h.poolRows(m.state)).toBe(1);expect(['unknown','running','cancelling']).toContain((await runStates())[0]!);
-},30_000);
+for(const when of ['before it began','while it was applied'] as const)
+ test(`a cancel that a serve crash cut off ${when} leaves nothing open once the documented steps settled its run`,async()=>{
+  const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const open=gated(m.provider);
+  const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Running')));await s.waitRun(runId!,v=>v.state==='running');await free(s);
+  const applying=when==='while it was applied',hold=applying?undefined:waitsForHub(m);let entered=false,stop=()=>{};
+  if(applying)hostOf(m,s).cancel=()=>new Promise((_resolve,reject)=>{entered=true;stop=()=>{reject(new Error('serve died'));};});
+  expect((await s.cancel(lease,runId!)).status).toBe(200);await (hold?hold.reached():wait(async()=>entered,v=>v));const id=await sentOf('cancel-run');expect(await phaseOf(m,id)).toBe(applying?'starting':'received');
+  const bridge=await dies(m,id,()=>{hold?.end();stop();open();});
+  // One that never began is refused, and that says nothing about the run it names.
+  if(!applying)expect((await command(id)).status).toBe('rejected');expect(await h.poolRows(m.state)).toBe(1);expect(await runStates()).toEqual(['unknown']);
+  await recovers(m,s,bridge,runId!);expect(await phaseOf(m,id)).toBe(applying?'lost':'rejected');
+ },30_000);
 
 test('the refusal of a command that never arrived waits behind the events before it, so Hub accepts it on the same connection',async()=>{
  const {m,s,lease}=await start();const open=gated(m.provider);const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);
