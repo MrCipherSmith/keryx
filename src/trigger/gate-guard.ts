@@ -105,17 +105,19 @@ function tail(text: string, max = 300): string {
 /**
  * Classify one gate result. `failOn` are the confirmed output patterns
  * (already compiled); a match on stdout or stderr of a successful exit is a
- * `pattern` failure.
+ * `pattern` failure. `scrub` is the caller's redaction: it runs on the WHOLE
+ * failure text before the reason is cut to its tail, so a secret that straddles
+ * the cut is still whole when it is scrubbed. Classification reads the raw text.
  */
-export function classifyGateResult(raw: GateRawResult, failOn: readonly RegExp[] = []): GateVerdict {
+export function classifyGateResult(raw: GateRawResult, failOn: readonly RegExp[] = [], scrub: (text: string) => string = (text) => text): GateVerdict {
   if (raw.timedOut) return { kind: "failed", failure: "timeout", reason: "the gate ran past its timeout and was killed" };
   if (raw.outputCapped) return { kind: "failed", failure: "output-cap", reason: "the gate's output passed its cap and it was killed" };
-  if (raw.spawnError !== undefined) return { kind: "failed", failure: "exit", reason: `the gate could not start: ${tail(raw.spawnError)}` };
+  if (raw.spawnError !== undefined) return { kind: "failed", failure: "exit", reason: `the gate could not start: ${tail(scrub(raw.spawnError))}` };
   if (raw.exitCode !== 0) {
     const said = `${raw.stderr}\n${raw.stdout}`;
     const code = raw.exitCode === null ? "a signal" : `exit ${raw.exitCode}`;
-    if (looksUnreachable(said)) return { kind: "unreachable", reason: `the gate failed (${code}) on a network or credential error: ${tail(said)}` };
-    return { kind: "failed", failure: "exit", reason: `the gate failed (${code})${said.trim().length > 0 ? `: ${tail(said)}` : ""}` };
+    if (looksUnreachable(said)) return { kind: "unreachable", reason: `the gate failed (${code}) on a network or credential error: ${tail(scrub(said))}` };
+    return { kind: "failed", failure: "exit", reason: `the gate failed (${code})${said.trim().length > 0 ? `: ${tail(scrub(said))}` : ""}` };
   }
   const hit = failOn.find((pattern) => pattern.test(raw.stdout) || pattern.test(raw.stderr));
   if (hit !== undefined) return { kind: "failed", failure: "pattern", reason: `the gate's output matched the failure pattern /${hit.source}/` };

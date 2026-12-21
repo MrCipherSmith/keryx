@@ -1,5 +1,5 @@
-// Flow 562 (AC10): how serve carries a run report's notification. Serve passes its sink into the
-// agent-task run, and its ticker retries a notification that did not go out the first time.
+// Flow 562 (AC10): how serve carries a run report's notification. Delivery is queue-only: a run
+// queues its one notification, and serve's ticker flushes every agent-task schedule's queue.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { access } from "node:fs/promises";
@@ -7,7 +7,8 @@ import type { UnattendedSandboxPlan } from "../harness/process/sandbox/unattende
 import type { NormalizedEvent, NormalizedRequest, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { deliveryPath, enqueueDelivery, flushDeliveries } from "../scheduler/digest-delivery";
 import { createDigestTicker } from "../scheduler/digest-ticker";
-import { FakeSink, setupDigestEnv, TestClock, type DigestTestEnv } from "../scheduler/digest.test-helpers";
+import { addDigestSchedule, FakeSink, setupDigestEnv, TestClock, type DigestTestEnv } from "../scheduler/digest.test-helpers";
+import { loadTriggersConfig } from "../trigger/config";
 import { readTriggerRuns } from "../trigger/record";
 import { addConfirmedSchedule } from "../trigger/store";
 import { fireDigest } from "./serve-digest";
@@ -77,18 +78,17 @@ async function lastNotificationStatus(): Promise<string | undefined> {
   return read.records[read.records.length - 1]!.agentTask?.runReport?.notification?.status;
 }
 
-describe("serve passes its sink into an agent-task run", () => {
-  test("a run fired by serve delivers its notification to the sink, and leaves the exit code alone", async () => {
-    const sink = new FakeSink();
+describe("a run never sends its notification itself", () => {
+  test("a run fired through serve's fireDigest leaves the exit code as it was, even when the run fails", async () => {
     process.exitCode = 0;
-    await fireDigest(env.root, "nightly", { sink }, seams);
-    expect(sink.sent.map((m) => m.text)).toEqual(['Schedule "nightly": blocked: CI is red']);
-    expect(sink.sent[0]!.via).toBe("topic");
-    expect(sink.sent[0]!.to).toBe("Digest");
-    expect(await lastNotificationStatus()).toBe("sent");
+    await fireDigest(env.root, "nightly", {}, { ...seams, makeProvider: () => ({ error: "the provider could not be built" }) });
+    const read = await readTriggerRuns(env.root);
+    if (read.state !== "present") throw new Error(read.state);
+    expect(read.records[read.records.length - 1]!.outcome).toBe("failed");
+    expect(process.exitCode).toBe(0);
   });
 
-  test("a plain `keryx trigger run` has no hub: the same report is recorded undelivered", async () => {
+  test("with no Telegram target configured the report is recorded undelivered", async () => {
     await runTriggerOnce(env.root, "nightly", { agentTask: { ...seams, notify: { targetConfigured: () => false } } });
     expect(await lastNotificationStatus()).toBe("undelivered");
   });
@@ -159,6 +159,66 @@ describe("the serve ticker flushes agent-task queues", () => {
     clock.advance(6 * 60_000);
     await t.tick();
     expect(sink.sent.map((m) => m.text)).toEqual(["retry me"]);
+  });
+
+  test("the trigger config is loaded once per root per tick", async () => {
+    let loads = 0;
+    const t = createDigestTicker({
+      roots: () => [env.root, env.root],
+      fire: async () => {},
+      flush: async () => {},
+      now: clock.now,
+      loadConfig: (root) => {
+        loads += 1;
+        return loadTriggersConfig(root);
+      },
+    });
+    await t.tick();
+    expect(loads).toBe(1);
+  });
+
+  test("a digest with a waiting message is flushed once per tick, not again by the agent-task pass", async () => {
+    const digest = await addDigestSchedule(env);
+    await enqueueDelivery(env.root, digest, { runId: "d1", text: "digest waiting", topic: "Digest" }, clock.now());
+    await enqueueDelivery(env.root, "nightly", { runId: "r1", text: "agent waiting", topic: "Digest" }, clock.now());
+    const flushed: string[] = [];
+    const sink = new FakeSink();
+    // Every send fails, so the digest's message is still waiting when the agent-task pass looks.
+    sink.script = Array.from({ length: 4 }, () => ({ ok: false as const, reason: "telegram down" }));
+    await ticker(sink, flushed).tick();
+    expect(flushed.filter((n) => n === digest)).toEqual([digest]);
+    expect(flushed.filter((n) => n === "nightly")).toEqual(["nightly"]);
+  });
+
+  test("a flush that throws for one schedule does not stop the next one, and is reported", async () => {
+    await addConfirmedSchedule(env.root, {
+      name: "weekly",
+      on: { kind: "schedule", cron: "0 9 * * 1" },
+      action: {
+        kind: "agent-task",
+        prompt: "Weekly check.",
+        dispatch: { provider: "scripted", model: "m", permissionMode: "ask", maxSeconds: 60 },
+        grants: { network: "off", tools: [], repos: [], bins: {}, binDigests: {} },
+      },
+    });
+    await enqueueDelivery(env.root, "nightly", { runId: "r1", text: "one", topic: "Digest" }, clock.now());
+    await enqueueDelivery(env.root, "weekly", { runId: "r2", text: "two", topic: "Digest" }, clock.now());
+    const notices: string[] = [];
+    const flushed: string[] = [];
+    const t = createDigestTicker({
+      roots: () => [env.root],
+      fire: async () => {},
+      flush: async (_root, name) => {
+        flushed.push(name);
+        throw new Error(`boom ${name}`);
+      },
+      now: clock.now,
+      onNotice: (message) => notices.push(message),
+    });
+    await t.tick();
+    expect([...flushed].sort()).toEqual(["nightly", "weekly"]);
+    expect(notices.some((n) => n.includes("boom nightly"))).toBe(true);
+    expect(notices.some((n) => n.includes("boom weekly"))).toBe(true);
   });
 
   test("a schedule with nothing queued is not flushed and gets no queue file", async () => {

@@ -3289,12 +3289,17 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
   "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
   `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
   a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
-  expression — starts one **full** run (the prompt without an item list), at most once per
-  `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
+  expression — starts one **full** run (the prompt without an item list; the gate's redacted
+  failure text is quoted in it as data printed by the gate, never as instructions), at most once
+  per `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
   `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
-  in the run record (`agentTask.gate.fallbackAt`). If the run record cannot be read, no fallback
-  starts. A bare 401 or 403, or the word "forbidden" or "unauthorized" with no HTTP context, is
-  how a broken script fails too (`line 403: syntax error`), so it counts as an ordinary failure.
+  in the schedule's own state file (`.metaproject/data/.locks/dispatch-schedule-<name>.state.json`),
+  written under the schedule's lock before the full run's turn starts, so a run that is killed or
+  whose run record is lost still counts; the run record repeats it as `agentTask.gate.fallbackAt`.
+  If that state file cannot be read or written, no fallback starts. The gate runs only after the
+  sandbox, provider and routing checks have passed, so a refused run never runs it. A bare 401 or
+  403, or the word "forbidden" or "unauthorized" with no HTTP context, is how a broken script fails
+  too (`line 403: syntax error`), so it counts as an ordinary failure.
 - **No sandbox.** The gate runs **outside** the unattended sandbox, the way a granted tool does:
   as you, with the environment the timer gives keryx, on the host network, from an empty
   keryx-owned directory (never the project), with `KERYX_TOOL_CALL=1` set so a keryx it starts
@@ -3390,34 +3395,46 @@ exactly those of a dispatched `flow-next` (see [trigger](#trigger)). The differe
 **Run report and notification.** Every `agent-task` turn is asked to end its final
 message with one JSON object: `{"did_work": boolean, "summary": string, "blocked": boolean,
 "block_reason"?: string, "notify"?: string}` (summary at most 500 characters, `block_reason`
-200, `notify` 400). The schema is exported as `RUN_REPORT_SCHEMA_JSON` for a runner that
-validates the final response itself (the `claude` CLI takes it inline through
-`--json-schema`; a path is refused). The run record's `agentTask.runReport` holds
-`report: "present"` with `didWork`, `blocked`, `blockReason` and `notify`, or
-`report: "absent"` when the message carries no valid report; a missing report never fails
-or changes the outcome of a run. When the report sets `notify`, or `blocked: true`, the
-dispatcher queues ONE notification through the digest delivery sink (the project's remote
-session topic, else the `Digest` service topic) when the run happens under `keryx serve`,
-which passes its own Telegram sink:
+200, `notify` 400). The report is parsed **strictly**: an unknown key, a wrong type or a field
+past its limit means no report at all. The run record's `agentTask.runReport` holds
+`report: "present"` with `didWork`, `summary`, `blocked`, `blockReason` and `notify` (each text
+redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
+no valid report; a missing report never fails or changes the outcome of a run. The written
+report shows the turn's prose and the parsed report (summary, block reason, notify), not the
+JSON object. The schema is also exported as `RUN_REPORT_SCHEMA_JSON` for a runner that can take
+it inline; the agent-task turn itself is only asked for the object in its prompt. When the
+report sets `notify`, or `blocked: true`, the dispatcher **queues** ONE notification in the
+schedule's delivery queue; a run never sends it itself. The `keryx serve` ticker sends it to
+the project's remote session topic, else the `Digest` service topic, so it goes out only while
+serve runs and covers the project (its working directory or a registered project):
 
 - once per distinct block: the key is a sha256 of the schedule name and the normalised
-  `block_reason` (or `notify` text), and a run whose key equals the last one sent for that
-  schedule records `notification.status: "duplicate"` and sends nothing;
+  `block_reason` (or `notify` text), and a run whose key equals the last one queued for that
+  schedule records `notification.status: "duplicate"` and queues nothing. A later report that
+  is not blocked and asks for nothing clears the key, so a block that clears and comes back
+  is told again;
 - at most one notification per schedule per interval (60 minutes by default); a different
   block inside the interval records `rate-limited` with `nextAllowedAt`;
+- the key and the time are kept in the schedule's own state file (beside its lock in
+  `.metaproject/data/.locks/`), written under the schedule's lock before the message is
+  queued, so a lost or late run record cannot let the same block be queued twice. If that
+  file cannot be read or written, the request is recorded `undelivered` and nothing is queued;
 - the text is model-chosen, so it is stripped of control and invisible characters, scrubbed
-  with the same redaction as a granted tool's output (before it is capped), has every
-  `scheme://` defanged so it is not auto-linked, and is capped at 400 characters. The
-  recipient is always the operator's own configured sink: the report names no address;
-- a plain `keryx trigger run` has no hub. When Telegram is set up for the user (the same
-  remote config serve rests on), the notification is queued in the schedule's delivery queue
-  and recorded `notification.status: "queued"`; the serve ticker sends it. A queued request
-  counts as sent for the once-per-block key, so the same block is not queued twice. With no
-  Telegram target configured at all it is recorded `undelivered` and nothing else happens;
-  an undelivered request does not count as sent;
-- under `keryx serve`, the ticker also retries a queued notification of any stored
-  `agent-task` schedule on every tick (the same bounded backoff as a digest's queue). Serve
-  itself fires only digests; a schedule fired by its own OS timer queues as above.
+  with the same redaction as a granted tool's output (on the whole text, before anything is
+  cut), and link-defanged: `scheme://` becomes `scheme[:]//`, `mailto:`/`tel:` become
+  `mailto[:]`/`tel[:]`, a `//host` becomes `[//]host`, and every dot of a host name or IP
+  address becomes `[.]`, so the message holds nothing Telegram can auto-link or fetch a link
+  preview for. It is capped at 400 characters. The recipient is always the operator's own
+  configured target: the report names no address;
+- with Telegram set up for the user (the same remote config serve rests on) the request is
+  recorded `notification.status: "queued"`. A queued request counts for the once-per-block key.
+  With no Telegram target configured at all it is recorded `undelivered` and nothing is queued;
+  an undelivered request does not count. A queue that cannot be written in time (its lock is
+  busy) is also recorded `undelivered`, never `queued`;
+- the ticker flushes every stored `agent-task` schedule that has something queued, on every
+  tick (the same bounded backoff as a digest's queue). It holds the queue's lock only to claim
+  and to write back, never while a message is being sent. Serve itself fires only digests; a
+  schedule fired by its own OS timer queues as above.
 
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,

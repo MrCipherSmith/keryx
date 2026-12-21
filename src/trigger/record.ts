@@ -193,29 +193,22 @@ export interface TriggerAgentTaskRecord {
   readonly runReport?: RunReportRecord;
 }
 
-/** Flow 562 (AC10): what became of the one notification a run report may ask for. */
-export const RUN_NOTIFY_STATUSES = [
-  "sent",
-  "queued",
-  "pending",
-  "failed",
-  "undelivered",
-  "duplicate",
-  "rate-limited",
-] as const;
+/**
+ * Flow 562 (AC10): what became of the one notification a run report may ask for. Delivery is
+ * queue-only: a run never sends; `queued` means it waits in the schedule's delivery queue for the
+ * `keryx serve` ticker.
+ */
+export const RUN_NOTIFY_STATUSES = ["queued", "undelivered", "duplicate", "rate-limited"] as const;
 export type RunNotifyStatus = (typeof RUN_NOTIFY_STATUSES)[number];
-
-/** The statuses that count as "the last notification sent" for the once-per-block and rate-limit rules. */
-const NOTIFY_HANDED_OFF: readonly RunNotifyStatus[] = ["sent", "queued", "pending", "failed"];
 
 /** Flow 562 (AC10): one notification decision. `blockKey` is a sha256 hex digest, never text. */
 export interface RunNotificationRecord {
   readonly status: RunNotifyStatus;
   /** sha256 (hex) of the schedule name and the normalised block reason or notify text. */
   readonly blockKey?: string;
-  /** When the notification was handed to the delivery queue (ISO-8601). Only on a handed-off status. */
+  /** When the notification was handed to the delivery queue (ISO-8601). Only on `queued`. */
   readonly at?: string;
-  /** Why nothing was sent, or what the sink answered. Never model text. */
+  /** Why nothing was queued, or where the message waits. Never model text. */
   readonly detail?: string;
   /** On `rate-limited`: the earliest time another notification may go out. */
   readonly nextAllowedAt?: string;
@@ -223,40 +216,17 @@ export interface RunNotificationRecord {
 
 /**
  * Flow 562 (AC10): the run report as recorded. Additive. `report: "absent"` means the turn gave
- * no valid report; the run's outcome is unaffected. Every text field is redacted and capped.
+ * no valid report; the run's outcome is unaffected. Every text field is redacted, link-defanged
+ * and capped (`summary` at 500 characters).
  */
 export interface RunReportRecord {
   readonly report: "present" | "absent";
   readonly didWork?: boolean;
+  readonly summary?: string;
   readonly blocked?: boolean;
   readonly blockReason?: string;
   readonly notify?: string;
   readonly notification?: RunNotificationRecord;
-}
-
-const BLOCK_KEY_SHAPE = /^[0-9a-f]{64}$/;
-
-/**
- * The newest notification this schedule handed to delivery: its block key and when. `undefined`
- * when it never did. A planted line with a malformed key or time is ignored, and a time in the
- * future is clamped by the caller's decision, as the gate's fallback time is.
- */
-export function lastNotificationSent(
-  records: readonly TriggerRunRecord[],
-  trigger: string,
-): { readonly blockKey: string; readonly at: Date } | undefined {
-  let last: { blockKey: string; at: Date } | undefined;
-  for (const record of records) {
-    if (record.trigger !== trigger) continue;
-    const notification = record.agentTask?.runReport?.notification;
-    if (notification === undefined || !NOTIFY_HANDED_OFF.includes(notification.status)) continue;
-    if (typeof notification.blockKey !== "string" || !BLOCK_KEY_SHAPE.test(notification.blockKey)) continue;
-    if (typeof notification.at !== "string") continue;
-    const at = new Date(notification.at);
-    if (Number.isNaN(at.getTime())) continue;
-    if (last === undefined || at.getTime() >= last.at.getTime()) last = { blockKey: notification.blockKey, at };
-  }
-  return last;
 }
 
 /** Flow 562 (AC7, AC8): one gate run, as recorded with the schedule's run. Never the items' text, except `handled`. */
@@ -272,8 +242,9 @@ export interface GateRunRecord {
   /** `handled: <item>` lines, redacted and bounded. */
   readonly handled?: readonly string[];
   /**
-   * Set when this run is the gate's FALLBACK full run: when it started. The newest one per
-   * schedule is the "last fallback time" the once-per-interval rule reads back.
+   * Set when this run is the gate's FALLBACK full run: when it started. Informational: the
+   * once-per-interval rule reads the schedule's own state (`./schedule-state.ts`), written under
+   * the schedule lock before the turn, not this record.
    */
   readonly fallbackAt?: string;
   /** Set when the gate failed and no fallback ran: the earliest time the next fallback may run. */
