@@ -67,6 +67,20 @@ describe("ensureAssistantTopic", () => {
       expect(hubStore().records().map((record) => record.name)).toEqual(["Digest"]);
     });
 
+    test("is found again when the machine's name changed with the network, and a custom name is not", async () => {
+      hubStore().put({ name: "macbook.local assistant", chatId: TELEGRAM.chatId, threadId: 904 });
+      hubStore().put({ name: "macbook.lan assistant", chatId: TELEGRAM.chatId, threadId: 905 });
+      const as = (topicName: string) => ({ ...TELEGRAM, topicName });
+      expect(await ensureAssistantTopic(api, dir, as("macbook.local assistant"))).toBe(904);
+      expect(hubStore().records()).toEqual([]);
+      expect(await ensureAssistantTopic(api, dir, as("macbook.home assistant"))).toBe(905);
+      // Telegram no longer has it: the next one is used, and a topic is created only when none is left.
+      forgetAssistantTopic(dir, as("macbook.home assistant"));
+      expect(readAssistantTopicId(dir, as("macbook.home assistant"))).toBe(904);
+      expect(api.callCount("createForumTopic")).toBe(0);
+      expect(readAssistantTopicId(dir, as("Ops"))).toBeUndefined();
+    });
+
     test("is not taken from another chat", async () => {
       hubStore().put({ name: TELEGRAM.topicName, chatId: TELEGRAM.chatId - 1, threadId: 902 });
       expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
