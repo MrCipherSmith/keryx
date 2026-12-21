@@ -212,6 +212,65 @@ test("moving an issue offers Undo, which moves it back through the same request"
   expect(host.querySelector('[aria-label="Todo"] .flow-card')?.textContent).toContain(issue.title);
 });
 
+const projectOptions = [{id:"todo",name:"Todo"},{id:"done",name:"Done"}];
+const twoRows = [{ issue, itemId: "item", optionId: "todo" },
+  { issue: { ...issue, title: "Second issue", ref: { ...issue.ref, nodeId: "I_b", number: 4, url: issue.ref.url.replace("/3", "/4") } }, itemId: "item-b", optionId: "todo" }];
+async function renderWithToasts(request: typeof requestIssues) {
+  localStorage.setItem(account + ".source", "project");
+  localStorage.setItem(account + ".project", JSON.stringify({owner: "demo", number: 18}));
+  const { ToastProvider } = await import("../components/Toasts");
+  await act(async () => { root.render(createElement(ToastProvider, null, createElement(Board, { cwd: "/fixture", login: viewer.login, request,
+    onSettings: () => {}, onWork: async () => {} }))); });
+}
+const changeStatus = (select: HTMLSelectElement, value: string) => act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+
+test("a conflicting move offers no Undo toast", async () => {
+  const request = (async (_cwd: string, _account: string, action: IssuesAction) => {
+    if (action === "viewer") return { viewer };
+    if (action === "project") return { ...page([{ issue, itemId: "item", optionId: "todo" }]),
+      project: {id:"p",number:18,owner:"demo",title:"Issues test project",fieldId:"status",canWrite:true, options: projectOptions} };
+    if (action === "move") return {viewer,itemId:"item",optionId:"todo",outcome:"conflict"};
+    throw new Error("Unexpected " + action);
+  }) as unknown as typeof requestIssues;
+  await renderWithToasts(request);
+  await changeStatus(host.querySelector<HTMLSelectElement>(".issue-move")!, "done");
+  expect(host.textContent).toContain("Another update changed this item");
+  expect(host.querySelector("button.toast-action")).toBeNull();
+  expect(host.querySelector(".toast")).toBeNull();
+});
+
+test("an Undo pressed while another move is in flight is queued and runs when that move ends", async () => {
+  const moves: { itemId: string; optionId: string | null; expectedOptionId: string | null }[] = [];
+  let releaseSecond: () => void = () => {};
+  const request = (async (_cwd: string, _account: string, action: IssuesAction, args: object) => {
+    if (action === "viewer") return { viewer };
+    if (action === "project") return { ...page(twoRows),
+      project: {id:"p",number:18,owner:"demo",title:"Issues test project",fieldId:"status",canWrite:true, options: projectOptions} };
+    if (action === "move") {
+      const a = args as (typeof moves)[number];
+      moves.push(a);
+      if (a.itemId === "item-b") await new Promise<void>(resolve => { releaseSecond = resolve; });
+      return {viewer,itemId:a.itemId,optionId:a.optionId,outcome:"updated"};
+    }
+    throw new Error("Unexpected " + action);
+  }) as unknown as typeof requestIssues;
+  await renderWithToasts(request);
+  const selectOf = (title: string) => [...host.querySelectorAll<HTMLElement>(".flow-card")].find(c => c.textContent?.includes(title))!.querySelector<HTMLSelectElement>(".issue-move")!;
+  await changeStatus(selectOf("Report the failing upload"), "done");
+  // The second request stays open: dispatched outside act so the test can press Undo meanwhile.
+  const second = selectOf("Second issue");
+  second.value = "done"; second.dispatchEvent(new Event("change", { bubbles: true }));
+  await act(async () => { await Promise.resolve(); });
+  expect(moves).toHaveLength(2);
+  await click(button("Undo"));
+  // Nothing was lost and the toast is not shown as if the undo had run.
+  expect(host.textContent).toContain("Undo is queued");
+  await act(async () => { releaseSecond(); await new Promise(resolve => setTimeout(resolve, 0)); });
+  await act(async () => { await Promise.resolve(); });
+  expect(moves.map(m => [m.itemId, m.optionId])).toEqual([["item", "done"], ["item-b", "done"], ["item", "todo"]]);
+  expect(moves[2]).toMatchObject({ expectedOptionId: "done" });
+});
+
 test("AC11 busy session leaves its Flow openable and its unsent preparation retryable from board, list, and detail", async () => {
   let bound = false;
   let accepted = false;

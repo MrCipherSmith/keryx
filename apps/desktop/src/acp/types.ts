@@ -283,8 +283,11 @@ export interface AskUserRequest {
   _meta?: {
     keryx?: {
       recommended?: string;
-      /** Label of the option the recommendation journal's arm preselects; absent: nothing starts checked. */
-      preselected?: string;
+      /**
+       * The journal arm's preselection: the option's label (arm A), `null` (the arm preselects nothing), or absent
+       * (no journal, or an older keryx): a recommended option then starts checked on a reversible question.
+       */
+      preselected?: string | null;
       allowFreeform?: boolean;
       irreversible?: boolean;
       untrustedContent?: boolean;

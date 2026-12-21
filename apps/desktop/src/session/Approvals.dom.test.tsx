@@ -96,10 +96,16 @@ async function openAsk(keryx: Record<string, unknown>, answers: unknown[]): Prom
 }
 
 async function pressEnterPastGuard(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, ENTER_GUARD_MS + 50));
-  await act(() => {
-    document.querySelector(".ask-card")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-  });
+  // A controlled clock, not a sleep: the guard compares against performance.now, so jump it past the guard for the keypress.
+  const realNow = performance.now.bind(performance);
+  performance.now = () => realNow() + ENTER_GUARD_MS + 50;
+  try {
+    await act(() => {
+      document.querySelector(".ask-card")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+  } finally {
+    performance.now = realNow;
+  }
 }
 
 test("the arm that preselects: the recommended option opens checked and Enter answers it", async () => {
@@ -113,15 +119,14 @@ test("the arm that preselects: the recommended option opens checked and Enter an
   await act(() => root.render(null));
 });
 
-test("an arm that does not preselect: a recommended option keeps its mark and focus, nothing is checked, Enter sends nothing", async () => {
+test("an arm that preselects nothing (preselected null): the recommended option keeps its mark but not the focus, nothing is checked, Enter sends nothing", async () => {
   const answers: unknown[] = [];
-  // The journal's flag is absent in arms B, C and D; `recommended` alone never checks an option.
-  const radios = await openAsk({ recommended: "Beta" }, answers);
+  const radios = await openAsk({ recommended: "Beta", preselected: null }, answers);
   expect(radios).toHaveLength(2);
   expect(radios.some((radio) => radio.checked)).toBe(false);
   expect(document.querySelector(".ask-card")?.textContent).toContain("Recommended");
-  // Focus is not selection: the recommended option's input still takes the autofocus.
-  expect(radios[1]?.hasAttribute("data-autofocus")).toBe(true);
+  // Focus gives the recommended row no head start: the first option takes it, the recommended one does not.
+  expect(radios.map((radio) => radio.hasAttribute("data-autofocus"))).toEqual([true, false]);
   const answer = Array.from(document.querySelectorAll<HTMLButtonElement>(".ask-card button")).find((b) => b.textContent?.includes("Answer"));
   expect(answer?.disabled).toBe(true);
   await pressEnterPastGuard();
@@ -129,11 +134,54 @@ test("an arm that does not preselect: a recommended option keeps its mark and fo
   await act(() => root.render(null));
 });
 
+test("no journal flag (absent preselected): the recommended option opens checked and focused, like the TUI", async () => {
+  const answers: unknown[] = [];
+  const radios = await openAsk({ recommended: "Beta" }, answers);
+  expect(radios.map((radio) => radio.checked)).toEqual([false, true]);
+  expect(radios.map((radio) => radio.hasAttribute("data-autofocus"))).toEqual([false, true]);
+  await pressEnterPastGuard();
+  expect(answers).toEqual([{ outcome: "answered", answers: ["Beta"] }]);
+  await act(() => root.render(null));
+});
+
+test("no journal flag and no recommendation checks nothing", async () => {
+  const radios = await openAsk({}, []);
+  expect(radios.some((radio) => radio.checked)).toBe(false);
+  await act(() => root.render(null));
+});
+
+test("no journal flag on an irreversible ask still pre-checks nothing", async () => {
+  const radios = await openAsk({ recommended: "Beta", irreversible: true }, []);
+  expect(radios.some((radio) => radio.checked)).toBe(false);
+  await act(() => root.render(null));
+});
+
 test("an irreversible ask pre-checks nothing, even when the arm marks an option preselected", async () => {
   const answers: unknown[] = [];
   const radios = await openAsk({ recommended: "Beta", preselected: "Beta", irreversible: true }, answers);
+  // The card is up, with its irreversible banner, before the negative assertions mean anything.
+  expect(radios).toHaveLength(2);
+  expect(document.querySelector(".ask-card")?.textContent).toContain("cannot be undone");
   expect(radios.some((radio) => radio.checked)).toBe(false);
   await pressEnterPastGuard();
   expect(answers).toEqual([]);
+  await act(() => root.render(null));
+});
+
+test("a preselected label that is no option checks nothing and Enter sends nothing", async () => {
+  const answers: unknown[] = [];
+  const radios = await openAsk({ recommended: "Beta", preselected: "Gamma" }, answers);
+  expect(radios).toHaveLength(2);
+  expect(radios.some((radio) => radio.checked)).toBe(false);
+  const answer = Array.from(document.querySelectorAll<HTMLButtonElement>(".ask-card button")).find((b) => b.textContent?.includes("Answer"));
+  expect(answer?.disabled).toBe(true);
+  await pressEnterPastGuard();
+  expect(answers).toEqual([]);
+  await act(() => root.render(null));
+});
+
+test("the arm that preselects also puts focus on the preselected option", async () => {
+  const radios = await openAsk({ recommended: "Alpha", preselected: "Beta" }, []);
+  expect(radios.map((radio) => radio.hasAttribute("data-autofocus"))).toEqual([false, true]);
   await act(() => root.render(null));
 });

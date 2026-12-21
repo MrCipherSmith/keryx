@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "bun:test";
@@ -220,6 +220,25 @@ describe("Desktop colour tokens", () => {
     expect(findUndefinedVars(sources)).toEqual([]);
   });
 
+  test("code text follows the user's code font: no bare monospace family outside tokens.css", () => {
+    const bare = sources
+      .filter((s) => s.rel.endsWith(".css") && s.rel !== `${STYLES}/tokens.css`)
+      .flatMap((s) => s.code.split("\n").flatMap((line, i) => (/font-family:[^;}]*\bmonospace\b/.test(line) ? [`${s.rel}:${i + 1}`] : [])));
+    expect(bare).toEqual([]);
+  });
+
+  test("a child criterion status paints ok and warn with their own tokens", () => {
+    const css = sources.find((s) => s.rel === "session/ChildPanel.css");
+    if (css === undefined) throw new Error("session/ChildPanel.css was not found among the scanned sources");
+    expect(css.code).toMatch(/\.child-criterion-status\.tone-ok\s*\{\s*color:\s*var\(--ok\)/);
+    expect(css.code).toMatch(/\.child-criterion-status\.tone-warn\s*\{\s*color:\s*var\(--warn\)/);
+  });
+
+  test("the scanner skips the test-support directory at the source root, and only there", () => {
+    expect(existsSync(join(SRC, "test"))).toBe(true);
+    expect(sources.some((s) => s.rel.startsWith("test/"))).toBe(false);
+  });
+
   test("light and dark token sets define the same keys", () => {
     const tokens = sources.find((s) => s.rel === `${STYLES}/tokens.css`);
     if (tokens === undefined) throw new Error(`${STYLES}/tokens.css was not found among the scanned sources`);
@@ -239,6 +258,10 @@ describe("the scanner itself", () => {
       "a.css:3  oklch(",
       "a.css:3  #fff",
     ]);
+  });
+
+  test("reports eight-digit hex literals whole", () => {
+    expect(findColourLiterals([file("a.css", ".a { color: #11223344; }")])).toEqual(["a.css:1  #11223344"]);
   });
 
   test("ignores comments, honours the pragma and the allowlist", () => {
@@ -261,6 +284,14 @@ describe("the scanner itself", () => {
       "--c is in [data-theme=dark] but not in the media dark block",
       "--c is defined for dark but not for light",
       "--b is a light colour with no dark value",
+    ]);
+  });
+
+  test("reports a key that only the media dark block holds", () => {
+    const css = ":root { --a: #111; --m: #222; }\n@media (prefers-color-scheme: dark) { :root:not([data-theme=\"light\"]) { --a: #eee; --m: #ddd; } }\n:root[data-theme=\"dark\"] { --a: #eee; }";
+    expect(tokenSetDrift(readTokenSets(css))).toEqual([
+      "--m is in the media dark block but not in [data-theme=dark]",
+      "--m is a light colour with no dark value",
     ]);
   });
 });

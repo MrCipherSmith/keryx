@@ -19,8 +19,14 @@ test("an option the journal arm preselected is named in _meta.keryx.preselected"
   expect(meta["recommended"]).toBe("Alpha");
 });
 
-test("a recommendation the arm did not preselect, or no journal flag at all, sends no preselected label", () => {
-  expect(keryxMeta({ question: "Pick", options: OPTIONS.map((o) => ({ ...o, preselected: false })) })).not.toHaveProperty("preselected");
+test("an arm that preselects nothing sends an explicit null", () => {
+  const meta = keryxMeta({ question: "Pick", options: OPTIONS.map((o) => ({ ...o, preselected: false })) });
+  expect(meta).toHaveProperty("preselected");
+  expect(meta["preselected"]).toBeNull();
+  expect(meta["recommended"]).toBe("Alpha");
+});
+
+test("no journal flag at all sends no preselected key, so the client falls back to its own default", () => {
   const unjournaled = keryxMeta({ question: "Pick", options: OPTIONS });
   expect(unjournaled).not.toHaveProperty("preselected");
   expect(unjournaled["recommended"]).toBe("Alpha");
