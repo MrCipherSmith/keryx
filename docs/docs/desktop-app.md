@@ -420,9 +420,9 @@ signing and notarization switch on once the `APPLE_*` secrets exist.
 Create release tags with the helper, not by hand:
 
 ```sh
-bun run release:tag 0.6.10                  # CLI tag v0.6.10
-bun run release:tag 0.6.10 --desktop 0.4.9  # plus desktop-v0.4.9
-bun run release:tag 0.6.10 --push           # also push the tag(s)
+bun run release:tag 0.6.11                   # CLI tag v0.6.11
+bun run release:tag 0.6.11 --desktop 0.4.10  # plus desktop-v0.4.10
+bun run release:tag 0.6.11 --push            # also push the tag(s)
 ```
 
 It tags only the head of `origin/main` (or `--sha <commit>` when that commit is
@@ -639,10 +639,20 @@ terminal tab it opened.
 
 Since Desktop 0.4.9 a card settled while the app was closed or detached is
 dropped when the app comes back (it asks keryx which of its open cards are
-already settled), and with `KERYX_ASSISTANT_SERVICE=1` in its login
-environment (or, since 0.4.10, **Run the chat in the background** on in Settings →
-Assistant) the app attaches to the assistant chat the daemon runs instead of
-starting its own.
+already settled).
+
+Since Desktop 0.4.10, Settings → Assistant → **Features** has three switches:
+
+- **Project address book** (on): type `@` in the chat to name a project or a
+  running session.
+- **Run the chat in the background** (off): the background assistant runs the
+  chat and answers in Telegram with the app closed; the app attaches to that
+  chat instead of starting its own. In this mode the chat cannot send work to
+  project sessions yet.
+- **Ask me for every shell command and edit** (off): these requests from the
+  sessions the assistant drives always come to you.
+
+A change applies after the assistant and the app restart.
 
 ### From Hub
 

@@ -13,12 +13,32 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+## [0.6.11] - 2026-12-21
+
+CLI 0.6.11 with Keryx Desktop 0.4.10.
+
+- **Assistant.** The project address book is on by default: type `@` to name a project. Settings → Assistant → Features turns the address book, the chat in the background and stricter approvals on and off. The chat in the background is off by default and cannot send work to project sessions yet.
+- **Models.** `/reasoning` reaches more providers, models that need their earlier reasoning get it back, and Claude sessions no longer stop after keryx shortens their history.
+- **Logins.** A session on a Grok or GitHub Copilot login goes on when the access token expires.
+- **Team Hub.** One bad event no longer takes a machine offline, and sessions no longer stay busy after a refusal. Update the Hub and the machines.
+
+Before you update:
+
+- The assistant and the remote hub (`/channels`, `keryx serve`) need two different Telegram bots. If both use one bot now, the assistant does not start until you give it another.
+- An older keryx refuses an assistant `config.json` that holds `switches`. Remove that block before you go back to one.
+- A reasoning level you saved earlier now also applies to providers that ignored it before, and some models get more input per request. Both can change what a session costs.
+
+### Live check
+
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: `main` at 7530ddd5f, before the version bump (keryx still numbered 0.6.10), with Keryx Desktop built from the same commit (still numbered 0.4.9)
+- Result: pass. Step 1 ran with the chat in the background, steps 2 to 5 with the default settings. Also checked: the switches in Settings are saved and read back, and with the background assistant stopped the chat lists the projects and asks its questions in Desktop. A project's permission card reached Telegram 17 to 19 seconds after Desktop, because the model writes its suggestion first. Not checked: a Grok session running past its token's expiry on this build (the renewal itself was checked against an expired Grok login), and a GitHub Copilot login.
+
 ### Added
 
 - `keryx assistant autostart on|off|status`: the system (launchd on macOS, systemd on Linux) starts the assistant at login and again after a failure. The background assistant now writes a log, `assistant/assistant.log` in the keryx data folder; before, what it reported was lost.
-- `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (behind `KERYX_ASSISTANT_SERVICE=1`).
+- `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (when the chat runs in the background).
 - Keryx Desktop, Settings → Integrations → Voice, for Kesha Voice Kit 2.12: **Update to x.y.z** when npm has a newer `kesha-cli` (it updates the command, then the engine and every model installed before, which also replaces the old Russian Vosk voice with GigaEdge); install buttons for GigaAM (better Russian and eleven more languages, used for the assistant's voice notes) and, on Apple Silicon, Cohere Transcribe; the voice for Russian and for other text, the speaking rate and the dictation pause. What `kesha status` says needs doing is shown, and an older macOS than Kesha's installer accepts (15) turns the install buttons off (#1683).
-
 - Settings → Assistant → Features turns three parts of the assistant on and off: the project address book, the chat in the background, and asking you for every shell command and edit. A change applies after the assistant and Keryx Desktop restart. From the CLI: `keryx assistant config set switches.<addressBook|service|capabilities> on|off`; the environment variables still win when set to `1` or `0`.
 
 ### Changed
@@ -44,9 +64,9 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - A confirmation card that goes away without an answer (a new controller, a closed session, a changed mode, a refused answer, a failed disk write) ends the operation it asked about.
 - A session on a saved Grok or GitHub Copilot login no longer stops with HTTP 403 when its access token expires (after some hours): keryx renews the login before a request, not only at start. If it cannot, the error names the command that signs in again. Applies to the shell, Keryx Desktop, the assistant and subagents.
 - Keryx Desktop: when a network refused Kesha's downloads over its certificate, pause detection is now fetched through the local mirror like every other model; the separate download from github.com was for Kesha before 2.10 (#1683).
-- Assistant service (behind `KERYX_ASSISTANT_SERVICE=1`), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.
-- Assistant address book (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`), found in a live check: a live session is now found in every project of the book, not only in projects registered from the CLI, so `@project` relays to it instead of offering a new session; keryx's note on the mentions no longer appears in the operator's message when the chat is reopened; the new-session card names the project by its `@handle`. In the `@` popup, projects of the same name show their paths, a long request keeps its detail visible, and projects and sessions show without waiting for the requests.
-- The `@` popup no longer needs the assistant daemon: with no stored address book, or an outdated one, the chat rebuilds it when the popup opens (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`).
+- Assistant chat in the background (off by default), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.
+- Assistant address book, found in a live check: a live session is now found in every project of the book, not only in projects registered from the CLI, so `@project` relays to it instead of offering a new session; keryx's note on the mentions no longer appears in the operator's message when the chat is reopened; the new-session card names the project by its `@handle`. In the `@` popup, projects of the same name show their paths, a long request keeps its detail visible, and projects and sessions show without waiting for the requests.
+- The `@` popup no longer needs the assistant daemon: with no stored address book, or an outdated one, the chat rebuilds it when the popup opens.
 
 ## [0.6.10] - 2026-12-20
 

@@ -155,8 +155,10 @@ keryx app install --relaunch
 removal. Use the [Desktop Metaproject guide](docs/docs/guides/desktop-metaproject.md)
 to set up the code graph, search wiki pages, and follow relationships. The
 [assistant chat](docs/docs/guides/assistant-chat.md) sits above your projects:
-it sees every project and live session and, after you allow it, sends a message
-to a project's session.
+it sees every keryx project and live session on the machine, you name a project
+with `@`, and after you allow it the chat sends work to that project's session
+and brings the reply back. It works in the app alone; with a Telegram bot of its
+own, its questions and approvals reach your phone too.
 
 ### Where to go next
 
@@ -201,6 +203,7 @@ alike, whichever agent runtime happens to be open.
 | Coordinate work | Versioned task flows, managed review packages, generated agent skills |
 | Keep agents inside boundaries | Deterministic secret / PII / prompt-injection scanning, redaction, policy gate, OS sandbox |
 | Take work in from GitHub | Tickets assigned to you, review requests, failed CI and PR comments arrive as Telegram cards with buttons, read-only toward GitHub ([guide](docs/docs/guides/work-intake.md)) |
+| Run several projects from one chat | The assistant in Keryx Desktop: name a project with `@`, send it work, answer its questions there or in Telegram ([guide](docs/docs/guides/assistant-chat.md)) |
 | Run an agent at all | A first-party harness on top of all of the above: durable sessions, allow/ask/deny policy, child agents, evidence-gated completion |
 
 ## A typical agent workflow
@@ -1141,7 +1144,8 @@ user id and the group id are found from a one-time pairing code and from adding
 the bot to the group as an admin with the manage topics right. Test sends a
 message to the group's General topic, Disconnect deletes the topics and erases the
 token. The connection is per machine, so use one bot per machine (Telegram allows
-one poller per token); `/remote-control` then turns individual sessions on. The
+one poller per token) and not the assistant's bot, which is refused here;
+`/remote-control` then turns individual sessions on. The
 files it writes, `remote/bot-token` (mode 600) and `remote/config.json`, can still
 be made by hand. The Telegram transport is the single poller inside `keryx serve` — shells
 talk to `serve` over loopback with a local shell token (new on every `serve`
