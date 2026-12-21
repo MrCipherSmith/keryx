@@ -149,6 +149,13 @@ input, select, textarea { font: inherit; color: var(--fg); }
   display: inline-flex; align-items: center; height: 18px; padding: 0 6px; flex: none;
   font: 600 10.5px/1 var(--font); letter-spacing: 0.01em; border-radius: var(--r-sm);
 }
+/* A badge that opens something: the button is the 24px target, the badge inside keeps its pill look. */
+.badge-button {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 24px; min-height: 24px; padding: 0; margin: 0;
+  border: 0; border-radius: var(--r-sm); background: transparent; font: inherit; cursor: default;
+}
+.badge-button:hover .badge { filter: brightness(0.94); }
+.badge-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 .badge-danger { color: var(--danger); background: var(--danger-soft); }
 .badge-warn { color: var(--warn); background: var(--warn-soft); }
 .badge-ok { color: var(--ok); background: var(--ok-soft); }
