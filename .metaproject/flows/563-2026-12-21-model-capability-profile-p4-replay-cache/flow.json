@@ -11,7 +11,7 @@
   "title": "Model capability profile P4: reasoning replay and cache routing",
   "status": "in-progress",
   "createdAt": "2026-12-21T11:36:04.166Z",
-  "updatedAt": "2026-12-21T11:39:44.284Z",
+  "updatedAt": "2026-12-21T12:41:51.958Z",
   "source": {
     "type": "description",
     "ref": null
@@ -102,7 +102,7 @@
       "id": "T5",
       "title": "Compat engine: replay, cache key, quirks and token count from the profile",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T1"
       ],
@@ -112,13 +112,14 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Native adapters clamp effort from the profile",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T1"
       ],
@@ -128,7 +129,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
@@ -191,6 +193,16 @@
       "at": "2026-12-21T11:39:44.284Z",
       "event": "task-done",
       "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-21T12:41:51.467Z",
+      "event": "task-done",
+      "detail": "T5: Compat engine: replay, cache key, quirks and token count from the profile"
+    },
+    {
+      "at": "2026-12-21T12:41:51.958Z",
+      "event": "task-done",
+      "detail": "T6: Native adapters clamp effort from the profile"
     }
   ],
   "acKinds": {

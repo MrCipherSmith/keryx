@@ -9,3 +9,5 @@
 - 2026-12-21T11:39:43.541Z - task-done: T1: Collect remaining context
 - 2026-12-21T11:39:43.916Z - task-done: T2: Implement per plan
 - 2026-12-21T11:39:44.284Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-21T12:41:51.467Z - task-done: T5: Compat engine: replay, cache key, quirks and token count from the profile
+- 2026-12-21T12:41:51.958Z - task-done: T6: Native adapters clamp effort from the profile
