@@ -11,7 +11,7 @@
   "title": "Model capability profile P3: reasoning effort through the profile",
   "status": "in-progress",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-20T20:41:35.108Z",
+  "updatedAt": "2026-12-21T05:53:36.258Z",
   "source": {
     "type": "description",
     "ref": null
@@ -100,7 +100,9 @@
         "T20",
         "T21",
         "T22",
-        "T23"
+        "T23",
+        "T24",
+        "T25"
       ],
       "attempts": {
         "count": 0,
@@ -493,7 +495,7 @@
       "id": "T22",
       "title": "Round-6 fix lane H: Hub panel save chain ends only on proof the change is dead (transient confirm refusals, accepted allow-once), suspension outcome, real cause for non-level validate failures, one level-admission rule, UX-104, test gaps (review-highload-w1:F-001, review-frontend-w1:F-501, review-degradation-w1:F-001, review-testing-practices-w1:F-001 and hub-web minors)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -507,13 +509,15 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "committed; hub-web 98/98 key cases and 17/17 bun re-run by the coordinator, assets fresh"
     },
     {
       "id": "T23",
       "title": "Round-6 fix lane I: Hub refuses a disallowed queue-at-idle invoke via one shared busy-policy rule, a misfiled older-machine queue item is shown and removable, host test gaps (review-highload-w2:F-001, review-architecture-w2:F-001, review-logic-w2:F-001, review-regression-w2:RR-301, review-degradation-w2:F-002 and slice-02 minors)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -527,7 +531,51 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed",
+      "dispositionReason": "committed; 272/272 bun (host, hub remote-v2, bridge network), native coverage current, check:static 0, re-run by the coordinator"
+    },
+    {
+      "id": "T24",
+      "title": "Round-7 fix lane J: Hub panel counts its own accepted answer, reads the host errorCode, readable reason copy, deterministic clocks",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T05:03:37.885Z",
+            "outcome": "started",
+            "detail": "lane J dispatched"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T25",
+      "title": "Round-7 fix lane K: a host refusal before any effect settles the Hub slot, DELETE of a suspended misfiled item, deterministic queue tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T05:03:38.227Z",
+            "outcome": "started",
+            "detail": "lane K dispatched"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -883,6 +931,51 @@
       "at": "2026-12-20T20:41:35.108Z",
       "event": "task-attempt",
       "detail": "T23: started (attempt 1) — lane I dispatched"
+    },
+    {
+      "at": "2026-12-20T21:18:47.757Z",
+      "event": "task-done",
+      "detail": "T22: Round-6 fix lane H: Hub panel save chain ends only on proof the change is dead (transient confirm refusals, accepted allow-once), suspension outcome, real cause for non-level validate failures, one level-admission rule, UX-104, test gaps (review-highload-w1:F-001, review-frontend-w1:F-501, review-degradation-w1:F-001, review-testing-practices-w1:F-001 and hub-web minors)"
+    },
+    {
+      "at": "2026-12-20T21:28:46.612Z",
+      "event": "task-done",
+      "detail": "T23: Round-6 fix lane I: Hub refuses a disallowed queue-at-idle invoke via one shared busy-policy rule, a misfiled older-machine queue item is shown and removable, host test gaps (review-highload-w2:F-001, review-architecture-w2:F-001, review-logic-w2:F-001, review-regression-w2:RR-301, review-degradation-w2:F-002 and slice-02 minors)"
+    },
+    {
+      "at": "2026-12-21T05:03:15.319Z",
+      "event": "task-added",
+      "detail": "T24: Round-7 fix lane J: Hub panel counts its own accepted answer, reads the host errorCode, readable reason copy, deterministic clocks"
+    },
+    {
+      "at": "2026-12-21T05:03:15.659Z",
+      "event": "task-added",
+      "detail": "T25: Round-7 fix lane K: a host refusal before any effect settles the Hub slot, DELETE of a suspended misfiled item, deterministic queue tests"
+    },
+    {
+      "at": "2026-12-21T05:03:15.985Z",
+      "event": "task-depends-set",
+      "detail": "T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23) — Round 7 fix lanes land before the PR"
+    },
+    {
+      "at": "2026-12-21T05:03:37.885Z",
+      "event": "task-attempt",
+      "detail": "T24: started (attempt 1) — lane J dispatched"
+    },
+    {
+      "at": "2026-12-21T05:03:38.227Z",
+      "event": "task-attempt",
+      "detail": "T25: started (attempt 1) — lane K dispatched"
+    },
+    {
+      "at": "2026-12-21T05:20:11.177Z",
+      "event": "task-done",
+      "detail": "T24: Round-7 fix lane J: Hub panel counts its own accepted answer, reads the host errorCode, readable reason copy, deterministic clocks"
+    },
+    {
+      "at": "2026-12-21T05:53:36.258Z",
+      "event": "task-done",
+      "detail": "T25: Round-7 fix lane K: a host refusal before any effect settles the Hub slot, DELETE of a suspended misfiled item, deterministic queue tests"
     }
   ],
   "acKinds": {

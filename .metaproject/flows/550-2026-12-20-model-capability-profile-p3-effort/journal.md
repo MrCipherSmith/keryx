@@ -220,3 +220,45 @@ Operator decisions (verbatim answers):
 - 2026-12-20T20:40:40.887Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21) — the PR waits for the round-5 fix lanes
 - 2026-12-20T20:40:41.249Z - task-attempt: T22: started (attempt 1) — lane H dispatched
 - 2026-12-20T20:41:35.108Z - task-attempt: T23: started (attempt 1) — lane I dispatched
+- 2026-12-20T21:18:47.757Z - task-done: T22: Round-6 fix lane H: Hub panel save chain ends only on proof the change is dead (transient confirm refusals, accepted allow-once), suspension outcome, real cause for non-level validate failures, one level-admission rule, UX-104, test gaps (review-highload-w1:F-001, review-frontend-w1:F-501, review-degradation-w1:F-001, review-testing-practices-w1:F-001 and hub-web minors)
+- 2026-12-20T21:28:46.612Z - task-done: T23: Round-6 fix lane I: Hub refuses a disallowed queue-at-idle invoke via one shared busy-policy rule, a misfiled older-machine queue item is shown and removable, host test gaps (review-highload-w2:F-001, review-architecture-w2:F-001, review-logic-w2:F-001, review-regression-w2:RR-301, review-degradation-w2:F-002 and slice-02 minors)
+
+## Review round 6
+
+Package reviews/2026-12-20-branch-origin-main-r06, delta 1a8ec58a9..8e80b9b8e, 27 scope files in 3 slices.
+- 27 reviewer dispatches across 11 lenses. Tests at head (verify-run): bun tests-to-run plus every changed bun test file 275/0, hub-web 820 pass, AC9 checks (check:static, native coverage, hub-web freshness) exit 0.
+- Execution:
+  - raw/review-verifier-r6e.txt confirms root E (both sites) and review-testing-practices-w1:F-002. The level-card half passes at 1a8ec58a9, so it is a regression from the round-5 fix for review-performance-w2:F-001.
+  - raw/review-verifier-r6f.txt confirms root F on the real Hub, bridge and host, and review-testing-practices-w1:F-001 (the 300 ms sleeps are load-bearing; the 800 ms one is decorative; the Hub pending state at ack time is a deterministic signal).
+  - raw/review-verifier-r6g.txt confirms root G with four triggers. The lock survives the 60 s expiry, a machine reconnect and a Hub restart. Triggers B, C and D already lock at 1a8ec58a9; A became reachable in round 5.
+- Mutation (raw/mutation-r6-web.txt, raw/mutation-r6-bun.txt): 84 mutants, 60 killed, 24 survived. HOST-4, WEB-7 and WEB-21 were predicted equivalent.
+
+Roots:
+- E. The panel treats a card as dead at its deadline without counting its own accepted answer.
+  - Level card: levelSettled stops the follow at expiresAt after an accepted allow-once, so an outcome applied later is never read (pick stays, Save enabled, card shows Expired).
+  - Config card: a confirm POST, or the refetch awaited before markAnswered, still in flight at the deadline ends the chain as config-expired; the change applies and the level is never sent.
+  - The card keeps offering Allow once and Deny after the accepted answer and shows Expired during the grace (UX-301).
+- F. A suspended misfiled config item cannot be cleared on a real machine: the bridge rebuilds the reauthorize replacement from its ledger record (a CommandInvoke) and throws payload-conflict, and remove of a suspended item is refused by the Hub and the host. The round-5 tests skipped the bridge.
+- G. A host refusal before any effect, other than a lowered busy, reaches the Hub as recovery-required (a ConfigReceipt has no errorCode; lowered refusals other than busy are coded forbidden). The Hub keeps the session's pending slot for good and idleFence refuses every later mutation with session-busy, including the queue remove that is the way out of F. Triggers: a save with reject behind a queued or suspended head, candidate-unavailable, policy-changed, Allow once on a config card after a turn started (host.ts:1119).
+- Test practice: fixed real sleeps prove "never delivered" (review-testing-practices-w1:F-001), and fakeClock with shouldAdvanceTime lets real time eat the 1 s margin (review-testing-practices-w1:F-002).
+- Minors: the panel guesses the level refusal cause from record.state instead of the host's errorCode; raw reason codes in the configFaultCandidate copy; a save-chain case that cannot fail (review-frontend-w2:FE6-003); Save disabled with no reason after a forced state lifts (UX-302).
+
+Operator decisions (verbatim answers):
+- Scope: «E+F+G и minor (Recommended)». Fix the three roots, both test-practice majors and the minors; info stays as it is.
+- Root F: «Разрешить удаление (Recommended)». The Hub and the host allow DELETE of a suspended item when it is misfiled, with a test through the real bridge that suspends and removes it.
+- 2026-12-21T05:03:15.319Z - task-added: T24: Round-7 fix lane J: Hub panel counts its own accepted answer, reads the host errorCode, readable reason copy, deterministic clocks
+- 2026-12-21T05:03:15.659Z - task-added: T25: Round-7 fix lane K: a host refusal before any effect settles the Hub slot, DELETE of a suspended misfiled item, deterministic queue tests
+- 2026-12-21T05:03:15.985Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23) — Round 7 fix lanes land before the PR
+- 2026-12-21T05:03:37.885Z - task-attempt: T24: started (attempt 1) — lane J dispatched
+- 2026-12-21T05:03:38.227Z - task-attempt: T25: started (attempt 1) — lane K dispatched
+
+Round 6 package closed (ingested, readiness READY): 44 findings (10 major, 14 minor, 20 info); 12 confirmed by execution, 0 refuted; 24 premises upheld, none held for the owner (raw/review-premise-r6.txt).
+- The judge named one more possible root G trigger, by reading only: Deny of a configuration or level card (host.ts:1096-1109). Routed to T25.
+- host.ts:727 follows commitManualModel, so it keeps recovery-required.
+- 2026-12-21T05:20:11.177Z - task-done: T24: Round-7 fix lane J: Hub panel counts its own accepted answer, reads the host errorCode, readable reason copy, deterministic clocks
+- 2026-12-21T05:53:36.258Z - task-done: T25: Round-7 fix lane K: a host refusal before any effect settles the Hub slot, DELETE of a suspended misfiled item, deterministic queue tests
+
+Round-7 fixes accepted by the coordinator:
+- T24 (hub-web, 8a389fbc0): hub-web vitest 845 pass. review-highload-w2:F-002 left unchanged, because holding Save on a queued change would hold it for the whole wait of an Apply at idle change.
+- T25 (host, bridge, Hub): 499 pass, 0 fail, 1 todo; check:static, native coverage and bundle freshness exit 0. Deny of a card was a further root G trigger and is fixed. The level is now validated before commitManualModel, so host.ts:727 settles too.
+- Not verified by T25: a refused queued configuration admission end to end, reconnect and Hub restart after a settled refusal, mutant HUB-8 (survives).
