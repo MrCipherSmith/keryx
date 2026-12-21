@@ -128,6 +128,7 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
   const prUrl = c.prUrl;
   const criteriaCount = detail?.criteria.length ?? 0;
   const actions = stateActions(c, criteriaCount);
+  const primary = detail ? actions.find((a) => a.primary) : undefined;
   const step = detail ? nextStepHint(c, criteriaCount) : null;
   const onAction = (id: StateActionId) => {
     if (id === "freeze") setForm({ kind: "freeze" });
@@ -201,8 +202,13 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
           ) : null}
         </dl>
         <div className="sheet-actions">
+          {primary ? (
+            <Button variant="primary" disabled={busy !== null || !detail} title={primary.hint} onClick={() => onAction(primary.id)}>
+              <Icon name={ACTION_ICON[primary.id]} size={14} /> {primary.label.replace(/…$/, "")}
+            </Button>
+          ) : null}
           <Button
-            ref={workBtn} variant="primary" onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
+            ref={workBtn} variant={primary ? undefined : "primary"} onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
             aria-expanded={linked.length > 0 ? workMenu : undefined}
             title={linked.length === 0 ? "Start a new session for this flow" : "Continue in a linked session or start a new one"}

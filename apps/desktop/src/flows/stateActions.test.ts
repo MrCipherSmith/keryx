@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { nextStepHint, stateActions, type StateActionId } from "./model";
+import { blockReason, nextStepHint, stateActions, type StateActionId } from "./model";
 
 const on = (status: string, blocked = false, criteria = 2): Record<StateActionId | string, boolean> =>
   Object.fromEntries(stateActions({ status, blocked }, criteria).map((a) => [a.id, a.enabled]));
@@ -40,5 +40,36 @@ describe("flow state buttons follow keryx's transitions", () => {
     for (const status of ["initializing", "ready", "in-progress", "done"]) {
       expect(stateActions({ status, blocked: false }, 1)).toHaveLength(4);
     }
+  });
+});
+
+describe("one primary next step", () => {
+  const primaryOf = (status: string, blocked = false, criteria = 2) =>
+    stateActions({ status, blocked }, criteria).filter((a) => a.primary).map((a) => a.id);
+
+  test("the primary follows nextStepHint: unblock, freeze, start, else none", () => {
+    expect(primaryOf("ready", true)).toEqual(["unblock"]);
+    expect(primaryOf("initializing")).toEqual(["freeze"]);
+    expect(primaryOf("initializing", false, 0)).toEqual([]);
+    expect(primaryOf("ready")).toEqual(["start"]);
+    for (const status of ["in-progress", "implemented", "completing", "done"]) expect(primaryOf(status)).toEqual([]);
+  });
+
+  test("never more than one primary, and it is always enabled", () => {
+    for (const status of ["initializing", "ready", "in-progress", "implemented", "completing", "done", "blocked", "other"]) {
+      for (const blocked of [false, true]) {
+        for (const criteria of [0, 3]) {
+          const primaries = stateActions({ status, blocked }, criteria).filter((a) => a.primary);
+          expect(primaries.length).toBeLessThanOrEqual(1);
+          expect(primaries.every((a) => a.enabled)).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("blockReason reads the newest block entry", () => {
+    expect(blockReason([{ at: "2", event: "unblocked", detail: null }, { at: "1", event: "blocked", detail: "waiting on review" }])).toBe("waiting on review");
+    expect(blockReason([{ at: "1", event: "journal", detail: "blocked: needs a key" }])).toBe("needs a key");
+    expect(blockReason([])).toBeNull();
   });
 });
