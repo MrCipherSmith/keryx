@@ -684,5 +684,5 @@ export function toOpaqueColor(color: string, background: string): string {
   const bg = parseColor(background) ?? { r: fg.r, g: fg.g, b: fg.b, a: 1 };
   const alpha = Math.min(1, Math.max(0, fg.a));
   const mix = (front: number, back: number) => Math.round(front * alpha + back * (1 - alpha));
-  return `rgb(${mix(fg.r, bg.r)}, ${mix(fg.g, bg.g)}, ${mix(fg.b, bg.b)})`;
+  return `rgb(${mix(fg.r, bg.r)}, ${mix(fg.g, bg.g)}, ${mix(fg.b, bg.b)})`; // token-ok: computed colour string for the graph canvas, not a palette value
 }

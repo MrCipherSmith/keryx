@@ -37,6 +37,7 @@
   --rail-w: 60px;
   --titlebar-h: 40px;
   --measure: 920px;
+  --blame-w: 26ch;
 
   --bg-canvas: #f4f7f5;
   --bg-surface: #ffffff;
@@ -69,6 +70,23 @@
   --shadow-1: 0 1px 2px rgba(16, 32, 24, 0.06);
   --shadow-pop: 0 10px 30px rgba(16, 32, 24, 0.16), 0 0 0 1px rgba(16, 32, 24, 0.06);
   --shadow-sheet: -12px 0 40px rgba(16, 32, 24, 0.14);
+  --shadow-sm: 0 1px 1px rgb(0 0 0 / 0.08);
+  --shadow-card: 0 1px 3px rgba(16, 32, 24, 0.06);
+  --shadow-menu: 0 6px 24px rgb(0 0 0 / 0.18);
+  --bg-scrim: rgba(10, 14, 12, 0.72);
+  --bg-paper: #fff;
+  --term-bg: #111513;
+  --term-fg: #e4ebe7;
+  --term-fg-muted: #9fb0a8;
+  --term-selection: #3a5a50;
+  --syn-keyword: #a626a4;
+  --syn-string: #3f8f3d;
+  --syn-number: #a25e00;
+  --syn-title: #2f62d8;
+  --syn-type: #b07400;
+  --syn-attr: #c4372d;
+  --syn-comment: #8a8f98;
+  --syn-meta: #5c6370;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -105,6 +123,23 @@
     --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
     --shadow-pop: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
     --shadow-sheet: -12px 0 40px rgba(0, 0, 0, 0.45);
+    --shadow-sm: 0 1px 1px rgb(0 0 0 / 0.08);
+    --shadow-card: 0 1px 3px rgba(16, 32, 24, 0.06);
+    --shadow-menu: 0 6px 24px rgb(0 0 0 / 0.18);
+    --bg-scrim: rgba(10, 14, 12, 0.72);
+    --bg-paper: #fff;
+    --term-bg: #111513;
+    --term-fg: #e4ebe7;
+    --term-fg-muted: #9fb0a8;
+    --term-selection: #3a5a50;
+    --syn-keyword: #c792ea;
+    --syn-string: #a5d38a;
+    --syn-number: #f5a971;
+    --syn-title: #82aaff;
+    --syn-type: #ffcb6b;
+    --syn-attr: #f07f87;
+    --syn-comment: #7f8896;
+    --syn-meta: #a0a8b4;
   }
 }
 
@@ -141,6 +176,23 @@
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-pop: 0 12px 34px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --shadow-sheet: -12px 0 40px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 1px 1px rgb(0 0 0 / 0.08);
+  --shadow-card: 0 1px 3px rgba(16, 32, 24, 0.06);
+  --shadow-menu: 0 6px 24px rgb(0 0 0 / 0.18);
+  --bg-scrim: rgba(10, 14, 12, 0.72);
+  --bg-paper: #fff;
+  --term-bg: #111513;
+  --term-fg: #e4ebe7;
+  --term-fg-muted: #9fb0a8;
+  --term-selection: #3a5a50;
+  --syn-keyword: #c792ea;
+  --syn-string: #a5d38a;
+  --syn-number: #f5a971;
+  --syn-title: #82aaff;
+  --syn-type: #ffcb6b;
+  --syn-attr: #f07f87;
+  --syn-comment: #7f8896;
+  --syn-meta: #a0a8b4;
 }
 
 @media (prefers-reduced-motion: reduce) {
