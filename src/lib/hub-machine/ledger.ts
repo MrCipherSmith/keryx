@@ -60,6 +60,8 @@ type CommandRow = {
     sequence: number;
     envelope: string | null;
 };
+/** The run a stored session command is for, if it is for one. Its row names none; the envelope it came in does. */
+export const targetRun = (envelope: string | null): string | null => { const target = envelope === null ? undefined : (JSON.parse(envelope) as { payload?: { target?: { scope?: string; runId?: string } } }).payload?.target; return target?.scope === 'run' ? target.runId ?? null : null; };
 /** One per-Hub ledger. Commands, receipts, launch identities and event tombstones have no automatic pruning; only acknowledged log content of runs terminal for seven days is retired, behind exact durable ranges. */
 export class MachineLedger {
     private readonly db: Database;
@@ -488,6 +490,8 @@ export class MachineLedger {
     operationEvents(sessionId:string,key:string):Array<{seq:number;payload:Control['SessionEvent']}>{
         return this.db.query<{seq:number;payload:string},[string,string,string,string,string]>("SELECT seq,payload FROM machine_events WHERE stream=? AND (json_extract(payload,'$.item.operationId')=? OR json_extract(payload,'$.receipt.operationId')=? OR json_extract(payload,'$.outcome.operationId')=? OR (json_extract(payload,'$.kind')='controller-changed' AND json_extract(payload,'$.receipt.receiptId')=?)) ORDER BY seq LIMIT 100").all(`session:${sessionId}`,key,key,key,key).map(row=>({seq:row.seq,payload:JSON.parse(row.payload)}));
     }
+    /** Whether the host admitted this run: recorded before the run can start, and before it reports anything of its own. */
+    turnAdmitted(sessionId:string,runId:string):boolean{return this.db.query<{seq:number},[string,string]>("SELECT seq FROM machine_events WHERE stream=? AND json_extract(payload,'$.kind')='turn-admitted' AND json_extract(payload,'$.runId')=? LIMIT 1").get(`session:${sessionId}`,runId)!==null;}
     /** The session version this ledger last recorded for a session: its latest state snapshot or controller change. */
     lastSessionVersion(sessionId:string):number|null{
         const row=this.db.query<{payload:string},[string]>("SELECT payload FROM machine_events WHERE stream=? AND json_extract(payload,'$.kind') IN ('session-state','controller-changed') ORDER BY seq DESC LIMIT 1").get(`session:${sessionId}`);

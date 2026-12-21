@@ -18,7 +18,7 @@ import { readAllRecovery, verifyReconciliationReceipt } from './recovery';
 import { applyStartingCommand } from './admission';
 import { MachineCommandScope, MachineSelectionScope } from './authority';
 import { MachineExecutionPool } from './pool';
-import { MachineLedger, UNDECIDED_PAGE } from './ledger';
+import { MachineLedger, targetRun, UNDECIDED_PAGE } from './ledger';
 import { MachineError, machineFailure, machineNoticeCode, type MachineResult } from './errors';
 import { resolveProductionMachineProfile, type MachineProfile } from './production';
 import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCommandTarget, type LocalOwnerRequest, type LocalOwnerResult, type LocalOwnerValue, type LocalRecoveryTarget } from './local-control';
@@ -38,8 +38,6 @@ const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): b
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
 /** A refused answer to a card applied nothing, whatever the reason. One that ended its card comes back as the refusal of the card's own operation instead. */
 const refusedAnswer = (command: SessionCommand, receipt: SessionHostReceipt): boolean => command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation' && receipt.status !== 'applied';
-/** The run a stored session command is for, if it is one of a run. */
-const targetRun = (envelope: string | null): string | null => { const target = envelope === null ? undefined : (JSON.parse(envelope) as { payload?: { target?: { scope?: string; runId?: string } } }).payload?.target; return target?.scope === 'run' ? target.runId ?? null : null; };
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
@@ -1587,7 +1585,7 @@ export class MachineBridge {
     /**
      * A run whose start marker another daemon of this installation recorded, held by no run of this daemon: nothing here can prove
      * its ownership. A claim that never reached its start marker stays redeliverable and is not one of these, nor is a workspace command
-     * that was still asking its card when that daemon went: its question was applied, and the run reported nothing.
+     * that was still asking its card when that daemon went: its question was applied, and the host admitted nothing.
      */
     private inheritedLaunch(remote: RemoteRun): boolean {
         if (this.runs.has(remote.runId))
@@ -1595,7 +1593,7 @@ export class MachineBridge {
         const hubId = this.options.enrollment.hubId, ledger = this.ledger!, launch = ledger.launchCommand(hubId, remote.runId, remote.commandDigest);
         if (launch === null || launch.daemon === this.daemonId || (launch.phase !== 'unknown' && launch.phase !== 'applied'))
             return false;
-        const asking = launch.phase === 'applied' && ledger.commandRecord(hubId, launch.id)?.run === null && !ledger.cursors().some(cursor => cursor.stream === `run:${remote.runId}`);
+        const asking = launch.phase === 'applied' && ledger.commandRecord(hubId, launch.id)?.run === null && !ledger.turnAdmitted(remote.sessionId, remote.runId);
         return !asking;
     }
     /** Hub resolve-run needs the run unknown. The recovering daemon re-states only the native identity this ledger already published; it never invents one. */

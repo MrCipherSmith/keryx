@@ -363,15 +363,17 @@ async function recovers(m:Machine,s:Session,bridge:Machine['bridge'],runId:strin
 }
 let begun=false,finish=()=>{};
 const slow:NativeCommandContribution={...risk,async execute(){begun=true;await new Promise<void>(resolve=>{finish=resolve;});return {actual:true};}};
-for(const [what,when] of [['start-turn','before it began'],['risk','before it began'],['risk','while it was started'],['risk','while it ran']] as const)
+for(const [what,when] of [['start-turn','before it began'],['risk','before it began'],['risk','while it was started'],['risk','before it reported'],['risk','while it ran']] as const)
  test(`AC5 ${what}: a serve crash ${when} keeps its run open for the documented steps, and those free the capacity and the slot`,async()=>{
-  executed=0;begun=false;const running=when==='while it ran';const m=await h.machine({contributions:[running?slow:risk],scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+  executed=0;begun=false;const admitted=when==='before it reported',running=when==='while it ran'||admitted;const m=await h.machine({contributions:[running&&!admitted?slow:risk],scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
   const starting=when==='while it was started',before=await known(),hold=running||starting?undefined:waitsForHub(m);let entered=false,stop=()=>{};
+  // Its first action is not allowed yet, so the host holds the run back: admitted, nothing reported, nothing done.
+  const fetched=globalThis.fetch;if(admitted)globalThis.fetch=Object.assign((...args:Parameters<typeof fetch>)=>String(args[0]).endsWith(`/sessions/${s.sessionId}`)&&new Headers(args[1]?.headers).has('Authorization')?Promise.reject(new Error('no answer')):fetched(...args),fetched);h.onCleanup(()=>{globalThis.fetch=fetched;});
   if(starting)hostOf(m,s).apply=()=>new Promise((_resolve,reject)=>{entered=true;stop=()=>{reject(new Error('serve died'));};});
-  await success(await settled(()=>what==='risk'?s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}}):s.message(lease,'Cut off')));await (hold?hold.reached():wait(async()=>begun||entered,v=>v));if(running)await free(s);
+  await success(await settled(()=>what==='risk'?s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}}):s.message(lease,'Cut off')));await (hold?hold.reached():admitted?wait(s.read,v=>v.state==='paused'):wait(async()=>begun||entered,v=>v));if(running)await free(s);
   const sent=(await h.hubCommands() as unknown as {envelope:Command['envelope']&{target?:{runId?:string}}}[]).find(c=>!before.has(c.envelope.commandId))!.envelope,id=sent.commandId,runId=(sent.runId??sent.target?.runId)!;
   expect(await phaseOf(m,id)).toBe(running?'applied':starting?'starting':'received');expect(await h.poolRows(m.state)).toBe(1);
-  const bridge=await dies(m,id,()=>{hold?.end();stop();finish();});
+  const bridge=await dies(m,id,()=>{hold?.end();stop();finish();globalThis.fetch=fetched;});
   expect(await runStates()).toEqual(['unknown']);expect(await held(s)).toBe(!running);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
   await recovers(m,s,bridge,runId,running?[]:[id]);expect(m.provider.requests).toHaveLength(0);expect(executed).toBe(0);
  },30_000);
