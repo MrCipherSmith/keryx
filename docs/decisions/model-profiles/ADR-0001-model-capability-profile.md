@@ -240,6 +240,9 @@ P4 scope as built:
   Kimi K3 and GLM-5.4 and later `reasoning-content`.
 - A replay item names the provider and model that produced it, and goes back only to that model. DeepSeek still takes
   `reasoning_content` from any compat model, because it refuses a tool request without it (quirk `requiresToolReplay`).
+- The native adapters still send their own signed or encrypted items to any model of the same provider. For Anthropic
+  that is what its page asks for: keep sending the whole history, a block the new model cannot use is dropped without an
+  error. For OpenAI and Gemini it is unchanged behaviour, not checked.
 - The cache key goes to Moonshot K3 and Cerebras `inkling-2-small` as `prompt_cache_key`, and to OpenRouter as `session_id`.
 - Anthropic, OpenAI, Codex and Gemini read levels and wire from the profile, so an operator's `reasoning.levels`
   reaches them. Requests of a model with no stored override are unchanged, byte for byte.
@@ -248,7 +251,9 @@ P4 scope as built:
   measured and have none; `keryx routing profile set` can give them one.
 
 Checked live (2026-12-21): a four-round tool loop on OpenRouter (`openai/gpt-oss-20b`), DeepSeek and grok-4.7.
-Not checked live: Moonshot, Z.AI, Cerebras and MiniMax (no key), and signed or encrypted `reasoning_details` through
+DeepSeek (`deepseek-flash`) also answered 200
+to tool requests whose earlier rounds had no `reasoning_content` at all, although its page says it refuses them; keryx
+still sends it. Not checked live: Moonshot, Z.AI, Cerebras and MiniMax (no key), and signed or encrypted `reasoning_details` through
 OpenRouter (no credit left). Known limits: an OpenRouter model that streams only a `reasoning` string gets nothing
 back, and history pruning keeps the reasoning of the newest three assistant messages only.
 

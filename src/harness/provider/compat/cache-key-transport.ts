@@ -32,8 +32,8 @@ export interface CompatCacheKey {
 export function compatCacheKey(profile: ModelCapabilityProfile | undefined, sessionKey: string | undefined): CompatCacheKey | undefined {
   const transport = profile?.cache.keyTransport.value;
   if (profile === undefined || transport === undefined || transport === "unknown" || sessionKey === undefined || sessionKey === "") return undefined;
-  const quirks = profile.quirks.value;
-  if (quirks !== "unknown" && quirks.rejectsUnknownFields === true) return undefined;
+  // `quirks.rejectsUnknownFields` does not matter here: a transport is known only from the provider's
+  // page, a probe that saw the field accepted, or the operator, so the gateway knows the field.
   const value = sessionKey.slice(0, MAX_CACHE_KEY_CHARS);
   const { body, headers = [] } = transport;
   return {

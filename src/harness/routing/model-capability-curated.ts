@@ -30,15 +30,15 @@ export interface CuratedCapabilityRow {
   readonly mirrors: string;
 }
 
-// --- Anthropic (`anthropic-provider.ts` `buildThinkingParams`) ----------------
+// --- Anthropic: what `anthropic-provider.ts` builds its `thinking` from ---------
 
-/** `clampAnthropicEffort`: no `minimal` level, so it goes up to `low`. */
+/** No `minimal` level, so it goes up to `low`. */
 const ANTHROPIC_CLAMP = { minimal: "low" } as const;
-/** `BUDGET_TOKENS_BY_EFFORT`. */
+/** `thinking.budget_tokens` per level; the adapter's `ADAPTIVE_ROOM_TOKENS` holds the same numbers, so retune both together. */
 const ANTHROPIC_BUDGET_TOKENS = { low: 2048, medium: 4096, high: 8192, xhigh: 16000, max: 16000 } as const;
-/** `BUDGET_FAMILY_PATTERN` or `OLD_GENERATION_PATTERN` (`anthropicModelFamily` lowercases the id). */
+/** The 4.5 generation and older: they take a token budget, not adaptive thinking. */
 const ANTHROPIC_BUDGET_FAMILY = /(^|\D)4-5(\D|$)|claude-[23](\D|$)/i;
-/** `NO_XHIGH_PATTERN`. */
+/** The 4.6 generation has no `xhigh`. */
 const ANTHROPIC_NO_XHIGH = /(^|\D)4-6(\D|$)/i;
 
 const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
@@ -70,7 +70,7 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.clamp": ANTHROPIC_CLAMP,
       "reasoning.wire": { kind: "budget", path: "thinking.budget_tokens", tokens: ANTHROPIC_BUDGET_TOKENS },
     },
-    mirrors: "anthropic-provider.ts anthropicModelFamily 'budget' and BUDGET_TOKENS_BY_EFFORT",
+    mirrors: "keryx's own token budgets per level for the 4.5 generation and older (flow 268)",
   },
   {
     provider: "anthropic",
@@ -80,11 +80,11 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.levels": ["low", "medium", "high", "max"],
       "reasoning.clamp": { ...ANTHROPIC_CLAMP, xhigh: "high" },
     },
-    mirrors: "anthropic-provider.ts NO_XHIGH_PATTERN (Opus/Sonnet 4.6)",
+    mirrors: "Opus and Sonnet 4.6 take no xhigh (flow 268)",
   },
 ];
 
-// --- Gemini (`gemini-provider.ts` `buildThinkingConfig`) ----------------------
+// --- Gemini: what `gemini-provider.ts` builds its `thinkingConfig` from ---------
 
 const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
   {
@@ -101,7 +101,7 @@ const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
       },
       "reasoning.replay": "encrypted-item",
     },
-    mirrors: "gemini-provider.ts GEMINI_EFFORT_CLAMP, THINKING_BUDGET_BY_EFFORT and thought-signature replay",
+    mirrors: "keryx's own thinking budgets per level, and gemini-provider.ts thought-signature replay (flow 268)",
   },
   {
     provider: "gemini",
@@ -112,7 +112,7 @@ const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.clamp": { minimal: "low", medium: "high", xhigh: "high", max: "high" },
       "reasoning.wire": { kind: "field", path: "generationConfig.thinkingConfig.thinkingLevel" },
     },
-    mirrors: "gemini-provider.ts usesThinkingLevel and buildThinkingConfig's thinkingLevel branch",
+    mirrors: "Gemini 3 takes a thinkingLevel instead of a budget (flow 268)",
   },
 ];
 
@@ -133,7 +133,7 @@ const OPENAI_ROWS: readonly CuratedCapabilityRow[] = [
     provider: "openai",
     model: "*",
     values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key" } },
-    mirrors: "openai-provider.ts clampOpenAiReasoningEffort and prompt_cache_key; billing cache read ratio 0.5",
+    mirrors: "the Responses API levels keryx sends (flow 268) and openai-provider.ts prompt_cache_key; billing cache read ratio 0.5",
   },
   {
     provider: "openai-codex",
@@ -179,7 +179,7 @@ const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS
 /**
  * Replay by exact base-URL host, so a custom provider on the same endpoint is covered.
  * DeepSeek answers HTTP 400 to a request with tools whose earlier turns lack their
- * `reasoning_content`; the built-in `deepseek` relies on this row for a tool loop.
+ * `reasoning_content`, by its page; the built-in `deepseek` relies on this row while it runs on its own host.
  */
 const REPLAY_HOST_ROWS: readonly CuratedCapabilityRow[] = [
   ...["api.minimax.io", "api.minimaxi.com"].map(

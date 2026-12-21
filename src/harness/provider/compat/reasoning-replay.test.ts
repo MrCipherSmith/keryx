@@ -45,6 +45,14 @@ describe("mergeReasoningDetail", () => {
     ]);
   });
 
+  test("text after a signed block is a new block, even under the same index", () => {
+    const [a, sigA, b, sigB] = [{ text: "A" }, { signature: "S1" }, { text: "B" }, { signature: "S2" }].map((part) => ({ type: "reasoning.text", index: 0, ...part }));
+    expect(merged(a!, sigA!, b!, sigB!)).toEqual([
+      { type: "reasoning.text", index: 0, text: "A", signature: "S1" },
+      { type: "reasoning.text", index: 0, text: "B", signature: "S2" },
+    ]);
+  });
+
   test("a complete signature that is repeated is not doubled", () => {
     expect(merged({ type: "reasoning.text", text: "a", signature: "sig", index: 0 }, { type: "reasoning.text", text: "b", signature: "sig", index: 0 })).toEqual([
       { type: "reasoning.text", text: "ab", signature: "sig", index: 0 },

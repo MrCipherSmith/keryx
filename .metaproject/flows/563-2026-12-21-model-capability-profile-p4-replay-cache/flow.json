@@ -11,12 +11,12 @@
   "title": "Model capability profile P4: reasoning replay and cache routing",
   "status": "in-progress",
   "createdAt": "2026-12-21T11:36:04.166Z",
-  "updatedAt": "2026-12-21T12:41:51.958Z",
+  "updatedAt": "2026-12-21T12:48:47.312Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:9dfcc75f1c48090253b2cd6732953c50e8c0fb4e0a5ddb02a90b841a06aa9f20",
+  "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -203,6 +203,16 @@
       "at": "2026-12-21T12:41:51.958Z",
       "event": "task-done",
       "detail": "T6: Native adapters clamp effort from the profile"
+    },
+    {
+      "at": "2026-12-21T12:48:46.967Z",
+      "event": "ac-updated",
+      "detail": "AC2: \"Every `reasoning.replay` mode has a round-trip test on the compat engine or its native adapter: `none`, `reasoning-content`, `split`, `reasoning`, `reasoning-details`, `encrypted-item`. A replay item is sent back only to a model of the same provider and the same model id that produced it, except where today's DeepSeek and MiniMax behaviour is wider. [verify: exec `bun test src/harness/provider`]\" -> \"Every `reasoning.replay` mode has a round-trip test on the compat engine or its native adapter: `none`, `reasoning-content`, `split`, `reasoning`, `reasoning-details`, `encrypted-item`. On the compat engine a replay item is sent back only to a model of the same provider and the same model id that produced it, except where the DeepSeek and MiniMax behaviour is wider; the native adapters keep sending their items to every model of their provider. [verify: exec `bun test src/harness/provider`]\" (Review finding L-3: Anthropic documents that the whole history is kept on a model switch and unusable blocks are dropped without an error, so the native adapters must not filter by model)"
+    },
+    {
+      "at": "2026-12-21T12:48:47.312Z",
+      "event": "ac-updated",
+      "detail": "AC4: \"When the profile names a `cache.keyTransport`, the compat engine sends the session's cache key there (body field, header, or both), cut to 64 characters; without a transport, without a session key, or with `quirks.rejectsUnknownFields` the body carries none. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" -> \"When the profile names a `cache.keyTransport`, the compat engine sends the session cache key there (body field, header, or both), cut to 64 characters; without a transport or without a session key the request carries none. A gateway that rejects unknown fields still gets the key, because a transport is known only from its page, a probe or the operator. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" (Review finding L-2: the probe can prove the key accepted and unknown fields rejected on the same gateway; the old rule then dropped a proven key)"
     }
   ],
   "acKinds": {

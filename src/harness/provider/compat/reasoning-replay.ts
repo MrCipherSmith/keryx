@@ -23,6 +23,7 @@ export interface CompatReasoningConfig {
    * those keys are ignored when merging.
    */
   readonly requestParams?: Readonly<Record<string, unknown>>;
+  /** The names custom providers are configured with; `resolveCompatReasoning` maps them to `reasoning-content` and `split`. */
   readonly replay?: "none" | "deepseek" | "minimax";
 }
 
@@ -155,8 +156,9 @@ const conflicts = (a: unknown, b: unknown): boolean => isPresent(a) && isPresent
  * The block `item` continues, or `undefined` when it starts a new one. `index` names a
  * block, but a summary and the encrypted item that follows it can share one, so a
  * different `type` or `id` is a new block, and only the latest block of an index is
- * continued: the order never changes. Without an index or a shared id, an item continues
- * the last block unless that block is already complete (it is signed, or both hold `data`).
+ * continued: the order never changes. Text after a signature is a new block, since the
+ * signature closes one (unless the text repeats that signature). Without an index or a shared id, two items with `data` are two blocks;
+ * with one, the second continues the first, as a long encrypted value may arrive in pieces.
  */
 function continuedBlock(blocks: readonly DetailBlock[], item: DetailBlock): DetailBlock | undefined {
   const { index, id } = item;
@@ -164,9 +166,9 @@ function continuedBlock(blocks: readonly DetailBlock[], item: DetailBlock): Deta
   const byId = isPresent(id) ? latestFirst.find((block) => block.id === id) : undefined;
   const candidate = isPresent(index) ? latestFirst.find((block) => block.index === index) : (byId ?? latestFirst[0]);
   if (candidate === undefined || conflicts(candidate.type, item.type) || conflicts(candidate.id, id)) return undefined;
+  if (isNonEmpty(candidate.signature) && isNonEmpty(item.text) && item.signature !== candidate.signature) return undefined;
   if (isPresent(index) || byId !== undefined) return candidate;
-  const complete = (isNonEmpty(candidate.signature) && isNonEmpty(item.text)) || (isPresent(candidate.data) && isPresent(item.data));
-  return complete ? undefined : candidate;
+  return isPresent(candidate.data) && isPresent(item.data) ? undefined : candidate;
 }
 
 /** Adds one streamed `reasoning_details` item to `blocks`, losing no field of any fragment. */

@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
-import { AnthropicProvider, anthropicModelFamily } from "../provider/anthropic/anthropic-provider";
+import { AnthropicProvider } from "../provider/anthropic/anthropic-provider";
 import { needsCompaction } from "../provider/context-guard";
 import { GeminiProvider } from "../provider/gemini/gemini-provider";
 import { makeProvider } from "../provider/make-provider";
@@ -406,7 +406,6 @@ describe("anthropic: the request body is what the profile predicts", () => {
   test.each(ANTHROPIC_MODEL_IDS)("%s", async (modelId) => {
     const profile = resolve("anthropic", modelId);
     const wire = known(profile.reasoning.wire);
-    expect(wire.kind).toBe(anthropicModelFamily(modelId));
     expect([...known(profile.reasoning.levels)]).toEqual(predictedLevels(profile));
 
     for (const level of REQUESTABLE_LEVELS) {

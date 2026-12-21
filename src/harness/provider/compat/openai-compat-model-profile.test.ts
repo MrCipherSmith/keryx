@@ -262,8 +262,8 @@ describe("cache key transport", () => {
     expect(await seen({})).toBe(false);
     expect(await seen(key(transport), { promptCacheKey: "" })).toBe(false);
     expect(await seen(key(transport), { promptCacheKey: undefined } as unknown as Partial<NormalizedRequest>)).toBe(false);
-    expect(await seen(key(transport, { rejectsUnknownFields: true }))).toBe(false);
-    expect(await seen(key(transport, { rejectsUnknownFields: false }))).toBe(true);
+    // A transport the profile names is a field the gateway knows, so refusing unknown ones does not drop it.
+    expect(await seen(key(transport, { rejectsUnknownFields: true }))).toBe(true);
   });
 
   test("the key is cut to 64 characters in both places", async () => {

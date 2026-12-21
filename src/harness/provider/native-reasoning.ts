@@ -11,7 +11,7 @@
 // Pure: no I/O and nothing at module load. The profile comes from a resolver the
 // caller injects (it may read the store); without one, or when it throws or answers
 // nothing usable, the curated profile answers, resolved without reading any file.
-import { isReasoningEffortLevel, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
+import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { ModelCapabilityProfile, ReasoningWire } from "../routing/model-capability";
 import { effectiveReasoningEffort, resolveModelCapability } from "../routing/model-capability-resolve";
 import { sentReasoningEffort, type ReasoningEffortSupport } from "../routing/reasoning-effort-support";
@@ -67,8 +67,7 @@ export interface NativeEffortPlan {
 
 /**
  * What a request asking `requested` carries for `profile`. Order: nothing asked (absent or
- * `off`); levels empty or unknown (`no-levels`); a wire the
- * adapter cannot build for the level (`canBuild` false, or no wire at all: `no-wire`);
+ * `off`); levels empty or unknown (`no-levels`); a wire the adapter cannot build for the level (`canBuild` false, or no wire at all: `no-wire`);
  * else the level `effectiveReasoningEffort` picks. `requested` is a string because a
  * request option is one; a value outside the vocabulary is passed through as asked.
  */
@@ -89,7 +88,15 @@ export function planNativeEffort(
   return { support: sentReasoningEffort(asked, level, levels), level, wire };
 }
 
-/** The tokens a budget wire holds for `level`, else for `medium`; `undefined` when it holds neither. */
+/**
+ * The tokens a budget wire holds for `level`. A level without a figure (an operator widened the
+ * levels, not the budget) takes the nearest lower level's, else the lowest one held, so a higher
+ * level never thinks less than a lower one. A string outside the vocabulary takes `medium`'s.
+ */
 export function budgetTokens(wire: Extract<ReasoningWire, { kind: "budget" }>, level: ReasoningEffortLevel): number | undefined {
-  return wire.tokens[level] ?? wire.tokens.medium;
+  const rank = REASONING_EFFORT_LEVELS.indexOf(level);
+  if (rank < 0) return wire.tokens.medium;
+  const held = REASONING_EFFORT_LEVELS.filter((l) => wire.tokens[l] !== undefined);
+  const nearest = held.filter((l) => REASONING_EFFORT_LEVELS.indexOf(l) <= rank).at(-1) ?? held[0];
+  return nearest === undefined ? undefined : wire.tokens[nearest];
 }

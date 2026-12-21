@@ -249,7 +249,7 @@ describe("an operator's reasoning.levels reaches the request and the report", ()
       await setModelCapabilityField(n.providerId, n.modelId, { path: "reasoning.levels", value: ["low", "medium", "high", "xhigh", "max"] }, dir);
       const { wire, support } = await asked(n, dir, "xhigh");
       // OpenAI has no `xhigh` curated, so the widened levels send it; a budget wire has no figure for it unless it holds one.
-      const expectedOnWire = n.name.includes("budget") || n.name.includes("thinkingBudget") ? (curatedTokens(n, "xhigh") ?? curatedTokens(n, "medium")) : "xhigh";
+      const expectedOnWire = n.name.includes("budget") || n.name.includes("thinkingBudget") ? (curatedTokens(n, "xhigh") ?? curatedTokens(n, "high")) : "xhigh";
       expect(wire).toBe(expectedOnWire);
       expect(support).toMatchObject({ kind: "sent", level: "xhigh" });
       expect(support).not.toHaveProperty("clampedFrom");
@@ -308,9 +308,22 @@ describe("an operator's reasoning.levels reaches the request and the report", ()
     const body = await sendBody(provider, bodies, n.providerId, n.modelId, "high");
     expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 9000 });
     expect(body.max_tokens).toBe(9000 + 8192);
-    // `xhigh` has no figure of its own in this wire: it takes the `medium` one, as the table did.
+    // `xhigh` has no figure of its own in this wire: it takes the nearest lower one.
     const wide = await sendBody(provider, bodies, n.providerId, n.modelId, "xhigh");
-    expect(wide.thinking).toEqual({ type: "enabled", budget_tokens: 3000 });
+    expect(wide.thinking).toEqual({ type: "enabled", budget_tokens: 9000 });
+  });
+
+  test("with widened levels and an unchanged budget, a higher level never thinks less than a lower one", async () => {
+    const dir = tempDir();
+    const levels = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
+    await setModelCapabilityField("gemini", "gemini-2.5-pro", { path: "reasoning.levels", value: levels }, dir);
+    const { provider, bodies } = stored({ ...NATIVE[1]!, kind: "gemini", providerId: "gemini", modelId: "gemini-2.5-pro" }, dir);
+    const budgets: unknown[] = [];
+    for (const level of levels) {
+      const body = await sendBody(provider, bodies, "gemini", "gemini-2.5-pro", level);
+      budgets.push((body.generationConfig as { thinkingConfig: { thinkingBudget: number } }).thinkingConfig.thinkingBudget);
+    }
+    expect(budgets).toEqual([1024, 1024, 8192, 24576, 24576, 24576]);
   });
 });
 

@@ -126,26 +126,12 @@ interface BlockState {
 /** This adapter's own `providerId`, stamped on every `reasoning_replay` item it emits. */
 const PROVIDER_ID = "anthropic";
 
-/** Thinking-request family (Anthropic 2026 thinking API) a model id belongs to. */
-export type AnthropicModelFamily = "adaptive" | "budget";
-
-/**
- * The family of `modelId`: "budget" (`thinking: { type: "enabled", budget_tokens }`) when
- * its profile names a budget wire (Haiku/Sonnet/Opus 4.5 and any `claude-3*`/`claude-2*`
- * id by the curated rows), else "adaptive" (`thinking: { type: "adaptive" }` +
- * `output_config.effort`), the default for any unrecognized claude id, since the newer
- * models think by default even when no effort was requested. Answers from the curated
- * profile, which is what an adapter built without a profile resolver uses.
- */
-export function anthropicModelFamily(modelId: string): AnthropicModelFamily {
-  return profileWire(nativeReasoningProfile(PROVIDER_ID, modelId))?.kind === "budget" ? "budget" : "adaptive";
-}
-
 /**
  * The room an adaptive-family model gets in `max_tokens` for its thinking, per effort
  * level. An adaptive model takes no budget, so the profile holds no figure for it: this
- * is the adapter's own, and the figure for a level outside the table. A budget-family
- * model takes its `budget_tokens` from the profile's wire instead.
+ * is the adapter's own. A budget-family model takes its `budget_tokens` from the profile's
+ * wire instead; the curated figures (`ANTHROPIC_BUDGET_TOKENS`) are the same numbers, so
+ * retune both together.
  */
 const ADAPTIVE_ROOM_TOKENS: Readonly<Partial<Record<ReasoningEffortLevel, number>>> = {
   low: 2048,

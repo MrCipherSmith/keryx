@@ -43,7 +43,7 @@ export interface ModelQuirks {
   readonly maxTokensField?: "max_tokens" | "max_completion_tokens";
   /** `false`: the model fixes its own temperature, so a request leaves the field out. */
   readonly temperature?: boolean;
-  /** `true`: the gateway refuses a body field it does not know, so no cache key is sent. */
+  /** `true`: the gateway refuses a body field it does not know. A field the profile names is known to it. */
   readonly rejectsUnknownFields?: boolean;
   /**
    * `true`: the API refuses a request with tools when an earlier assistant tool-call turn

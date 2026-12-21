@@ -245,11 +245,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       currentApiKey?: NonNullable<OpenAiCompatCapabilityGrant["currentApiKey"]>;
       streamUsage?: true;
       headers?: Readonly<Record<string, string>>;
-      reasoning?: {
-        format?: "field" | "inline-tags" | "split";
-        requestParams?: Record<string, unknown>;
-        replay?: "none" | "deepseek" | "minimax";
-      };
+      reasoning?: NonNullable<OpenAiCompatCapabilityGrant["reasoning"]>;
     } = {
       network: true,
       // Only where the gateway is known to honour it. Without the field a stream
