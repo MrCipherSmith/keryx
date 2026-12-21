@@ -26,7 +26,8 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
     launches.add(run.commandId);
   }
   for(const command of repo.sessionValues<StoredCommand>("remote_command",row.record.sessionId)){
-    if(["applied","not-applied","rejected"].includes(command.status))continue;
+    // A cancel or denial that expired before it left Hub reached nobody.
+    if(["applied","not-applied","rejected"].includes(command.status)||command.status==="expired-unconfirmed"&&command.deliveredAt===undefined)continue;
     if(command.status!=="admitted"||!launches.has(command.envelope.commandId))return false;
   }
   return true;

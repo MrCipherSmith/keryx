@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test';
 import {tmpdir} from 'node:os';
-import {bridgeHarness,wait,type Machine,type Session} from './bridge.test-support';
+import {bridgeHarness,gated,wait,type Machine,type Session} from './bridge.test-support';
 import {okReply} from '../../commands/agent.test-helpers';
 import {enrollMachine,hubSessionPending,success} from '../../hub/remote-v2/fixture.test-support';
 import {openHubStore} from '../../hub/store';
@@ -69,4 +69,14 @@ test('AC7 a command Hub has no final answer for refuses the release with its own
  const own=m.state.machine,other=await enrollMachine(h.hub().call,h.hub().cookie,[h.hub().project.id]);
  expect(await ask(own.secret,own.machineId)).toEqual({commandId:null,localRelease:'recovery-required'});expect(await ask(other.secret,other.machineId)).toBe(404);expect(await ask(other.secret,own.machineId)).toBeOneOf([401,403,404]);
  status('applied');expect(await ask(own.secret,own.machineId)).toEqual({commandId:null,localRelease:'accepted'});expect(await owner.release('answered',owner.target(view))).toMatchObject({ok:true});await wait(s.read,v=>v.state==='closed'&&v.controller?.state==='released');await reconnects(m);
+},30_000);
+
+test('AC7 a cancel that expired before it left Hub changed nothing, so it does not keep the session from being released',async()=>{
+ const {m,s,owner}=await start();const open=gated(m.provider);const lease=(await s.claim(3)).lease;await free(s);
+ const turn=await success<Control['TurnReceipt']>(await s.message(lease,'Runs while the machine is away'));await s.waitRun(turn.runId!,v=>v.state==='running');await free(s);
+ const i=inner(m);i.scheduleReconnect=()=>{};i.connection.socket.close();await wait(async()=>m.bridge.connected,v=>!v);expect((await s.cancel(lease,turn.runId!)).status).toBe(200);
+ const cancel=(await commands()).find(c=>c.envelope.kind==='cancel-run')!;const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{expirePendingCommands(repo,Date.parse(cancel.envelope.expiresAt)+1);});}finally{store.close();}
+ expect((await commands()).find(c=>c.envelope.kind==='cancel-run')!.status).toBe('expired-unconfirmed');
+ open();Reflect.deleteProperty(i,'scheduleReconnect');i.scheduleReconnect();await wait(async()=>m.bridge.connected&&i.ready,v=>v,3000);await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');await lapse(lease);
+ const view=await owner.inspect(s.sessionId);expect(await owner.release('after-the-cancel',owner.target(view))).toMatchObject({ok:true,value:{kind:'released-expired-idle'}});await wait(s.read,v=>v.state==='closed'&&v.controller?.state==='released');await reconnects(m);expect(await unacked(m)).toBe(0);
 },30_000);

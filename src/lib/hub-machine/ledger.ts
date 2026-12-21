@@ -512,7 +512,7 @@ export class MachineLedger {
      */
     undecidedCommands(hub:string,sessionId?:string):Array<{id:string;checkout:string;sessionId:string}>{
         return this.db.query<{id:string;checkout:string;sessionId:string},(string|null)[]>(`SELECT id,checkout,json_extract(envelope,'$.payload.target.sessionId') AS sessionId FROM machine_commands
-            WHERE hub=?1 AND run IS NULL AND phase IN ('rejected','lost') AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required'
+            WHERE hub=?1 AND phase IN ('rejected','lost') AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required'
             AND json_extract(receipt,'$.receiptId')<>?2||id AND json_extract(envelope,'$.payload.target.scope')='session' AND json_extract(envelope,'$.payload.kind')<>'create-session'
             AND (?3 IS NULL OR json_extract(envelope,'$.payload.target.sessionId')=?3) ORDER BY sequence DESC LIMIT ${UNDECIDED_PAGE}`).all(hub,settledUnknownReceiptId(''),sessionId??null);
     }
