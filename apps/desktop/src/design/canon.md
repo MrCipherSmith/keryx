@@ -28,9 +28,10 @@ import { Button } from "../components/Button";
 ## canon: card-row
 
 A selectable card: the whole card body is one button, status words are `Badge`s, and secondary actions sit in `card-actions`
-beside it, never inside the button. The classes come from `styles/flows.css`.
+beside it, never inside the button; each is a labelled `IconButton`. The classes come from `styles/flows.css`.
 
 ```tsx
+import { IconButton } from "../components/Button";
 import { Badge } from "../components/Status";
 import { Icon } from "../components/Icon";
 
@@ -44,7 +45,9 @@ import { Icon } from "../components/Icon";
     <div className="flow-title">Title</div>
   </button>
   <div className="card-actions">
-    <Icon name="info" size={14} />
+    <IconButton type="button" label="Details" title="Details">
+      <Icon name="info" size={14} />
+    </IconButton>
   </div>
 </article>
 ```
@@ -65,7 +68,8 @@ import { EmptyState } from "../components/ui";
 ## canon: undo-toast
 
 A removal or a move that can be reversed says so with an `Undo` action on the toast, and runs the removal at once. At most one undo
-toast lives at a time, for ten seconds.
+toast lives at a time, for ten seconds; the clock pauses while the toast is hovered or focused. `run` returns `false` when the action
+could not be accepted, and the toast then stays.
 
 ```tsx
 import { useToast } from "../components/Toasts";

@@ -23,8 +23,9 @@ snippet from the real components, so the page and the components cannot drift ap
    `apps/desktop/src/styles/tokens.test.ts` fails on a literal that has neither a pragma on its
    line nor an allowlisted file; it accepts any text after `token-ok:`, so the reason is yours to
    write and a reviewer's to check.
-2. **One filled primary action per view.** A view, dialog or card has exactly one
-   `<Button variant="primary">`: the step the user is most likely to take next. Everything else
+2. **One filled primary action per view.** A view, dialog or card has at most one
+   `<Button variant="primary">`: the step the user is most likely to take next, or none when no
+   step waits on the user. Everything else
    beside it is a default or `ghost` button; a destructive action is `variant="danger"`. The flow
    detail panel (`flows/FlowDetail.tsx`, the `primary` entry of `stateActions` in `flows/model.ts`)
    is the pattern: the model marks one action primary, the view renders that one filled and the
@@ -59,7 +60,7 @@ snippet from the real components, so the page and the components cannot drift ap
 
 ## Done when
 
-- The change copies a `canon.md` snippet where one fits, and every view it touches has one filled
-  primary action.
+- The change copies a `canon.md` snippet where one fits, and every view it touches has at most one
+  filled primary action.
 - A snippet you add to `canon.md` has a case in `canon.dom.test.tsx` in the same change.
 - `cd apps/desktop && bun test src/design` and the token guard pass.

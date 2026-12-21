@@ -5,6 +5,10 @@
 // would call, and serve's own Telegram hub as the delivery path. A digest therefore never
 // opens a second bot client, and a delivery that serve cannot make yet (the hub is not
 // connected) simply waits in the digest's queue for a later tick.
+//
+// Flow 562: an agent-task run report's notification is never sent by its run. The run queues it
+// in the schedule's delivery queue, and the ticker's flush below sends it (serve only fires
+// digests; any other schedule is fired by its own OS timer and only flushed here).
 
 import { listProjects } from "../lib/project-registry";
 import type { RemoteHub } from "../remote/hub";
@@ -45,9 +49,7 @@ export function serveDigestRoots(cwd: string = process.cwd()): string[] {
 export async function fireDigest(root: string, name: string, digest: DigestDeps, agentTask: AgentTaskDeps = {}): Promise<void> {
   const before = process.exitCode;
   try {
-    // Flow 562: the same sink also carries an agent-task run report's notification, so a run
-    // started under serve delivers it; a run without a hub records it `undelivered`.
-    await runTriggerOnce(root, name, { digest, agentTask: { ...agentTask, ...(digest.sink !== undefined ? { notify: { ...agentTask.notify, sink: digest.sink } } : {}) } }, { scheduleOnly: true });
+    await runTriggerOnce(root, name, { digest, agentTask }, { scheduleOnly: true });
   } finally {
     process.exitCode = before;
   }

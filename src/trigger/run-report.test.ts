@@ -1,17 +1,17 @@
-// Flow 562 (AC10): the run report's parsing, the text boundary a notification crosses, the
-// once-per-block key, the rate limit, and the schema's pass-through to the `claude` codec.
+// Flow 562 (AC10): the run report's strict parsing, the text boundary a notification crosses, the
+// once-per-block key and the rate limit.
 
 import { describe, expect, test } from "bun:test";
-import { buildClaudeArgv } from "../harness/external/codec/claude-cli";
-import { lastNotificationSent, type TriggerRunRecord } from "./record";
 import {
   blockKeyOf,
   decideNotification,
   notificationBody,
   parseRunReport,
+  RUN_REPORT_BLOCK_REASON_MAX,
   RUN_REPORT_NOTIFY_MAX,
   RUN_REPORT_SCHEMA,
   RUN_REPORT_SCHEMA_JSON,
+  RUN_REPORT_SUMMARY_MAX,
   sanitiseNotifyText,
   sanitiseReport,
 } from "./run-report";
@@ -19,19 +19,11 @@ import {
 const identity = (text: string): string => text;
 const mask = (text: string): string => text.replace(/sk-[A-Za-z0-9]{10,}/g, "[redacted]");
 
-describe("schema pass-through to the claude codec", () => {
-  test("the schema is passed inline, as one --json-schema value that parses as the schema", () => {
-    const argv = buildClaudeArgv({ prompt: "p", cwd: "/work", sandbox: "read-only", sessionId: "s-1", resultSchema: RUN_REPORT_SCHEMA_JSON });
-    const at = argv.indexOf("--json-schema");
-    expect(at).toBeGreaterThan(-1);
-    expect(JSON.parse(argv[at + 1]!)).toEqual(RUN_REPORT_SCHEMA);
-    expect(argv[at + 1]!.startsWith("{")).toBe(true);
-    expect(argv[argv.length - 1]).toBe("p");
-  });
-
-  test("the schema is closed and requires did_work, summary and blocked", () => {
+describe("the exported schema document", () => {
+  test("is closed, requires did_work, summary and blocked, and is the same document as its JSON form", () => {
     expect(RUN_REPORT_SCHEMA.additionalProperties).toBe(false);
     expect([...RUN_REPORT_SCHEMA.required]).toEqual(["did_work", "summary", "blocked"]);
+    expect(JSON.parse(RUN_REPORT_SCHEMA_JSON)).toEqual(RUN_REPORT_SCHEMA);
   });
 });
 
@@ -61,10 +53,36 @@ describe("parseRunReport", () => {
     expect(parseRunReport(JSON.stringify({ ...body, notify: 5 }))).toBeUndefined();
   });
 
-  test("many opening braces cannot make the search unbounded", () => {
-    const started = Date.now();
-    expect(parseRunReport(`${"{".repeat(50_000)}}`)).toBeUndefined();
-    expect(Date.now() - started).toBeLessThan(2000);
+  test("every wrongly typed field is no report", () => {
+    expect(parseRunReport(JSON.stringify({ ...body, summary: 5 }))).toBeUndefined();
+    expect(parseRunReport(JSON.stringify({ ...body, blocked: "no" }))).toBeUndefined();
+    expect(parseRunReport(JSON.stringify({ ...body, blocked: true, block_reason: ["CI"] }))).toBeUndefined();
+  });
+
+  test("strict: an unknown key is no report, however well formed the rest is", () => {
+    expect(parseRunReport(JSON.stringify({ ...body, extra: "padding" }))).toBeUndefined();
+  });
+
+  test("strict: a field past the schema's maxLength is no report, not a truncated one", () => {
+    expect(parseRunReport(JSON.stringify({ ...body, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX + 1) }))).toBeUndefined();
+    expect(parseRunReport(JSON.stringify({ ...body, summary: "s".repeat(RUN_REPORT_SUMMARY_MAX) }))?.summary.length).toBe(RUN_REPORT_SUMMARY_MAX);
+    expect(parseRunReport(JSON.stringify({ ...body, blocked: true, block_reason: "r".repeat(RUN_REPORT_BLOCK_REASON_MAX + 1) }))).toBeUndefined();
+    expect(parseRunReport(JSON.stringify({ ...body, notify: "n".repeat(RUN_REPORT_NOTIFY_MAX + 1) }))).toBeUndefined();
+  });
+
+  test("the candidate search stops after its cap: a summary holding 60 opening braces hides the report", () => {
+    // The whole message is not JSON (prose first), so the search walks back from the last `}` over
+    // each `{` inside the summary string; the real opening brace is the 61st and is never reached.
+    const braces = { did_work: true, summary: "{".repeat(60), blocked: false };
+    expect(parseRunReport(`Prose first.\n${JSON.stringify(braces)}`)).toBeUndefined();
+    const fewer = { did_work: true, summary: "{".repeat(10), blocked: false };
+    expect(parseRunReport(`Prose first.\n${JSON.stringify(fewer)}`)?.summary).toBe("{".repeat(10));
+  });
+
+  test("only the tail is searched: a report at the end of a 70 KiB message is found, one before the last 64 KiB is not", () => {
+    const filler = "x".repeat(70 * 1024);
+    expect(parseRunReport(`${filler}\n${JSON.stringify(body)}`)?.summary).toBe("Merged two PRs");
+    expect(parseRunReport(`${JSON.stringify(body)}\n${filler}`)).toBeUndefined();
   });
 });
 
@@ -85,7 +103,35 @@ describe("sanitiseNotifyText: what a hostile turn can put in a notification", ()
   test("every scheme:// is defanged so nothing auto-links", () => {
     const text = sanitiseNotifyText("see https://evil.example/?d=1 and ftp://x.example", 200, identity);
     expect(text).not.toContain("://");
-    expect(text).toContain("https[:]//evil.example");
+    expect(text).toContain("https[:]//evil[.]example");
+  });
+
+  test("bare domains, www., //host, IP addresses, mailto: and tel: are defanged too", () => {
+    const text = sanitiseNotifyText(
+      "see evil.example/c?d=1 or www.evil.example and //cdn.evil.example/x, 10.0.0.7, mailto:a@evil.example, tel:+15551234 and пример.рф",
+      400,
+      identity,
+    );
+    expect(text).not.toMatch(/[\p{L}\p{N}]\.[\p{L}]{2}/u);
+    expect(text).not.toMatch(/\d\.\d/);
+    expect(text).not.toContain(" //cdn");
+    expect(text).toContain("[//]cdn");
+    expect(text).not.toMatch(/\b(mailto|tel):/i);
+    expect(text).toContain("evil[.]example/c?d=1");
+    expect(text).toContain("www[.]evil[.]example");
+    expect(text).toContain("пример[.]рф");
+  });
+
+  test("ordinary prose survives defanging: no dots outside host names are touched", () => {
+    expect(sanitiseNotifyText("CI is red, e.g. 3 of 4 jobs failed (1.5 min).", 200, identity)).toBe("CI is red, e.g. 3 of 4 jobs failed (1.5 min).");
+  });
+
+  test("the scrubber sees the whole text: a secret past character 4000 is still redacted, not cut first", () => {
+    const secret = "sk-ABCDEFGHIJKLMNOP";
+    // The secret straddles character 4000 of the cleaned text.
+    const text = sanitiseNotifyText(`${"x ".repeat(1995)}${secret}`, 10_000, mask);
+    expect(text.includes("sk-ABCD")).toBe(false);
+    expect(text.endsWith("[redacted]")).toBe(true);
   });
 
   test("the text is capped, with a marker, and never longer than the cap", () => {
@@ -107,6 +153,24 @@ describe("the block key and the notification body", () => {
     expect(key("nightly", a)).not.toBe(key("nightly", c));
     expect(key("nightly", a)).not.toBe(key("weekly", a));
     expect(key("nightly", a)).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  test("notify reports: different texts are different keys, the same text differently spaced is one key", () => {
+    const n = (notify: string) => parseRunReport(JSON.stringify({ did_work: true, summary: "s", blocked: false, notify }))!;
+    const key = (r: ReturnType<typeof n>) => blockKeyOf("nightly", r, sanitiseReport(r, identity));
+    expect(key(n("Deploy finished"))).toBe(key(n("deploy   FINISHED ")));
+    expect(key(n("Deploy finished"))).not.toBe(key(n("Deploy failed")));
+  });
+
+  test("a blocked report with no reason has its own key; a blocked report that also notifies is keyed on its reason", () => {
+    const key = (r: ReturnType<typeof report>) => blockKeyOf("nightly", r, sanitiseReport(r, identity));
+    const bare = report({});
+    expect(key(bare)).toBe(key(report({})));
+    const withNotify = report({ block_reason: "CI is red", notify: "Please look at CI" });
+    expect(key(withNotify)).toBe(key(report({ block_reason: "CI is red" })));
+    const notifyOnly = parseRunReport(JSON.stringify({ did_work: false, summary: "s", blocked: false, notify: "Please look at CI" }))!;
+    expect(key(withNotify)).not.toBe(key(notifyOnly));
+    expect(key(bare)).not.toBe(key(notifyOnly));
   });
 
   test("a notify text is keyed on its own, and a plain unblocked report asks for nothing", () => {
@@ -142,30 +206,13 @@ describe("decideNotification", () => {
     expect(decideNotification(last(61), "b".repeat(64), now, 60)).toEqual({ send: true });
     expect(decideNotification(last(-500), "b".repeat(64), now, 60).send).toBe(false);
   });
-});
 
-describe("lastNotificationSent", () => {
-  const record = (trigger: string, notification: Record<string, unknown>): TriggerRunRecord =>
-    ({ v: 1, at: "2026-12-21T00:00:00Z", trigger, outcome: "ok", detail: "d", agentTask: { runId: "r", runReport: { report: "present", notification } } }) as unknown as TriggerRunRecord;
-  const key = "c".repeat(64);
-
-  test("reads the newest handed-off notification of this schedule only", () => {
-    const records = [
-      record("a", { status: "sent", blockKey: "d".repeat(64), at: "2026-12-21T01:00:00Z" }),
-      record("a", { status: "queued", blockKey: key, at: "2026-12-21T02:00:00Z" }),
-      record("b", { status: "sent", blockKey: "e".repeat(64), at: "2026-12-21T03:00:00Z" }),
-    ];
-    expect(lastNotificationSent(records, "a")).toEqual({ blockKey: key, at: new Date("2026-12-21T02:00:00Z") });
+  test("exactly one interval after the last one is already allowed", () => {
+    expect(decideNotification(last(60), "b".repeat(64), now, 60)).toEqual({ send: true });
   });
 
-  test("undelivered, duplicate, rate-limited and malformed entries never count", () => {
-    const records = [
-      record("a", { status: "undelivered", blockKey: key, at: "2026-12-21T02:00:00Z" }),
-      record("a", { status: "duplicate", blockKey: key, at: "2026-12-21T02:00:00Z" }),
-      record("a", { status: "rate-limited", blockKey: key }),
-      record("a", { status: "sent", blockKey: "not-a-digest", at: "2026-12-21T02:00:00Z" }),
-      record("a", { status: "sent", blockKey: key, at: "garbage" }),
-    ];
-    expect(lastNotificationSent(records, "a")).toBeUndefined();
+  test("a cleared key (no blockKey) is never a duplicate, but the rate limit still counts from its time", () => {
+    expect(decideNotification({ at: new Date(now.getTime() - 61 * 60_000) }, "a".repeat(64), now, 60)).toEqual({ send: true });
+    expect(decideNotification({ at: new Date(now.getTime() - 10 * 60_000) }, "a".repeat(64), now, 60).send).toBe(false);
   });
 });

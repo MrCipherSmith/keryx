@@ -23,7 +23,7 @@
 // drives this with a fake clock and a fake `fire` and never starts a timer.
 
 import path from "node:path";
-import { loadTriggersConfig, type AgentTaskAction, type TriggerEntry } from "../trigger/config";
+import { loadTriggersConfig, type AgentTaskAction, type TriggerEntry, type TriggersLoadResult } from "../trigger/config";
 import { nextCronRuns } from "../trigger/cron";
 import { readDeliveryState } from "./digest-delivery";
 import { anchorDigest, firedPath, markDigestResumed, minuteFloor, readFired, writeFired, type FiredState } from "../trigger/digest-state";
@@ -55,6 +55,8 @@ export interface TickerDeps {
   /** Start the repeating tick; returns the stop function. Default: `setInterval`, unref'd. */
   readonly arm?: (tick: () => void, everyMs: number) => () => void;
   readonly everyMs?: number;
+  /** Load one root's trigger config (default `loadTriggersConfig`). Called once per root per tick. */
+  readonly loadConfig?: (root: string) => TriggersLoadResult;
 }
 
 export interface DigestTicker {
@@ -69,11 +71,13 @@ export const TICK_EVERY_MS = 30_000;
 
 export type DigestScheduleEntry = TriggerEntry & { action: AgentTaskAction & { digest: NonNullable<AgentTaskAction["digest"]> }; fire: { kind: "schedule"; cron: string } };
 
+function isDigestEntry(t: TriggerEntry): t is DigestScheduleEntry {
+  return t.source === "store" && t.action.kind === "agent-task" && t.action.digest !== undefined && t.fire.kind === "schedule";
+}
+
 /** Every enabled-or-paused stored digest schedule of one project. */
 export function digestEntries(projectRoot: string): DigestScheduleEntry[] {
-  return loadTriggersConfig(projectRoot).triggers.filter(
-    (t): t is DigestScheduleEntry => t.source === "store" && t.action.kind === "agent-task" && t.action.digest !== undefined && t.fire.kind === "schedule",
-  );
+  return loadTriggersConfig(projectRoot).triggers.filter(isDigestEntry);
 }
 
 /**
@@ -99,6 +103,7 @@ export function dueSlot(cron: string, anchor: Date, now: Date): Date | undefined
 
 export function createDigestTicker(deps: TickerDeps): DigestTicker {
   const now = deps.now ?? (() => new Date());
+  const loadConfig = deps.loadConfig ?? loadTriggersConfig;
   let stopTimer: (() => void) | undefined;
   let running: Promise<TickReport[]> | undefined;
 
@@ -138,13 +143,23 @@ export function createDigestTicker(deps: TickerDeps): DigestTicker {
   async function runTick(): Promise<TickReport[]> {
     const reports: TickReport[] = [];
     const seen = new Set<string>();
+    // Flow 562: the config is loaded ONCE per root per tick (it may spawn `git ls-files`), and both
+    // passes below read that one result.
+    const others = new Map<string, string[]>();
     for (const rootRaw of deps.roots()) {
       const root = path.resolve(rootRaw);
       if (seen.has(root)) continue;
       seen.add(root);
       let entries: DigestScheduleEntry[];
       try {
-        entries = digestEntries(root);
+        const triggers = loadConfig(root).triggers;
+        entries = triggers.filter(isDigestEntry);
+        // An agent-task schedule that is not a digest can also hold queued notifications (a run
+        // report's one message). Those are only flushed below, never fired: its own OS timer fires it.
+        others.set(
+          root,
+          triggers.filter((t) => t.source === "store" && t.action.kind === "agent-task" && !isDigestEntry(t)).map((t) => t.name),
+        );
       } catch (error) {
         deps.onNotice?.(`digest schedules of ${root} could not be read: ${error instanceof Error ? error.message : String(error)}`);
         continue;
@@ -164,23 +179,12 @@ export function createDigestTicker(deps: TickerDeps): DigestTicker {
         }
       }
     }
-    // Flow 562: an agent-task schedule that is not a digest can also hold queued notifications (a run
-    // report's one message). They are only retried here, never fired: its own OS timer fires it.
     // Only a schedule that already has something waiting is flushed, so no empty queue file is made.
-    for (const rootRaw of seen) {
-      let names: string[];
-      try {
-        const digestNames = new Set(digestEntries(rootRaw).map((e) => e.name));
-        names = loadTriggersConfig(rootRaw)
-          .triggers.filter((t) => t.source === "store" && t.action.kind === "agent-task" && !digestNames.has(t.name))
-          .map((t) => t.name);
-      } catch {
-        continue;
-      }
+    for (const [root, names] of others) {
       for (const name of names) {
         try {
-          if ((await readDeliveryState(rootRaw, name)).pending.length === 0) continue;
-          await deps.flush(rootRaw, name);
+          if ((await readDeliveryState(root, name)).pending.length === 0) continue;
+          await deps.flush(root, name);
         } catch (error) {
           deps.onNotice?.(`agent-task "${name}" delivery failed: ${error instanceof Error ? error.message : String(error)}`);
         }

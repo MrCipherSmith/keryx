@@ -126,6 +126,66 @@ describe("AC6: where the digest goes", () => {
   });
 });
 
+describe("flow 562: the delivery lock is never held across a network send", () => {
+  const lockOf = (): string => path.join(path.dirname(deliveryPath(env.root, name)), "delivery.lock");
+
+  test("an enqueue that cannot take the delivery lock says so (false) instead of dropping the message silently", async () => {
+    let written: boolean | undefined;
+    await mkdir(path.dirname(lockOf()), { recursive: true });
+    await withFileLock(lockOf(), async () => {
+      written = await enqueueDelivery(env.root, name, { runId: "r-blocked", text: "t", topic: "Digest" }, clock.now());
+    });
+    expect(written).toBe(false);
+    expect((await readDeliveryState(env.root, name)).pending).toEqual([]);
+    expect(await enqueueDelivery(env.root, name, { runId: "r-ok", text: "t", topic: "Digest" }, clock.now())).toBe(true);
+  });
+
+  test("a message enqueued while a flush is sending is written at once and survives the flush", async () => {
+    await enqueueDelivery(env.root, name, { runId: "r-1", text: "first", topic: "Digest" }, clock.now());
+    let during: boolean | undefined;
+    const slow: FakeSink = Object.assign(new FakeSink(), {
+      sendToTopic: async (topic: string, text: string) => {
+        const started = Date.now();
+        during = await enqueueDelivery(env.root, name, { runId: "r-2", text: "second", topic: "Digest" }, clock.now());
+        expect(Date.now() - started).toBeLessThan(1500);
+        sink.sent.push({ via: "topic", to: topic, text });
+        return { ok: true as const, state: "sent" as const };
+      },
+    });
+    const results = await flushDeliveries(env.root, name, slow, clock.now);
+    expect(during).toBe(true);
+    expect(results.map((r) => r.runId)).toEqual(["r-1"]);
+    expect((await readDeliveryState(env.root, name)).pending.map((p) => p.runId)).toEqual(["r-2"]);
+  });
+
+  test("a second flush while the first is still sending sends nothing twice", async () => {
+    await enqueueDelivery(env.root, name, { runId: "r-1", text: "once", topic: "Digest" }, clock.now());
+    let inner: unknown;
+    const reentrant: FakeSink = Object.assign(new FakeSink(), {
+      sendToTopic: async (topic: string, text: string) => {
+        inner = await flushDeliveries(env.root, name, sink, clock.now);
+        sink.sent.push({ via: "topic", to: topic, text });
+        return { ok: true as const, state: "sent" as const };
+      },
+    });
+    await flushDeliveries(env.root, name, reentrant, clock.now);
+    expect(inner).toEqual([]);
+    expect(sink.sent.map((m) => m.text)).toEqual(["once"]);
+  });
+
+  test("a flush that dies mid-send leaves the message claimed only for a while: a later flush sends it", async () => {
+    await enqueueDelivery(env.root, name, { runId: "r-1", text: "after a crash", topic: "Digest" }, clock.now());
+    const hung: FakeSink = Object.assign(new FakeSink(), { sendToTopic: () => new Promise<never>(() => {}) });
+    void flushDeliveries(env.root, name, hung, clock.now);
+    await Bun.sleep(200);
+    expect(await flushDeliveries(env.root, name, sink, clock.now)).toEqual([]);
+    clock.advance(11 * 60_000);
+    const results = await flushDeliveries(env.root, name, sink, clock.now);
+    expect(results.map((r) => r.status)).toEqual(["sent"]);
+    expect(sink.sent.map((m) => m.text)).toEqual(["after a crash"]);
+  });
+});
+
 describe("AC6: a failed delivery is written in the report and retried", () => {
   test("a refused send is a line in the report with the reason and the retry time, and the message stays queued", async () => {
     sink.script = [{ ok: false, reason: "Telegram said: chat not found" }];

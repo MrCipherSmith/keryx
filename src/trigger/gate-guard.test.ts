@@ -47,6 +47,54 @@ describe("classifyGateResult", () => {
     expect(classifyGateResult(raw({ exitCode: null }))).toMatchObject({ kind: "failed", failure: "exit" });
   });
 
+  // Every network and credential alternative the classifier knows, one fixture each: deleting
+  // a pattern turns that unreachable gate into a full model run, so each one is pinned.
+  test.each([
+    "HTTP 401: Bad credentials",
+    "gh: HTTP 403: Resource not accessible by integration",
+    "< HTTP/1.1 403 Forbidden",
+    "HTTP/2 401",
+    "request failed with status 403",
+    "status code: 401",
+    "response code 403",
+    "401 Unauthorized",
+    "403 Forbidden",
+    "Forbidden (403)",
+    "curl: (22) The requested URL returned error: 403",
+    "Bad credentials",
+    "remote: Authentication failed for 'https://example.invalid/r.git'",
+    "authentication required",
+    "connect ECONNREFUSED 127.0.0.1:443",
+    "read ECONNRESET",
+    "getaddrinfo ENOTFOUND api.example.invalid",
+    "connect ETIMEDOUT 10.0.0.1:443",
+    "getaddrinfo EAI_AGAIN api.example.invalid",
+    "connect EHOSTUNREACH 10.0.0.1:443",
+    "connect ENETUNREACH 10.0.0.1:443",
+    "curl: (6) Could not resolve host: api.example.invalid",
+    "ssh: connect to host x port 22: Network is unreachable",
+    "curl: (7) Failed to connect: Connection refused",
+    "Connection timed out after 10001 milliseconds",
+    "Connection reset by peer",
+  ])("a failing gate that says %p is unreachable", (said) => {
+    expect(classifyGateResult(raw({ exitCode: 1, stderr: said })).kind).toBe("unreachable");
+  });
+
+  // A bare 401/403, or the words forbidden/unauthorized with no HTTP context, is how a
+  // broken script fails too (a line number, an exit status, a file mode message). It must
+  // fall back like any other failure, not silently start nothing.
+  test.each([
+    "gate.sh: line 403: syntax error: unexpected end of file",
+    "exit 401",
+    "error: invalid value 403 for --limit",
+    "forbidden",
+    "unauthorized",
+    "unauthorised flag --x",
+    "writing to a forbidden path",
+  ])("a failing gate that says only %p is failed(exit), not unreachable", (said) => {
+    expect(classifyGateResult(raw({ exitCode: 2, stderr: said }))).toMatchObject({ kind: "failed", failure: "exit" });
+  });
+
   test("a '401' among the items of a successful gate is work, not an unreachable gate", () => {
     expect(classifyGateResult(raw({ stdout: "issue 401 is open\n" })).kind).toBe("ok");
   });

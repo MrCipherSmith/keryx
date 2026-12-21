@@ -66,7 +66,8 @@ test("secondary actions live in a text menu and retain their behavior", async ()
 test("a late mutation does not close a newly opened form", async () => {
   let resolveAction: (value: unknown) => void = () => {};
   deferredAction = new Promise(resolve => { resolveAction = resolve; });
-  detailCard = { ...card, status: "initializing" };
+  // The criteria count is the card's own (`acTotal`), the same one the Needs-you list reads.
+  detailCard = { ...card, status: "initializing", acTotal: 1 };
   await React.act(async () => root.render(<Panel key="pending" cwd="/project" card={detailCard} version={1} linked={[]} onWorkOn={() => {}} onChanged={() => {}} />));
   await React.act(async () => button("Actions")?.click());
   await React.act(async () => button("Freeze criteria…")?.click());

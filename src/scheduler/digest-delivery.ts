@@ -11,6 +11,13 @@
 // flushes it on its next tick. A flush that fails is written into the run's report
 // (the "## Delivery" section) and retried with a growing delay, up to MAX_ATTEMPTS.
 //
+// Flow 562: the same queue also carries the one notification an `agent-task` run report may ask
+// for (`../commands/trigger-agent-task.ts`), for every agent-task schedule, digest or not. The
+// queue's lock (`delivery.lock`) is held only for file work, never across a network send: a flush
+// CLAIMS the due messages under the lock (a lease, {@link CLAIM_LEASE_MS}), sends them with the
+// lock released, and writes the outcomes back under the lock. An enqueue therefore never waits on
+// Telegram, and a flush that dies mid-send only delays its messages until the lease runs out.
+//
 // What each answer from the hub means:
 //   sent    -> done.
 //   queued  -> Telegram or the network refused for now. The hub's durable outbound queue
@@ -19,6 +26,7 @@
 //   refused -> the topic could not be created, or Telegram refused the text for good.
 //              The digest keeps the message and retries it itself.
 
+import { randomUUID } from "node:crypto";
 import { appendFile, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isNotFound, withFileLock, writeFileAtomic } from "../lib/fs";
@@ -28,6 +36,12 @@ import { digestScheduleDir, ensureDigestDataIgnored } from "./digest-snapshot";
 export const DELIVERY_MAX_ATTEMPTS = 12;
 const BACKOFF_BASE_MS = 5 * 60_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
+/** How long a flush owns the messages it claimed. A flush that dies mid-send frees them after this. */
+export const CLAIM_LEASE_MS = 10 * 60_000;
+/** The enqueue and claim lock wait: file work only, so a short wait is plenty. */
+const LOCK_WAIT_MS = 2000;
+/** Writing a flush's outcomes back waits longer: giving up there would send its messages twice. */
+const WRITE_BACK_WAIT_MS = 30_000;
 
 export type DeliveryStatus = "sent" | "queued" | "failed" | "pending" | "gave-up";
 
@@ -41,6 +55,9 @@ export interface PendingDelivery {
   readonly attempts: number;
   readonly firstAt: string;
   readonly nextAt: string;
+  /** Set while a flush is sending it: that flush's claim token, and when the claim lapses. */
+  readonly claim?: string;
+  readonly claimedUntil?: string;
 }
 
 export interface LastDelivery {
@@ -112,6 +129,7 @@ function parseState(text: string): DeliveryState {
             attempts: p["attempts"],
             firstAt: p["firstAt"],
             nextAt: p["nextAt"],
+            ...(typeof p["claim"] === "string" && typeof p["claimedUntil"] === "string" ? { claim: p["claim"], claimedUntil: p["claimedUntil"] } : {}),
           });
         }
       }
@@ -143,10 +161,10 @@ async function writeState(projectRoot: string, name: string, state: DeliveryStat
   await writeFileAtomic(deliveryPath(projectRoot, name), `${JSON.stringify(state, null, 2)}\n`);
 }
 
-async function locked<T>(projectRoot: string, name: string, fn: () => Promise<T>): Promise<T | undefined> {
+async function locked<T>(projectRoot: string, name: string, fn: () => Promise<T>, timeoutMs = LOCK_WAIT_MS): Promise<T | undefined> {
   await ensureDigestDataIgnored(projectRoot);
   try {
-    return await withFileLock(lockPath(projectRoot, name), fn, { timeoutMs: 2000 });
+    return await withFileLock(lockPath(projectRoot, name), fn, { timeoutMs });
   } catch (error) {
     if (error instanceof Error && error.message.startsWith("Timed out waiting for lock:")) return undefined;
     throw error;
@@ -159,14 +177,18 @@ export async function appendDeliveryLine(projectRoot: string, reportPath: string
   await appendFile(path.join(projectRoot, reportPath), `- ${line}\n`, "utf8").catch(() => {});
 }
 
-/** Queue one digest message for delivery. It is sent by the next `flushDeliveries`. */
+/**
+ * Queue one message for delivery. It is sent by the next `flushDeliveries`. Returns `false` when
+ * the queue's lock could not be taken in time and nothing was written; the caller must then treat
+ * the message as NOT queued.
+ */
 export async function enqueueDelivery(
   projectRoot: string,
   name: string,
   item: { readonly runId: string; readonly text: string; readonly topic: string; readonly reportPath?: string },
   now: Date,
-): Promise<void> {
-  await locked(projectRoot, name, async () => {
+): Promise<boolean> {
+  const written = await locked(projectRoot, name, async () => {
     const state = await readDeliveryState(projectRoot, name);
     const entry: PendingDelivery = {
       runId: item.runId,
@@ -178,7 +200,9 @@ export async function enqueueDelivery(
       nextAt: now.toISOString(),
     };
     await writeState(projectRoot, name, { ...state, pending: [...state.pending.filter((p) => p.runId !== item.runId), entry] });
+    return true;
   });
+  return written === true;
 }
 
 export function backoffMs(attempts: number): number {
@@ -191,55 +215,103 @@ export interface FlushResult {
   readonly detail: string;
 }
 
-/** Send every pending digest message that is due. Safe to call at any time; a second concurrent call does nothing. */
+function isClaimed(item: PendingDelivery, at: number): boolean {
+  return item.claimedUntil !== undefined && Date.parse(item.claimedUntil) > at;
+}
+
+/** What happened to one claimed message, decided while no lock is held. */
+interface SendOutcome {
+  readonly item: PendingDelivery;
+  readonly result: FlushResult;
+  readonly last: LastDelivery;
+  /** The message as it goes back into the queue, or `undefined` when it is done. */
+  readonly keep?: PendingDelivery;
+  readonly reportLine: string;
+}
+
+/**
+ * Send every pending message that is due. Safe to call at any time: a second concurrent call finds
+ * the due messages already claimed and sends nothing. The lock is held to claim and to write back,
+ * never while a message is on its way to Telegram.
+ */
 export async function flushDeliveries(projectRoot: string, name: string, sink: DigestSink, now: () => Date): Promise<FlushResult[]> {
-  const done = await locked(projectRoot, name, async () => {
+  const token = randomUUID();
+  const claimed = await locked(projectRoot, name, async () => {
     const state = await readDeliveryState(projectRoot, name);
-    const results: FlushResult[] = [];
-    const keep: PendingDelivery[] = [];
-    let last = state.last;
-    for (const item of state.pending) {
-      if (Date.parse(item.nextAt) > now().getTime()) {
-        keep.push(item);
-        continue;
-      }
-      const sessionId = sink.sessionFor(projectRoot);
-      const target: "session" | "topic" = sessionId !== undefined ? "session" : "topic";
-      const where = target === "session" ? "the project's remote session topic" : `the "${item.topic}" topic`;
-      let outcome: SinkResult;
-      try {
-        outcome = sessionId !== undefined ? await sink.sendToSession(sessionId, item.text) : await sink.sendToTopic(item.topic, item.text);
-      } catch (error) {
-        outcome = { ok: false, reason: error instanceof Error ? error.message : String(error) };
-      }
-      const at = now().toISOString();
-      const attempt = item.attempts + 1;
-      if (outcome.ok && outcome.state === "sent") {
-        const detail = `delivered to ${where}`;
-        last = { at, runId: item.runId, status: "sent", target, ...(target === "topic" ? { topic: item.topic } : {}), detail };
-        await appendDeliveryLine(projectRoot, item.reportPath, `${at} ${detail} (attempt ${attempt})`);
-        results.push({ runId: item.runId, status: "sent", detail });
-      } else if (outcome.ok) {
-        const detail = `Telegram did not take it yet — the remote outbound queue holds it for ${where} and retries`;
-        last = { at, runId: item.runId, status: "queued", target, ...(target === "topic" ? { topic: item.topic } : {}), detail };
-        await appendDeliveryLine(projectRoot, item.reportPath, `${at} ${detail} (attempt ${attempt})`);
-        results.push({ runId: item.runId, status: "queued", detail });
-      } else if (attempt >= DELIVERY_MAX_ATTEMPTS) {
-        const detail = `gave up after ${attempt} attempts: ${outcome.reason}`;
-        last = { at, runId: item.runId, status: "gave-up", target, ...(target === "topic" ? { topic: item.topic } : {}), detail };
-        await appendDeliveryLine(projectRoot, item.reportPath, `${at} ${detail}`);
-        results.push({ runId: item.runId, status: "gave-up", detail });
-      } else {
-        const retryAt = new Date(now().getTime() + backoffMs(attempt)).toISOString();
-        const detail = `delivery to ${where} failed: ${outcome.reason}`;
-        last = { at, runId: item.runId, status: "failed", target, ...(target === "topic" ? { topic: item.topic } : {}), detail };
-        await appendDeliveryLine(projectRoot, item.reportPath, `${at} ${detail} (attempt ${attempt}, retrying after ${retryAt})`);
-        keep.push({ ...item, attempts: attempt, nextAt: retryAt });
-        results.push({ runId: item.runId, status: "failed", detail });
-      }
-    }
-    await writeState(projectRoot, name, { version: 1, ...(last !== undefined ? { last } : {}), pending: keep });
-    return results;
+    const at = now().getTime();
+    const due = state.pending.filter((item) => Date.parse(item.nextAt) <= at && !isClaimed(item, at));
+    if (due.length === 0) return [] as PendingDelivery[];
+    const claimedUntil = new Date(at + CLAIM_LEASE_MS).toISOString();
+    const ids = new Set(due.map((item) => item.runId));
+    await writeState(projectRoot, name, {
+      ...state,
+      pending: state.pending.map((item) => (ids.has(item.runId) ? { ...item, claim: token, claimedUntil } : item)),
+    });
+    return due;
   });
-  return done ?? [];
+  if (claimed === undefined || claimed.length === 0) return [];
+
+  const outcomes: SendOutcome[] = [];
+  for (const item of claimed) {
+    const sessionId = sink.sessionFor(projectRoot);
+    const target: "session" | "topic" = sessionId !== undefined ? "session" : "topic";
+    const where = target === "session" ? "the project's remote session topic" : `the "${item.topic}" topic`;
+    let outcome: SinkResult;
+    try {
+      outcome = sessionId !== undefined ? await sink.sendToSession(sessionId, item.text) : await sink.sendToTopic(item.topic, item.text);
+    } catch (error) {
+      outcome = { ok: false, reason: error instanceof Error ? error.message : String(error) };
+    }
+    const at = now().toISOString();
+    const attempt = item.attempts + 1;
+    const lastOf = (status: DeliveryStatus, detail: string): LastDelivery => ({ at, runId: item.runId, status, target, ...(target === "topic" ? { topic: item.topic } : {}), detail });
+    if (outcome.ok && outcome.state === "sent") {
+      const detail = `delivered to ${where}`;
+      outcomes.push({ item, last: lastOf("sent", detail), result: { runId: item.runId, status: "sent", detail }, reportLine: `${at} ${detail} (attempt ${attempt})` });
+    } else if (outcome.ok) {
+      const detail = `Telegram did not take it yet — the remote outbound queue holds it for ${where} and retries`;
+      outcomes.push({ item, last: lastOf("queued", detail), result: { runId: item.runId, status: "queued", detail }, reportLine: `${at} ${detail} (attempt ${attempt})` });
+    } else if (attempt >= DELIVERY_MAX_ATTEMPTS) {
+      const detail = `gave up after ${attempt} attempts: ${outcome.reason}`;
+      outcomes.push({ item, last: lastOf("gave-up", detail), result: { runId: item.runId, status: "gave-up", detail }, reportLine: `${at} ${detail}` });
+    } else {
+      const retryAt = new Date(now().getTime() + backoffMs(attempt)).toISOString();
+      const detail = `delivery to ${where} failed: ${outcome.reason}`;
+      const { claim: _claim, claimedUntil: _until, ...rest } = item;
+      outcomes.push({
+        item,
+        last: lastOf("failed", detail),
+        result: { runId: item.runId, status: "failed", detail },
+        keep: { ...rest, attempts: attempt, nextAt: retryAt },
+        reportLine: `${at} ${detail} (attempt ${attempt}, retrying after ${retryAt})`,
+      });
+    }
+  }
+
+  // Write back under the lock. Only this flush's own claims are touched; a message enqueued (or
+  // re-enqueued under the same run id) meanwhile is kept as it is.
+  const wroteBack = await locked(
+    projectRoot,
+    name,
+    async () => {
+      const state = await readDeliveryState(projectRoot, name);
+      const byId = new Map(outcomes.map((o) => [o.item.runId, o]));
+      const pending: PendingDelivery[] = [];
+      for (const item of state.pending) {
+        const mine = item.claim === token ? byId.get(item.runId) : undefined;
+        if (mine === undefined) pending.push(item);
+        else if (mine.keep !== undefined) pending.push(mine.keep);
+      }
+      const last = outcomes[outcomes.length - 1]?.last ?? state.last;
+      await writeState(projectRoot, name, { version: 1, ...(last !== undefined ? { last } : {}), pending });
+      return true;
+    },
+    WRITE_BACK_WAIT_MS,
+  );
+  if (wroteBack !== true) {
+    // The sends happened; their claims lapse after the lease and the messages go out again then.
+    throw new Error(`the delivery queue of "${name}" stayed locked for ${WRITE_BACK_WAIT_MS / 1000}s; ${outcomes.length} outcome(s) were not written back and will be retried after the claim lapses`);
+  }
+  for (const o of outcomes) await appendDeliveryLine(projectRoot, o.item.reportPath, o.reportLine);
+  return outcomes.map((o) => o.result);
 }

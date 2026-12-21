@@ -35,6 +35,7 @@ let act: (fn: () => void | Promise<void>) => Promise<void>;
 let Button: typeof import("../components/Button").Button;
 let Badge: typeof import("../components/Status").Badge;
 let Icon: typeof import("../components/Icon").Icon;
+let IconButton: typeof import("../components/Button").IconButton;
 let EmptyState: typeof import("../components/ui").EmptyState;
 let Menu: typeof import("../components/Menu").Menu;
 let Toasts: typeof import("../components/Toasts");
@@ -48,6 +49,7 @@ beforeAll(async () => {
   Button = (await import("../components/Button")).Button;
   Badge = (await import("../components/Status")).Badge;
   Icon = (await import("../components/Icon")).Icon;
+  IconButton = (await import("../components/Button")).IconButton;
   EmptyState = (await import("../components/ui")).EmptyState;
   Menu = (await import("../components/Menu")).Menu;
   Toasts = await import("../components/Toasts");
@@ -89,7 +91,7 @@ const CASES: Record<string, CanonCase> = {
   },
 
   "card-row": {
-    fragments: ['<article className="flow-card">', 'className="flow-card-main"', 'type="button"', '<Badge tone="warn">', 'className="flow-card-top"', 'className="flow-title"', '<div className="card-actions">'],
+    fragments: ['<article className="flow-card">', 'className="flow-card-main"', 'type="button"', '<Badge tone="warn">', 'className="flow-card-top"', 'className="flow-title"', '<div className="card-actions">', '<IconButton type="button" label="Details"'],
     run: async () => {
       await show(
         <article className="flow-card">
@@ -102,7 +104,9 @@ const CASES: Record<string, CanonCase> = {
             <div className="flow-title">Title</div>
           </button>
           <div className="card-actions">
-            <Icon name="info" size={14} />
+            <IconButton type="button" label="Details" title="Details">
+              <Icon name="info" size={14} />
+            </IconButton>
           </div>
         </article>,
       );
@@ -114,7 +118,10 @@ const CASES: Record<string, CanonCase> = {
       // The secondary actions are the card's, not the button's: a button inside a button is invalid markup.
       expect(all(".card-actions", main)).toHaveLength(0);
       expect(q(".card-actions", card).parentElement).toBe(card);
-      expect(all("svg", q(".card-actions", card))).toHaveLength(1);
+      // One named action, not a bare icon: it is a real button with an accessible name.
+      const actions = all("button", q(".card-actions", card));
+      expect(actions).toHaveLength(1);
+      expect(must(actions[0], "the card action").getAttribute("aria-label")).toBe("Details");
     },
   },
 
