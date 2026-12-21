@@ -424,7 +424,8 @@ keryx hub machine recover --hub <hub-id> --action release-resolved-run \
 
 **Step 6. Only if step 1 listed an unresolved command with `"runId": null`**
 (a queued message, a control claim or a settings change that the crash cut off),
-settle it:
+settle it. The same step settles a command whose effect a running `serve` could
+not establish:
 
 ```sh
 keryx hub machine recover --hub <hub-id> --action settle-crashed-command \
@@ -432,8 +433,8 @@ keryx hub machine recover --hub <hub-id> --action settle-crashed-command \
 ```
 
 Its answer says whether to send the command again (`resubmit`: `no`, `yes` or
-`if-absent`). Then, in the Hub, claim control of the session again and click
-**Resume session**.
+`if-absent`), and the Hub takes changes of the session again. Then, in the Hub,
+claim control of the session again and click **Resume session**.
 
 A step refused with `owned-process-live` means a process of the crashed run is
 still running. Stop it yourself; the command will not guess. Never delete the
@@ -442,7 +443,16 @@ PID to get past a refusal.
 
 An expired, idle session can also be released locally with
 `--action release-expired-idle`, followed by **Take over released control** in
-the Hub. Every action, its pins and every refusal code are in the
+the Hub. It refuses, and stops nothing, while the Hub still waits for an answer
+from the machine or shows work of the session without a known end.
+
+A session can also stay busy without a crash, when the connection drops while the
+Hub waits for an answer. Bring the machine back online: the Hub asks it about that
+command again, and shows it as refused (nothing was applied) or as applied. It is
+never run a second time. Only when the machine cannot tell either, `recover` lists
+the command and step 6 settles it. Do not unpair the machine for this.
+
+Every action, its pins and every refusal code are in the
 [recovery runbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-remote-sessions/recovery-runbook.md).
 
 ## Connect through Cloudflare Access
@@ -548,8 +558,8 @@ ledger is not the one this machine was paired with).
 - **Stopping is not instant.** A revoked approval grant can still apply for up to
   5 seconds, a running tool is not interrupted by revocation, and cancelling does
   not undo file changes.
-- **Recovery is manual.** One outcome of `settle-crashed-command` can leave the
-  Hub holding the session as busy, with no web action to release it yet.
+- **Crash recovery is manual.** It takes explicit steps on the machine, and there
+  is no web action that replaces them.
 - **There is no command to remove one allowance.** `keryx hub machine` can add a
   checkout, but to drop one you unpair and pair again.
 - **Logs are bounded.** Under quota pressure the progress log shows a gap, and

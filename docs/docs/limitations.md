@@ -247,8 +247,8 @@ still register no tools.
   for up to 5 seconds, revocation does not interrupt a running tool, and
   cancelling does not undo file changes.
 - **Crash recovery is manual.** `keryx hub machine recover` takes explicit steps and
-  never restarts a run. One outcome of `settle-crashed-command` can leave the Hub
-  holding a session as busy with no web action to release it yet.
+  never restarts a run. A command whose effect nobody can establish keeps its
+  session busy until you settle it there; no web action does that.
 
 ## A host question is a weaker proof than a card
 
