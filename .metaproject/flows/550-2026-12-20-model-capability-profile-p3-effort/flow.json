@@ -9,9 +9,9 @@
   "id": "550",
   "slug": "model-capability-profile-p3-effort",
   "title": "Model capability profile P3: reasoning effort through the profile",
-  "status": "implemented",
+  "status": "done",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-21T12:40:56.551Z",
+  "updatedAt": "2026-12-21T16:27:49.999Z",
   "source": {
     "type": "description",
     "ref": null
@@ -1278,6 +1278,20 @@
       "at": "2026-12-21T12:40:56.551Z",
       "event": "implemented",
       "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1685 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-21T16:27:38.087Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-21T16:27:49.998Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-21T16:27:49.999Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round; operator: Да"
     }
   ],
   "acKinds": {
@@ -1429,6 +1443,242 @@
       },
       "criterion": "AC10",
       "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T16:27:49.999Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5",
+      "headCommit": "abf7ba5a4"
     }
-  ]
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-21T16:27:49.998Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "10 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "abf7ba5a4 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "abf7ba5a4 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "30 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "550-2026-12-20-model-capability-profile-p3-effort is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from The round cap (5) is reached with the gate unsatisfied: the flow stays in-progress and the decision is the operator's. Completing here would reintroduce the leak this gate closes.",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1685: 0 comment(s) collected over 1 round(s) up to the PR head a08223984b86b1b4ed384042f4ed2bc69faddf70 (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-550",
+            "questionText": "Complete flow 550 with exceptions? review:ingested-round: 8 review package(s) exist and none is ingested: 2026-12-20-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r02 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r03 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r04 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r05 (research ledger unreadable or invalid JSON), 2026-12-20-branch-origin-main-r06 (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main (research ledger unreadable or invalid JSON), 2026-12-21-branch-origin-main-r02 (research ledger unreadable or invalid JSON). A round that was never ingested cannot be cited — nothing durable records what it found.; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:terminal-dispositions: no ingested round to read findings from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:head-commit: no ingested round to compare against the PR head; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round review:verifier-stats: no ingested round to read verification stats from; reason: 8 rounds ran, 1 was ingested (locally); 244 findings, 91 major, have no recorded disposition; fixes after round 8 got no further round Context: {\"head\":\"abf7ba5a4\",\"acChecksum\":\"sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1685\",\"baseBranch\":\"main\",\"mergedCommit\":\"abf7ba5a4\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:27:44.110Z"
+          },
+          "at": "2026-12-21T16:27:49.998Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "abf7ba5a4",
+    "ref": "origin/main",
+    "at": "2026-12-21T16:27:49.999Z"
+  }
 }
