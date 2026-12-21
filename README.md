@@ -155,7 +155,7 @@ keryx app install --relaunch
 removal. Use the [Desktop Metaproject guide](docs/docs/guides/desktop-metaproject.md)
 to set up the code graph, search wiki pages, and follow relationships. The
 [assistant chat](docs/docs/guides/assistant-chat.md) sits above your projects:
-it sees every keryx project and live session on the machine, you name a project
+it sees every Keryx project and live session on the machine, you name a project
 with `@`, and after you allow it the chat sends work to that project's session
 and brings the reply back. It works in the app alone; with a Telegram bot of its
 own, its questions and approvals reach your phone too.
