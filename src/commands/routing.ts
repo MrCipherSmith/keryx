@@ -246,7 +246,7 @@ const PROFILE_SET_USAGE = [
   "  --api chat-completions|responses|anthropic-messages|gemini|ollama   --max-output <tokens>   --compact-at <share of window>",
   "  --effort-default <level>   --effort-levels <level,level,...>|none   --cache-mode auto-prefix|key|breakpoints|none",
   "  --cache-read-ratio <(0,1]>   --cache-write-ratio <multiple>",
-  "  --quirk max-tokens-field=max_tokens|max_completion_tokens | temperature=true|false | rejects-unknown-fields=true|false",
+  "  --quirk max-tokens-field=max_tokens|max_completion_tokens | temperature=true|false | rejects-unknown-fields=true|false | requires-tool-replay=true|false",
   "  --capability <path>=<json>   any profile field, e.g. reasoning.replay=\"none\" or cache.keyTransport={\"body\":\"prompt_cache_key\"}",
 ].join("\n");
 
@@ -255,6 +255,7 @@ const QUIRK_NAMES: Readonly<Record<string, keyof ModelQuirks>> = {
   "max-tokens-field": "maxTokensField",
   temperature: "temperature",
   "rejects-unknown-fields": "rejectsUnknownFields",
+  "requires-tool-replay": "requiresToolReplay",
 };
 
 /** Flags that write one capability field, each to its path and how its raw text becomes a value. */

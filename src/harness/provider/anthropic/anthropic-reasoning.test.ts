@@ -1,6 +1,6 @@
 // Anthropic `thinking` request/parse/replay tests (flow 268 T13 / AC8).
 //
-// Covers: the model-family helper (`anthropicModelFamily`), the request body
+// Covers: the request body
 // built per family + reasoning effort, `thinking_delta`/`signature_delta`/
 // `redacted_thinking` SSE parsing into `reasoning_delta`/`reasoning_replay`
 // events, and `toAnthropicMessages()` replaying owned `thinking`/
@@ -12,7 +12,6 @@ import { describe, expect, test } from "bun:test";
 import {
   AnthropicProvider,
   adaptiveMaxTokens,
-  anthropicModelFamily,
   toAnthropicMessages,
   type AnthropicCapabilityGrant,
   type AnthropicProviderDeps,
@@ -88,35 +87,6 @@ async function collectEvents(sseText: string, modelId = "claude-opus-5-20260101"
   }
   return events;
 }
-
-// --- Model family helper -----------------------------------------------
-
-describe("anthropicModelFamily", () => {
-  test("adaptive family: Opus 5 / Sonnet 5 / Fable / Mythos / Opus 4.6-4.8 / Sonnet 4.6", () => {
-    expect(anthropicModelFamily("claude-opus-5-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-sonnet-5-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-fable-5-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-fable-5-1-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-mythos-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-opus-4-6-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-opus-4-7-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-opus-4-8-20260101")).toBe("adaptive");
-    expect(anthropicModelFamily("claude-sonnet-4-6-20260101")).toBe("adaptive");
-  });
-
-  test("adaptive family default: an unrecognized future claude id", () => {
-    expect(anthropicModelFamily("claude-nebula-9-20270101")).toBe("adaptive");
-  });
-
-  test("budget family: Haiku 4.5, Sonnet 4.5, Opus 4.5, claude-3*, claude-2*", () => {
-    expect(anthropicModelFamily("claude-haiku-4-5-20250929")).toBe("budget");
-    expect(anthropicModelFamily("claude-sonnet-4-5-20250929")).toBe("budget");
-    expect(anthropicModelFamily("claude-opus-4-5-20250929")).toBe("budget");
-    expect(anthropicModelFamily("claude-3-5-sonnet-20241022")).toBe("budget");
-    expect(anthropicModelFamily("claude-3-opus-20240229")).toBe("budget");
-    expect(anthropicModelFamily("claude-2.1")).toBe("budget");
-  });
-});
 
 // --- Request body: thinking params per family ---------------------------
 

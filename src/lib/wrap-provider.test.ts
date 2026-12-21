@@ -1,7 +1,7 @@
 // Flow 550 (ADR-0001 P3), review round 2: `ProviderPort.reasoningEffortSent` is optional,
-// so a decorator that builds a fresh `{ describe, stream }` object drops it and `/reasoning`
-// falls silent for a provider that can say. Each decorator on a path to a host must
-// forward it, and must not invent one for an inner provider that has none.
+// so a decorator that drops it makes `/reasoning` fall silent for a provider that can say.
+// `wrapProvider` forwards it, and invents none for an inner provider that has none; the
+// decorators below are the ones a test can build.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,16 +12,20 @@ import { guardReviewRequests } from "../review/request-budget";
 import { boundedProbeProvider } from "../harness/probe/native-turn";
 import { createMeteredRoutingProvider, createRoutingExecutionProvider } from "../harness/routing/routing-provider";
 import { observedNativeProvider } from "../session/native-runtime";
-import { withReasoningEffortSentOf } from "./forward-reasoning-effort";
+import { wrapProvider } from "./wrap-provider";
 import type { ReasoningEffortSupport } from "../harness/routing/reasoning-effort-support";
 import type { NormalizedRequest, ProviderPort, StreamOptions } from "../harness/provider/types";
 
 const ANSWER: ReasoningEffortSupport = { kind: "sent", level: "high", clampedFrom: "max", accepted: ["low", "high"] };
 
-function inner(report: boolean): { port: ProviderPort; asked: [string, string][] } {
+function inner(report: boolean): { port: ProviderPort; asked: [string, string][]; described: (string | undefined)[] } {
   const asked: [string, string][] = [];
+  const described: (string | undefined)[] = [];
   const port: ProviderPort = {
-    describe: () => ({ providerId: "p", providerRevision: "r", models: [] }) as unknown as ReturnType<ProviderPort["describe"]>,
+    describe: (modelId) => {
+      described.push(modelId);
+      return { providerId: "p", providerRevision: "r", models: [] } as unknown as ReturnType<ProviderPort["describe"]>;
+    },
     async *stream() {
       return;
     },
@@ -34,7 +38,7 @@ function inner(report: boolean): { port: ProviderPort; asked: [string, string][]
         }
       : {}),
   };
-  return { port, asked };
+  return { port, asked, described };
 }
 
 /** A fixed-target routing wrapper: every request goes to `target-model`, whatever the request names. */
@@ -68,7 +72,7 @@ class ClassProvider implements ProviderPort {
 const decorators: { name: string; wrap: (port: ProviderPort, dir: string) => ProviderPort; asks?: string }[] = [
   { name: "createMeteredRoutingProvider (TUI and native routed turns)", wrap: (port) => metered(port), asks: "target-model" },
   { name: "observedNativeProvider (native session turn)", wrap: (port) => observedNativeProvider(port, (r, o) => port.stream(r, o)) },
-  { name: "withReasoningEffortSentOf", wrap: (port) => withReasoningEffortSentOf(port, { describe: () => port.describe(), stream: (r, o) => port.stream(r, o) }) },
+  { name: "wrapProvider", wrap: (port) => wrapProvider(port, { stream: (r, o) => port.stream(r, o) }) },
   { name: "guardReviewRequests (readline, autonomous review profile)", wrap: (port) => guardReviewRequests(port, "/nonexistent/budget.db") },
   { name: "observeReviewProvider (readline, autonomous review profile)", wrap: (port, dir) => observeReviewProvider(port, { emit: () => undefined } as never, { participant: "coordinator" }, "p", "m", dir) },
   { name: "guardUsage", wrap: (port) => guardUsage(port, () => undefined) },
@@ -93,6 +97,24 @@ describe("a ProviderPort decorator keeps reasoningEffortSent", () => {
       const dir = mkdtempSync(join(tmpdir(), "keryx-forward-effort-"));
       try {
         expect(wrap(inner(false).port, dir).reasoningEffortSent).toBeUndefined();
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+});
+
+// Flow 563: `requiresToolReplay` follows the model, so a decorator that drops the id gives another model's answer.
+describe("a ProviderPort decorator passes describe's model id on", () => {
+  for (const { name, wrap, asks } of decorators) {
+    test(name, () => {
+      const dir = mkdtempSync(join(tmpdir(), "keryx-forward-describe-"));
+      try {
+        const { port, described } = inner(true);
+        const wrapped = wrap(port, dir);
+        described.length = 0;
+        wrapped.describe("model-x");
+        expect(described).toEqual([asks ?? "model-x"]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }

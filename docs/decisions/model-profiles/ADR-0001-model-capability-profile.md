@@ -219,18 +219,66 @@ measurement and may be dropped.
 | P2 | Merged: [#1660](https://github.com/MrCipherSmith/keryx/pull/1660) (`95cc005d6`) |
 | P2b (OpenAI model facts) | Merged: [#1661](https://github.com/MrCipherSmith/keryx/pull/1661) (`444f39543`) |
 | P3 | Flow 550: [#1685](https://github.com/MrCipherSmith/keryx/pull/1685) |
-| P4 | Not started |
+| P4 | Flow 563: in review |
 | P5 | Merged: [#1662](https://github.com/MrCipherSmith/keryx/pull/1662) (`792e97a96`) |
-| P6 | Not started |
+| P6 | Dropped with the numbers (2026-12-21), see below |
 
 The sources behind the provider wire facts are in
 [provider-capability-sources-2026-12-19.md](provider-capability-sources-2026-12-19.md).
 
 P3 scope as built:
 
-- Native adapters keep their own clamps; moving them to the profile is part of P4.
-- grok has no Chat Completions effort wire until P6, because xAI documents effort on the Responses API only.
+- Native adapters kept their own clamps; P4 moved them to the profile.
 - No model has a curated `reasoning.defaultEffort`; a default comes only from the operator.
+
+P4 scope as built:
+
+- The compat engine takes the replay mode, the cache key transport and the wire quirks of the request's own model
+  from its profile. `resolveCompatReasoningPreset` is gone. An explicit `reasoning` config on a custom provider
+  still replaces the profile's replay as a whole.
+- Two replay modes were added: `reasoning` (Cerebras) and `reasoning-details` (OpenRouter). Curated rows also give
+  Kimi K3 and GLM-5.4 and later `reasoning-content`.
+- A replay item names the provider and model that produced it, and goes back only to that model. DeepSeek still takes
+  `reasoning_content` from any compat model, because it refuses a tool request without it (quirk `requiresToolReplay`).
+- The native adapters still send their own signed or encrypted items to any model of the same provider. For Anthropic
+  that is what its page asks for: keep sending the whole history, a block the new model cannot use is dropped without an
+  error. For OpenAI and Gemini it is unchanged behaviour, not checked.
+- The cache key goes to Moonshot K3 and Cerebras `inkling-2-small` as `prompt_cache_key`, and to OpenRouter as `session_id`.
+- Anthropic, OpenAI, Codex and Gemini read levels and wire from the profile, so an operator's `reasoning.levels`
+  reaches them. Requests of a model with no stored override are unchanged, byte for byte.
+- xAI counts reasoning outside `completion_tokens`; output tokens now include it, so the cost estimate does too.
+- `grok-4.7` has an effort wire on Chat Completions, from a measurement (below). `grok-4.6` and `grok-4.5` were not
+  measured and have none; `keryx routing profile set` can give them one.
+
+Checked live (2026-12-21): a four-round tool loop on OpenRouter (`openai/gpt-oss-20b`), DeepSeek and grok-4.7.
+DeepSeek (`deepseek-flash`) also answered 200
+to tool requests whose earlier rounds had no `reasoning_content` at all, although its page says it refuses them; keryx
+still sends it. Not checked live: Moonshot, Z.AI, Cerebras and MiniMax (no key), and signed or encrypted `reasoning_details` through
+OpenRouter (no credit left). Known limits: an OpenRouter model that streams only a `reasoning` string gets nothing
+back, and history pruning keeps the reasoning of the newest three assistant messages only.
+
+### Why P6 was dropped
+
+Measured on `grok-4.7` with one scripted tool loop at effort `high`, every run with its own cache prefix. "Responses"
+replays the encrypted reasoning items. Cost is computed from tokens at list price.
+
+| Run | Chat Completions, as keryx sends it | Chat Completions with `prompt_cache_key` | Responses |
+|---|---|---|---|
+| 6 rounds, cached share of input, 3 runs | 72 / 72 / 68 % | 77 / 69 / 69 % | 70 / 77 / 73 % |
+| 6 rounds, cost in dollars, 3 runs | 0.052 / 0.098 / 0.077 | 0.059 / 0.079 / 0.087 | 0.111 / 0.051 / 0.085 |
+| 20 rounds, cached share of input, 1 run | 90.8 % | not run | 90.6 % |
+| 20 rounds, cost in dollars, 1 run | 0.346 | not run | 0.402 |
+
+The cache already works on Chat Completions without a key, and replaying the encrypted reasoning did not reduce it:
+17 thousand reasoning tokens against 21 thousand over 20 rounds. Reasoning varies several-fold between equal runs, so
+the cost differences are noise, not a loss. The history cost of the 2026-12-19 session came from the plan snapshot that
+changed the system prompt, which P0 fixed.
+
+Effort does not need the Responses API either: over 14 task pairs on Chat Completions, `low` thought less than `high`
+in 12 (median 1210 against 1859 reasoning tokens); `xhigh` did not differ from `high`.
+
+Revisit when xAI announces an end date for Chat Completions, which it calls deprecated, or when a needed feature exists
+on Responses only.
 
 ## Owner decisions (2026-12-19)
 

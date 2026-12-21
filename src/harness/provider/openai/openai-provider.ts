@@ -22,8 +22,10 @@
 
 import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
-import { sentReasoningEffort, type ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import type { ReasoningWire } from "../../routing/model-capability";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
+import { nativeReasoningProfile, planNativeEffort, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
@@ -55,6 +57,12 @@ export interface OpenAiProviderDeps {
   /** Explicit subscription transport; never inferred from an API credential. */
   readonly codex?: { readonly accountId: string };
   readonly clock?: () => number;
+  /**
+   * The profile of a model on this provider (ADR-0001), which names the reasoning levels
+   * it takes and the wire that carries them. Absent, or answering nothing, the curated
+   * profile is used; a throw reads as no answer. The request never fails on it.
+   */
+  readonly reasoningProfile?: NativeReasoningProfileResolver;
   /**
    * Deadline (ms) for the first stream byte to arrive after the response
    * headers resolve. Guards a connection the API accepted but never started
@@ -132,29 +140,28 @@ function asNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
-/**
- * The OpenAI Responses API's own documented `reasoning.effort` vocabulary is
- * `minimal|low|medium|high` (flow 268 T16) — it has no `xhigh`/`max` level.
- * Those two are clamped to `"high"`, its own highest, rather than sent
- * verbatim and risking a 400 on an unrecognized value; every other
- * caller-requested level (`minimal`/`low`/`medium`/`high`) is already
- * OpenAI's own vocabulary and passes through unclamped.
- */
-function clampOpenAiReasoningEffort<T extends string>(effort: T): T | "high" {
-  return effort === "xhigh" || effort === "max" ? "high" : effort;
+/** The path a field wire must name for this adapter to build the Responses API's `reasoning.effort`. */
+const EFFORT_WIRE_PATH = "reasoning.effort";
+
+/** True when this adapter can build the wire: the one `reasoning: { effort }` field. */
+function canBuildEffortWire(wire: ReasoningWire): boolean {
+  return wire.kind === "field" && wire.path === EFFORT_WIRE_PATH;
 }
 
-/** The Responses API's own `reasoning.effort` vocabulary, lowest first (see {@link clampOpenAiReasoningEffort}). */
-const OPENAI_REASONING_EFFORTS: readonly ReasoningEffortLevel[] = ["minimal", "low", "medium", "high"];
-
 /**
- * What this adapter sends as `reasoning.effort` for `requested` (flow 550): nothing for
- * `off`, else {@link clampOpenAiReasoningEffort}'s level, the one `stream` sends. The
- * Codex subscription provider builds its request here too, so it answers the same.
+ * What this adapter sends as `reasoning.effort` for `requested` on `modelId` (flow 550,
+ * ADR-0001 P4): the plan {@link planNativeEffort} makes from the model's profile, which
+ * `stream` follows too. `providerId` is `openai` or, for the subscription transport the
+ * Codex provider builds through this adapter, `openai-codex`; `resolve` is the dependency's
+ * profile resolver, absent the curated one.
  */
-export function openAiReasoningEffortSent(requested: ReasoningEffortLevel): ReasoningEffortSupport {
-  if (requested === "off") return { kind: "not-sent", reason: "off" };
-  return sentReasoningEffort(requested, clampOpenAiReasoningEffort(requested), OPENAI_REASONING_EFFORTS);
+export function openAiReasoningEffortSent(
+  providerId: string,
+  modelId: string,
+  requested: ReasoningEffortLevel,
+  resolve?: NativeReasoningProfileResolver,
+): ReasoningEffortSupport {
+  return planNativeEffort(nativeReasoningProfile(providerId, modelId, resolve), requested, canBuildEffortWire).support;
 }
 
 /**
@@ -447,9 +454,9 @@ export class OpenAiProvider implements ProviderPort {
     this.deps = deps;
   }
 
-  /** See {@link openAiReasoningEffortSent}: the level `stream` sends, the same for every model. */
-  reasoningEffortSent(_modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
-    return openAiReasoningEffortSent(requested);
+  /** See {@link openAiReasoningEffortSent}: the level `stream` sends. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return openAiReasoningEffortSent(this.providerId, modelId, requested, this.deps.reasoningProfile);
   }
 
   describe(): ProviderDescription {
@@ -573,14 +580,15 @@ export class OpenAiProvider implements ProviderPort {
     // model (gpt-4.1/gpt-4o) given a `reasoning` field at all (confirmed:
     // reasoning is accepted only by o-series/gpt-5* reasoning models), so
     // this must stay opt-in rather than always-on.
-    const requestedReasoningEffort = request.options?.reasoning;
-    const reasoningRequested =
-      typeof requestedReasoningEffort === "string" && requestedReasoningEffort.length > 0 && requestedReasoningEffort !== "off";
-    // flow 268 T16: clamp a level OpenAI does not document ("xhigh"/"max") to
-    // its nearest supported one BEFORE it reaches the wire — see
-    // `clampOpenAiReasoningEffort`'s doc comment. Only meaningful when
-    // `reasoningRequested`; left unclamped (but unused) otherwise.
-    const reasoningEffort = reasoningRequested ? clampOpenAiReasoningEffort(requestedReasoningEffort) : requestedReasoningEffort;
+    // The level comes from the model's profile (ADR-0001 P4): clamped to what it accepts
+    // BEFORE it reaches the wire, and nothing is sent when it takes none or names a wire
+    // this adapter cannot build. Only then is `reasoning` (and what rides with it) sent.
+    const effortPlan = planNativeEffort(
+      nativeReasoningProfile(this.providerId, request.modelId, this.deps.reasoningProfile),
+      request.options?.reasoning,
+      canBuildEffortWire,
+    );
+    const reasoningRequested = effortPlan.level !== undefined;
     const payload: Record<string, unknown> = {
       model: request.modelId,
       instructions: request.systemInstruction,
@@ -633,7 +641,7 @@ export class OpenAiProvider implements ProviderPort {
             // (live docs, developers.openai.com/api/docs/guides/reasoning,
             // fetched for this task): "auto" is accepted and is "equivalent
             // to detailed for most reasoning models today".
-            reasoning: { effort: reasoningEffort, summary: "auto" },
+            reasoning: { effort: effortPlan.level, summary: "auto" },
             // `include: ["reasoning.encrypted_content"]`: the SAME live docs
             // page calls this the "legacy" spelling, now optional ("doesn't
             // require it") because a `store:false` turn returns

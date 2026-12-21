@@ -8,8 +8,8 @@
 // `curated` and name the row in `pattern`.
 //
 // `resolveModelCapability` is pure. `loadModelCapabilityProfile` is the thin
-// disk-reading wrapper. The cost estimate, the rewrite gate, the context window
-// and `/status` read the result (flow P2); the adapters do not yet.
+// disk-reading wrapper. The cost estimate, the rewrite gate, the context window,
+// `/status` and the Chat Completions engine read the result.
 import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import { providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
@@ -136,6 +136,18 @@ function gatewayFamilyTarget(providerType: string, modelId: string): MatchTarget
 
 const isInheritedPath = (path: CapabilityFieldPath): boolean => path === "quirks" || path.startsWith("reasoning.");
 
+/**
+ * A family row's value for a gateway model. Two quirks are rules of the vendor's own API
+ * endpoint, not of the model, so they do not pass through: a gateway takes a temperature,
+ * and a tool round without its reasoning, for every model it serves.
+ */
+function inheritedValue<K extends CapabilityFieldPath>(row: CuratedCapabilityRow, path: K): CapabilityValues[K] | undefined {
+  const value = row.values[path] as CapabilityValues[K] | undefined;
+  if (path !== "quirks" || value === undefined) return value;
+  const { temperature: _temperature, requiresToolReplay: _requiresToolReplay, ...rest } = value as ModelQuirks;
+  return Object.keys(rest).length === 0 ? undefined : (rest as CapabilityValues[K]);
+}
+
 function patternOf(row: CuratedCapabilityRow): string {
   return `${row.provider}/${row.model}${row.host === undefined ? "" : `@${row.host}`}`;
 }
@@ -188,10 +200,11 @@ export function resolveModelCapability(input: ResolveCapabilityInput): ModelCapa
       storedFrom(input.stored, path, "reported"),
       storedFrom(input.stored, path, "curated"),
     ];
-    for (const row of isInheritedPath(path) ? [...own, ...family] : own) {
-      const value = row.values[path] as CapabilityValues[K] | undefined;
+    const addRow = (row: CuratedCapabilityRow, value: CapabilityValues[K] | undefined): void => {
       if (value !== undefined) found.push({ value, source: "curated", pattern: patternOf(row) });
-    }
+    };
+    for (const row of own) addRow(row, row.values[path] as CapabilityValues[K] | undefined);
+    if (isInheritedPath(path)) for (const row of family) addRow(row, inheritedValue(row, path));
     if (path === "reasoning.defaultEffort" && input.globalEffort !== undefined) {
       found.push({ value: input.globalEffort as CapabilityValues[K], source: "operator" });
     }

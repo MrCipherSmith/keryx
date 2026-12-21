@@ -210,6 +210,15 @@ function readToolCalls(value: unknown): NormalizedToolCall[] | undefined {
   return calls.length > 0 ? calls : undefined;
 }
 
+/** Which model produced a replay item; absent on items stored before the field existed, and dropped when malformed. */
+function readReplayProducer(value: unknown): ProviderReplayItem["producer"] {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const { provider, model } = value as Record<string, unknown>;
+  return typeof provider === "string" && typeof model === "string" ? { provider, model } : undefined;
+}
+
 /**
  * Same defensive-drop policy as `readToolCalls`: a malformed replay entry is
  * dropped, not handed to an adapter. `data` is kept byte-exact — it is never
@@ -236,7 +245,8 @@ function readReplayItems(value: unknown): ProviderReplayItem[] | undefined {
     if (!("data" in record)) {
       continue;
     }
-    items.push({ providerId, kind, data: record.data });
+    const producer = readReplayProducer(record.producer);
+    items.push({ providerId, kind, data: record.data, ...(producer === undefined ? {} : { producer }) });
   }
   return items.length > 0 ? items : undefined;
 }

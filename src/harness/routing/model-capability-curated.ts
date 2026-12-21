@@ -30,15 +30,15 @@ export interface CuratedCapabilityRow {
   readonly mirrors: string;
 }
 
-// --- Anthropic (`anthropic-provider.ts` `buildThinkingParams`) ----------------
+// --- Anthropic: what `anthropic-provider.ts` builds its `thinking` from ---------
 
-/** `clampAnthropicEffort`: no `minimal` level, so it goes up to `low`. */
+/** No `minimal` level, so it goes up to `low`. */
 const ANTHROPIC_CLAMP = { minimal: "low" } as const;
-/** `BUDGET_TOKENS_BY_EFFORT`. */
+/** `thinking.budget_tokens` per level; the adapter's `ADAPTIVE_ROOM_TOKENS` holds the same numbers, so retune both together. */
 const ANTHROPIC_BUDGET_TOKENS = { low: 2048, medium: 4096, high: 8192, xhigh: 16000, max: 16000 } as const;
-/** `BUDGET_FAMILY_PATTERN` or `OLD_GENERATION_PATTERN` (`anthropicModelFamily` lowercases the id). */
+/** The 4.5 generation and older: they take a token budget, not adaptive thinking. */
 const ANTHROPIC_BUDGET_FAMILY = /(^|\D)4-5(\D|$)|claude-[23](\D|$)/i;
-/** `NO_XHIGH_PATTERN`. */
+/** The 4.6 generation has no `xhigh`. */
 const ANTHROPIC_NO_XHIGH = /(^|\D)4-6(\D|$)/i;
 
 const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
@@ -70,7 +70,7 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.clamp": ANTHROPIC_CLAMP,
       "reasoning.wire": { kind: "budget", path: "thinking.budget_tokens", tokens: ANTHROPIC_BUDGET_TOKENS },
     },
-    mirrors: "anthropic-provider.ts anthropicModelFamily 'budget' and BUDGET_TOKENS_BY_EFFORT",
+    mirrors: "keryx's own token budgets per level for the 4.5 generation and older (flow 268)",
   },
   {
     provider: "anthropic",
@@ -80,11 +80,11 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.levels": ["low", "medium", "high", "max"],
       "reasoning.clamp": { ...ANTHROPIC_CLAMP, xhigh: "high" },
     },
-    mirrors: "anthropic-provider.ts NO_XHIGH_PATTERN (Opus/Sonnet 4.6)",
+    mirrors: "Opus and Sonnet 4.6 take no xhigh (flow 268)",
   },
 ];
 
-// --- Gemini (`gemini-provider.ts` `buildThinkingConfig`) ----------------------
+// --- Gemini: what `gemini-provider.ts` builds its `thinkingConfig` from ---------
 
 const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
   {
@@ -101,7 +101,7 @@ const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
       },
       "reasoning.replay": "encrypted-item",
     },
-    mirrors: "gemini-provider.ts GEMINI_EFFORT_CLAMP, THINKING_BUDGET_BY_EFFORT and thought-signature replay",
+    mirrors: "keryx's own thinking budgets per level, and gemini-provider.ts thought-signature replay (flow 268)",
   },
   {
     provider: "gemini",
@@ -112,7 +112,7 @@ const GEMINI_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.clamp": { minimal: "low", medium: "high", xhigh: "high", max: "high" },
       "reasoning.wire": { kind: "field", path: "generationConfig.thinkingConfig.thinkingLevel" },
     },
-    mirrors: "gemini-provider.ts usesThinkingLevel and buildThinkingConfig's thinkingLevel branch",
+    mirrors: "Gemini 3 takes a thinkingLevel instead of a budget (flow 268)",
   },
 ];
 
@@ -133,7 +133,7 @@ const OPENAI_ROWS: readonly CuratedCapabilityRow[] = [
     provider: "openai",
     model: "*",
     values: { ...OPENAI_SHARED, "cache.keyTransport": { body: "prompt_cache_key" } },
-    mirrors: "openai-provider.ts clampOpenAiReasoningEffort and prompt_cache_key; billing cache read ratio 0.5",
+    mirrors: "the Responses API levels keryx sends (flow 268) and openai-provider.ts prompt_cache_key; billing cache read ratio 0.5",
   },
   {
     provider: "openai-codex",
@@ -167,8 +167,8 @@ const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
 
 // --- OpenAI-compatible providers ----------------------------------------------
 
-// The engine sends no effort and no cache key today, so only the API is known.
-// `openai` is in the registry too but `makeProvider` builds it natively.
+// What holds for every provider on the engine; the rows below add what a provider's
+// page states about its effort, replay and cache key. `openai` is in the registry too but `makeProvider` builds it natively.
 const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS.filter((p) => p.name !== "openai").map((p) => ({
   provider: p.name,
   model: "*",
@@ -176,21 +176,29 @@ const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS
   mirrors: "make-provider.ts: a registry provider is built on the Chat Completions engine",
 }));
 
-/** `resolveCompatReasoningPreset` (`commands/providers.ts`): replay presets by exact base-URL host. */
-const REPLAY_PRESET_ROWS: readonly CuratedCapabilityRow[] = (
-  [
-    // MiniMax also sends `reasoning_split: true`; that belongs to the `split` shape the adapter builds.
-    ["api.minimax.io", "split"],
-    ["api.minimaxi.com", "split"],
-    ["api.deepseek.com", "reasoning-content"],
-  ] as const
-).map(([host, replay]) => ({
-  provider: "*",
-  model: "*",
-  host,
-  values: { "reasoning.replay": replay },
-  mirrors: "commands/providers.ts resolveCompatReasoningPreset",
-}));
+/**
+ * Replay by exact base-URL host, so a custom provider on the same endpoint is covered.
+ * DeepSeek answers HTTP 400 to a request with tools whose earlier turns lack their
+ * `reasoning_content`, by its page; the built-in `deepseek` relies on this row while it runs on its own host.
+ */
+const REPLAY_HOST_ROWS: readonly CuratedCapabilityRow[] = [
+  ...["api.minimax.io", "api.minimaxi.com"].map(
+    (host): CuratedCapabilityRow => ({
+      provider: "*",
+      model: "*",
+      host,
+      values: { "reasoning.replay": "split" },
+      mirrors: "live run against MiniMax-M3 with reasoning_split (2026-09-17, flow 268)",
+    }),
+  ),
+  {
+    provider: "*",
+    model: "*",
+    host: "api.deepseek.com",
+    values: { "reasoning.replay": "reasoning-content", quirks: { requiresToolReplay: true } },
+    mirrors: "https://api-docs.deepseek.com/guides/thinking_mode (checked 2026-12-21)",
+  },
+];
 
 // --- Published facts ----------------------------------------------------------
 
@@ -265,8 +273,7 @@ const OPENAI_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
 // as a top-level `reasoning_effort`. A level a page does not state is not listed;
 // the engine then sends nothing for it. No `reasoning.defaultEffort`: a model's
 // own default stays with the provider, so a request without an effort is
-// unchanged. No row for grok (Chat Completions effort is undocumented) or
-// github-copilot (no public docs).
+// unchanged. No row for github-copilot (no public docs).
 const EFFORT_FIELD = { kind: "field", path: "reasoning_effort" } as const;
 
 interface EffortRowSpec {
@@ -276,6 +283,8 @@ interface EffortRowSpec {
   readonly clamp?: Readonly<Partial<Record<ReasoningEffortLevel, ReasoningEffortLevel>>>;
   readonly host?: string;
   readonly page: string;
+  /** When and how the row was checked. Default: the page, read 2026-12-20. */
+  readonly checked?: string;
 }
 
 const EFFORT_ROW_SPECS: readonly EffortRowSpec[] = [
@@ -349,6 +358,16 @@ const EFFORT_ROW_SPECS: readonly EffortRowSpec[] = [
     host: "api.minimax.io",
     page: "https://platform.minimax.io/docs/guides/text-models-matrix",
   },
+  {
+    // The page gives the levels, for the Responses API. On Chat Completions the field is not documented but
+    // is honoured: over 14 task pairs, `low` thought less than `high` in 12 (median 1210 against 1859 tokens),
+    // while `xhigh` did not differ from `high`. Only this model was measured, so grok-4.6 and 4.5 have no row.
+    providers: ["grok"],
+    models: ["grok-4.7"],
+    levels: ["low", "medium", "high", "xhigh"],
+    page: "https://docs.grok.com/docs/guides/reasoning",
+    checked: "2026-12-21, and measured on Chat Completions",
+  },
 ];
 
 const EFFORT_ROWS: readonly CuratedCapabilityRow[] = EFFORT_ROW_SPECS.flatMap((spec) =>
@@ -363,7 +382,7 @@ const EFFORT_ROWS: readonly CuratedCapabilityRow[] = EFFORT_ROW_SPECS.flatMap((s
           ...(spec.clamp === undefined ? {} : { "reasoning.clamp": spec.clamp }),
           "reasoning.wire": EFFORT_FIELD,
         },
-        mirrors: `${spec.page} (checked 2026-12-20)`,
+        mirrors: `${spec.page} (checked ${spec.checked ?? "2026-12-20"})`,
       }),
     ),
   ),
@@ -383,10 +402,70 @@ const OPENROUTER_EFFORT_ROW: CuratedCapabilityRow = {
   mirrors: "https://openrouter.ai/docs/use-cases/reasoning-tokens (checked 2026-12-20)",
 };
 
+// --- Reasoning replay and cache key on Chat Completions (flow 563) ---------------
+
+const publishedRow = (provider: string, model: string, values: PartialCapabilities, ...pages: readonly string[]): CuratedCapabilityRow => ({
+  provider,
+  model,
+  values,
+  mirrors: `${pages.join(", ")} (checked 2026-12-21)`,
+});
+
+const CEREBRAS_REASONING_PAGE = "https://inference-docs.cerebras.ai/capabilities/reasoning";
+
+// Each provider's own page says the client sends the reasoning back, and in which
+// field. No row for Groq (its pages document neither a replay nor a key) or grok. No
+// Z.AI row for a model before GLM-5.4 on the Coding Plan endpoint: the thinking-mode
+// guide says thinking is preserved there by default, the API reference says it is not.
+const REPLAY_AND_KEY_ROWS: readonly CuratedCapabilityRow[] = [
+  // The K3 series fixes its temperature at 1.0; the guide says not to pass one.
+  publishedRow(
+    "moonshot",
+    "kimi-k3*",
+    { "reasoning.replay": "reasoning-content", "cache.keyTransport": { body: "prompt_cache_key" }, quirks: { temperature: false } },
+    "https://platform.kimi.ai/docs/guide/use-thinking-models",
+    "https://platform.kimi.ai/docs/api/chat",
+  ),
+  // `clear_thinking` defaults to false "for GLM-5.4 and later": 5.4 and up, then any later major version.
+  ...["zai", "zai-coding"].map(
+    (provider): CuratedCapabilityRow => ({
+      ...publishedRow(
+        provider,
+        "glm-*",
+        { "reasoning.replay": "reasoning-content" },
+        "https://docs.z.ai/guides/capabilities/thinking-mode",
+        "https://docs.z.ai/api-reference/llm/chat-completion",
+      ),
+      modelTest: /^glm-(5\.([4-9]|[1-9]\d)|[6-9]|[1-9]\d)(\D|$)/i,
+    }),
+  ),
+  ...["qwen-3.8-27b", "zai-glm-5.3-flash", "kimi-k3", "kimi-k3.1-pro"].map((model) =>
+    publishedRow("cerebras", model, { "reasoning.replay": "reasoning" }, CEREBRAS_REASONING_PAGE),
+  ),
+  publishedRow(
+    "cerebras",
+    "inkling-2-small",
+    { "reasoning.replay": "reasoning", "cache.keyTransport": { body: "prompt_cache_key" } },
+    CEREBRAS_REASONING_PAGE,
+    "https://inference-docs.cerebras.ai/capabilities/prompt-caching",
+  ),
+  // The gateway's own shape for every model, so it wins over the vendor family's replay,
+  // which is native to the vendor's API. `session_id` pins the session to one upstream
+  // provider, whose cache then holds the prefix.
+  publishedRow(
+    "openrouter",
+    "*",
+    { "reasoning.replay": "reasoning-details", "cache.keyTransport": { body: "session_id" } },
+    "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens",
+    "https://openrouter.ai/docs/guides/best-practices/prompt-caching",
+  ),
+];
+
 const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
   ...OPENAI_PUBLISHED_ROWS,
   ...EFFORT_ROWS,
   OPENROUTER_EFFORT_ROW,
+  ...REPLAY_AND_KEY_ROWS,
   // Codex and ChatGPT tasks default to a 500k window on this model, against
   // 1.05M in the API: https://developers.openai.com/api/docs/models/gpt-6.1-sol,
   // checked 2026-12-20. A live figure from the Codex backend still wins.
@@ -425,7 +504,7 @@ export const CURATED_CAPABILITY_ROWS: readonly CuratedCapabilityRow[] = [
   ...OPENAI_ROWS,
   ...REWRITE_RATIO_ROWS,
   ...COMPAT_API_ROWS,
-  ...REPLAY_PRESET_ROWS,
+  ...REPLAY_HOST_ROWS,
   ...PUBLISHED_ROWS,
   {
     provider: "ollama",

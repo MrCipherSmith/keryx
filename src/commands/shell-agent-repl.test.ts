@@ -1324,8 +1324,8 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
     });
 
     test("a model with no known effort field says nothing is sent, and why", async () => {
-      const output = await repl(["/reasoning high", "/exit"], onModel("grok", "grok-4.7"));
-      expect(output).toContain("grok/grok-4.7: no effort is sent \u2014 keryx knows no effort field for this model on its API");
+      const output = await repl(["/reasoning high", "/exit"], onModel("grok", "grok-4.6"));
+      expect(output).toContain("grok/grok-4.6: no effort is sent \u2014 keryx knows no effort field for this model on its API");
     });
 
     test("a native model reports the level its adapter sends", async () => {

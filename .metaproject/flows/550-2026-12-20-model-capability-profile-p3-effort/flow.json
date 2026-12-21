@@ -9,17 +9,58 @@
   "id": "550",
   "slug": "model-capability-profile-p3-effort",
   "title": "Model capability profile P3: reasoning effort through the profile",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-20T09:19:39.356Z",
-  "updatedAt": "2026-12-21T11:19:21.554Z",
+  "updatedAt": "2026-12-21T12:40:56.551Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-21T12:40:47.884Z",
+      "note": "63 tests on the merged tree of PR #1685 (2026-12-21), 0 failures"
+    },
+    "AC2": {
+      "at": "2026-12-21T12:40:48.422Z",
+      "note": "24 tests on the merged tree of PR #1685 (2026-12-21), 0 failures"
+    },
+    "AC3": {
+      "at": "2026-12-21T12:40:49.308Z",
+      "note": "29 tests on the merged tree of PR #1685 (2026-12-21), 0 failures"
+    },
+    "AC4": {
+      "at": "2026-12-21T12:40:49.930Z",
+      "note": "243 tests on the merged tree of PR #1685 (2026-12-21), 0 failures; the grok exclusion held at merge, flow 563 later gave grok-4.7 a measured wire"
+    },
+    "AC5": {
+      "at": "2026-12-21T12:40:50.412Z",
+      "note": "666 provider tests on the merged tree of PR #1685 (2026-12-21), 0 failures; after merging main again the provider, routing and oauth suites passed 1437 tests"
+    },
+    "AC6": {
+      "at": "2026-12-21T12:40:50.828Z",
+      "note": "65 tests on the merged tree of PR #1685 (2026-12-21), 0 failures"
+    },
+    "AC7": {
+      "at": "2026-12-21T12:40:51.273Z",
+      "note": "covered by the same 65-test run and the shell, TUI, ACP and Hub suites, 0 failures"
+    },
+    "AC8": {
+      "at": "2026-12-21T12:40:51.864Z",
+      "note": "ADR rollout status names #1685; sources file and CHANGELOG committed"
+    },
+    "AC9": {
+      "at": "2026-12-21T12:40:52.313Z",
+      "note": "check:static and verify-native-coverage --check exit 0 at a08223984"
+    },
+    "AC10": {
+      "at": "2026-12-21T12:40:52.770Z",
+      "note": "PR #1685: 22 checks passed, 4 skipped, 0 failed at a08223984; merged as abf7ba5a4"
+    }
+  },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1685"
   },
   "baseBranch": "main",
   "owner": {
@@ -85,7 +126,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T9",
         "T11",
@@ -115,7 +156,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -1176,6 +1218,66 @@
       "at": "2026-12-21T11:19:21.554Z",
       "event": "task-done",
       "detail": "T29: Round-9 fix lane O: the fate of a queue item after a refused admission, refusal cause of messages, tests for surviving mutants"
+    },
+    {
+      "at": "2026-12-21T12:40:47.884Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: 63 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:48.423Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: 24 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:49.309Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: 29 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:49.930Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: 243 tests on the merged tree of PR #1685 (2026-12-21), 0 failures; the grok exclusion held at merge, flow 563 later gave grok-4.7 a measured wire (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:50.412Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: 666 provider tests on the merged tree of PR #1685 (2026-12-21), 0 failures; after merging main again the provider, routing and oauth suites passed 1437 tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:50.828Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: 65 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:51.273Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: covered by the same 65-test run and the shell, TUI, ACP and Hub suites, 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:51.864Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: ADR rollout status names #1685; sources file and CHANGELOG committed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:52.313Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: check:static and verify-native-coverage --check exit 0 at a08223984 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:52.770Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: PR #1685: 22 checks passed, 4 skipped, 0 failed at a08223984; merged as abf7ba5a4 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T12:40:53.371Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-21T12:40:56.551Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1685 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {
@@ -1216,5 +1318,117 @@
     "AC10": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-21T12:40:47.884Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:48.422Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:49.308Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:49.930Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:50.412Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:50.828Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:51.273Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:51.864Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:52.313Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    },
+    {
+      "at": "2026-12-21T12:40:52.770Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:aca89f17137b2b66f7d3287a519bed3cdf5379fb12250a330ae041ff903347c5"
+    }
+  ]
 }
