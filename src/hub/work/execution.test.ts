@@ -373,10 +373,11 @@ for (const sourceState of ['reserved', 'released'] as const) test(`editing queue
     const next={...item,queueItemId:'edited-managed-native-q',operationId:edited.operationId,replacesOperationId:queued.operationId,text:'Edited managed instructions'};
     s.peer.send('session-event',{sessionId:s.session.sessionId,projectId:f.project.id,checkoutId:'checkout',sessionEventSeq:8,observedAt:new Date().toISOString(),kind:'queue-changed',queueVersion:2,item:{...next,replacesOperationId:'foreign-operation'}});
     expect((await s.peer.next('error')).payload).toMatchObject({code:'stale-reference'});
-    await emit(8,{kind:'queue-changed',queueVersion:2,item:next});
-    const record={...s.session,version:5,state:'idle',activeRunId:null,activeTurnId:null,nextTurnOrdinal:2,queueVersion:2,sessionEventCursor:10};
-    await emit(9,{kind:'operation-receipt',receipt:{...edited,status:'applied',observedSessionVersion:5,session:record}});
-    await emit(10,{kind:'session-state',session:record});
+    await s.peer.next('session-event-ack');
+    await emit(9,{kind:'queue-changed',queueVersion:2,item:next});
+    const record={...s.session,version:5,state:'idle',activeRunId:null,activeTurnId:null,nextTurnOrdinal:2,queueVersion:2,sessionEventCursor:11};
+    await emit(10,{kind:'operation-receipt',receipt:{...edited,status:'applied',observedSessionVersion:5,session:record}});
+    await emit(11,{kind:'session-state',session:record});
     if (sourceState === 'released') {
         await success<Control['QueuePage']>(await f.call(s.path + '/queue', { cookie: f.cookie }));
         const { Database } = await import('bun:sqlite'); const db = new Database(f.dataDir + '/hub.sqlite');

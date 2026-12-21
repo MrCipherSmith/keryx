@@ -1144,9 +1144,11 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.state = "recovery-required"; state(); fenceLease();
       return { status: "recovery-required" };
     }
-    withdrawExecutions();
     // Old queued work never replays automatically after close: a later resume reauthorizes it with fresh grants.
     for (const item of queueItems) if (item.state === "queued") { item.state = "suspended"; item.version++; record.queueVersion++; record.version++; emit({ kind: "queue-changed", queueVersion: record.queueVersion, item: structuredClone(item) }); }
+    // Hub accepts a closed session only without unfinished runs, so a command still waiting for its answer ends first. The card of a
+    // queued change ends with it: the change is suspended now and only its reauthorization, with a card of its own, may apply it.
+    withdrawCards();
     if (record.state !== "closed") { record.state = "closed"; state(); }
     return { status: "closed" };
   };
@@ -1343,7 +1345,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
           if (active !== undefined || !authorized(operation) || opened.lease.checkLost()) throw new SessionHostError("lifecycle-source-authority-changed");
           const verified = await options.workspace.verify(record.workspaceBaseline); if (!verified.ok) throw new SessionHostError("workspace-conflict");
           if (!(await closeSessionServices())) { record.state = "recovery-required"; state(); fenceLease(); throw new SessionHostError("recovery-required"); }
-          syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease); record.state = "closed"; state(); return structuredClone(record);
+          syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease); withdrawCards(); record.state = "closed"; state(); return structuredClone(record);
         },
         forkNative: async (input) => {
           const args = request.arguments;
@@ -1565,7 +1567,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         const recent = eventLog.filter((event) => event.sessionEventSeq > cursor);
         let projected = false;
         if ("kind" in receipt && !recent.some((event) => event.kind === "operation-receipt" && event.receipt.receiptId === receipt.receiptId)) { emit({ kind: "operation-receipt", receipt }); projected = true; }
-        else if ("commandName" in receipt && ["rejected", "recovery-required"].includes(receipt.status) && !recent.some((event) => event.kind === "command-outcome" && event.outcome.operationId === receipt.operationId)) { emit({ kind: "command-outcome", outcome: receipt }); projected = true; }
+        // A refused answer is no command of the session: its delivery receipt says so, and a card that ended with it has reported itself.
+        else if ("commandName" in receipt && receipt.commandName !== "confirmation" && ["rejected", "recovery-required"].includes(receipt.status) && !recent.some((event) => event.kind === "command-outcome" && event.outcome.operationId === receipt.operationId)) { emit({ kind: "command-outcome", outcome: receipt }); projected = true; }
         else if ("configVersion" in receipt && receipt.status === "rejected" && !recent.some((event) => event.kind === "config-receipt" && event.receipt.operationId === receipt.operationId)) { emit({ kind: "config-receipt", receipt }); projected = true; }
         if (projected) emit({ kind: "session-state", session: structuredClone(record) });
       }
@@ -1658,6 +1661,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         current.abort.abort(new SessionHostError("selection-cancelled")); await current.done;
         return result(record.state === "recovery-required" ? "unknown" : "stopped", "selection-cancelled-before-admission");
       }
+      const waiting = [...pendingExecutions].find(([, pending]) => pending.operation.runId === input.runId && pending.operation.turnId === input.turnId);
+      if (waiting !== undefined) { endCard(waiting[0], "denied"); return result("stopped", "withdrawn-before-start"); }
       if (active === undefined) return result("too-late", "no-active-runtime");
       if (active.runId !== input.runId || active.turnId !== input.turnId) return result("rejected", "generation-mismatch");
       const stop = await stopCurrentTurn();
