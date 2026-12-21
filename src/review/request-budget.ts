@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
-import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
+import { wrapProvider } from "../lib/wrap-provider";
 import { usageCounts } from "./run-usage";
 
 export const REVIEW_REQUEST_BUDGET = "KERYX_REVIEW_REQUEST_BUDGET";
@@ -70,8 +70,7 @@ function requestBudgetDb<T>(file: string, action: (db: Database) => T): T {
 export function guardReviewRequests(port: ProviderPort, file?: string): ProviderPort {
   if (!file) return port;
   let limits: Limits | undefined;
-  return withReasoningEffortSentOf(port, {
-    describe: (modelId) => port.describe(modelId),
+  return wrapProvider(port, {
     async *stream(request, options) {
       requestBudgetDb(file, db => {
         limits ??= db.query<Limits, []>("SELECT tokens,deadline FROM limits").get() ?? undefined;

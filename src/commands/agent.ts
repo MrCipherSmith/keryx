@@ -103,6 +103,7 @@ import {
 import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harness/routing/reasoning-effort-turn";
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
+import { wrapProvider } from "../lib/wrap-provider";
 import { compactWithFallback } from "../session/compact";
 import {
   argDigest,
@@ -2824,15 +2825,13 @@ export async function runAgentTurn(
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
     const beforeAction = io.beforeAction;
-    turnDeps.provider = {
-      ...deps.provider,
-      describe: (modelId) => deps.provider.describe(modelId),
+    turnDeps.provider = wrapProvider(deps.provider, {
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();
         yield* deps.provider.stream(request, streamOptions);
       })(),
-    };
+    });
     turnDeps.tools = deps.tools.map((tool) => ({
       ...tool,
       invoke: async (input, context) => {

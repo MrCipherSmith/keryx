@@ -11,7 +11,7 @@ import {
 import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
-import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
+import { wrapProvider } from "../../lib/wrap-provider";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,
@@ -161,8 +161,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
             : { requestApproval: (tool, input, meta) => options.requestApproval!(request, tool, input, meta) }),
           ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
         };
-        const countedProvider: ProviderPort = withReasoningEffortSentOf(binding.provider, {
-          describe: (modelId) => binding.provider.describe(modelId),
+        const countedProvider: ProviderPort = wrapProvider(binding.provider, {
           async *stream(providerRequest, streamOptions) {
             modelRounds += 1;
             let sawModelEnd = false;

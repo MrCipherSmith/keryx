@@ -1,5 +1,5 @@
 import type { NormalizedError, NormalizedEvent, NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort, StreamOptions } from "../provider/types";
-import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
+import { wrapProvider } from "../../lib/wrap-provider";
 import type { NormalizedRoutingConfig } from "./config";
 import type { RoutingReason } from "./decision";
 import type { ModelRef } from "./model-class";
@@ -170,8 +170,7 @@ export function createRoutingExecutionProvider(options: RoutingExecutionProvider
 export function createMeteredRoutingProvider(options: MeteredRoutingProviderOptions): ProviderPort {
   let attemptNumber = 0;
   // Every request goes to `options.target`, so the inner provider is asked about that model.
-  return withReasoningEffortSentOf(options.provider, {
-    describe: () => options.provider.describe(options.target.modelId),
+  return wrapProvider(options.provider, {
     async *stream(request: NormalizedRequest, streamOptions: StreamOptions): AsyncIterable<NormalizedEvent> {
       const signal = streamOptions.signal ?? request.signal;
       const selectedRequest = { ...request, providerId: options.target.providerId, modelId: options.target.modelId };

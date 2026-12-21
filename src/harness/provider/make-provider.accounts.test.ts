@@ -10,6 +10,7 @@ import { addProviderAccount } from "../../lib/provider-accounts";
 import { saveCustomCompatProvider } from "../../lib/provider-config";
 import { envWithSavedApiKeys, loadShellConfig, saveApiKey, saveProviderBaseUrl } from "../../lib/shell-config";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
+import { chatStream, collect, historyOf, loopRequest, scriptedEndpoint } from "./compat/replay-loop.test-support";
 import { FakeProvider } from "./fake-provider";
 import { GeminiProvider } from "./gemini/gemini-provider";
 import { makeProvider, providerDescriptorId } from "./make-provider";
@@ -86,6 +87,17 @@ describe("makeProvider — API-key accounts", () => {
     expect(Object.values(loadShellConfig(dir).apiKeys ?? {})).not.toContain(SECOND_KEY);
     expect(Object.values(env)).not.toContain(SECOND_KEY);
     expect(Object.values(process.env)).not.toContain(SECOND_KEY);
+  });
+
+  // Flow 563: replay is matched on the provider type, so one account's reasoning goes back through another of the same type.
+  test("a replay item from a further account names the provider type, not the account", async () => {
+    const dir = configDir();
+    const second = addProviderAccount("openrouter", { apiKey: SECOND_KEY }, dir);
+    expect(second).not.toBe("openrouter");
+    const endpoint = scriptedEndpoint([chatStream([{ reasoning_details: [{ type: "reasoning.text", text: "Think.", index: 0 }] }, { content: "Done." }])]);
+    const provider = makeProvider(second, "openai/gpt-oss-20b", { fetch: endpoint.fetch, configDir: dir, env: {} });
+    const [assistant] = historyOf(await collect(provider, loopRequest(second, "openai/gpt-oss-20b", [{ role: "user", content: "hi" }])));
+    expect(assistant?.reasoning?.replay?.map((item) => item.producer)).toEqual([{ provider: "openrouter", model: "openai/gpt-oss-20b" }]);
   });
 
   // LOG-R3-W9-F-001: a further account used to read the type's endpoint override from

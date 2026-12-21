@@ -1,7 +1,7 @@
 // Flow 550 (ADR-0001 P3), review round 2: `ProviderPort.reasoningEffortSent` is optional,
-// so a decorator that builds a fresh `{ describe, stream }` object drops it and `/reasoning`
-// falls silent for a provider that can say. Each decorator on a path to a host must
-// forward it, and must not invent one for an inner provider that has none.
+// so a decorator that drops it makes `/reasoning` fall silent for a provider that can say.
+// `wrapProvider` forwards it, and invents none for an inner provider that has none; the
+// decorators below are the ones a test can build.
 import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import { guardReviewRequests } from "../review/request-budget";
 import { boundedProbeProvider } from "../harness/probe/native-turn";
 import { createMeteredRoutingProvider, createRoutingExecutionProvider } from "../harness/routing/routing-provider";
 import { observedNativeProvider } from "../session/native-runtime";
-import { withReasoningEffortSentOf } from "./forward-reasoning-effort";
+import { wrapProvider } from "./wrap-provider";
 import type { ReasoningEffortSupport } from "../harness/routing/reasoning-effort-support";
 import type { NormalizedRequest, ProviderPort, StreamOptions } from "../harness/provider/types";
 
@@ -72,7 +72,7 @@ class ClassProvider implements ProviderPort {
 const decorators: { name: string; wrap: (port: ProviderPort, dir: string) => ProviderPort; asks?: string }[] = [
   { name: "createMeteredRoutingProvider (TUI and native routed turns)", wrap: (port) => metered(port), asks: "target-model" },
   { name: "observedNativeProvider (native session turn)", wrap: (port) => observedNativeProvider(port, (r, o) => port.stream(r, o)) },
-  { name: "withReasoningEffortSentOf", wrap: (port) => withReasoningEffortSentOf(port, { describe: (modelId) => port.describe(modelId), stream: (r, o) => port.stream(r, o) }) },
+  { name: "wrapProvider", wrap: (port) => wrapProvider(port, { stream: (r, o) => port.stream(r, o) }) },
   { name: "guardReviewRequests (readline, autonomous review profile)", wrap: (port) => guardReviewRequests(port, "/nonexistent/budget.db") },
   { name: "observeReviewProvider (readline, autonomous review profile)", wrap: (port, dir) => observeReviewProvider(port, { emit: () => undefined } as never, { participant: "coordinator" }, "p", "m", dir) },
   { name: "guardUsage", wrap: (port) => guardUsage(port, () => undefined) },

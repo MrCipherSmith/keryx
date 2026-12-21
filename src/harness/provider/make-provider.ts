@@ -160,13 +160,12 @@ function credentialSource(name: string, opts: MakeProviderOpts): Record<string, 
 
 /**
  * The capability profile of a model on provider `name`, for the compat engine: the stored
- * one, or the curated values when the store cannot be read. An empty model id has no stored
- * values: it answers what the curated rows say of every model of the provider, reading no file.
+ * one, or the curated values when the store cannot be read.
  */
 function compatModelProfile(name: string, type: string, baseUrl: string, configDir: string | undefined): (modelId: string) => ModelCapabilityProfile {
   const stored = storeProfileResolver(name, configDir, baseUrl);
   const curated = (modelId: string): ModelCapabilityProfile => resolveModelCapability({ providerId: name, providerType: type, modelId, baseUrl });
-  return (modelId) => (modelId === "" ? undefined : stored(modelId)) ?? curated(modelId);
+  return (modelId) => stored(modelId) ?? curated(modelId);
 }
 
 /** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
