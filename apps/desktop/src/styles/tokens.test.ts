@@ -222,8 +222,8 @@ describe("Desktop colour tokens", () => {
 
   test("light and dark token sets define the same keys", () => {
     const tokens = sources.find((s) => s.rel === `${STYLES}/tokens.css`);
-    expect(tokens).toBeDefined();
-    expect(tokenSetDrift(readTokenSets(tokens!.raw))).toEqual([]);
+    if (tokens === undefined) throw new Error(`${STYLES}/tokens.css was not found among the scanned sources`);
+    expect(tokenSetDrift(readTokenSets(tokens.raw))).toEqual([]);
   });
 });
 
