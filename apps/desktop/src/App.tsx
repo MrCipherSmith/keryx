@@ -17,6 +17,7 @@ import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
 import { checkNext, openNativeSession, openNextToCheck, useNextToCheckShortcut } from "./session/nextToCheck";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, leaveAssistant, type View } from "./shell/AppShell";
+import { whatWaitsClauses, type WaitTarget } from "./shell/whatWaits";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { openReview } from "./changes/reviewOpen";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
@@ -778,6 +779,19 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   // The board's account (the Pull requests indicator is the GitHub rail button's since Stage 4).
   const pullsViewer = github.pulls.snapshot?.viewer;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
+  // What waits for the user, from the data the boards already load (no poller of its own). A source still loading or
+  // failed is null and leaves its clause out; it is never counted as zero.
+  const reviewsForLine = reviewDisconnected || localBrowsing ? null : verifiedReviewList?.reviews ?? null;
+  const flowsForLine = flows.refreshedAt !== null && !flows.error ? flows.cards : null;
+  const sessionsForLine = state.phase === "ready" ? waitingSessions : null;
+  const whatWaits = useMemo(() => whatWaitsClauses({ flows: flowsForLine, reviews: reviewsForLine, sessions: sessionsForLine }),
+    [flowsForLine, reviewsForLine, sessionsForLine]);
+  // Reviews and Flows open their view (neither keeps a filter that can be set from outside); the sessions clause goes to the
+  // next waiting session, as ⌘J does.
+  const openWhatWaits = useCallback((target: WaitTarget) => {
+    if (target === "sessions") void checkNext(nextToCheckAct);
+    else go(target === "flows" ? "flows" : "reviews");
+  }, [go, nextToCheckAct]);
   const sessionModel = modelOption(state.configOptions);
   const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
     const provider = providerOf(option);
@@ -1090,6 +1104,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       status={status}
       flowsActive={flowsActive}
       reviewsIndicator={reviewsIndicator}
+      whatWaits={whatWaits}
+      onWhatWaits={openWhatWaits}
       github={githubGroup}
       projects={projects.filter(project => !removedProjects?.includes(project))}
       activity={activity}
