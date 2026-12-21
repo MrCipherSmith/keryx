@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import {tmpdir} from 'node:os';
 import {bridgeHarness,wait,type Machine,type Session} from './bridge.test-support';
 import {okReply} from '../../commands/agent.test-helpers';
-import {hubSessionPending,success} from '../../hub/remote-v2/fixture.test-support';
+import {enrollMachine,hubSessionPending,success} from '../../hub/remote-v2/fixture.test-support';
 import {openHubStore} from '../../hub/store';
 import {expirePendingCommands} from '../../hub/remote-v2/delivery';
 import type {Control} from '../../remote-control/protocol';
@@ -44,7 +44,7 @@ test('AC7 a run Hub shows without a known end refuses the release, and its refus
  const turn=await success<Control['TurnReceipt']>(await s.message(lease,'Expires on the way'));const id=await parked.id;await lapse(lease);
  const expires=Date.parse((await commands()).find(c=>c.envelope.commandId===id)!.envelope.expiresAt);const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{expirePendingCommands(repo,expires+1);});}finally{store.close();}
  expect((await s.run(turn.runId!)).state).toBe('unknown');
- const view=await owner.inspect(s.sessionId);expect(['session-busy','recovery-required']).toContain(owner.code(await owner.release('unknown-run',owner.target(view))));
+ const view=await owner.inspect(s.sessionId);expect(owner.code(await owner.release('unknown-run',owner.target(view)))).toBe('session-busy');
  const refused=await owner.inspect(s.sessionId);expect(refused.sessions[0]).toEqual(view.sessions[0]);expect(refused.recoveryClaims).toMatchObject([{state:'complete'}]);
  const now=Date.now;Date.now=()=>now()+61_000;try{parked.release();await wait(()=>s.run(turn.runId!),v=>v.state==='rejected');}finally{Date.now=now;}await free(s);await reconnects(m);
  const fresh=await owner.inspect(s.sessionId);expect(await owner.release('after-refusal',owner.target(fresh))).toMatchObject({ok:true});
@@ -59,3 +59,14 @@ for(const [what,answer,code] of [['cannot be asked',undefined,'machine-offline']
   else {const {MachineError}=await import('./errors');const request=i.connection.request.bind(i.connection);i.connection.request=p=>p.endsWith('/hold')?Promise.reject(new MachineError(answer)):request(p);}
   expect(owner.code(await owner.release('unasked',owner.target(view)))).toBe(code);expect((await owner.inspect(s.sessionId)).sessions[0]).toEqual(view.sessions[0]);
  });
+
+test('AC7 a command Hub has no final answer for refuses the release with its own code, and only the owning machine can ask',async()=>{
+ const {m,s,owner}=await start();const lease=(await s.claim(1)).lease;await free(s);await lapse(lease);const id=(await commands()).find(c=>c.envelope.kind==='claim-controller')!.envelope.commandId;
+ const status=(value:string)=>{const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{repo.put('remote_command',id,{...repo.get<object>('remote_command',id)!,status:value});});}finally{store.close();}};
+ status('expired-unconfirmed');const view=await owner.inspect(s.sessionId);expect(owner.code(await owner.release('unanswered',owner.target(view)))).toBe('recovery-required');
+ const refused=await owner.inspect(s.sessionId);expect(refused.sessions[0]).toEqual(view.sessions[0]);expect(refused.recoveryClaims).toMatchObject([{state:'complete'}]);
+ const ask=async(secret:string,of:string)=>{const r=await fetch(`${h.hub().origin}/hub/v2/machines/${of}/sessions/${s.sessionId}/hold`,{headers:{Authorization:`Bearer ${secret}`}});return r.status===200?await r.json() as unknown:r.status;};
+ const own=m.state.machine,other=await enrollMachine(h.hub().call,h.hub().cookie,[h.hub().project.id]);
+ expect(await ask(own.secret,own.machineId)).toEqual({commandId:null,localRelease:'recovery-required'});expect(await ask(other.secret,other.machineId)).toBe(404);expect(await ask(other.secret,own.machineId)).toBeOneOf([401,403,404]);
+ status('applied');expect(await ask(own.secret,own.machineId)).toEqual({commandId:null,localRelease:'accepted'});expect(await owner.release('answered',owner.target(view))).toMatchObject({ok:true});await wait(s.read,v=>v.state==='closed'&&v.controller?.state==='released');await reconnects(m);
+},30_000);

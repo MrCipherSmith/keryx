@@ -1,5 +1,6 @@
 import { canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control } from "../../remote-control/protocol";
 import { fail } from "../domain";
+import type { SessionHold } from "../../remote-control/session-hold";
 import type { RemoteRepository } from "./storage";
 import type { MachineRecord, OperationRecord, RunRow, SessionRow, StoredCommand } from "./model";
 export type ReleasedControllerRow = { receipt: Control["ControllerReceipt"]; commandId: string; operationId: string; source?: "human-command" } | { source:"local-cessation"; receipt:Control["ControllerReceipt"]; eventSeq:number; closedEventSeq:number; epoch:number; ledgerId:string; receivedAt:string };
@@ -30,21 +31,23 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
   }
   return true;
 }
+/** Why Hub refuses the events of a local release of this session, whatever they say; `accepted` when it does not. */
+function localRelease(repo:RemoteRepository,row:SessionRow):SessionHold["localRelease"] {
+  if(row.pending||row.pendingClosure||row.pendingController)return "session-busy";
+  if(row.record.controller&&Date.parse(row.record.controller.expiresAt)>Date.now())return "controller-live";
+  return knownTerminalCessation(repo,row)?"accepted":"recovery-required";
+}
 /**
- * What Hub still holds of a session, for its own machine: the command its slot waits for, and why Hub would refuse a local release of the
- * session now (the same conditions observeLocalCessation applies to its events). A machine that released it anyway could never replay those
+ * For the session's own machine, before it releases the session by itself: a machine that released one Hub refuses could never replay the
  * events, and would stay offline. `accepted` stays true: with the lease lapsed on Hub's own clock Hub takes no new change of the session.
  */
-export type SessionHold={commandId:string|null;localRelease:"accepted"|"session-busy"|"controller-live"|"recovery-required"};
 export function sessionHold(repo:RemoteRepository,row:SessionRow):SessionHold {
-  const commandId=row.pending?.commandId??row.pendingClosure?.commandId??null,lease=row.record.controller;
-  const localRelease=commandId!==null||row.pendingController?"session-busy":lease&&Date.parse(lease.expiresAt)>Date.now()?"controller-live":knownTerminalCessation(repo,row)?"accepted":"recovery-required";
-  return {commandId,localRelease};
+  return {commandId:row.pending?.commandId??row.pendingClosure?.commandId??null,localRelease:localRelease(repo,row)};
 }
 /** Accept only deescalation after the owning local process measured actual cessation. */
 export function observeLocalCessation(repo:RemoteRepository,row:SessionRow,m:MachineRecord,event:Extract<Control["SessionEvent"],{kind:"controller-changed"}>):void {
   const previous=row.record.controller, receipt=event.receipt, lease=receipt.lease, proof=row.closedProof;
-  if (!previous || !["held","expired"].includes(previous.state) || Date.parse(previous.expiresAt)>Date.now() || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.epoch!==m.epoch || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || row.pending || row.pendingClosure || row.pendingController || !knownTerminalCessation(repo,row)) fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
+  if (!previous || !["held","expired"].includes(previous.state) || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.epoch!==m.epoch || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || localRelease(repo,row)!=="accepted") fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
   if(receipt.sessionVersion!==row.record.version+1 || lease.version!==previous.version+1 || canonicalDigest({...lease,version:previous.version,state:previous.state})!==canonicalDigest(previous) || lease.state!=="released") fail(409,"stale-reference","Local cessation cannot change controller ownership or extend authority");
   if(repo.get("remote_controller_release",lease.controllerLeaseId)||repo.get("remote_operation",lease.controllerLeaseId)||repo.get("remote_command",lease.controllerLeaseId))fail(409,"payload-conflict","Controller release provenance alias already occupied");
   repo.put("remote_controller_release",lease.controllerLeaseId,{source:"local-cessation",receipt,eventSeq:event.sessionEventSeq,closedEventSeq:proof.eventSeq,epoch:m.epoch,ledgerId:m.ledgerId,receivedAt:new Date().toISOString()} satisfies ReleasedControllerRow,{projectId:row.record.projectId,machineId:m.machineId,sessionId:row.record.sessionId});

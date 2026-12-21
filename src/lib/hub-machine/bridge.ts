@@ -27,6 +27,7 @@ import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
 import { knownRefusal, provenRefusal, savedRefusal, type ReceiptErrorCode, type RefusalCode } from '../../session/refusal';
 import { settledUnknownReceiptId, undecidedReceipt } from '../../remote-control/settled-receipt';
+import { readSessionHold, type SessionHold } from '../../remote-control/session-hold';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
 const hasControlCharacter = (value: string): boolean => Array.from(value).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
@@ -1423,19 +1424,20 @@ export class MachineBridge {
         return { ok: true, value };
     }
     /** Hub's word on what it still holds of a session (controller-recovery.ts sessionHold). Unreadable throws, an older Hub included. */
-    private async sessionHold(sessionId: string): Promise<{ commandId: string | null; localRelease: 'accepted' | 'session-busy' | 'controller-live' | 'recovery-required' }> {
-        const value: unknown = await this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`);
-        if (typeof value !== 'object' || value === null || !('commandId' in value) || !('localRelease' in value) || (value.commandId !== null && typeof value.commandId !== 'string')
-            || (value.localRelease !== 'accepted' && value.localRelease !== 'session-busy' && value.localRelease !== 'controller-live' && value.localRelease !== 'recovery-required'))
+    private async sessionHold(sessionId: string): Promise<SessionHold> {
+        const hold = readSessionHold(await this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`));
+        if (!hold)
             throw new MachineError('invalid-frame');
-        return { commandId: value.commandId, localRelease: value.localRelease };
+        return hold;
     }
     /** Why Hub would refuse the events of a local release now, if it would. A Hub that cannot say refuses it too: those events could never be replayed. */
     private async localReleaseRefusal(sessionId: string): Promise<string | undefined> {
         if (!this.connection?.connected)
             return 'machine-offline';
         try {
-            const { localRelease } = await this.sessionHold(sessionId);
+            // The operator's command waits for this answer, and gives up after 15 s (local-control.ts).
+            let late: ReturnType<typeof setTimeout> | undefined;
+            const { localRelease } = await Promise.race([this.sessionHold(sessionId), new Promise<never>((_resolve, reject) => { late = setTimeout(() => { reject(new MachineError('machine-offline')); }, 8000); })]).finally(() => { clearTimeout(late); });
             return localRelease === 'accepted' ? undefined : localRelease;
         }
         catch (cause) {
