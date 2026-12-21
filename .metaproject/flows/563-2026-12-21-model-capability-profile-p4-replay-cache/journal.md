@@ -27,3 +27,5 @@
 - 2026-12-21T13:13:07.191Z - ac-confirmed: AC9: check:static exit 0, tsc clean, verify-native-coverage --check exit 0 (2026-12-21); pins rewritten after the merge of main (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-21T13:13:07.536Z - ac-confirmed: AC10: ADR rollout, scope as built, P6 table, sources file and CHANGELOG updated; what was not checked live is named (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
 - 2026-12-21T13:13:07.887Z - ac-confirmed: AC11: OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:14:07.590Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1694 (warning: PR is not a draft)
+- 2026-12-21T13:14:07.936Z - task-done: T4: Self-review and prepare draft PR

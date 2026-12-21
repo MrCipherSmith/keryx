@@ -9,9 +9,9 @@
   "id": "563",
   "slug": "model-capability-profile-p4-replay-cache",
   "title": "Model capability profile P4: reasoning replay and cache routing",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-21T11:36:04.166Z",
-  "updatedAt": "2026-12-21T13:13:07.887Z",
+  "updatedAt": "2026-12-21T13:14:07.936Z",
   "source": {
     "type": "description",
     "ref": null
@@ -64,7 +64,7 @@
     }
   },
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1694"
   },
   "baseBranch": "main",
   "owner": {
@@ -133,7 +133,7 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -147,7 +147,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T5",
@@ -341,6 +342,16 @@
       "at": "2026-12-21T13:13:07.887Z",
       "event": "ac-confirmed",
       "detail": "AC11: OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:14:07.590Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1694 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-21T13:14:07.936Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
