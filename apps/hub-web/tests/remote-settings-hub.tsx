@@ -1,12 +1,12 @@
 // The settings panel under a mock Hub that moves operations as the real Hub and host do (flow 550, review rounds 3 to 5).
 // Shared by remote-settings-reasoning.case.tsx and remote-settings-save-chain.case.tsx.
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, configure, fireEvent, getConfig, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ComponentType } from 'react';
 import { expect, vi } from 'vitest';
-import { notifyManager } from '@tanstack/react-query';
 import { HubContext, type HubContextValue } from '../src/app/hub-context';
 import { Settings } from '../src/features/remote/settings';
-import { useController } from '../src/features/remote/shared';
+import { useController, type Controller } from '../src/features/remote/shared';
 import { sessionFixture } from './remote-fixtures';
 import { useDraftStore } from '../src/state/drafts';
 import i18n from '../src/i18n';
@@ -57,65 +57,96 @@ export type Body = Record<string, unknown>;
 /** Every configuration change's card has its own id, as on the Hub; the first of a case is `cfg-card`. */
 let cards = 0;
 const cardId = () => (++cards === 1 ? 'cfg-card' : `cfg-card-${cards}`);
-export const calls: { path: string; method: string; body: Body }[] = [];
+export const calls: { path: string; method: string; body: Body; key: string | null }[] = [];
 export const gets: string[] = [];
 /**
  * The configuration operation as the producer moves it. The Hub answers the PUT `queued`. The host answers a baseline or
  * routing switch `confirmation-required` (host.ts `switchesModelOrRouting`) and any other change `applied`. The Hub's
  * answer to the card (config.ts `configConfirm`) marks the card answered and leaves the operation where it is: only the
  * machine's next receipt moves it, to `applied` (machineApplies), to `queued` for a change queued at idle on a busy
- * session (machineQueues), or to `rejected` for a denied card. A second answer is refused 409 payload-conflict.
+ * session (machineQueues), or to `rejected` for a denied card.
  */
-export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; answered: boolean; cardId: string };
+export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; answer: CardAnswer; cardId: string };
+/**
+ * An answered card: `pending` while the answer's command holds the session's slot, `settled` once the slot is free with the
+ * operation still carded: the command expired undelivered (delivery.ts), or the machine refused the answer.
+ */
+export type CardAnswer = 'none' | 'pending' | 'settled';
 /** What the mock Hub holds now. */
-export const held: { configOp: ConfigOperation | undefined; current: Control['SessionRecord']; levelNow: Control['CommandOutcome'] | undefined; showNow: unknown; queue: Control['QueueItem'][] } =
-  { configOp: undefined, current: record, levelNow: undefined, showNow: undefined, queue: [] };
+export const held: { configOp: ConfigOperation | undefined; current: Control['SessionRecord']; levelNow: Control['CommandOutcome'] | undefined; levelAnswer: CardAnswer; showNow: unknown; queue: Control['QueueItem'][] } =
+  { configOp: undefined, current: record, levelNow: undefined, levelAnswer: 'none', showNow: undefined, queue: [] };
+/**
+ * Whether a configuration change, a level or an answer to one of their cards holds the session's one pending slot: accepted by
+ * the Hub and not answered by the machine yet (guards.ts `idleFence`). A change the machine queued has an item in the queue.
+ * The mock leaves out the two other holders, a level read and a lease renewal.
+ */
+const slotHeld = () => {
+  const operation = held.configOp; const queued = held.queue.some((item) => item.operationId === 'config-op');
+  return (operation?.state === 'queued' && !queued) || (operation?.state === 'card' && operation.answer === 'pending')
+    || held.levelNow?.status === 'queued' || (held.levelNow?.status === 'confirmation-required' && held.levelAnswer === 'pending');
+};
 const switches = (request: Body) => request.baselineCandidateId !== held.current.config.baselineCandidateId || JSON.stringify(request.routing) !== JSON.stringify(held.current.config.routing);
 const receiptOf = (operation: ConfigOperation): Control['ConfigReceipt'] => operation.state === 'card'
   ? { ...configReceipt('confirmation-required'), reason: 'confirmation-required', confirmation: configCard(operation.expiresAt, operation.cardId) }
   : operation.state === 'applied' ? configReceipt('applied', Number(operation.request.expectedConfigVersion) + 1) : configReceipt(operation.state);
 /** What the Hub answers. Each test replaces the parts it drives; the GET of an operation answers what the operation holds now. */
 export type MockHub = {
-  show: (body: Body) => Response | Promise<Response>; showOperation: () => Response; level: (body: Body) => Control['CommandOutcome'] | Response;
+  show: (body: Body) => Response | Promise<Response>; showOperation: () => Response; level: (body: Body) => Control['CommandOutcome'] | Response; levelOperation: () => Response;
   machine: (request: Body) => ConfigOperation['state']; cardExpiresAt: () => string; put: (body: Body) => Response | Promise<Response>; operation: (operation: ConfigOperation) => Response;
   confirm: (body: Body) => Response | Promise<Response>; catalogue: () => Response | Promise<Response>; routing: () => Control['RoutingAvailability'];
-  levelConfirm: (body: Body) => Response; renew: () => Response; routingAnswer: () => Response | Promise<Response>;
+  levelConfirm: (body: Body) => Response | Promise<Response>; renew: () => Response; routingAnswer: () => Response | Promise<Response>;
   claim: () => Response; claimVerified: () => Response;
 };
 export const hub = {} as MockHub;
-/** The real Hub's answer to a configuration card (config.ts `configConfirm`). */
+/**
+ * The real Hub's answer to a configuration card (index.ts, then config.ts `configConfirm`). A second answer meets the slot the
+ * first one holds, session-busy; only once that slot is free and the change is still carded is it payload-conflict.
+ */
 export function hubConfirm(body: Body): Response {
   const operation = held.configOp!;
-  if (operation.answered) return refusal(409, 'payload-conflict');
-  operation.answered = true;
+  if (slotHeld()) return refusal(409, 'session-busy');
+  if (operation.answer !== 'none') return refusal(409, 'payload-conflict');
+  operation.answer = 'pending';
   // The machine answers a denied card at once: the change is rejected.
   if (body.decision === 'deny') operation.state = 'rejected';
   return Response.json({ ...receiptOf(operation), status: 'queued', reason: 'none', confirmation: null });
+}
+/** The real Hub's answer to a level's card (session-operations.ts `invoke`): as above, but a card answered before is stale-reference. */
+export function hubLevelConfirm(): Response {
+  if (slotHeld()) return refusal(409, 'session-busy');
+  if (held.levelAnswer !== 'none') return refusal(409, 'stale-reference');
+  held.levelAnswer = 'pending';
+  return Response.json(outcome('level-op', 'reasoning', 'queued'));
 }
 export const invokes = (name?: string) => calls.filter((call) => call.path.endsWith('/commands/invoke') && (name === undefined || call.body.commandName === name));
 export const puts = () => calls.filter((call) => call.method === 'PUT');
 export const confirms = () => calls.filter((call) => call.path.endsWith('/config/confirm'));
 export const levelConfirms = () => calls.filter((call) => call.path.endsWith('/commands/confirm'));
 
-function Probe({ session }: { session: Control['SessionRecord'] }) { const control = useController(session); return <><button onClick={control.claim}>claim</button><Settings record={session} control={control} /></>; }
+type Shown = ComponentType<{ record: Control['SessionRecord']; control: Controller }>;
+function Probe({ session, panel: Panel }: { session: Control['SessionRecord']; panel: Shown }) { const control = useController(session); return <><button onClick={control.claim}>claim</button><Panel record={session} control={control} /></>; }
 export let show: (session: Control['SessionRecord']) => void = () => undefined;
 export let client = new QueryClient();
 /** What the Hub's event socket does when an operation moves on: the panel's queries are invalidated and fetched again. */
 export const hubEvent = () => act(() => client.invalidateQueries());
 /** The machine applies the allowed configuration change; the Hub's event socket tells the panel. */
 export const machineApplies = async () => { held.configOp!.state = 'applied'; await hubEvent(); };
-/** The machine queues the allowed change at idle, as the host does on a busy session; the Hub's event socket tells the panel. */
+/**
+ * The machine queues the allowed change at idle, as the host does on a busy session: the session moves one version (host.ts
+ * `applyConfig`) and no config version. The Hub's event socket tells the panel.
+ */
 export const machineQueues = async () => {
   held.configOp!.state = 'queued';
   held.queue = [{ queueItemId: 'item', version: 1, kind: 'config', operationId: 'config-op', state: 'queued', position: 1, text: null, commandName: null, expectedConfigVersion: 1, replacesOperationId: null }];
+  show({ ...held.current, version: held.current.version + 1 });
   await hubEvent();
 };
 /** The host moves the queued change's item to `state` without moving the config version; the Hub projects it. */
 export const queueItemBecomes = async (state: Control['QueueItem']['state']) => { held.queue = held.queue.map((item) => ({ ...item, state, version: item.version + 1 })); await hubEvent(); };
-export function renderPanel(session: Control['SessionRecord'] = record) {
+export function renderPanel(session: Control['SessionRecord'] = record, panel: Shown = Settings) {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   held.current = session;
-  const tree = (next: Control['SessionRecord']) => <QueryClientProvider client={client}><HubContext.Provider value={context}><Probe session={next} /></HubContext.Provider></QueryClientProvider>;
+  const tree = (next: Control['SessionRecord']) => <QueryClientProvider client={client}><HubContext.Provider value={context}><Probe session={next} panel={panel} /></HubContext.Provider></QueryClientProvider>;
   const view = render(tree(session));
   show = (next) => { held.current = next; view.rerender(tree(next)); };
 }
@@ -159,16 +190,18 @@ export const switched = () => advanced(record, { baselineCandidateId: 'other' })
 
 /** Resets the mock Hub; call it from each case file's beforeEach. */
 export async function installHub() {
-  cards = 0; calls.length = 0; gets.length = 0; held.levelNow = undefined; held.showNow = undefined; held.configOp = undefined; held.queue = [];
+  cards = 0; calls.length = 0; gets.length = 0; held.levelNow = undefined; held.levelAnswer = 'none'; held.showNow = undefined; held.configOp = undefined; held.queue = [];
   useDraftStore.getState().clearAll(); await i18n.changeLanguage('en');
   Object.assign(hub, {
     show: (body) => Response.json(outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: Number(body.expectedConfigVersion) })),
     showOperation: () => Response.json(held.showNow),
     level: (body) => outcome('level-op', 'reasoning', 'applied', 'reasoning ' + String((body.arguments as { effort?: unknown } | undefined)?.effort)),
+    levelOperation: () => Response.json(held.levelNow),
     machine: (request) => switches(request) ? 'card' : 'applied', cardExpiresAt: inAMinute,
-    put: () => Response.json(configReceipt('queued')), operation: (operation) => Response.json(receiptOf(operation)),
+    // The Hub accepts a change under the session version it was sent for.
+    put: (body) => Response.json({ ...configReceipt('queued'), sessionVersion: Number(body.expectedSessionVersion) }), operation: (operation) => Response.json(receiptOf(operation)),
     // A renewal keeps the lease and its version and moves the session version (sessions.ts `controllerMutation`).
-    confirm: hubConfirm, levelConfirm: () => Response.json(configReceipt('queued')),
+    confirm: hubConfirm, levelConfirm: hubLevelConfirm,
     claim: () => Response.json({ receiptId: 'claim', sessionVersion: 3, lease: sessionFixture.controller }), claimVerified: () => Response.json({ applied: true }),
     renew: () => Response.json({ receiptId: 'renew', sessionVersion: held.current.version + 1, lease: held.current.controller ?? sessionFixture.controller }),
     catalogue: () => Response.json(catalogueWith('c'.repeat(64))), routing: () => routingAvailability, routingAnswer: () => Response.json(hub.routing()),
@@ -176,7 +209,7 @@ export async function installHub() {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
     const path = String(url); const method = init?.method ?? 'GET';
     const body = method === 'GET' ? {} : JSON.parse(String(init?.body)) as Body;
-    if (method === 'GET') gets.push(path); else calls.push({ path, method, body });
+    if (method === 'GET') gets.push(path); else calls.push({ path, method, body, key: new Headers(init?.headers).get('idempotency-key') });
     if (path.endsWith('/controller/claim')) return hub.claim();
     if (path.includes('/controller-claims/')) return hub.claimVerified();
     if (path.endsWith('/controller/renew')) return hub.renew();
@@ -188,28 +221,40 @@ export async function installHub() {
       held.showNow = await answer.clone().json().catch(() => undefined);
       return answer;
     }
-    if (path.endsWith('/commands/invoke')) { const answer = hub.level(body); if (answer instanceof Response) return answer; held.levelNow = answer; return Response.json(answer); }
+    if (path.endsWith('/commands/invoke')) {
+      if (slotHeld()) return refusal(409, 'session-busy');
+      const answer = hub.level(body); if (answer instanceof Response) return answer;
+      held.levelNow = answer.status === 'queued' ? { ...answer, sessionVersion: Number(body.expectedSessionVersion) } : answer; held.levelAnswer = 'none';
+      return Response.json(held.levelNow);
+    }
     if (path.endsWith('/commands/confirm')) return hub.levelConfirm(body);
-    if (path.endsWith('/operations/level-op')) return Response.json(held.levelNow);
+    if (path.endsWith('/operations/level-op')) return hub.levelOperation();
     if (path.endsWith('/operations/show')) return hub.showOperation();
     if (path.endsWith('/config/confirm')) return hub.confirm(body);
-    if (path.endsWith('/config') && method === 'PUT') { held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), answered: false, cardId: cardId() }; return hub.put(body); }
+    if (path.endsWith('/config') && method === 'PUT') {
+      if (slotHeld()) return refusal(409, 'session-busy');
+      held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), answer: 'none', cardId: cardId() }; return hub.put(body);
+    }
     if (path.endsWith('/operations/config-op')) return hub.operation(held.configOp!);
+    if (path.includes('/machines?')) return Response.json({ machines: [] });
+    if (path.includes('/sessions?after=')) return Response.json({ sessions: [], cursor: 0, hasMore: false });
     if (path.endsWith('/queue')) return Response.json({ items: held.queue, queueVersion: 1, cursor: 0, hasMore: false } satisfies Control['QueuePage']);
     return Response.json({});
   });
 }
 
 /**
- * The panel's clock for a case that moves time. `Date` and every timer with a delay are held by the case: they move only when
- * `advance` moves them, never with real elapsed time, so no assertion depends on how long the machine takes between two
- * steps. A timer with no delay (the scheduler of Testing Library and of the query cache) stays real, so awaiting the page
- * still works. Pair it with `restoreClock` in afterEach.
+ * The panel's clock for a case that moves time. `Date` and every `setTimeout` with a delay are held by the case: they move only
+ * when `advance` moves them, never with real elapsed time, so no assertion depends on how long the machine takes between two
+ * steps. Real time still runs a timer with no delay (the scheduler of Testing Library and of the query cache), every
+ * `setInterval` (the controller hook's one-second tick, `waitFor`'s polling) and the timeout of a `waitFor` or a `findBy`: it
+ * is set while the real `setTimeout` is back in place, so a state that never arrives fails the case with its own message.
+ * Pair it with `restoreClock` in afterEach.
  */
 type HeldTimer = { at: number; run: () => void };
-let held_: HeldTimer[] = []; let realTimers: { set: typeof setTimeout; clear: typeof clearTimeout } | undefined;
+let held_: HeldTimer[] = []; let realTimers: { set: typeof setTimeout; clear: typeof clearTimeout; asyncWrapper: ReturnType<typeof getConfig>['asyncWrapper'] } | undefined;
 export const fakeClock = () => {
-  realTimers = { set: globalThis.setTimeout, clear: globalThis.clearTimeout }; held_ = [];
+  realTimers = { set: globalThis.setTimeout, clear: globalThis.clearTimeout, asyncWrapper: getConfig().asyncWrapper }; held_ = [];
   vi.useFakeTimers({ toFake: ['Date'] });
   const real = realTimers;
   globalThis.setTimeout = ((handler: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
@@ -219,9 +264,15 @@ export const fakeClock = () => {
   globalThis.clearTimeout = ((timer?: ReturnType<typeof setTimeout>) => {
     if (typeof timer === 'object' && timer !== null && 'at' in timer) held_ = held_.filter(entry => entry !== (timer as unknown as HeldTimer)); else real.clear(timer);
   }) as typeof clearTimeout;
+  // `waitFor` sets its timeout synchronously, inside the wrapper React Testing Library installs; that wrapper stays in charge.
+  const heldSet = globalThis.setTimeout;
+  configure({ asyncWrapper: (start) => real.asyncWrapper(() => {
+    globalThis.setTimeout = real.set;
+    try { return start(); } finally { globalThis.setTimeout = heldSet; }
+  }) });
 };
 export const restoreClock = () => {
-  if (realTimers) { globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear; realTimers = undefined; }
+  if (realTimers) { globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear; configure({ asyncWrapper: realTimers.asyncWrapper }); realTimers = undefined; }
   held_ = []; vi.useRealTimers();
 };
 /** Moves the clock forward by `ms`, running the timers that fall due, in order, with the clock at each one's moment. */

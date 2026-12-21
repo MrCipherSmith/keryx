@@ -11,6 +11,7 @@ import {NativeAttemptPicker,useNativeWorkSelection} from "../managed-work/native
 import { remoteGet, remoteProject } from "../../api/remote";
 import {
   sessionPath,
+  useAppliedReceipt,
   useRemoteAction,
   useRemoteQuery,
 } from "../../api/remote-hooks";
@@ -28,7 +29,7 @@ import {
   Select,
   Textarea,
 } from "../../components/ui";
-import { Commands } from "./settings";
+import { Commands, holdsSlot } from "./settings";
 import { chatTurnProofKey, isStaleChatSend, isUncertainChatSend, ownChatTurn, ownChatTurnCandidate, proveOwnChatTurn, type OwnChatTurn } from "./chat-send";
 import { AssociationPicker } from "./association";
 import {
@@ -691,7 +692,11 @@ function QueueRow({
       queueVersion,
     },
   );
-  const action = useRemoteAction();
+  const action = useRemoteAction<Control["SessionOperationReceipt"]>();
+  // The Hub records the request and answers `pending`; the operation itself says whether the machine applied or refused it.
+  const followed = useAppliedReceipt(record, action.data, receipt => receipt.status !== "pending");
+  const receipt = followed.error ? undefined : followed.data ?? action.data;
+  const unanswered = action.isPending || holdsSlot(action.data, receipt, followed.error !== null, record, false);
   const [association, setAssociation] = useState<
     Control["FlowAssociation"] | null
   >(null);
@@ -703,8 +708,10 @@ function QueueRow({
     sessionPath(record.projectId, record.sessionId) +
     "/queue/" +
     encodeURIComponent(item.queueItemId);
-  const allowed =
-    control.active && item.state === "queued" && !stale && !action.isPending;
+  const ready = control.active && !stale && !unanswered;
+  const editable = ready && item.state === "queued";
+  // The Hub also removes a suspended configuration change (review r6 root F, r7); any other suspended item is only reauthorized.
+  const removable = editable || (ready && item.state === "suspended" && item.kind === "config");
   const base = () =>
     control.binding
       ? {
@@ -732,7 +739,7 @@ function QueueRow({
       <div className="flex flex-wrap gap-2">
         {item.kind === "message" && (
           <Button
-            disabled={!allowed}
+            disabled={!editable}
             onClick={() => {
               const b = base();
               if (b)
@@ -751,7 +758,7 @@ function QueueRow({
         )}
         <Button
           variant="danger"
-          disabled={!allowed}
+          disabled={!removable}
           onClick={() => {
             const b = base();
             if (b)
@@ -793,9 +800,7 @@ function QueueRow({
             onChange={setAssociation}
           />
           <Button
-            disabled={
-              !control.active || stale || !association || action.isPending
-            }
+            disabled={!ready || !association}
             onClick={() => {
               const b = base();
               if (b && association)
@@ -814,7 +819,7 @@ function QueueRow({
           </Button>
         </fieldset>
       )}
-      <ActionFeedback action={action} />
+      <ActionFeedback action={{ ...action, data: receipt, error: action.error ?? followed.error }} />
     </article>
   );
 }

@@ -62,7 +62,7 @@ test('a touched level with a model switch waits through the configuration card, 
   await claimReady();
   baseline('other');
   pickLevel('high');
-  expect(screen.getByText('Sent as a separate reasoning command; the session keeps it as its choice. A session running a turn refuses it.')).toBeVisible();
+  expect(screen.getByText('Sent as a separate reasoning command; the session keeps it as its choice. A session with a running turn or an item in its queue refuses it.')).toBeVisible();
   fireEvent.click(save());
   await waitFor(() => expect(puts()).toHaveLength(1));
   expect(puts()[0]!.body).toMatchObject({ baselineCandidateId: 'other', reasoningEffort: 'none' });
@@ -263,7 +263,7 @@ test('the level goes with the reasoning command\'s own busy policy, never the dr
 });
 
 // Review r6 (architecture F-001): the cause is the host's errorCode of the outcome, never a guess from the session's state.
-const BUSY_REFUSAL = 'The session did not take the level. A session running a turn refuses it; request it again once the session is idle.';
+const BUSY_REFUSAL = 'The session did not take the level: a turn is running or an item is waiting in its queue. Request it again once the turn has ended and the queue is clear.';
 for (const [name, state, errorCode, copy] of [
   ['busy on an idle session (a queue head is in the way)', 'idle', 'busy', BUSY_REFUSAL],
   ['busy on a busy session', 'busy', 'busy', BUSY_REFUSAL],
@@ -281,6 +281,12 @@ for (const [name, state, errorCode, copy] of [
     if (copy !== BUSY_REFUSAL) expect(screen.queryByText(BUSY_REFUSAL)).toBeNull();
   });
 }
+
+test('the busy refusal names a running turn and the queue in Russian too, for a level alone and after a configuration change', async () => {
+  await i18n.changeLanguage('ru');
+  expect(i18n.t('remote:levelRefused')).toBe('Сессия не приняла уровень: идёт ход или в её очереди ждёт элемент. Отправьте запрос снова, когда ход закончится и очередь опустеет.');
+  expect(i18n.t('remote:levelFailedAfterConfig')).toBe('Изменение настроек применено, а смена уровня — нет: идёт ход или в очереди ждёт элемент. Когда ход закончится и очередь опустеет, нажмите «Использовать текущие версии», выберите уровень снова и отправьте запрос.');
+});
 
 test('picking the stored level over a different level in force still sends it as the session\'s choice', async () => {
   renderPanel();
@@ -301,7 +307,7 @@ test('picking the stored level that the read shows in force still sends it: the 
   fireEvent.click(screen.getByRole('button', { name: 'Show level in force' }));
   expect(await screen.findByText('Level in force: none.')).toBeVisible();
   pickLevel('none');
-  expect(selector()).toHaveAccessibleDescription('Sent as a separate reasoning command; the session keeps it as its choice. A session running a turn refuses it.');
+  expect(selector()).toHaveAccessibleDescription('Sent as a separate reasoning command; the session keeps it as its choice. A session with a running turn or an item in its queue refuses it.');
   fireEvent.click(save());
   await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
   expect(invokes('reasoning')[0]!.body).toMatchObject({ arguments: { effort: 'none' } });
@@ -330,7 +336,7 @@ test('a configuration change that applies with a refused level names both outcom
   await waitFor(() => expect(confirms()).toHaveLength(1));
   await machineApplies();
   show(advanced(record, { baselineCandidateId: 'other' }));
-  expect(await screen.findByText('The configuration change applied, the level change did not. A session running a turn refuses it. Use current versions, pick the level again and request it once the session is idle.')).toBeVisible();
+  expect(await screen.findByText('The configuration change applied, the level change did not: a turn is running or an item is waiting in the queue. Once the turn has ended and the queue is clear, use current versions, pick the level again and request it.')).toBeVisible();
   expect(screen.getByText('Applied by the local executor')).toBeVisible();
   expect(screen.getByText('Rejected; no application confirmed')).toBeVisible();
   // The pick survives the refusal until the operator rebases the draft, and a rebase does not carry it across.
@@ -409,7 +415,7 @@ test('a pick the draft no longer admits is shown as unavailable, blocks Save and
   baseline('other');
   expect(selector()).toHaveValue('low');
   expect(screen.getByRole('option', { name: 'low · not accepted' })).toBeDisabled();
-  expect(screen.queryByText('Sent as a separate reasoning command; the session keeps it as its choice. A session running a turn refuses it.')).toBeNull();
+  expect(screen.queryByText('Sent as a separate reasoning command; the session keeps it as its choice. A session with a running turn or an item in its queue refuses it.')).toBeNull();
   expect(screen.getByText('The selected models do not all accept the level low, so it cannot be sent. Pick another level, or Keep current, to save.')).toBeVisible();
   expect(save()).toBeDisabled();
   fireEvent.click(save());

@@ -6,11 +6,13 @@ import type { Controller } from './shared';
 export type Effort = Control['SessionConfig']['reasoningEffort'];
 const EFFORTS: readonly Effort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 /**
- * How long the panel counts a queued read as on its way: this panel's own policy, set to the Hub's delivery deadline for a
- * session command (the `expiresAt` of src/hub/remote-v2/commands.ts `sessionCommand`). Past that deadline the Hub fails an
- * undelivered command itself, and the operation read then ends the read; for a delivered command the machine never answers
- * the Hub applies no deadline, and this timer frees the panel while the Hub may still hold the session's slot. The value
- * is a copy: the browser cannot import the Hub's literal, so tests/remote-read-deadline.case.ts fails when the two drift.
+ * How long the panel counts a queued read as on its way: the Hub's delivery deadline for a session command (the `expiresAt` of
+ * src/hub/remote-v2/commands.ts `sessionCommand`). At that deadline the Hub fails a read the machine has not answered
+ * (delivery.ts `expirePendingCommands`): as command-expired, with the session's slot freed, when it was not delivered, and as
+ * recovery-required, with the slot still held, when it was. The operation read then ends the read here, but only once a Hub
+ * event brings it to this panel; past the deadline the read is over on the Hub either way, so the panel stops waiting on its
+ * own clock too. The value is a copy: the browser cannot import the Hub's literal, so tests/remote-read-deadline.case.ts
+ * fails when the two drift.
  */
 export const READ_ANSWER_MS = 60_000;
 

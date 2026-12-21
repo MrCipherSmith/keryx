@@ -18,8 +18,10 @@ const entry = (commandName: string) => ({
   mutationClass: "read", states: ["idle", "busy", "paused"], busyPolicy: "read-only", confirmation: "none",
   availability: "available", reason: "none",
 }) as unknown as Control["CommandCatalogueEntry"];
+// `sessionVersion`: the Hub accepted the command under version 2 and the session has moved to 3 since, so a command still
+// queued here (it runs, or waits its turn) no longer holds the session's pending slot, and another one can be sent.
 const outcome = (operationId: string, commandName: string, status: string) =>
-  ({ operationId, sessionId: "s", commandName, status, errorCode: null, result: null }) as unknown as Control["CommandOutcome"];
+  ({ operationId, sessionId: "s", commandName, status, sessionVersion: 2, errorCode: null, result: null, confirmation: null }) as unknown as Control["CommandOutcome"];
 const message = (n: number, role: "human" | "assistant", createdAt: string, text: string) =>
   ({ messageId: "m" + n, role, text, createdAt, historyCursor: n, runId: null }) as unknown as Control["SessionMessage"];
 let messages: Control["SessionMessage"][] = [];
