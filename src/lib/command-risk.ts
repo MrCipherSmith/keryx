@@ -797,6 +797,7 @@ export function touchesFlowConfirm(command: string): boolean {
 const SCHEDULER_CONTROL_PATTERNS: readonly RegExp[] = [
   /\bschedule\s+(?:add|remove|pause|resume|run)\b/,
   /\btrigger\s+(?:schedule|install)\b/,
+  /\bassistant\s+autostart\s+(?:on|off)\b/,
   /\btrigger\s+run\b[^\n;&|]*--schedule\b/,
   /\bcrontab\b/,
   /\bsystemctl\b[^\n;&|]*\b(?:enable|reenable|link|start|restart|reload-or-restart|try-restart|daemon-reload|edit|disable|stop|mask|unmask|preset|revert|set-property|set-environment|import-environment)\b/,
@@ -949,6 +950,8 @@ function segmentControlsScheduler(input: readonly string[], cwdHint: string, dep
   if (cmd === "systemctl" && positional.some((w) => SYSTEMCTL_CONTROL_VERBS.has(w))) return true;
   for (let i = 0; i + 1 < positional.length; i++) {
     if (positional[i] === "schedule" && SCHEDULE_VERBS.has(positional[i + 1]!)) return true;
+    // Starting the assistant at login: the same system scheduler, installed by keryx.
+    if (positional[i] === "autostart" && positional[i - 1] === "assistant" && (positional[i + 1] === "on" || positional[i + 1] === "off")) return true;
     if (positional[i] === "trigger" && (positional[i + 1] === "schedule" || positional[i + 1] === "install")) return true;
     if (positional[i] === "trigger" && positional[i + 1] === "run" && rest.includes("--schedule")) return true;
   }

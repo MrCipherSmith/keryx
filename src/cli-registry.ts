@@ -460,6 +460,8 @@ export const USAGE_BODY = `Usage:
   keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]
                                                The operator assistant: a per-machine background process that
                                                hands the requests of opted-in sessions to you in its own Telegram topic
+  keryx assistant autostart on|off|status [--json]
+                                               Start the assistant at login and again after a failure (launchd, systemd)
   keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]
                                                Answer a pending request as you (a terminal or Keryx Desktop only)
   keryx assistant revoke <request-id> --reason "<why>"

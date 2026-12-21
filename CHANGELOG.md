@@ -15,6 +15,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Added
 
+- `keryx assistant autostart on|off|status`: the system (launchd on macOS, systemd on Linux) starts the assistant at login and again after a failure. The background assistant now writes a log, `assistant/assistant.log` in the keryx data folder; before, what it reported was lost.
 - `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (behind `KERYX_ASSISTANT_SERVICE=1`).
 
 ### Fixed
