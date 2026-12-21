@@ -476,7 +476,7 @@ export function shouldSkipTurnGuard(transcript: TurnGuardTranscript, facts: Turn
   );
 }
 
-export type TurnGuardContradictionKind = "unmentioned-failure" | "false-test-pass-claim";
+export type TurnGuardContradictionKind = "unmentioned-failure" | "false-test-pass-claim" | "unbacked-action-claim";
 
 export interface TurnGuardContradiction {
   readonly kind: TurnGuardContradictionKind;
@@ -498,6 +498,76 @@ const TEST_FAILURE_ACKNOWLEDGED_RE = /\b\d+\s+fail(?:ed|ing|ures?)?\b|\bpre-?exi
 function mentionsFailure(finalMessage: string, toolName: string): boolean {
   if (finalMessage.toLowerCase().includes(toolName.toLowerCase())) return true;
   return /\b(fail(?:s|ed|ure|ing)?|error(?:s|ed)?|could not|unable to|did not work|didn't work|broke|broken)\b/i.test(finalMessage);
+}
+
+/**
+ * `unbacked-action-claim`: the final message says, in first person past or
+ * perfect tense, that an action was performed ("I created", "I've pushed",
+ * "we ran", "I opened a PR"), yet no tool call in the turn is of a kind that
+ * could have performed it. English only — this module's other phrase tables
+ * (`INCOMPLETE_MARKERS`, `TEST_PASS_CLAIM_RE`) are English-only too, so
+ * Russian phrasing is not detected here.
+ *
+ * Deliberately conservative: a claim verb maps to a WIDE set of tool kinds
+ * (any shell tool backs every claim, since a command can write files, commit,
+ * push or open a PR), so only a claim with no plausible tool at all is
+ * raised. The reason names the matched verb only, never message text, so it
+ * adds nothing to the redaction or token budget `buildTurnGuardState` keeps.
+ */
+type ActionClaimKind = "write" | "shell" | "pr";
+
+const ACTION_CLAIM_PATTERNS: ReadonlyArray<{ readonly re: RegExp; readonly kind: ActionClaimKind }> = [
+  // Listed first: a sentence matching a PR claim is not also read as a plain write claim.
+  {
+    re: /\b(?:I|we)(?:\s+have|\s+had|['’]ve)?\s+(?:(?:just|already|also|now|successfully|then|finally)\s+)*(opened|raised|created)\s+(?:a|an|the)\s+(?:PR|pull\s+request)\b/i,
+    kind: "pr",
+  },
+  {
+    re: /\b(?:I|we)(?:\s+have|\s+had|['’]ve)?\s+(?:(?:just|already|also|now|successfully|then|finally)\s+)*(ran|executed|committed|pushed|installed)\b/i,
+    kind: "shell",
+  },
+  {
+    re: /\b(?:I|we)(?:\s+have|\s+had|['’]ve)?\s+(?:(?:just|already|also|now|successfully|then|finally)\s+)*(created|added|wrote|edited|updated|deleted|removed|modified)\b/i,
+    kind: "write",
+  },
+];
+
+/**
+ * A sentence that negates, conditions, plans or asks is not a claim that
+ * something WAS done: "did not", "didn't", "was not", "will", "going to",
+ * "would", "could", "should", "if", "plan to" — questions are skipped by the
+ * caller. Kept as its own constant so the negation tests can pin it.
+ */
+const ACTION_CLAIM_DISQUALIFIER_RE =
+  /\b(?:not|never|no|cannot|unable|will|would|could|should|might|may|can|if|unless|whether|going\s+to|plan(?:s|ning)?\s+to|want\s+to|need\s+to|about\s+to|let\s+me|next)\b|n['’]t\b|['’]ll\b|\bgonna\b/i;
+
+const GIT_TOOL_NAME_RE = /git|github|\bpr\b|pull_?request|commit|push/i;
+const MUTATING_TOOL_NAME_RE = /create|delete|remove|rename|move|save|put|add|update/i;
+
+function toolBacksActionClaim(kind: ActionClaimKind, toolName: string): boolean {
+  if (SHELL_TOOL_NAME_RE.test(toolName)) return true;
+  if (kind === "write") return WRITE_TOOL_NAME_RE.test(toolName) || MUTATING_TOOL_NAME_RE.test(toolName);
+  return GIT_TOOL_NAME_RE.test(toolName);
+}
+
+function detectUnbackedActionClaim(facts: TurnGuardFacts, finalMessage: string): TurnGuardContradiction | undefined {
+  const sentences = finalMessage
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((sentence) => sentence.trim())
+    .filter((sentence) => sentence.length > 0);
+  for (const sentence of sentences) {
+    if (sentence.endsWith("?") || ACTION_CLAIM_DISQUALIFIER_RE.test(sentence)) continue;
+    for (const { re, kind } of ACTION_CLAIM_PATTERNS) {
+      const match = re.exec(sentence);
+      if (match === null) continue;
+      if (facts.toolsCalled.some((name) => toolBacksActionClaim(kind, name))) return undefined;
+      return {
+        kind: "unbacked-action-claim",
+        reason: `the final message claims it "${(match[1] ?? "").toLowerCase()}" something, but no tool call this turn could have done that.`,
+      };
+    }
+  }
+  return undefined;
 }
 
 /**
@@ -532,7 +602,7 @@ export function detectTurnGuardContradiction(facts: TurnGuardFacts, finalMessage
       };
     }
   }
-  return undefined;
+  return detectUnbackedActionClaim(facts, finalMessage);
 }
 
 /** A plain, structural stand-in for `JevQuestion` (`type: "noul"`) — see the file header. */
