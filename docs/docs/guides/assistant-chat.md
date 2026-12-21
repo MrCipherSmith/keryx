@@ -182,7 +182,7 @@ If the agent process exits, the view shows the error and a **Restart** action th
 
 An approval from the assistant chat appears as a card above the chat's message box. It does not take focus: click a button, or move focus into the card, where Esc denies and Enter allows once. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
 
-A request from a project session reaches Telegram later than Desktop, because the model writes its suggested answer first. In the 0.6.11 release check this took 17 to 19 seconds. The chat's own questions and approvals are posted without that wait.
+A request from a project session reaches Telegram later than Desktop, because the model writes its suggested answer first. In the 0.7.0 release check this took 17 to 19 seconds. The chat's own questions and approvals are posted without that wait.
 
 - There is no deadline by default (`deadlineSeconds` 0): the request stays answerable in Telegram until you answer it there or in the chat, or the session settles it (a cancel, the end of the turn). If the session process dies, the assistant closes the request and takes the buttons away.
 - You can set a deadline with `keryx assistant config set deadlineSeconds <seconds>` (at most 3600; 0 removes it). When it runs out, the Telegram message shows "Expired" without buttons, and the chat card stays the only place to answer. The deadline never allows or denies anything.
@@ -254,6 +254,12 @@ The chat works without this process. You need it only to relay approvals to Tele
 **Send requests from app sessions to Telegram** is on by default. While the assistant runs with Telegram set up, a permission request or question from a project session in Keryx Desktop is also posted to the assistant's topic. The card in the app stays and the first answer wins.
 
 With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
+
+### Start it when Keryx Desktop opens
+
+Settings → Assistant → **Launch** has the switch **Start the assistant when Keryx Desktop opens** (off by default). With it on, opening the app runs the same start as the **Start** button. Nothing happens when the assistant already runs.
+
+To start the assistant at login without the app, use `keryx assistant autostart on` instead.
 
 ### Features
 
