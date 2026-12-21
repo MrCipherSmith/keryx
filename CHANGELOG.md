@@ -31,9 +31,9 @@ Before you update:
 
 ### Live check
 
-- Run by: <name>
-- Build: <keryx version and commit, Desktop version>
-- Result: <pass | fail: step N, what happened | skipped: why>
+- Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
+- Build: keryx 0.7.0 and Keryx Desktop 0.5.0, both built locally from 41f8b4742 for Apple Silicon, with the default settings
+- Result: pass, all five steps. In step 2 the Telegram buttons were gone before an old one could be pressed, so that refusal was not seen. Not checked: the signed universal app, Intel Macs, installing from npm or updating from an older version, the chat in the background on this build, a GitHub Copilot login, a Grok session running past its token's expiry, and the Team Hub changes on a deployed Hub. Known and small: a new approval card can cover the last message until you scroll.
 
 ### Added
 
