@@ -152,14 +152,18 @@ default, or exactly the --port list when you give one (applies to every --domain
 
 Gate (--gate): a command keryx runs before each model turn to find work, OUTSIDE the
 sandbox, as you, from an empty directory, with no shell (--gate-arg passes each argument
-verbatim; write --gate-arg=-x for one that starts with "-"). Its program, and every argument that is an absolute path to a file, are pinned
-and signed with the schedule: editing or swapping them refuses the run. Empty output skips
-the run ("skipped-no-work", no model call); each output line is a work item handed to the
-turn, and a "handled: <item>" line removes that item. Limits: --gate-timeout (default 600 s)
-and 64 KB of output. A network or credential failure (401/403, ECONNREFUSED, …) starts
-nothing; any other failure (exit code, timeout, output cap, a --gate-fail-on match) starts
-one full run at most once per --gate-fallback-minutes (default 60). A gate may not name a
-path inside this project.
+verbatim; write --gate-arg=-x for one that starts with "-"). Its program, and every file an
+argument names (/path, --flag=/path, -f/path), are pinned and signed with the schedule:
+editing or swapping them refuses the run, and so does a file that appears later at a path
+an argument names — a gate may not create or rewrite its argument files. An argument may
+not name a directory or device (/dev/null aside), a path inside this project, or a relative
+path with "..". Empty output skips the run ("skipped-no-work", no model call); each output
+line is a work item handed to the turn, and a "handled: <item>" line removes that item.
+Limits: --gate-timeout (default 600 s), 64 KB of output and 1 MB of stderr; a process the
+gate leaves behind never extends the wait. A network or credential failure (HTTP 401/403,
+ECONNREFUSED, …) starts nothing; any other failure (exit code, timeout, output cap, a
+--gate-fail-on match) starts one full run at most once per --gate-fallback-minutes
+(default 60).
 
 "add --digest" creates a GitHub and board digest instead of a free-form task. It reads open
 issues and PRs, reviews waiting for you and failed CI for each --repo (default

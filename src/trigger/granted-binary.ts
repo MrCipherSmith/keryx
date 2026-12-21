@@ -102,7 +102,8 @@ export function resolvesInsideProject(projectRoot: string, file: string): boolea
   return isInside(root, realOr(file)) || isInside(root, path.resolve(file));
 }
 
-function isInside(parent: string, child: string): boolean {
+/** True when `child` is `parent` or below it, compared on path boundaries (never as a text prefix). */
+export function isInside(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
