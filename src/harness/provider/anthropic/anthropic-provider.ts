@@ -14,8 +14,10 @@
 
 import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
-import { sentReasoningEffort, type ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import type { ModelCapabilityProfile, ReasoningWire } from "../../routing/model-capability";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
+import { budgetTokens, nativeReasoningProfile, planNativeEffort, profileWire, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import type {
@@ -44,6 +46,12 @@ export interface AnthropicProviderDeps {
   readonly fetch: typeof fetch;
   readonly grant?: AnthropicCapabilityGrant;
   readonly clock?: () => number;
+  /**
+   * The profile of a model on this provider (ADR-0001), which names the reasoning levels
+   * it takes and the wire that carries them. Absent, or answering nothing, the curated
+   * profile is used; a throw reads as no answer. The request never fails on it.
+   */
+  readonly reasoningProfile?: NativeReasoningProfileResolver;
   /**
    * Deadline (ms) for the first stream byte to arrive after the response
    * headers resolve. Guards a connection the API accepted but never started
@@ -122,39 +130,24 @@ const PROVIDER_ID = "anthropic";
 export type AnthropicModelFamily = "adaptive" | "budget";
 
 /**
- * `-4-5` generation marker (Haiku 4.5, Sonnet 4.5, Opus 4.5): these, plus any
- * `claude-3*`/`claude-2*` id, are the "budget" family (`thinking: { type:
- * "enabled", budget_tokens }`). Everything else — Opus 5, Sonnet 5, Fable,
- * Mythos, Opus 4.6/4.7/4.8, Sonnet 4.6, and any unrecognized future claude id
- * — defaults to "adaptive" (`thinking: { type: "adaptive" }` +
- * `output_config.effort`), matching the newer models' behavior of thinking
- * by default even when no reasoning effort was requested.
- */
-const BUDGET_FAMILY_PATTERN = /(^|\D)4-5(\D|$)/;
-/** Any Claude 3.x or 2.x generation id (`claude-3-5-sonnet-...`, `claude-2.1`, ...). */
-const OLD_GENERATION_PATTERN = /claude-[23](\D|$)/;
-/** Opus/Sonnet 4.6: adaptive family, but WITHOUT an `xhigh` effort level. */
-const NO_XHIGH_PATTERN = /(^|\D)4-6(\D|$)/;
-
-/**
- * Classify `modelId` into its thinking-request family. Pure and exported so
- * request-building logic and tests share one source of truth.
+ * The family of `modelId`: "budget" (`thinking: { type: "enabled", budget_tokens }`) when
+ * its profile names a budget wire (Haiku/Sonnet/Opus 4.5 and any `claude-3*`/`claude-2*`
+ * id by the curated rows), else "adaptive" (`thinking: { type: "adaptive" }` +
+ * `output_config.effort`), the default for any unrecognized claude id, since the newer
+ * models think by default even when no effort was requested. Answers from the curated
+ * profile, which is what an adapter built without a profile resolver uses.
  */
 export function anthropicModelFamily(modelId: string): AnthropicModelFamily {
-  const id = modelId.toLowerCase();
-  if (BUDGET_FAMILY_PATTERN.test(id) || OLD_GENERATION_PATTERN.test(id)) {
-    return "budget";
-  }
-  return "adaptive";
+  return profileWire(nativeReasoningProfile(PROVIDER_ID, modelId))?.kind === "budget" ? "budget" : "adaptive";
 }
 
 /**
- * Thinking tokens per reasoning effort level. On a "budget"-family model this is the
- * `budget_tokens` sent; on an "adaptive"-family model, which takes no budget, it is the
- * room added to `max_tokens` so the thinking does not eat the reply's own budget
- * ({@link adaptiveMaxTokens}). Retuning a figure changes both families.
+ * The room an adaptive-family model gets in `max_tokens` for its thinking, per effort
+ * level. An adaptive model takes no budget, so the profile holds no figure for it: this
+ * is the adapter's own, and the figure for a level outside the table. A budget-family
+ * model takes its `budget_tokens` from the profile's wire instead.
  */
-const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
+const ADAPTIVE_ROOM_TOKENS: Readonly<Partial<Record<ReasoningEffortLevel, number>>> = {
   low: 2048,
   medium: 4096,
   high: 8192,
@@ -163,10 +156,10 @@ const BUDGET_TOKENS_BY_EFFORT: Record<string, number> = {
 };
 
 /**
- * The figure for an effort string outside the documented set, and the room an
- * adaptive-family model gets when no effort was requested (it thinks by default).
+ * The room for a level outside the table, and the room an adaptive-family model gets
+ * when no effort was requested (it thinks by default).
  */
-const DEFAULT_BUDGET_TOKENS = BUDGET_TOKENS_BY_EFFORT.medium!;
+const DEFAULT_ROOM_TOKENS = ADAPTIVE_ROOM_TOKENS.medium!;
 
 /**
  * At or below this a caller is bounding a short reply (a classifier asking for 16 tokens,
@@ -203,41 +196,22 @@ interface ThinkingRequestParams {
   maxTokens: number;
 }
 
-/**
- * Anthropic has no "minimal" effort level (flow 268 T16): the nearest level
- * it DOES support is "low", so a caller-requested "minimal" is clamped up
- * before either family's mapping runs. Every other level ("low" through
- * "max") is Anthropic's own documented vocabulary and passes through
- * unclamped here — `xhigh`'s own further per-model clamp (Opus/Sonnet 4.6
- * have no `xhigh`) stays a SEPARATE, later step (see `NO_XHIGH_PATTERN`
- * below), not folded into this one.
- */
-function clampAnthropicEffort<T extends string>(effort: T): T | "low" {
-  return effort === "minimal" ? "low" : effort;
+/** The path a budget wire must name for this adapter to build its `thinking.budget_tokens`. */
+const BUDGET_WIRE_PATH = "thinking.budget_tokens";
+
+/** True when this adapter can build the wire for `level`: the adaptive shape, or a budget with a figure for it. */
+function canBuildThinkingWire(wire: ReasoningWire, level: ReasoningEffortLevel): boolean {
+  if (wire.kind === "adaptive") return true;
+  return wire.kind === "budget" && wire.path === BUDGET_WIRE_PATH && budgetTokens(wire, level) !== undefined;
 }
 
 /**
- * The effort level this adapter maps `effort` to for `modelId` before turning it into
- * a `thinking` shape: "minimal" goes up to "low" ({@link clampAnthropicEffort}), and an
- * adaptive-family Opus/Sonnet 4.6 has no `xhigh`, so it gets "high". Exported so the
- * request builder and `reasoningEffortSent` share one clamp.
+ * What this adapter sends for `requested` on `modelId` (flow 550, ADR-0001 P4): the plan
+ * {@link planNativeEffort} makes from the model's profile, which the request builder
+ * follows too. `resolve` is the dependency's profile resolver; absent, the curated one.
  */
-export function anthropicReasoningEffortLevel<T extends string>(modelId: string, effort: T): T | "low" | "high" {
-  const clamped = clampAnthropicEffort(effort);
-  return anthropicModelFamily(modelId) === "adaptive" && clamped === "xhigh" && NO_XHIGH_PATTERN.test(modelId.toLowerCase()) ? "high" : clamped;
-}
-
-/** The levels this adapter sends for `modelId`, lowest first (see {@link anthropicReasoningEffortLevel}). */
-function anthropicAcceptedEfforts(modelId: string): readonly ReasoningEffortLevel[] {
-  return anthropicModelFamily(modelId) === "adaptive" && NO_XHIGH_PATTERN.test(modelId.toLowerCase())
-    ? ["low", "medium", "high", "max"]
-    : ["low", "medium", "high", "xhigh", "max"];
-}
-
-/** What this adapter sends for `requested` on `modelId` (flow 550): nothing for `off`, else {@link anthropicReasoningEffortLevel}'s level. */
-export function anthropicReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
-  if (requested === "off") return { kind: "not-sent", reason: "off" };
-  return sentReasoningEffort(requested, anthropicReasoningEffortLevel(modelId, requested), anthropicAcceptedEfforts(modelId));
+export function anthropicReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel, resolve?: NativeReasoningProfileResolver): ReasoningEffortSupport {
+  return planNativeEffort(nativeReasoningProfile(PROVIDER_ID, modelId, resolve), requested, canBuildThinkingWire).support;
 }
 
 /**
@@ -249,38 +223,38 @@ export function anthropicReasoningEffortSent(modelId: string, requested: Reasoni
  * request gets room for it ({@link adaptiveMaxTokens}) in both cases.
  */
 function buildThinkingParams(
-  modelId: string,
+  profile: ModelCapabilityProfile,
   effort: string | undefined,
   maxOutputTokens: number,
 ): ThinkingRequestParams {
-  const family = anthropicModelFamily(modelId);
-  if (effort === undefined || effort === "off") {
+  const plan = planNativeEffort(profile, effort, canBuildThinkingWire);
+  const { level, wire } = plan;
+  if (level === undefined || wire === undefined) {
     // An adaptive-family model thinks even when nobody asked it to, and that thinking is
     // charged to `max_tokens`. Without room for it a long step (a multi-file patch) is cut
     // off before its tool call. The budget family does not think unasked: no room needed.
-    return { maxTokens: family === "adaptive" ? adaptiveMaxTokens(maxOutputTokens, DEFAULT_BUDGET_TOKENS) : maxOutputTokens };
+    return { maxTokens: profileWire(profile)?.kind === "adaptive" ? adaptiveMaxTokens(maxOutputTokens, DEFAULT_ROOM_TOKENS) : maxOutputTokens };
   }
-  const resolvedEffort = anthropicReasoningEffortLevel(modelId, effort);
-  if (family === "adaptive") {
+  if (wire.kind === "adaptive") {
     return {
       // "summarized" display is REQUIRED: these models default to "omitted",
       // which arrives with an EMPTY thinking text (the round is still valid
       // and replayed, but the user sees nothing).
       thinking: { type: "adaptive", display: "summarized" },
-      outputConfig: { effort: resolvedEffort },
+      outputConfig: { effort: level },
       // Adaptive thinking has no budget of its own: it is charged to `max_tokens`. Reserve
-      // the same room the budget family gets for this effort, so the requested output
-      // budget is still there for the reply once the thinking is done. Bounded: see
-      // `adaptiveMaxTokens`.
-      maxTokens: adaptiveMaxTokens(maxOutputTokens, BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS),
+      // the room for this effort, so the requested output budget is still there for the
+      // reply once the thinking is done. Bounded: see `adaptiveMaxTokens`.
+      maxTokens: adaptiveMaxTokens(maxOutputTokens, ADAPTIVE_ROOM_TOKENS[level] ?? DEFAULT_ROOM_TOKENS),
     };
   }
-  const budgetTokens = BUDGET_TOKENS_BY_EFFORT[resolvedEffort] ?? DEFAULT_BUDGET_TOKENS;
+  // `canBuildThinkingWire` let only a budget wire with a figure for this level through.
+  const budget = wire.kind === "budget" ? budgetTokens(wire, level) ?? DEFAULT_ROOM_TOKENS : DEFAULT_ROOM_TOKENS;
   return {
-    thinking: { type: "enabled", budget_tokens: budgetTokens },
+    thinking: { type: "enabled", budget_tokens: budget },
     // budget_tokens must be < max_tokens; raise max_tokens to make room for
     // both the thinking budget and the requested output budget.
-    maxTokens: budgetTokens + maxOutputTokens,
+    maxTokens: budget + maxOutputTokens,
   };
 }
 
@@ -644,7 +618,7 @@ export class AnthropicProvider implements ProviderPort {
 
   /** See {@link anthropicReasoningEffortSent}: the level `stream`'s `thinking` shape is built from. */
   reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
-    return anthropicReasoningEffortSent(modelId, requested);
+    return anthropicReasoningEffortSent(modelId, requested, this.deps.reasoningProfile);
   }
 
   describe(): ProviderDescription {
@@ -735,7 +709,7 @@ export class AnthropicProvider implements ProviderPort {
     // newer models — this adapter never sends them at all, so no gating is
     // needed here.
     const thinkingParams = buildThinkingParams(
-      request.modelId,
+      nativeReasoningProfile(PROVIDER_ID, request.modelId, this.deps.reasoningProfile),
       request.options?.reasoning,
       request.budget.maxOutputTokens,
     );

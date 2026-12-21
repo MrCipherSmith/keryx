@@ -1,5 +1,6 @@
 import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import type { NativeReasoningProfileResolver } from "../native-reasoning";
 import { OpenAiProvider, openAiReasoningEffortSent } from "../openai/openai-provider";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../types";
 
@@ -9,6 +10,8 @@ export type OpenAiCodexAuthorize = (signal?: AbortSignal, forceRefresh?: boolean
 export interface OpenAiCodexProviderDeps {
   fetch: typeof fetch;
   authorize?: OpenAiCodexAuthorize;
+  /** The profile of a model on this provider (ADR-0001); see `OpenAiProviderDeps.reasoningProfile`. */
+  reasoningProfile?: NativeReasoningProfileResolver;
 }
 
 const LOGIN_HINT = "Run `keryx auth login openai-codex`.";
@@ -23,8 +26,8 @@ export class OpenAiCodexProvider implements ProviderPort {
   }
 
   /** The Responses serializer builds this request too, so it sends what {@link openAiReasoningEffortSent} says. */
-  reasoningEffortSent(_modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
-    return openAiReasoningEffortSent(requested);
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return openAiReasoningEffortSent("openai-codex", modelId, requested, this.deps.reasoningProfile);
   }
 
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
@@ -66,6 +69,7 @@ export class OpenAiCodexProvider implements ProviderPort {
         fetch: this.deps.fetch,
         grant: { network: true, apiKey: grant.access },
         codex: { accountId: grant.accountId },
+        ...(this.deps.reasoningProfile === undefined ? {} : { reasoningProfile: this.deps.reasoningProfile }),
       });
       let emitted = false;
       let retry = false;

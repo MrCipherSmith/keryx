@@ -163,13 +163,28 @@ describe("native adapters name the levels they accept (the report's `accepted`)"
   });
 });
 
-describe("native adapters report their own clamp, not the profile's (review F-001 architecture / F-003 logic)", () => {
-  const native: { name: string; providerId: string; modelId: string; env: Record<string, string>; onWire: (body: Record<string, unknown>) => unknown }[] = [
+// ADR-0001 P4 (flow 563): a native adapter takes its level from the model's profile, so an
+// operator's `reasoning.levels` changes the body and the report, and the two agree. (P3 pinned
+// the opposite while the adapters still held their own tables.)
+describe("native adapters follow the profile's levels (ADR-0001 P4)", () => {
+  const native: {
+    name: string;
+    providerId: string;
+    modelId: string;
+    env: Record<string, string>;
+    written: ReasoningEffortLevel[];
+    before: unknown[];
+    after: unknown[];
+    onWire: (body: Record<string, unknown>) => unknown;
+  }[] = [
     {
       name: "anthropic adaptive",
       providerId: "anthropic",
       modelId: "claude-opus-4-7",
       env: { ANTHROPIC_API_KEY: "test-placeholder" },
+      written: ["low", "high"],
+      before: ["low", "medium", "xhigh", "max"],
+      after: ["low", "low", "high", "high"],
       onWire: (b) => (b.output_config as Record<string, unknown> | undefined)?.effort,
     },
     {
@@ -177,6 +192,9 @@ describe("native adapters report their own clamp, not the profile's (review F-00
       providerId: "anthropic",
       modelId: "claude-sonnet-4-6",
       env: { ANTHROPIC_API_KEY: "test-placeholder" },
+      written: ["low", "high"],
+      before: ["low", "medium", "high", "max"],
+      after: ["low", "low", "high", "high"],
       onWire: (b) => (b.output_config as Record<string, unknown> | undefined)?.effort,
     },
     {
@@ -184,6 +202,9 @@ describe("native adapters report their own clamp, not the profile's (review F-00
       providerId: "openai",
       modelId: "gpt-5.2",
       env: { OPENAI_API_KEY: "test-placeholder" },
+      written: ["low", "high"],
+      before: ["minimal", "medium", "high", "high"],
+      after: ["low", "low", "high", "high"],
       onWire: (b) => (b.reasoning as Record<string, unknown> | undefined)?.effort,
     },
     {
@@ -191,23 +212,30 @@ describe("native adapters report their own clamp, not the profile's (review F-00
       providerId: "gemini",
       modelId: "gemini-3-pro",
       env: { GEMINI_API_KEY: "test-placeholder" },
+      written: ["low", "medium", "high"],
+      before: ["low", "high", "high", "high"],
+      after: ["low", "medium", "high", "high"],
       onWire: (b) => ((b.generationConfig as Record<string, unknown> | undefined)?.thinkingConfig as Record<string, unknown> | undefined)?.thinkingLevel,
     },
   ];
-  for (const { name, providerId, modelId, env, onWire } of native) {
-    test(`${name}: an operator levels write changes neither the body nor the report`, async () => {
+  for (const { name, providerId, modelId, env, written, before: expectedBefore, after: expectedAfter, onWire } of native) {
+    test(`${name}: an operator levels write changes the body and the report together`, async () => {
       const dir = configDir();
       const levels: ReasoningEffortLevel[] = ["minimal", "medium", "xhigh", "max"];
       const before = capturing(providerId, modelId, { configDir: dir, env });
       for (const level of levels) await send(before.provider, providerId, modelId, level);
       const reportBefore = levels.map((level) => before.provider.reasoningEffortSent?.(modelId, level));
-      await setModelCapabilityField(providerId, modelId, { path: "reasoning.levels", value: ["low", "high"] }, dir);
+      await setModelCapabilityField(providerId, modelId, { path: "reasoning.levels", value: written }, dir);
+      // The provider built before the write follows the store; so does one built after.
+      for (const level of levels) await send(before.provider, providerId, modelId, level);
       const after = capturing(providerId, modelId, { configDir: dir, env });
       for (const level of levels) await send(after.provider, providerId, modelId, level);
       const reportAfter = levels.map((level) => after.provider.reasoningEffortSent?.(modelId, level));
-      expect(after.bodies.map(onWire)).toEqual(before.bodies.map(onWire));
-      expect(reportAfter).toEqual(reportBefore);
-      expect(reportAfter.map(levelOf) as unknown[]).toEqual(after.bodies.map(onWire));
+      expect(before.bodies.slice(0, 4).map(onWire)).toEqual(expectedBefore);
+      expect(reportBefore.map(levelOf) as unknown[]).toEqual(expectedBefore);
+      expect(after.bodies.map(onWire)).toEqual(expectedAfter);
+      expect(before.bodies.slice(4).map(onWire)).toEqual(expectedAfter);
+      expect(reportAfter.map(levelOf) as unknown[]).toEqual(expectedAfter);
       expect(after.provider.reasoningEffortSent?.(modelId, "off")).toEqual({ kind: "not-sent", reason: "off" });
     });
   }
