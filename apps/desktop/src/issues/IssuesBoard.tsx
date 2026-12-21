@@ -1,5 +1,6 @@
 import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
+import { useToast } from "../components/Toasts";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayReason, issueKey, issueViewerKey, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
@@ -227,6 +228,8 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
     finally { activeWork.current = false; if (alive.current) setWorking(null); }
   };
   const project = snapshot?.project;
+  const toast = useToast();
+  const moveRef = useRef<(row: Row, destination: string | null) => Promise<void>>(async () => {});
   async function move(row: Row, destination: string | null) {
     if (readOnly || !snapshot || !project?.canWrite || !project.fieldId || !row.itemId || activeMove.current || destination === row.optionId) return;
     activeMove.current = true; setMoving(row.itemId); setNotice("");
@@ -241,6 +244,12 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
       }
       const option = project.options.find(value => value.id === result.optionId)?.name ?? "No status";
       setNotice(result.outcome === "conflict" ? "Another update changed this item to " + option + "." : "Project Status: " + option);
+      if (result.outcome !== "conflict") {
+        // Undo goes back through this same function, from the state the move produced.
+        const moved: Row = { ...row, optionId: result.optionId };
+        const previous = row.optionId ?? null;
+        toast({ level: "info", title: "Moved to " + option, body: row.issue.title, action: { label: "Undo", run: () => void moveRef.current(moved, previous) } });
+      }
       setSnapshot(current => current && current.project?.id === project.id ? {
         ...current, rows: current.rows.map(r => r.itemId === result.itemId ? { ...r, optionId: result.optionId } : r),
       } : current);
@@ -251,6 +260,8 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
       else { setNotice(message); void load(); }
     } finally { activeMove.current = false; if (alive.current) setMoving(null); }
   }
+
+  moveRef.current = move;
 
   /** The issue's work row and actions, each with visible text on the card, the list row and the panel alike. */
   function workActions(row: Row) {
