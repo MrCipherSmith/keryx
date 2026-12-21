@@ -38,10 +38,15 @@ export function checkName(raw: string): NameCheck {
   return { ok: true, name };
 }
 
-/** `checkName` for a service topic of the hub. The assistant's topic is named `<host> assistant`: that form is its own. */
+/** The form of the assistant's own topic, `<host> assistant`. */
+export function isAssistantTopicName(name: string): boolean {
+  return nameKey(name).endsWith(" assistant");
+}
+
+/** `checkName` for a service topic of the hub: the assistant's form is refused. */
 export function checkServiceTopicName(raw: string): NameCheck {
   const checked = checkName(raw);
-  if (checked.ok && nameKey(checked.name).endsWith(" assistant")) {
+  if (checked.ok && isAssistantTopicName(checked.name)) {
     return { ok: false, reason: 'names ending in " assistant" are the assistant\'s' };
   }
   return checked;

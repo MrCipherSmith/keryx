@@ -25,7 +25,8 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { ServiceTopics } from "../remote/service-topics";
+import { isAssistantTopicName } from "../remote/naming";
+import { type ServiceTopicRecord, ServiceTopics } from "../remote/service-topics";
 import { assistantDirPath, assistantTopicsPath, ensureAssistantDir } from "./paths";
 import { type BotApi, isBotApiError, type InlineKeyboard } from "../remote/types";
 import { type DrivenSession, forgetSessionTopic, readSessionTopic, saveSessionTopic, sessionTopicName } from "./session-topics";
@@ -47,7 +48,7 @@ export function isTopicGone(error: unknown): boolean {
 
 type TopicOwner = Pick<AssistantTelegramConfig, "chatId" | "topicName">;
 
-/** The assistant's own store. The first call on a machine moves the topic's record over from the hub's file. */
+/** The assistant's own store. The first call on a machine moves the assistant's records over from the hub's file. */
 function openStore(dir: string | undefined, telegram: TopicOwner): ServiceTopics {
   const file = assistantTopicsPath(dir);
   const store = new ServiceTopics({ file });
@@ -58,24 +59,37 @@ function openStore(dir: string | undefined, telegram: TopicOwner): ServiceTopics
   ensureAssistantDir(dir);
   const hub = new ServiceTopics(dir === undefined ? {} : { dir });
   hub.load();
-  const moved = hub.get(telegram.topicName, telegram.chatId);
+  // The configured name, and every name of the default form: only the assistant ever used that form.
+  const own = hub.get(telegram.topicName, telegram.chatId);
+  const moved = hub.records().filter((record) => record.chatId === telegram.chatId && (record === own || isAssistantTopicName(record.name)));
   // Own copy first: a crash between the two writes leaves a leftover in the hub's file, never a lost topic.
-  if (moved === undefined) store.save();
-  else {
-    store.put(moved);
-    hub.remove(moved.name);
-  }
+  store.save();
+  for (const record of moved) store.put(record);
+  for (const record of moved) hub.remove(record.name);
   return store;
+}
+
+/**
+ * This machine's topic in the store. A default name follows the machine's name, which changes with the network it is
+ * on (`MacBookPro.lan`, `MacBook-Pro.local`); the store is this machine's alone, so a topic it holds under another
+ * default name is still its topic, and no second one is created.
+ */
+function findTopic(store: ServiceTopics, telegram: TopicOwner): ServiceTopicRecord | undefined {
+  const exact = store.get(telegram.topicName, telegram.chatId);
+  if (exact !== undefined || !isAssistantTopicName(telegram.topicName)) return exact;
+  return store.records().filter((record) => record.chatId === telegram.chatId && isAssistantTopicName(record.name)).at(-1);
 }
 
 /** The stored topic id, read from disk now. Never cached. */
 export function readAssistantTopicId(dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): number | undefined {
-  return openStore(dir, telegram).get(telegram.topicName, telegram.chatId)?.threadId;
+  return findTopic(openStore(dir, telegram), telegram)?.threadId;
 }
 
 /** Drop the stored id so the next send creates the topic again. */
 export function forgetAssistantTopic(dir: string | undefined, telegram: Pick<AssistantTelegramConfig, "chatId" | "topicName">): void {
-  openStore(dir, telegram).remove(telegram.topicName);
+  const store = openStore(dir, telegram);
+  const record = findTopic(store, telegram);
+  if (record !== undefined) store.remove(record.name);
 }
 
 /** The message pinned at the top of the machine topic when it is created. */
