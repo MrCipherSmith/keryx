@@ -11,13 +11,58 @@
   "title": "Model capability profile P4: reasoning replay and cache routing",
   "status": "in-progress",
   "createdAt": "2026-12-21T11:36:04.166Z",
-  "updatedAt": "2026-12-21T12:48:47.312Z",
+  "updatedAt": "2026-12-21T13:13:07.887Z",
   "source": {
     "type": "description",
     "ref": null
   },
   "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
-  "acConfirmed": {},
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-21T13:13:04.354Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC2": {
+      "at": "2026-12-21T13:13:04.719Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC3": {
+      "at": "2026-12-21T13:13:05.074Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC4": {
+      "at": "2026-12-21T13:13:05.415Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC5": {
+      "at": "2026-12-21T13:13:05.764Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC7": {
+      "at": "2026-12-21T13:13:06.121Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC8": {
+      "at": "2026-12-21T13:13:06.477Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC6": {
+      "at": "2026-12-21T13:13:06.837Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21). Byte identity without an override is pinned by a baseline recorded from the old code; the review reran it on main. The unit tests of the removed anthropicModelFamily helper went with it"
+    },
+    "AC9": {
+      "at": "2026-12-21T13:13:07.191Z",
+      "note": "check:static exit 0, tsc clean, verify-native-coverage --check exit 0 (2026-12-21); pins rewritten after the merge of main"
+    },
+    "AC10": {
+      "at": "2026-12-21T13:13:07.535Z",
+      "note": "ADR rollout, scope as built, P6 table, sources file and CHANGELOG updated; what was not checked live is named"
+    },
+    "AC11": {
+      "at": "2026-12-21T13:13:07.887Z",
+      "note": "OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key"
+    }
+  },
   "pr": {
     "url": null
   },
@@ -91,8 +136,14 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T13:13:03.992Z",
+            "outcome": "started",
+            "detail": "Three independent reviewers (logic, architecture, tests) on 52647de3e: 0 blockers, 3 majors confirmed and fixed (budget figure of a level without one, proven cache key dropped on a strict gateway, describe forwarded by hand and untested in six wrappers), one major answered by the vendor docs with AC2 reworded, minors fixed"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -136,18 +187,25 @@
       "id": "T7",
       "title": "Integrate, live check, docs",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T6"
       ],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T13:13:03.311Z",
+            "outcome": "started",
+            "detail": "Live check 2026-12-21: OpenRouter openai/gpt-oss-20b 4-round tool loop sent reasoning_details and session_id back, all 200; DeepSeek deepseek-flash and grok-4.7 with reasoning_effort low, tool loops all 200. DeepSeek also answered 200 to tool requests without reasoning_content, against its page. Not checked: Moonshot, Z.AI, Cerebras, MiniMax (no key), signed Claude reasoning through OpenRouter (HTTP 402, no balance)"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -213,6 +271,76 @@
       "at": "2026-12-21T12:48:47.312Z",
       "event": "ac-updated",
       "detail": "AC4: \"When the profile names a `cache.keyTransport`, the compat engine sends the session's cache key there (body field, header, or both), cut to 64 characters; without a transport, without a session key, or with `quirks.rejectsUnknownFields` the body carries none. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" -> \"When the profile names a `cache.keyTransport`, the compat engine sends the session cache key there (body field, header, or both), cut to 64 characters; without a transport or without a session key the request carries none. A gateway that rejects unknown fields still gets the key, because a transport is known only from its page, a probe or the operator. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" (Review finding L-2: the probe can prove the key accepted and unknown fields rejected on the same gateway; the old rule then dropped a proven key)"
+    },
+    {
+      "at": "2026-12-21T13:13:03.311Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — Live check 2026-12-21: OpenRouter openai/gpt-oss-20b 4-round tool loop sent reasoning_details and session_id back, all 200; DeepSeek deepseek-flash and grok-4.7 with reasoning_effort low, tool loops all 200. DeepSeek also answered 200 to tool requests without reasoning_content, against its page. Not checked: Moonshot, Z.AI, Cerebras, MiniMax (no key), signed Claude reasoning through OpenRouter (HTTP 402, no balance)"
+    },
+    {
+      "at": "2026-12-21T13:13:03.655Z",
+      "event": "task-done",
+      "detail": "T7: Integrate, live check, docs"
+    },
+    {
+      "at": "2026-12-21T13:13:03.992Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 1) — Three independent reviewers (logic, architecture, tests) on 52647de3e: 0 blockers, 3 majors confirmed and fixed (budget figure of a level without one, proven cache key dropped on a strict gateway, describe forwarded by hand and untested in six wrappers), one major answered by the vendor docs with AC2 reworded, minors fixed"
+    },
+    {
+      "at": "2026-12-21T13:13:04.354Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:04.719Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.074Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.415Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.764Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.121Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.477Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.837Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21). Byte identity without an override is pinned by a baseline recorded from the old code; the review reran it on main. The unit tests of the removed anthropicModelFamily helper went with it (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.191Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: check:static exit 0, tsc clean, verify-native-coverage --check exit 0 (2026-12-21); pins rewritten after the merge of main (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.536Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: ADR rollout, scope as built, P6 table, sources file and CHANGELOG updated; what was not checked live is named (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.887Z",
+      "event": "ac-confirmed",
+      "detail": "AC11: OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
     }
   ],
   "acKinds": {
@@ -258,5 +386,128 @@
     "AC11": {
       "kind": "judged"
     }
-  }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-21T13:13:04.354Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:04.719Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.074Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.415Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.764Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.121Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.477Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.837Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.191Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.535Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.887Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC11",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    }
+  ]
 }
