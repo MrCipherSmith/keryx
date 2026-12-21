@@ -22,9 +22,14 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
     if (suffix === "reauthorize") {
       const request = control("QueueReauthorize", input);
       if (q.item.state !== "suspended" || q.item.operationId !== request.originalOperationId) fail(409, "stale-version", "Only exact suspended item can be reauthorized");
+      // A misfiled item (review r5 root B) holds no request of its own kind to authorize again; it can only be removed (review r6 root F).
+      if (misfiledQueueRow(q)) fail(409, "invalid-arguments", "A misfiled queue item cannot be reauthorized; remove it");
       version(row.record.config.configVersion, request.expectedConfigVersion);
     } else {
-      if (q.item.state !== "queued" || q.admissionCommandId) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
+      // Review r6 root F: a suspended misfiled item is removable, the only way out of the fence it holds. The same definition the machine
+      // applies (the item's kind does not match its stored request), read from this row, never from a flag the machine sent.
+      const removableMisfiled = method === "DELETE" && q.item.state === "suspended" && misfiledQueueRow(q);
+      if (!removableMisfiled && (q.item.state !== "queued" || q.admissionCommandId)) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
       // A misfiled item (review r5 root B) holds no literal message to edit: it can only be removed.
       if (method === "PATCH" && (q.item.kind !== "message" || misfiledQueueRow(q))) fail(409, "invalid-arguments", "Only literal queued messages may be edited");
     }

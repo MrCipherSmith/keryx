@@ -25,24 +25,13 @@ import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCom
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
-import { isOwnedControlCommand } from '../../remote-control/owned-controls';
+import { knownRefusal } from '../../session/refusal';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
 const hasControlCharacter = (value: string): boolean => Array.from(value).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
 /** New work a full ledger refuses first: a turn, a run-scoped command, a queued message or a new/forked session. Controls of admitted work never are. */
 const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): boolean => frame.type === 'command' ? frame.payload.kind === 'start-turn'
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
-/**
- * The receipt code of a host refusal. A busy refusal precedes every handler effect, and an owned control is authorized before
- * its effect, so both are known non-applications Hub may settle; every other refusal stays recovery-required.
- */
-const knownRefusal = (command: SessionCommand, receipt: SessionHostReceipt): FrameOf<'session-command-receipt'>['payload']['errorCode'] => {
-    if (receipt.status !== 'rejected' || !('errorCode' in receipt))
-        return 'recovery-required';
-    if (receipt.errorCode === 'busy')
-        return 'session-busy';
-    return command.kind === 'invoke-command' && isOwnedControlCommand(command.body.commandName) && receipt.errorCode === 'forbidden' ? 'scope-denied' : 'recovery-required';
-};
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;

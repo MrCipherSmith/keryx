@@ -208,8 +208,9 @@ test('review r5 root B: a config item queued from a reasoning command is listed,
   release();
   await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle');
   await wait(async()=>hubSessionPending(h.hub().dataDir,s.sessionId),v=>v===false);
-  // Idle with the item at the head: the Hub never delivers it as a config change, and it fences the queue.
-  await Bun.sleep(800);
+  // Idle with the item at the head: the Hub never delivers it as a config change, and it fences the queue. A delivery is written with the
+  // idle projection the waits above observed (same transaction), so its command row and pending slot exist by now; no sleep is needed.
+  expect(hubSessionPending(h.hub().dataDir,s.sessionId)).toBe(false);
   expect((await h.hubCommands()).filter(c=>c.envelope.kind==='change-config')).toEqual([]);
   expect(await states(s)).toEqual([['config','queued']]);
   expect((await s.read()).config).toMatchObject({configVersion:1,reasoningEffort:'none'});

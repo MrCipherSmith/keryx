@@ -27,16 +27,16 @@ import { lifecycleCommands, lifecycleMutationCommands, type SessionLifecycleInpu
 import { createSessionUserQuestions } from "./user-questions";
 import { createNativeQuestionJournal } from "./question-journal";
 import { hiddenInCard } from "../lib/card-safe";
+import { refusalErrorCode } from "./refusal";
 import { createSessionApprovalService, type SessionApprovalQuestion, type SessionApprovalOutcome } from "./question-service";
 import type { NativeCheckObservation, NativeTurnObservation, NativeTurnObservationPayload, QueuedAdmissionAuthority, SessionHostOptions, SessionHostOperation, SessionHostPort, SessionHostReceipt, SessionOwnedResource, SessionPageQuery } from "./host-types";
 export type * from "./host-types";
 /**
- * The error code of a command lowered to a config change. A busy refusal precedes every effect, so it keeps its own code, which the
- * bridge reports as a known non-application the Hub settles. Reported as `forbidden`, the bridge answered recovery-required and the
- * Hub's session kept its pending operation, refusing every later mutation as busy (review r5 verifier observation).
+ * The error code of a command lowered to a config change: the mapping opReceipt uses for every refusal (refusalErrorCode), so the panel
+ * reads one set of codes. Whether the bridge settles Hub's pending operation on it is knownRefusal's decision (refusal.ts).
  */
 const loweredCommandErrorCode = (receipt: Control["ConfigReceipt"]): Control["CommandOutcome"]["errorCode"] =>
-  receipt.status !== "rejected" ? null : receipt.reason === "busy" ? "busy" : "forbidden";
+  receipt.status !== "rejected" ? null : refusalErrorCode(receipt.reason);
 
 export class SessionHostError extends Error { constructor(readonly code: string, options?: ErrorOptions) { super(code, options); this.name = "SessionHostError"; } }
 function checked<K extends keyof Control>(name: K, value: unknown): Control[K] {
@@ -333,7 +333,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (operation.kind === "command" || operation.kind === "confirm-command" || operation.kind === "cancel") return checked("CommandOutcome", { operationId: operation.operationId,
       sessionId: record.sessionId, commandName: operation.kind === "command" ? operation.request.commandName : operation.kind === "cancel" ? "interrupt" : "confirmation",
       status, sessionVersion: record.version, result: status === "applied" && operation.kind === "cancel" ? { status: "stopped" } : null, confirmationId: null,
-      errorCode: status === "applied" ? null : reason === "busy" ? "busy" : reason === "stale-version" || reason === "policy-changed" ? "policy-changed" : "forbidden", confirmation: null, runId: null, turnId: null });
+      errorCode: status === "applied" ? null : refusalErrorCode(reason), confirmation: null, runId: null, turnId: null });
     if (operation.kind === "config") return checked("ConfigReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       sessionVersion: record.version, status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null,
       reason: ["busy", "stale-version", "policy-changed"].includes(reason) ? reason : "policy-changed", confirmation: null });
@@ -720,12 +720,17 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if (request.busyPolicy === "queue-at-idle") { status = "queued"; queuedItem = addQueue(operation, "config", null, null); record.version++; }
       else { status = "rejected"; reason = "busy"; }
     } else {
-      if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
-      const inheritedRestriction = restriction();
-      const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
-        commit: () => { record.config = config; if (choosesReasoning) reasoningChosen = true; } });
-      if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
-      else { record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal }); }
+      // The level is validated before the manual model is committed, so every refusal of this function precedes an effect: the
+      // bridge reports a rejected ConfigReceipt as a known non-application (refusal.ts), which commitManualModel would make false.
+      const wantedEffort = config.reasoningEffort === "none" ? "off" : config.reasoningEffort;
+      const commitLevel = () => { record.config = config; if (choosesReasoning) reasoningChosen = true; };
+      if (!executeReasoningCommand(wantedEffort, { current: record.config.reasoningEffort, commit: () => {} }).ok) { status = "rejected"; reason = "policy-changed"; }
+      else {
+        if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
+        const inheritedRestriction = restriction();
+        executeReasoningCommand(wantedEffort, { current: record.config.reasoningEffort, commit: commitLevel });
+        record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal });
+      }
     }
     let confirmation: Control["CommandConfirmationRequest"] | null = null;
     if (status === "confirmation-required") {
@@ -760,6 +765,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     emit({ kind: "session-state", session: structuredClone(record) });
     return receipt;
   };
+  /**
+   * Review r5 root B / r6 root F: whether a queue item's kind does not match the request it was queued from. A lowered `reasoning`, `model`
+   * or routing command that waited for the idle boundary became a config item whose operation is a CommandInvoke; Hub projects it with that
+   * request (queue-request.ts misfiledQueueRow); the host knows the command by its name, so both sides call the same item misfiled.
+   */
+  const misfiledItem = (item: Control["QueueItem"]): boolean => item.kind === "config" && configCommandNameOf(item.operationId) !== undefined;
   const addQueue = (operation: SessionHostOperation, kind: Control["QueueItem"]["kind"], text: string | null, commandName: string | null) => {
     if (pendingQueueCount() >= LIMITS.pendingSessionItems) throw new SessionHostError("queue-full");
     const item = checked("QueueItem", { queueItemId: randomUUID(), version: 1, kind, operationId: operation.operationId, state: "queued", position: queueItems.length,
@@ -1129,8 +1140,13 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         if (item.kind !== "message" || item.state !== "queued") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
         item.text = operation.request.text; item.version++;
       } else if (operation.kind === "remove-queue") {
-        checked("QueueRemove", request); if (item.state !== "queued") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+        checked("QueueRemove", request);
+        // Review r6 root F: a suspended item is reauthorized, not removed, unless it is misfiled. Hub and the bridge refuse to reauthorize a
+        // misfiled item (their stored request is the command), so removal is the only way out of the fence it holds on the queue.
+        if (item.state !== "queued" && !(item.state === "suspended" && misfiledItem(item))) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
         item.state = "removed"; item.version++; queuedOperations.delete(item.operationId);
+        queuedConfigurations.delete(item.queueItemId); queuedCommands.delete(item.queueItemId); queuedMessages.delete(item.queueItemId);
+        configCommandNames.delete(item.operationId); reauthorizedCommandNames.delete(item.operationId);
       } else {
         checked("QueueReauthorize", request);
         if (item.state !== "suspended" || operation.request.originalOperationId !== item.operationId || operation.operationId === item.operationId

@@ -213,6 +213,9 @@ test("queued message edits persist as input and require fresh explicit authoriza
     expect((await host.applyController({ receiptId: "queue-owner", sessionVersion: current.version + 1, lease: { ...current.controller!, controllerLeaseId: "controller-new", version: 2 } }, { actorId: "human", commandId: "queue-new-generation", commandDigest: digest })).ok).toBe(true);
     current = await host.inspect(); const currentQueue = await host.queue(); const editedItem = currentQueue.items[0]!;
     expect(editedItem.state).toBe("suspended");
+    // Review r6 root F: only a misfiled suspended item is removable; a well-formed one is reauthorized.
+    const removal: Control["QueueRemove"] = { expectedSessionVersion: current.version, controller: { controllerLeaseId: "controller-new", expectedControllerVersion: 2 }, expectedQueueVersion: currentQueue.queueVersion, expectedItemVersion: editedItem.version, queueItemId: item.queueItemId };
+    expect(await host.apply({ kind: "remove-queue", operationId: "remove-well-formed", actorId: "human", payloadDigest: canonicalDigest(removal), request: removal })).toMatchObject({ status: "rejected", reason: "forbidden" });
     const authorization: Control["QueueReauthorize"] = { expectedSessionVersion: current.version, controller: { controllerLeaseId: "controller-new", expectedControllerVersion: 2 }, expectedQueueVersion: currentQueue.queueVersion, expectedItemVersion: editedItem.version, originalOperationId: "queued", expectedConfigVersion: current.config.configVersion, association: { mode: "ad-hoc", profileConsentVersion: 1 }, queueItemId: item.queueItemId };
     const replacement = await host.apply({ kind: "reauthorize-queue", operationId: "fresh-authorization", actorId: "human", payloadDigest: canonicalDigest(authorization), request: authorization });
     expect(replacement.status).toBe("applied"); expect(provider.requests).toHaveLength(1);
@@ -832,6 +835,25 @@ test("flow 550 (review r4 RR-201): a `reasoning`, `model` or routing command sen
   });
 });
 
+// Review r6 root G (M6-HOST-2): a refused lowered command reports the code the panel reads, one mapping for every refusal.
+test("review r6: a refused lowered command reports busy, policy-changed or forbidden by its reason", async () => {
+  await withOwnProfileStore(async () => {
+    const { host, provider: sent } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, twoCandidates(scriptedProvider([]), { m: ["none", "low"] }));
+    const release = holdTurns(sent);
+    try {
+      const steps = flow550Steps(host);
+      // No candidate publishes `high`: candidate-unavailable, which is `forbidden`.
+      expect(await steps.command("unpublished", "reasoning", { effort: "high" })).toMatchObject({ status: "rejected", errorCode: "forbidden" });
+      // The same operation id with another payload is a stale replay: `policy-changed`, not `forbidden` and not `busy`.
+      expect(await steps.command("unpublished", "reasoning", { effort: "low" })).toMatchObject({ status: "rejected", errorCode: "policy-changed" });
+      // Behind a running turn the refusal is busy.
+      await message(host, "busy", "Say ok");
+      expect(await steps.command("behind-turn", "reasoning", { effort: "none" })).toMatchObject({ status: "rejected", errorCode: "busy" });
+      expect((await host.inspect()).config).toMatchObject({ configVersion: 1, reasoningEffort: "none" });
+    } finally { release(); await host.dispose("test"); }
+  });
+});
+
 test("flow 550 (review r3 testing F-002): a queued `reasoning none` an older host persisted keeps its name through restarts and chained reauthorizations, and is answered with a config receipt", async () => {
   await withOwnProfileStore(async () => {
     await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" });
@@ -962,10 +984,10 @@ test("flow 550 (review r5 testing F-001): an original queued switch that needs t
   });
 });
 
-// Review r5 root B: a config item an older host queued from a lowered command is never delivered by the Hub, and a serve restart
-// suspends it. The host refuses to remove a suspended item, so the operator reauthorizes it (the replacement is queued, and the
-// Hub never delivers that either) and removes the replacement. The session then takes changes and turns.
-test("review r5 root B: a suspended config item an older host queued from `reasoning` is cleared by reauthorizing and removing it", async () => {
+// Review r5 root B / r6 root F: a config item an older host queued from a lowered command is never delivered by the Hub, and a serve
+// restart suspends it. Hub and the bridge refuse to reauthorize it (their stored request is the command), so the host lets the operator
+// remove the suspended item itself; a well-formed suspended item keeps the reauthorize-only rule. The session then takes changes and turns.
+test("review r6 root F: a suspended config item an older host queued from `reasoning` is removed directly", async () => {
   await withOwnProfileStore(async () => {
     const { host, root, cwd, provider: busy } = await fixture([okReply]);
     const release = holdTurns(busy);
@@ -983,11 +1005,10 @@ test("review r5 root B: a suspended config item an older host queued from `reaso
         return current.apply({ kind: "remove-queue", operationId, payloadDigest: canonicalDigest(request), actorId: "human", request });
       };
       expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["queued-none", "suspended"]]);
-      expect(await remove("remove-suspended", "queued-none")).toMatchObject({ status: "rejected", reason: "forbidden" });
       // While it is suspended a config change waits behind it.
       expect(await flow550Steps(current).config("held", {})).toMatchObject({ status: "rejected", reason: "busy" });
-      await reauthorizeQueuedItem(current, "queued-none", "reauthorized-none");
-      expect(await remove("remove-replacement", "reauthorized-none")).toMatchObject({ status: "applied" });
+      expect(await remove("remove-suspended", "queued-none")).toMatchObject({ status: "applied" });
+      expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["queued-none", "removed"]]);
       expect((await current.queue()).items.filter((item) => item.state === "queued" || item.state === "suspended")).toEqual([]);
       expect(await flow550Steps(current).config("after", {})).toMatchObject({ status: "applied", configVersion: 2 });
       await message(current, "after-clear", "Say ok"); await idle(current);

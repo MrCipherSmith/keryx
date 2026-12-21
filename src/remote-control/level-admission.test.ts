@@ -27,6 +27,9 @@ describe("level admission", () => {
     ["the capability digest differs", both, target({ capabilityDigest: "b".repeat(64) }), { kind: "digest" }],
     ["the profile is not listed", both, target({}, { profileId: "fast" }), { kind: "profile", profileId: "fast" }],
     ["the baseline is not available", availability([candidate("local", ["high"], { available: false }), candidate("other", ["high"])]), target(), { kind: "candidate", candidateId: "local", reason: "unavailable" }],
+    // The baseline is checked on its own, not through the routing candidates (M6-RC-3): here it is none of them.
+    ["the baseline is not a routing candidate and is not available", availability([candidate("local", ["high"], { available: false }), candidate("other", ["high"])]), target({}, { candidateIds: ["other"], fallbackCandidateId: "other" }), { kind: "candidate", candidateId: "local", reason: "unavailable" }],
+    ["the baseline is not a routing candidate and is unknown", both, target({ baselineCandidateId: "gone" }, { candidateIds: ["other"], fallbackCandidateId: "other" }), { kind: "candidate", candidateId: "gone", reason: "unlisted" }],
     ["a routing candidate is not connected", availability([candidate("local", ["high"]), candidate("other", ["high"], { reason: "not-connected" })]), target(), { kind: "candidate", candidateId: "other", reason: "not-connected" }],
     ["a routing candidate is unknown", both, target({}, { candidateIds: ["local", "gone"] }), { kind: "candidate", candidateId: "gone", reason: "unlisted" }],
     ["the fallback is not a routing candidate", both, target({}, { candidateIds: ["other"], fallbackCandidateId: "local" }), { kind: "fallback", candidateId: "local" }],
