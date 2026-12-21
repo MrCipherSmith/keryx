@@ -1019,18 +1019,18 @@ fn emit_attention(app: &AppHandle, change: Option<Attention>) {
 /// The argv of the assistant chat's process: always the assistant profile (flow 541, R20).
 const ASSISTANT_ACP_ARGS: [&str; 3] = ["acp", "--profile", "assistant"];
 
-/// The argv while the assistant service runs the chat (`KERYX_ASSISTANT_SERVICE=1`, ADR-0002 slice 2): the app
+/// The argv while the assistant service runs the chat (the `service` switch, ADR-0002 slice 2): the app
 /// attaches to it over its socket and speaks the same ACP.
 const ASSISTANT_ATTACH_ARGS: [&str; 2] = ["assistant", "attach"];
 
-/// The flag that turns the assistant service on, read from the login environment as keryx reads it (only `1`).
+/// Overrides the `service` switch from the login environment, as keryx reads it: `1` on, `0` off.
 const ASSISTANT_SERVICE_ENV: &str = "KERYX_ASSISTANT_SERVICE";
 
 /// Where the assistant service takes apps (keryx `serviceSocketPath`): `<keryx config>/assistant/service.sock`, the
-/// config directory being `$XDG_DATA_HOME/keryx` or `~/.local/share/keryx`. None with the flag off, and on Windows,
+/// config directory being `$XDG_DATA_HOME/keryx` or `~/.local/share/keryx`. None with the service off, and on Windows,
 /// where the service takes no apps yet.
 fn assistant_service_socket(login_env: &HashMap<String, String>) -> Option<PathBuf> {
-    if cfg!(windows) || login_env.get(ASSISTANT_SERVICE_ENV).map(|v| v.trim()) != Some("1") {
+    if cfg!(windows) {
         return None;
     }
     let base = login_env
@@ -1038,7 +1038,22 @@ fn assistant_service_socket(login_env: &HashMap<String, String>) -> Option<PathB
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| login_env.get("HOME").filter(|v| !v.is_empty()).map(|home| Path::new(home).join(".local").join("share")))?;
-    Some(base.join("keryx").join("assistant").join("service.sock"))
+    let dir = base.join("keryx").join("assistant");
+    let on = match login_env.get(ASSISTANT_SERVICE_ENV).map(|v| v.trim()) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => service_switch(&dir),
+    };
+    on.then(|| dir.join("service.sock"))
+}
+
+/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`); off when it is not there.
+fn service_switch(assistant_dir: &Path) -> bool {
+    std::fs::read(assistant_dir.join("config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .and_then(|config| config.get("switches")?.get("service")?.as_bool())
+        .unwrap_or(false)
 }
 
 /// The chat process's argv: `assistant attach` while the service is on and listening, `acp --profile assistant`
@@ -1552,6 +1567,26 @@ mod tests {
         // XDG_DATA_HOME places keryx's directory, as keryx's own `keryxConfigDir` does.
         on.insert("XDG_DATA_HOME".into(), "/data/xdg".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(Path::new("/data/xdg/keryx/assistant/service.sock")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_service_switch_is_read_from_the_settings_and_the_environment_wins() {
+        let data = tempfile::tempdir().unwrap();
+        let assistant = data.path().join("keryx").join("assistant");
+        std::fs::create_dir_all(&assistant).unwrap();
+        let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
+        let config = |text: &str| std::fs::write(assistant.join("config.json"), text).unwrap();
+        assert_eq!(assistant_service_socket(&env), None);
+        config(r#"{"switches":{"service":true}}"#);
+        assert_eq!(assistant_service_socket(&env), Some(assistant.join("service.sock")));
+        env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert_eq!(assistant_service_socket(&env), None);
+        env.remove("KERYX_ASSISTANT_SERVICE");
+        for off in [r#"{"switches":{"service":false}}"#, r#"{"switches":{}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
+            config(off);
+            assert_eq!(assistant_service_socket(&env), None, "{off}");
+        }
     }
 
     #[cfg(unix)]

@@ -60,8 +60,8 @@ const noSessions = { sessionProjects: () => [] };
 
 describe("flag", () => {
   test("is on only for exactly 1", () => {
-    expect(addressBookEnabled({})).toBe(false);
-    expect(addressBookEnabled({ KERYX_ASSISTANT_ADDRESS_BOOK: "true" })).toBe(false);
+    expect(addressBookEnabled({})).toBe(true);
+    expect(addressBookEnabled({ KERYX_ASSISTANT_ADDRESS_BOOK: "0" })).toBe(false);
     expect(addressBookEnabled({ KERYX_ASSISTANT_ADDRESS_BOOK: "1" })).toBe(true);
   });
 });

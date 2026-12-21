@@ -368,7 +368,7 @@ describe("the address book (ADR-0005)", () => {
   });
 
   test("with the flag on the daemon writes the book; with it off it writes none", async () => {
-    delete process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     let controller = new AbortController();
     await runAssistant({ dir, pid: 5252, isAlive: () => true, pollMs: 5, signal: controller.signal, onTick: () => controller.abort() });
     expect(readAddressBook(dir)).toMatchObject({ ok: false, reason: "absent" });

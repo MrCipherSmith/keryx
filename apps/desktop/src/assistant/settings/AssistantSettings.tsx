@@ -14,6 +14,7 @@ import { RightsEditor, type KnownProjects } from "./RightsEditor";
 import { fieldErrorText } from "./SettingsField";
 import { AutostartSection } from "./AutostartSection";
 import { RelaySection } from "./RelaySection";
+import { SwitchesSection } from "./SwitchesSection";
 import { TelegramSection } from "./TelegramSection";
 
 function ProcessSection({ api, status, statusError, statusReading, onChanged }: {
@@ -150,6 +151,7 @@ export function AssistantSettings({ api = platformAssistantSettingsApi, models =
       <TelegramSection api={api} status={status} statusError={statusError} config={config} loaded={configLoaded} readConfig={readConfig} readStatus={readStatus} />
       <RelaySection api={api} config={config} readConfig={readConfig} />
       <AutostartSection api={api} />
+      <SwitchesSection api={api} config={config} readConfig={readConfig} />
       <ModelTimingSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} />
       <ChatModelSection api={api} config={config} loaded={configLoaded} readConfig={readConfig} models={models} />
       <RightsEditor api={api} desktopProjects={desktopProjects} keryxProjects={keryxProjectsOf(status, statusError)} />

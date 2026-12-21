@@ -24,6 +24,9 @@ import { settingsGet, settingsSetAssistantAutostart } from "../../platform/comma
 /** The `config set` keys the tab edits (the CLI's SETTABLE_CONFIG_KEYS, src/assistant/config-write.ts). */
 export const TIMING_CONFIG_KEYS = ["tiers.triage", "tiers.judgement", "deadlineSeconds"] as const;
 export type TimingConfigKey = (typeof TIMING_CONFIG_KEYS)[number];
+/** The assistant's switches (keryx src/assistant/switches.ts). */
+export type SwitchName = "addressBook" | "service" | "capabilities";
+export type SwitchConfigKey = `switches.${SwitchName}`;
 /** The assistant chat's own provider and model (review r1 F-064). An empty value on the CLI means not chosen. */
 export type ChatConfigKey = "chat.provider" | "chat.model";
 export type AssistantConfigKey = TimingConfigKey | ChatConfigKey;
@@ -54,7 +57,7 @@ export interface AssistantSettingsApi {
   start(): Promise<AssistantCliOutput>;
   stop(): Promise<AssistantCliOutput>;
   /** `config set --expected` (review r1 F-011): only over the value `expected` this tab read for `key`. */
-  configSet(key: TimingConfigKey | "relayDesktopSessions", value: string, expected: string): Promise<AssistantCliOutput>;
+  configSet(key: TimingConfigKey | "relayDesktopSessions" | SwitchConfigKey, value: string, expected: string): Promise<AssistantCliOutput>;
   /** `config set-chat-model` (review r2 F-018): both keys in one locked edit, only over the pair `expected` read. */
   setChatModel(pair: ChatModelPair, expected: ChatModelPair): Promise<AssistantCliOutput>;
   /** The token reaches the CLI on stdin only. */

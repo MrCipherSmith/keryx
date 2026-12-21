@@ -229,6 +229,20 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
 
+### Features
+
+Three parts of the assistant can be turned on and off. A change applies after the assistant and Keryx Desktop restart: stop and start the assistant under **Process** if it is running, then quit and open the app.
+
+| Switch | Default | What it does |
+| --- | --- | --- |
+| **Project address book** (`switches.addressBook`) | on | The chat knows every keryx project on this machine; type `@` to name one, or one of its live sessions. A new session in a project then opens only after you confirm a card, in every permission mode. |
+| **Run the chat in the background** (`switches.service`) | off | The chat runs in the background assistant and keeps answering in Telegram when the app is closed. The assistant has to be running. |
+| **Ask me for every shell command and edit** (`switches.capabilities`) | off | Commands and edits in the project sessions the assistant drives always come to you. |
+
+From the CLI: `keryx assistant config set switches.service on`. An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
+
+An older keryx refuses a `config.json` that holds `switches`. Before you go back to one, remove that block.
+
 ### Model and timing
 
 Choose the model tiers and the deadline (`deadlineSeconds`, 0 for none). A running assistant picks up a new deadline with no restart.
@@ -281,7 +295,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Its log | The background assistant writes to stderr; Desktop keeps the chat's keryx log as `keryx-acp-assistant.log`. Turn timeouts ("was not answered within …"), model errors and denied cards are logged there. |
 | What it decided | `keryx assistant history` (relayed requests, outcome, where answered). |
 | What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--from chat\|subagent\|<label>] [--json]`: every `shell_exec` of the chat and of the subagents it spawned (named on the record), newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
-| What it may do | `keryx assistant capabilities [--json]`: each of the chat's tools and operator cards, each keryx command in a project and each kind of project-session request, as `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With `KERYX_ASSISTANT_CAPABILITIES=1` (off by default) the capability, not the command's text, decides which project-session requests it answers itself: shell commands and edits then go to your card. |
+| What it may do | `keryx assistant capabilities [--json]`: each of the chat's tools and operator cards, each keryx command in a project and each kind of project-session request, as `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With `switches.capabilities` on (off by default) the capability, not the command's text, decides which project-session requests it answers itself: shell commands and edits then go to your card. |
 | What waits now | `keryx assistant pending --session <id>` or the Status panel. |
 | The model ran out of money or a key broke | The chat and Telegram show "The model call failed: …". Switch the provider in the chat's model menu, or set the default with `keryx assistant config set-chat-model <provider> <model>`, then **New chat**. |
 | Turn everything off | Start the app with `KERYX_ASSISTANT=0`, or stop the background assistant. Nothing leaves the machine for Telegram then. |

@@ -1,4 +1,4 @@
-// The assistant's project address book (ADR-0005, behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`).
+// The assistant's project address book (ADR-0005, on unless the `addressBook` switch is off, switches.ts).
 //
 // Which keryx projects exist on this machine and the short handle the owner types for each (`@keryx`). The book does
 // not study a project: the only thing it reads in a project folder is whether `.metaproject/index.md` is a file, whether
@@ -24,8 +24,9 @@ import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../
 import { loadProjectRegistry, projectRegistryPath, sanitizeForDisplay } from "../lib/project-registry";
 import { REGISTRY_FILE, remoteDirPath } from "../remote/paths";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
+import { assistantSwitchOn, SWITCH_ENV } from "./switches";
 
-export const ADDRESS_BOOK_ENV = "KERYX_ASSISTANT_ADDRESS_BOOK";
+export const ADDRESS_BOOK_ENV = SWITCH_ENV.addressBook;
 export const ADDRESS_BOOK_FILE = "address-book.json";
 export const DESKTOP_PROJECTS_FILE = "desktop-projects.json";
 export const ADDRESS_BOOK_SETTINGS_FILE = "projects.json";
@@ -87,8 +88,8 @@ export interface AddressBookSettings {
 }
 
 /** The flag (ADR-0005 decision 6). Off unless exactly `1`. */
-export function addressBookEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  return env[ADDRESS_BOOK_ENV] === "1";
+export function addressBookEnabled(env: Readonly<Record<string, string | undefined>> = process.env, dir?: string): boolean {
+  return assistantSwitchOn("addressBook", env, dir);
 }
 
 export function addressBookPath(dir?: string): string {

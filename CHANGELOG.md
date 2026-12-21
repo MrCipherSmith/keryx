@@ -19,8 +19,11 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (behind `KERYX_ASSISTANT_SERVICE=1`).
 - Keryx Desktop, Settings → Integrations → Voice, for Kesha Voice Kit 2.12: **Update to x.y.z** when npm has a newer `kesha-cli` (it updates the command, then the engine and every model installed before, which also replaces the old Russian Vosk voice with GigaEdge); install buttons for GigaAM (better Russian and eleven more languages, used for the assistant's voice notes) and, on Apple Silicon, Cohere Transcribe; the voice for Russian and for other text, the speaking rate and the dictation pause. What `kesha status` says needs doing is shown, and an older macOS than Kesha's installer accepts (15) turns the install buttons off (#1683).
 
+- Settings → Assistant → Features turns three parts of the assistant on and off: the project address book, the chat in the background, and asking you for every shell command and edit. A change applies after the assistant and Keryx Desktop restart. From the CLI: `keryx assistant config set switches.<addressBook|service|capabilities> on|off`; the environment variables still win when set to `1` or `0`.
+
 ### Changed
 
+- The assistant address book is on by default: the chat knows every keryx project on the machine and `@` names one. With it on, the chat asks on a card before it opens a new session in a project, in every permission mode.
 - One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
 - The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same, also when the machine's name changes with the network (before, each name got a topic of its own). It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
 

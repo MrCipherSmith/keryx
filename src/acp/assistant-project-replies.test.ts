@@ -9,7 +9,7 @@
 //   - the follow-up's answer is mirrored to Telegram (the machine topic, with a copy in the project session's topic),
 //     the framing never is.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,6 +34,17 @@ import { acpProfileExtensions, KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { renderAcpPrompt } from "./prompt-content";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE } from "./protocol";
 import { callsOf, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+
+// With the address book on, opening a session asks on a card first (assistant-mentions.server.test.ts). These tests are
+// about what follows the send, so the book is off here.
+const bookBefore = process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+beforeAll(() => {
+  process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = "0";
+});
+afterAll(() => {
+  if (bookBefore === undefined) delete process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+  else process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = bookBefore;
+});
 
 const TIMEOUT_MS = 60_000;
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;

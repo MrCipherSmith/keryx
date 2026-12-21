@@ -77,7 +77,7 @@ test(
 test(
   "flag off: disabled and empty",
   async () => {
-    delete process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     const { configDir } = await machine();
     expect((await ask(configDir)).result).toEqual({ enabled: false, projects: [], sessions: [] });
   },
