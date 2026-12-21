@@ -157,7 +157,7 @@ If the agent process exits, the view shows the error and a **Restart** action th
 
 ## Answer approvals
 
-An approval from the assistant chat appears as a card in the chat. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
+An approval from the assistant chat appears as a card above the chat's message box. It does not take focus: click a button, or move focus into the card, where Esc denies and Enter allows once. When the background assistant process is running and its Telegram loop is active, the same approval is also posted to the assistant's topic in Telegram. You can answer in either place. The first answer wins, and Telegram then shows the answered state.
 
 - There is no deadline by default (`deadlineSeconds` 0): the request stays answerable in Telegram until you answer it there or in the chat, or the session settles it (a cancel, the end of the turn). If the session process dies, the assistant closes the request and takes the buttons away.
 - You can set a deadline with `keryx assistant config set deadlineSeconds <seconds>` (at most 3600; 0 removes it). When it runs out, the Telegram message shows "Expired" without buttons, and the chat card stays the only place to answer. The deadline never allows or denies anything.

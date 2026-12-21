@@ -549,13 +549,16 @@ will run and why keryx asks (content from an untrusted source, credentials, a
 destructive call, a publish lease, an agent launch, a hook, or an always-ask
 rule; a routine ask shows no reason). When keryx offers it, the card also has
 allow or deny "for the rest of this session". You can keep using the built-in
-browser, other views and other sessions while it waits.
+browser, other views and other sessions while it waits. The card shows only in
+its own session: from Settings, Flows or a board, the marks in the sidebar say
+that a session waits.
 
 The card never takes focus by itself, and keys typed in the composer, and ⌘K,
 never answer it: click its buttons, or move focus into it first. With focus in
 the card, Esc denies and Enter allows once, after any part of the call hidden
 below the fold has been read or shown in full. Choosing a waiting session from
-the menu bar puts focus on its card. A decision keryx asks only you to take
+the session list, the menu bar or with ⌘J puts focus on its card once it is
+shown. A decision keryx asks only you to take
 (close a review round, waive a gate) is a card with No and Yes; Esc says No.
 The assistant chat shows its approvals in the same card, above its message box.
 
@@ -786,7 +789,8 @@ as they were.
 
 Esc does not close the view while a comment or Ask form is open, or while
 focus is in a text field inside the view; there it belongs to that field or
-form. Esc from the composer closes the view.
+form. Esc from the composer closes the view. With focus in an approval card, Esc
+denies the request and the view stays open.
 
 Choose what to compare with the base buttons:
 
@@ -962,7 +966,8 @@ no tab and shows an error instead.
 | ⌘F | Search flows (on the board) |
 | Esc | Stop the running turn (in the composer) |
 
-While a dialog is open the shortcuts are off.
+While a dialog is open the shortcuts are off. An approval card is not a dialog:
+the shortcuts keep working, and the request waits in its session.
 
 ## Where things are
 

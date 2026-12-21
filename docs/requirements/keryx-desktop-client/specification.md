@@ -1198,9 +1198,12 @@ version checks and the flows parsers and argv builder.
 - Side panel: sessions (list, load, new), mode selector, model selector
   - A model chosen there (`session/set_config_option` `model`, `/model`, or the composer provider selector) is remembered: it is saved as `keryx shell`'s saved provider/model (`auth.json`), so a NEW session starts on it, in the desktop and the terminal alike. Order: `--provider/--model` flags at launch, then the remembered choice if still available, then the launch default. A loaded session keeps its own model; only an explicit switch writes it.
   (`session/set_config_option` `model`), plan, usage.
-- Dialogs: permission (options from the request; `allow_always` only when
-  offered), `ask_user`, incompatible-keryx error, session-leased error with
-  a "new session" action.
+- Cards docked above the composer: permission (options from the request;
+  `allow_always` only when offered; #1537) and `ask_user` (#1526). They never take
+  focus by themselves, and keys typed in the composer never answer them. With focus
+  inside a permission card, Esc denies and Enter allows once.
+- Dialogs: an `ask_user` marked irreversible, incompatible-keryx error,
+  session-leased error with a "new session" action.
 
 ### 4.2.1 Web view additions (M2a)
 
@@ -1594,7 +1597,8 @@ As built (2026-11-18, found in the installed-app click-through):
 - `browser_layout` carries a sequence number; the core drops an older call,
   since commands run concurrently.
 - Pages hide while any overlay (dialog, palette, menu) is open, on the
-  overlay stack's change event, so an approval dialog is never under a page.
+  overlay stack's change event, so a dialog is never under a page. A permission
+  request is a card above the composer, not an overlay: the page stays visible.
 - Agent tools wait for `document.readyState === "complete"`, not for page-load
   callbacks.
 - MCP results reach the model as text (keryx JSON-serialises MCP content), so
