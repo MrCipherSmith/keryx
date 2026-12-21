@@ -890,18 +890,25 @@ describe("which Claude models check what their thinking was written after", () =
     const quirks = resolveModelCapability({ providerId, modelId }).quirks.value;
     return quirks === "unknown" ? undefined : quirks.thinkingBoundToPrefix;
   };
-  test.each(["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5-20261001"])("%s does", (model) => {
+  test.each(["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5-20261001", "claude-opus-5-5[1m]"])("%s does", (model) => {
     expect(checks("anthropic", model)).toBe(true);
   });
   test("an id keryx does not know is taken to", () => {
     expect(checks("anthropic", "claude-opus-6")).toBe(true);
   });
-  test.each(["claude-opus-5", "claude-opus-5-20260101", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022", "claude-2.1"])("%s does not", (model) => {
+  test.each(["claude-opus-5", "claude-opus-5-20260101", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022", "claude-2.1", "claude-fable-5", "claude-opus-5-latest", "claude-opus-5[1m]"])("%s does not", (model) => {
     expect(checks("anthropic", model)).toBe(false);
   });
   test("a gateway's spelling answers the same, and another vendor's model has no such fact", () => {
     expect(checks("openrouter", "anthropic/claude-sonnet-5.5")).toBe(true);
+    expect(checks("openrouter", "anthropic/claude-sonnet-5.5:batch")).toBe(true);
     expect(checks("openrouter", "anthropic/claude-sonnet-4.5")).toBe(false);
+    expect(checks("openrouter", "anthropic/claude-opus-5:batch")).toBe(false);
     expect(checks("openai", "gpt-5.5")).toBeUndefined();
+  });
+  test("an OpenRouter id that can lead to such a model does: a vendor's newest one, or a router", () => {
+    expect(checks("openrouter", "~anthropic/claude-opus-latest")).toBe(true);
+    expect(checks("openrouter", "openrouter/auto")).toBe(true);
+    expect(checks("openrouter", "~moonshotai/kimi-latest")).toBeUndefined();
   });
 });

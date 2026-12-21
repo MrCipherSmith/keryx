@@ -150,7 +150,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-describe.each([ANTHROPIC, OPENROUTER])("a model that checks what its thinking was written after: $name", (surface) => {
+describe.each([ANTHROPIC, OPENROUTER, { ...OPENROUTER, name: "OpenRouter's alias of the newest Claude", model: (id: string) => (id === BOUND ? "~anthropic/claude-opus-latest" : `anthropic/${id}`) }])("a model that checks what its thinking was written after: $name", (surface) => {
   test("an untouched history keeps every block", async () => {
     const s = session(surface);
     await s.rounds(5);
@@ -241,6 +241,24 @@ describe("the Anthropic adapter", () => {
     expect(refused).toBe(1);
     expect(s.api.sent).toEqual([0, 1, 0, 1]);
     expect(s.api.statuses).toEqual([200, 200, 200, 200]);
+  });
+
+  test("the refused blocks stay out, also when the second answer brought no thinking of its own", async () => {
+    const s = session(ANTHROPIC);
+    await s.rounds(2);
+    const sent: number[] = [];
+    const plain = sse([
+      { type: "message_start", message: {} },
+      { type: "content_block_start", index: 0, content_block: { type: "text" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "message_stop" },
+    ]);
+    s.state.provider = ANTHROPIC.build((async (_url: RequestInfo | URL, init?: RequestInit) => {
+      sent.push((JSON.parse(String(init?.body)) as { messages: Json[] }).messages.flatMap(MESSAGES_API.signaturesOf).length);
+      return sent.at(-1) === 0 ? new Response(plain) : mismatch();
+    }) as unknown as typeof fetch);
+    await s.rounds(3);
+    expect(sent).toEqual([2, 0, 0, 0]);
   });
 
   test("another 400 is reported, not repeated", async () => {

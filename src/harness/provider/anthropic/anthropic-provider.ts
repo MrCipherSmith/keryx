@@ -387,6 +387,7 @@ interface AnthropicConversation {
   readonly messages: readonly Record<string, unknown>[];
   /** Set for a model that checks what its thinking was written after. */
   readonly next?: ThinkingBinding;
+  /** The messages without any thinking; what they leave out is added to `refused`. */
   readonly withoutThinking: () => Record<string, unknown>[];
 }
 
@@ -395,6 +396,7 @@ function anthropicConversation(
   request: NormalizedRequest,
   tools: readonly Record<string, unknown>[] | undefined,
   quirks: ModelCapabilityProfile["quirks"]["value"],
+  refused: WeakSet<object>,
 ): AnthropicConversation {
   const wire = toAnthropicMessages(request.messages);
   const items = replayItemsByData(request.messages);
@@ -408,14 +410,17 @@ function anthropicConversation(
       // A round that was nothing but thinking: Anthropic rejects an empty message.
       return content.length === 0 ? [] : [content.length === message.content.length ? message : { ...message, content }];
     });
-  const withoutThinking = (): Record<string, unknown>[] => keep(new Set());
+  const withoutThinking = (): Record<string, unknown>[] => {
+    for (const block of items.keys()) if (isPlainObject(block)) refused.add(block);
+    return keep(new Set());
+  };
   if (quirks === "unknown" || quirks.thinkingBoundToPrefix !== true) return { messages: wire, withoutThinking };
   const { sendable, next } = bindThinking(
     { system: request.systemInstruction, tools },
     wire.map(({ role, content }) => {
       const blocks: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
       return {
-        thinking: blocks.flatMap((block) => items.get(block) ?? []),
+        thinking: blocks.flatMap((block) => (refused.has(block as object) ? [] : (items.get(block) ?? []))),
         rest: { role, content: blocks.filter((block) => !items.has(block)) },
       };
     }),
@@ -642,6 +647,8 @@ async function* drainAndCheckAbort(
  */
 export class AnthropicProvider implements ProviderPort {
   private readonly deps: AnthropicProviderDeps;
+  /** Thinking blocks the API refused in spite of a fingerprint that holds. */
+  private readonly refusedThinking = new WeakSet<object>();
 
   constructor(deps: AnthropicProviderDeps) {
     this.deps = deps;
@@ -750,7 +757,7 @@ export class AnthropicProvider implements ProviderPort {
       ...(tool.description !== undefined ? { description: tool.description } : {}),
       input_schema: tool.inputSchema,
     }));
-    const conversation = anthropicConversation(request, tools, profile.quirks.value);
+    const conversation = anthropicConversation(request, tools, profile.quirks.value, this.refusedThinking);
     // What the reply's next thinking block is bound to; `undefined` when the model does not check it.
     let binding = conversation.next;
     const requestInit = (messages: readonly Record<string, unknown>[]): RequestInit => {
@@ -778,7 +785,8 @@ export class AnthropicProvider implements ProviderPort {
     try {
       response = await this.deps.fetch(url, requestInit(conversation.messages));
       // A change `boundTo` did not catch. The history still holds it, so the same request would
-      // fail for the rest of the session: ask once more without any earlier thinking.
+      // fail for the rest of the session: ask once more without any earlier thinking, and leave
+      // those blocks out from now on.
       if (binding?.previous !== undefined && response.status === 400 && (await response.clone().text()).includes(BOUND_ELSEWHERE)) {
         binding = { prefix: binding.prefix };
         response = await this.deps.fetch(url, requestInit(conversation.withoutThinking()));

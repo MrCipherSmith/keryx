@@ -41,7 +41,7 @@ const ANTHROPIC_BUDGET_FAMILY = /(^|\D)4-5(\D|$)|claude-[23](\D|$)/i;
 /** The 4.6 generation has no `xhigh`. */
 const ANTHROPIC_NO_XHIGH = /(^|\D)4-6(\D|$)/i;
 /** Claude 2, 3, 4, 4.x and the 5.0 models: no prefix check on their thinking blocks. */
-const ANTHROPIC_UNBOUND_THINKING = /claude-[23](\D|$)|(^|\D)4-\d(\D|$)|[a-z]-[45](-\d{8})?$/i;
+const ANTHROPIC_UNBOUND_THINKING = /claude-[23](\D|$)|(^|\D)4-\d(\D|$)|[a-z]-[45](?!-\d{1,2}(\D|$))(\D|$)/i;
 
 const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
   {
@@ -471,6 +471,9 @@ const REPLAY_AND_KEY_ROWS: readonly CuratedCapabilityRow[] = [
     "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens",
     "https://openrouter.ai/docs/guides/best-practices/prompt-caching",
   ),
+  // OpenRouter's own ids (`openrouter/auto`) route each request to a model of its choice,
+  // which can be a Claude that checks its thinking.
+  publishedRow("openrouter", "openrouter/*", { quirks: { thinkingBoundToPrefix: true } }, "https://openrouter.ai/docs/guides/routing/routers/auto-router"),
 ];
 
 const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [

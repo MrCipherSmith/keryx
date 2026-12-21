@@ -27,4 +27,5 @@ Requests to other models stay as they were.
 
 - Keeping the thinking valid by sending changes as mid-conversation system messages, `tool_addition` blocks or
   Anthropic's own compaction and context editing.
+- Keeping an Opus 5 block on a switch to Opus 5.5, which could read it: a stored block does not say which model wrote it, so it is left out, and thinking resumes with the next round.
 - The same second attempt after a 400 for Claude behind OpenRouter.
