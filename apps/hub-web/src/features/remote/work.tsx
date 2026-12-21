@@ -6,6 +6,7 @@ import type { Control } from "../../api/remote";
 import type { HubFlow } from "../../api/types";
 import { messageDeliveriesKey, type CommandOutcomeListener } from "./session-timeline";
 import type { MessageDeliveries } from "../../../../../src/remote-control/message-delivery";
+import { queueItemRemovable } from "../../../../../src/remote-control/queue-item";
 import { ApiError, errorMessage, getClientScope, getJson } from "../../api/client";
 import {NativeAttemptPicker,useNativeWorkSelection} from "../managed-work/native-selection";
 import { remoteGet, remoteProject } from "../../api/remote";
@@ -715,8 +716,7 @@ function QueueRow({
     encodeURIComponent(item.queueItemId);
   const ready = control.active && !stale && !slotHeld;
   const editable = ready && item.state === "queued";
-  // The Hub also removes a suspended configuration change (review r6 root F, r7); any other suspended item is only reauthorized.
-  const removable = editable || (ready && item.state === "suspended" && item.kind === "config");
+  const removable = ready && queueItemRemovable(item);
   const base = () =>
     control.binding
       ? {

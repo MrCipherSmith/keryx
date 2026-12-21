@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { Control, FrameOf } from "../remote-control/protocol";
 import type { SessionHostReceipt } from "./host-types";
-import { isRefusalCode, knownRefusal, provenRefusal, refusalErrorCode, refusedBeforeEffect, savedRefusal } from "./refusal";
+import { ensureHostStateDir, hostStatePath } from "./host-state";
+import { isRefusalCode, knownRefusal, provenRefusal, readSavedRefusal, refusalErrorCode, refusedBeforeEffect, savedRefusal } from "./refusal";
 
 type SessionCommand = FrameOf<"session-command">["payload"];
 const invoke = (commandName: string) => ({ kind: "invoke-command", body: { commandName } }) as unknown as SessionCommand;
@@ -70,4 +74,14 @@ test("savedRefusal reads only a refusal saved for exactly this operation and pay
   expect([saved({}, "other"), saved({}, "op", "other"), saved({ refusal: undefined }), saved({ refusal: "recovery-required" }), saved({ refusal: "made-up" }), saved({ receipt: { status: "applied" } }), saved({ receipt: null })]).toEqual(Array(7).fill(undefined));
   for (const state of [undefined, null, "", {}, { receipts: {} }, { receipts: [null, 1] }]) expect(savedRefusal(state, "op", "d")).toBeUndefined();
   expect([isRefusalCode("recovery-required"), isRefusalCode("toString"), isRefusalCode(null), isRefusalCode("scope-denied")]).toEqual([false, false, false, true]);
+});
+test("readSavedRefusal reads the session's own state file, and proves nothing from one that is absent, not a file or not JSON", () => {
+  const root = mkdtempSync(join(tmpdir(), "keryx-saved-refusal-")); const read = (session = "s", digest = "d") => readSavedRefusal(root, session, "op", digest); const file = hostStatePath(root, "s");
+  try {
+    expect(read()).toBeUndefined(); ensureHostStateDir(root); expect(read()).toBeUndefined();
+    const saved = JSON.stringify({ receipts: [{ id: "op", digest: "d", receipt: { status: "rejected" }, refusal: "stale-version" }] });
+    writeFileSync(file, saved); expect([read(), read("other"), read("s", "other")]).toEqual(["stale-version", undefined, undefined]);
+    writeFileSync(file, saved.slice(1)); expect(read()).toBeUndefined();
+    rmSync(file); mkdirSync(file); expect(read()).toBeUndefined();
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

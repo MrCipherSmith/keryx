@@ -1,6 +1,8 @@
 import { isOwnedControlCommand } from "../remote-control/owned-controls";
 import type { Control, FrameOf } from "../remote-control/protocol";
+import { readTranscriptFile } from "../lib/config-dir";
 import { CONFIG_LOWERED_COMMANDS } from "./commands/session-settings";
+import { hostStatePath } from "./host-state";
 import type { SessionHostReceipt } from "./host-types";
 
 type SessionCommand = FrameOf<"session-command">["payload"];
@@ -29,6 +31,14 @@ export function savedRefusal(state: unknown, operationId: string, payloadDigest:
     return refused && "refusal" in value && isRefusalCode(value.refusal) ? value.refusal : undefined;
   }
   return undefined;
+}
+/**
+ * `savedRefusal` of the state file the session's host left below `controlDir`, read at the host's own path and through the bounded reader
+ * the host itself uses. A file that is absent, unreadable, oversized, not a regular file or not JSON proves nothing.
+ */
+export function readSavedRefusal(controlDir: string | undefined, sessionId: string, operationId: string, payloadDigest: string): RefusalCode | undefined {
+  const state = readTranscriptFile(hostStatePath(controlDir, sessionId)); if (!state.ok) return undefined;
+  try { return savedRefusal(JSON.parse(state.text), operationId, payloadDigest); } catch { return undefined; }
 }
 
 /** The code of a guard's refusal, from the guard's reason. `policy-changed` is what a command's guard says of a moved pin. */
