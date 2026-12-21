@@ -7,11 +7,10 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../commands/agent";
-import { resolveCompatReasoningPreset } from "../../commands/providers";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
-import { AnthropicProvider, anthropicModelFamily } from "../provider/anthropic/anthropic-provider";
+import { AnthropicProvider } from "../provider/anthropic/anthropic-provider";
 import { needsCompaction } from "../provider/context-guard";
 import { GeminiProvider } from "../provider/gemini/gemini-provider";
 import { makeProvider } from "../provider/make-provider";
@@ -19,7 +18,8 @@ import { OpenAiCodexProvider } from "../provider/openai-codex/openai-codex-provi
 import { OpenAiProvider } from "../provider/openai/openai-provider";
 import type { NormalizedMessage, NormalizedRequest, ProviderPort, ProviderReplayItem } from "../provider/types";
 import { CAPABILITY_EFFORT_LEVELS, type CapabilityField, type ModelCapabilityProfile } from "./model-capability";
-import { loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
+import { CURATED_CAPABILITY_ROWS } from "./model-capability-curated";
+import { effectiveReasoningEffort, loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
 import type { ModelProfile } from "./model-profile";
 import { estimateTaskCostUsd, estimateTurnCostUsd } from "./turn-cost";
 
@@ -406,7 +406,6 @@ describe("anthropic: the request body is what the profile predicts", () => {
   test.each(ANTHROPIC_MODEL_IDS)("%s", async (modelId) => {
     const profile = resolve("anthropic", modelId);
     const wire = known(profile.reasoning.wire);
-    expect(wire.kind).toBe(anthropicModelFamily(modelId));
     expect([...known(profile.reasoning.levels)]).toEqual(predictedLevels(profile));
 
     for (const level of REQUESTABLE_LEVELS) {
@@ -435,7 +434,7 @@ describe("anthropic: the request body is what the profile predicts", () => {
     expect(known(resolve("anthropic", "claude-opus-5-5").reasoning.replay)).toBe("encrypted-item");
     const block = { type: "thinking", thinking: "t", signature: "sig" };
     const messages = assistantTurn({ providerId: "anthropic", kind: "thinking", data: block });
-    const { body } = await send(anthropic, buildRequest("anthropic", "claude-opus-5-5", { messages }));
+    const { body } = await send(anthropic, buildRequest("anthropic", "claude-opus-5", { messages }));
     expect((body.messages as { content: unknown[] }[])[1]?.content[0]).toMatchObject(block);
   });
 });
@@ -546,22 +545,78 @@ const REPLAY_BASE_URLS = [
   "not a url",
 ];
 
-/** The profile's name for each replay preset the compat engine knows. */
-const REPLAY_BY_PRESET = { minimax: "split", deepseek: "reasoning-content", none: "none" } as const;
+/** The hosts among them that get a replay mode; a subdomain or a lookalike gets none. */
+const REPLAY_BY_HOST: Readonly<Record<string, string>> = { "api.minimax.io": "split", "api.minimaxi.com": "split", "api.deepseek.com": "reasoning-content" };
+const hostOf = (baseUrl: string): string => (URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "");
 
-describe("replay: host-matched rows are resolveCompatReasoningPreset", () => {
+describe("replay by exact base-URL host, for any provider id", () => {
   test.each(REPLAY_BASE_URLS)("%s", (baseUrl) => {
-    const preset = resolveCompatReasoningPreset(undefined, baseUrl)?.replay;
-    const expected = preset === undefined ? "unknown" : REPLAY_BY_PRESET[preset];
+    const expected = REPLAY_BY_HOST[hostOf(baseUrl)] ?? "unknown";
     for (const providerId of ["my-gateway", "deepseek", "grok"]) {
-      expect(resolve(providerId, "some-model", { baseUrl }).reasoning.replay.value).toBe(expected);
+      const { reasoning, quirks } = resolve(providerId, "some-model", { baseUrl });
+      expect(reasoning.replay.value).toBe(expected as "split");
+      // Only DeepSeek's API refuses a tool request without the earlier reasoning.
+      expect(quirks.value).toEqual(expected === "reasoning-content" ? { requiresToolReplay: true } : "unknown");
     }
   });
 
-  test("the built-in deepseek gets its preset from the registry base URL alone", () => {
-    const registry = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === "deepseek");
-    expect(resolveCompatReasoningPreset(undefined, registry?.baseUrl ?? "")?.replay).toBe("deepseek");
+  test("the list holds every host with a replay mode", () => {
+    expect(new Set(REPLAY_BASE_URLS.map(hostOf).filter((host) => host in REPLAY_BY_HOST))).toEqual(new Set(Object.keys(REPLAY_BY_HOST)));
+  });
+
+  test("the built-in deepseek gets its replay from the registry base URL alone", () => {
     expect(loadModelCapabilityProfile("deepseek", "deepseek-chat", { dir: EMPTY_DIR }).reasoning.replay.value).toBe("reasoning-content");
+  });
+});
+
+// --- Replay and cache key on Chat Completions (flow 563) --------------------------
+
+describe("replay, cache key and quirks a provider's page states", () => {
+  const facts = (providerId: string, modelId: string): unknown => {
+    const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
+    return { replay: reasoning.replay.value, key: cache.keyTransport.value, quirks: quirks.value };
+  };
+  const NOTHING = { replay: "unknown", key: "unknown", quirks: "unknown" };
+  const KIMI = { replay: "reasoning-content", key: { body: "prompt_cache_key" }, quirks: { temperature: false } };
+  const GLM = { ...NOTHING, replay: "reasoning-content" };
+  const CEREBRAS = { ...NOTHING, replay: "reasoning" };
+
+  // Read 2026-12-21.
+  test.each([
+    ["moonshot", "kimi-k3", KIMI],
+    ["moonshot", "kimi-k3.1-pro", KIMI],
+    ["moonshot", "kimi-k3.1-pro-highspeed", KIMI],
+    ["moonshot", "kimi-k2.7-code", NOTHING],
+    ["zai", "glm-5.4", GLM],
+    ["zai-coding", "glm-5.4-flash", GLM],
+    ["zai", "glm-5.10", GLM],
+    ["zai", "glm-6", GLM],
+    ["zai", "glm-5.3", NOTHING],
+    ["zai-coding", "glm-5.3", NOTHING],
+    ["zai", "glm-5", NOTHING],
+    ["zai", "glm-4.7", NOTHING],
+    ["cerebras", "qwen-3.8-27b", CEREBRAS],
+    ["cerebras", "zai-glm-5.3-flash", CEREBRAS],
+    ["cerebras", "kimi-k3", CEREBRAS],
+    ["cerebras", "kimi-k3.1-pro", CEREBRAS],
+    ["cerebras", "inkling-2-small", { ...CEREBRAS, key: { body: "prompt_cache_key" } }],
+    ["cerebras", "gpt-oss-120b", NOTHING],
+    ["cerebras", "gemma-4-31b", NOTHING],
+    ["groq", "openai/gpt-oss-120b", NOTHING],
+    ["grok", "grok-4.7", NOTHING],
+    ["openrouter", "anthropic/claude-sonnet-4.5", { replay: "reasoning-details", key: { body: "session_id" }, quirks: { thinkingBoundToPrefix: false } }],
+    ["openrouter", "moonshotai/kimi-k3", { replay: "reasoning-details", key: { body: "session_id" }, quirks: "unknown" }],
+  ] as const)("%s %s", (providerId, modelId, expected) => {
+    expect(facts(providerId, modelId)).toEqual(expected);
+  });
+
+  test("every such row names its official page and the date it was read", () => {
+    const rows = CURATED_CAPABILITY_ROWS.filter(({ provider, values }) => {
+      const replay = values["reasoning.replay"];
+      return ["moonshot", "zai", "zai-coding", "cerebras", "openrouter"].includes(provider) && (replay !== undefined || values["cache.keyTransport"] !== undefined);
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.mirrors).toMatch(/^https:\/\/\S+(, https:\/\/\S+)* \(checked 2026-12-21\)$/);
   });
 });
 
@@ -624,12 +679,40 @@ describe("api: the profile names the endpoint makeProvider's adapter calls", () 
 // --- Nothing is invented --------------------------------------------------------
 
 describe("providers the code holds no facts about stay unknown", () => {
-  test.each(["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"])("%s", (providerId) => {
-    const models = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
-    for (const modelId of [...models, "some-model", "claude-sonnet-4-5", "gemini-3"]) {
+  // The built-in registry ids a curated effort row names (see "effort on Chat Completions"), and the levels that
+  // row states. Every other registry id of these providers keeps the full all-unknown check (review F-001).
+  const GPT_OSS: readonly ReasoningEffortLevel[] = ["low", "medium", "high"];
+  const GLM_5_2: readonly ReasoningEffortLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const EFFORT_ROW_IDS: Readonly<Record<string, readonly ReasoningEffortLevel[]>> = {
+    "zai/glm-5.2": GLM_5_2,
+    "zai-coding/glm-5.2": GLM_5_2,
+    "groq/gpt-oss-120b": GPT_OSS,
+    "cerebras/gpt-oss-120b": GPT_OSS,
+  };
+  const PROVIDERS = ["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"];
+  const registryModels = (providerId: string): readonly string[] => OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
+  const unknown = { value: "unknown", source: "unknown" } as const;
+
+  test("every id the table names is a built-in registry model, so the table cannot drift from the registry", () => {
+    for (const id of Object.keys(EFFORT_ROW_IDS)) {
+      const [providerId, ...model] = id.split("/");
+      expect({ id, inRegistry: registryModels(providerId!).includes(model.join("/")) }).toEqual({ id, inRegistry: true });
+    }
+  });
+
+  test.each(PROVIDERS)("%s", (providerId) => {
+    for (const modelId of [...registryModels(providerId), "some-model", "claude-sonnet-4-5", "gemini-3"]) {
       const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
-      const unknown = { value: "unknown", source: "unknown" } as const;
-      expect({ modelId, ...reasoning }).toEqual({ modelId, levels: unknown, defaultEffort: unknown, clamp: unknown, wire: unknown, replay: unknown });
+      const levels = EFFORT_ROW_IDS[`${providerId}/${modelId}`];
+      if (levels === undefined) {
+        expect({ modelId, levels: reasoning.levels, clamp: reasoning.clamp, wire: reasoning.wire }).toEqual({ modelId, levels: unknown, clamp: unknown, wire: unknown });
+      } else {
+        // A curated row gives the model its stated levels and the field they go in, and nothing else.
+        expect({ modelId, levels: reasoning.levels.source, wire: reasoning.wire.source }).toEqual({ modelId, levels: "curated", wire: "curated" });
+        expect({ modelId, levels: known(reasoning.levels), wire: known(reasoning.wire) }).toEqual({ modelId, levels, wire: { kind: "field", path: "reasoning_effort" } });
+        expect({ modelId, clamp: reasoning.clamp }).toEqual({ modelId, clamp: unknown });
+      }
+      expect({ modelId, defaultEffort: reasoning.defaultEffort, replay: reasoning.replay }).toEqual({ modelId, defaultEffort: unknown, replay: unknown });
       expect({ modelId, ...cache }).toEqual({
         modelId,
         mode: unknown,
@@ -638,8 +721,133 @@ describe("providers the code holds no facts about stay unknown", () => {
         writeRatio: unknown,
         rewriteReadRatio: unknown,
       });
-      expect(quirks).toEqual(unknown);
+      expect({ modelId, quirks }).toEqual({ modelId, quirks: unknown });
     }
+  });
+});
+
+// --- Effort on Chat Completions (flow 550) ----------------------------------------
+
+describe("effort on Chat Completions", () => {
+  const load = (providerId: string, modelId: string, baseUrl?: string): ModelCapabilityProfile =>
+    loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR, ...(baseUrl === undefined ? {} : { baseUrl }) });
+  const FIELD = { kind: "field", path: "reasoning_effort" } as const;
+
+  // [provider, model, levels, baseUrl?]: what each provider's page states, read 2026-12-20.
+  const ROWS: readonly (readonly [string, string, readonly ReasoningEffortLevel[], string?])[] = [
+    ["deepseek", "deepseek-flash", ["low", "high", "max"]],
+    ["deepseek", "deepseek-v4-pro", ["low", "high", "max"]],
+    ["zai", "glm-5.4", ["low", "high", "max"]],
+    ["zai", "glm-5.3", ["low", "high", "max"]],
+    ["zai", "glm-5.3-flash-x", ["low", "high", "max"]],
+    ["zai-coding", "glm-5.3", ["low", "high", "max"]],
+    ["zai", "glm-5.2", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["zai-coding", "glm-5.2", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["moonshot", "kimi-k3", ["low", "high", "max"]],
+    ["moonshot", "kimi-k3.1-pro-highspeed", ["low", "high", "max"]],
+    ["groq", "openai/gpt-oss-20b", ["low", "medium", "high"]],
+    ["groq", "openai/gpt-oss-120b", ["low", "medium", "high"]],
+    ["groq", "meta-models/muse-spark-open", ["low", "medium", "high", "xhigh"]],
+    ["cerebras", "gpt-oss-120b", ["low", "medium", "high"]],
+    ["cerebras", "qwen-3.8-27b", ["low", "medium", "high"]],
+    ["cerebras", "kimi-k3", ["low", "high", "max"]],
+    ["cerebras", "kimi-k3.1-pro", ["low", "medium", "high", "max"]],
+    ["cerebras", "zai-glm-5.3-flash", ["low", "high", "max"]],
+    ["cerebras", "gemma-4-31b", ["low", "medium", "high"]],
+    ["cerebras", "inkling-2-small", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["grok", "grok-4.7", ["low", "medium", "high", "xhigh"]],
+    ["minimax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+    ["minimax", "MiniMax-M4-Highspeed", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+    ["my-gateway", "MiniMax-M3.1-Flash", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+  ];
+
+  test.each(ROWS.map((row) => [`${row[0]} ${row[1]}`, row] as const))("%s: a reasoning_effort wire with the stated levels", (_name, [provider, model, levels, baseUrl]) => {
+    const { reasoning } = load(provider, model, baseUrl);
+    expect(known(reasoning.wire)).toEqual(FIELD);
+    expect(known(reasoning.levels)).toEqual(levels);
+    expect(reasoning.defaultEffort.source).toBe("unknown");
+    expect("pattern" in reasoning.levels).toBe(true);
+  });
+
+  test("every row names its official page and the date it was read", () => {
+    for (const row of CURATED_CAPABILITY_ROWS) {
+      // Rows that mirror an adapter's code (Gemini, OpenAI) name that code, not a page.
+      if (row.values["reasoning.wire"]?.kind !== "field" || ["gemini", "openai", "openai-codex"].includes(row.provider)) continue;
+      expect(row.mirrors).toMatch(/^https:\/\/\S+ \(checked 2026-12-2[01](, and measured on Chat Completions)?\)$/);
+    }
+  });
+
+  test("DeepSeek clamps what its page accepts: minimal -> low, medium and xhigh -> high", () => {
+    const profile = load("deepseek", "deepseek-v4-pro");
+    expect(effectiveReasoningEffort(profile, "minimal")).toBe("low");
+    expect(effectiveReasoningEffort(profile, "medium")).toBe("high");
+    expect(effectiveReasoningEffort(profile, "xhigh")).toBe("high");
+    expect(effectiveReasoningEffort(profile, "max")).toBe("max");
+  });
+
+  test("a MiniMax model off its own host has no wire", () => {
+    expect(load("minimax", "MiniMax-M4", "https://api.minimaxi.com/v1").reasoning.wire.source).toBe("unknown");
+    expect(load("minimax", "MiniMax-M3", "https://api.minimax.io/v1").reasoning.wire.source).toBe("unknown");
+  });
+
+  test("an id no row names has no wire", () => {
+    for (const [provider, model] of [
+      ["deepseek", "deepseek-reasoner"],
+      ["zai", "glm-4.7"],
+      ["moonshot", "kimi-k2-turbo-preview"],
+      ["groq", "qwen/qwen3.8-27b"],
+      ["cerebras", "llama-3.3-70b"],
+    ] as const) {
+      expect(load(provider, model).reasoning.wire.source).toBe("unknown");
+    }
+  });
+
+  test("OpenRouter: the vendor family's levels with OpenRouter's own reasoning.effort wire", () => {
+    const { reasoning } = load("openrouter", "deepseek/deepseek-v4-pro");
+    expect(known(reasoning.wire)).toEqual({ kind: "field", path: "reasoning.effort" });
+    expect("pattern" in reasoning.wire && reasoning.wire.pattern).toBe("openrouter/*");
+    expect(known(reasoning.levels)).toEqual(["low", "high", "max"]);
+    expect(known(load("openrouter", "deepseek/deepseek-v4-pro").reasoning.clamp)).toEqual({ minimal: "low", medium: "high", xhigh: "high" });
+  });
+
+  test("OpenRouter: a model of an unknown family has a wire and unknown levels, so nothing is sent", () => {
+    const profile = load("openrouter", "qwen/qwen-2.5-7b-instruct");
+    expect(known(profile.reasoning.wire)).toEqual({ kind: "field", path: "reasoning.effort" });
+    expect(profile.reasoning.levels.source).toBe("unknown");
+    expect(effectiveReasoningEffort(profile, "high")).toBeUndefined();
+  });
+
+  test("github-copilot, and a grok model that was not measured on Chat Completions, resolve to no wire", () => {
+    for (const [provider, model] of [
+      ["github-copilot", "grok-4.7"],
+      ["github-copilot", "gpt-5.6"],
+      ["grok", "grok-4.6"],
+      ["grok", "grok-4.5"],
+      ["grok", "some-model"],
+    ] as const) {
+      expect(load(provider, model).reasoning.wire.source).toBe("unknown");
+    }
+  });
+
+  test("makeProvider sends grok-4.7 the asked level, clamps max to xhigh, and adds nothing when no effort is asked", async () => {
+    const env = { XAI_API_KEY: "fixture-key" };
+    const build = (transport: typeof fetch): ProviderPort => makeProvider("grok", "grok-4.7", { fetch: transport, env, configDir: EMPTY_DIR });
+    const sent = async (reasoning?: string): Promise<unknown> => (await send(build, buildRequest("grok", "grok-4.7", reasoning === undefined ? {} : { reasoning }))).body.reasoning_effort;
+    expect(await sent("low")).toBe("low");
+    expect(await sent("max")).toBe("xhigh");
+    expect(await sent("off")).toBeUndefined();
+    expect(await sent()).toBeUndefined();
+  });
+
+  test("makeProvider sends the effort for a DeepSeek model, and nothing for a model without a wire", async () => {
+    const env = { DEEPSEEK_API_KEY: "fixture-key" };
+    const build = (transport: typeof fetch): ProviderPort => makeProvider("deepseek", "deepseek-v4-pro", { fetch: transport, env, configDir: EMPTY_DIR });
+    const withWire = await send(build, buildRequest("deepseek", "deepseek-v4-pro", { reasoning: "medium" }));
+    expect(withWire.body.reasoning_effort).toBe("high");
+    const off = await send(build, buildRequest("deepseek", "deepseek-v4-pro", { reasoning: "off" }));
+    expect(off.body.reasoning_effort).toBeUndefined();
+    const unknown = await send(build, buildRequest("deepseek", "deepseek-reasoner", { reasoning: "high" }));
+    expect(unknown.body.reasoning_effort).toBeUndefined();
   });
 });
 
@@ -673,5 +881,34 @@ describe("resolved profile per curated family (empty store)", () => {
   test.each(SNAPSHOT_CASES.map((c) => [c[0], c] as const))("%s", (_name, [, providerId, modelId, baseUrl]) => {
     const options = { dir: EMPTY_DIR, ...(baseUrl === undefined ? {} : { baseUrl }) };
     expect(loadModelCapabilityProfile(providerId, modelId, options)).toMatchSnapshot();
+  });
+});
+
+// https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks, read 2026-12-21.
+describe("which Claude models check what their thinking was written after", () => {
+  const checks = (providerId: string, modelId: string) => {
+    const quirks = resolveModelCapability({ providerId, modelId }).quirks.value;
+    return quirks === "unknown" ? undefined : quirks.thinkingBoundToPrefix;
+  };
+  test.each(["claude-fable-5-2", "claude-mythos-5-2", "claude-fable-5-1", "claude-mythos-5-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5-20261001", "claude-opus-5-5[1m]"])("%s does", (model) => {
+    expect(checks("anthropic", model)).toBe(true);
+  });
+  test("an id keryx does not know is taken to", () => {
+    expect(checks("anthropic", "claude-opus-6")).toBe(true);
+  });
+  test.each(["claude-opus-5", "claude-opus-5-20260101", "claude-sonnet-5", "claude-opus-4-8", "claude-sonnet-4-6", "claude-haiku-4-5-20251001", "claude-opus-4-20250514", "claude-3-5-sonnet-20241022", "claude-2.1", "claude-fable-5", "claude-opus-5-latest", "claude-opus-5[1m]"])("%s does not", (model) => {
+    expect(checks("anthropic", model)).toBe(false);
+  });
+  test("a gateway's spelling answers the same, and another vendor's model has no such fact", () => {
+    expect(checks("openrouter", "anthropic/claude-sonnet-5.5")).toBe(true);
+    expect(checks("openrouter", "anthropic/claude-sonnet-5.5:batch")).toBe(true);
+    expect(checks("openrouter", "anthropic/claude-sonnet-4.5")).toBe(false);
+    expect(checks("openrouter", "anthropic/claude-opus-5:batch")).toBe(false);
+    expect(checks("openai", "gpt-5.5")).toBeUndefined();
+  });
+  test("an OpenRouter id that can lead to such a model does: a vendor's newest one, or a router", () => {
+    expect(checks("openrouter", "~anthropic/claude-opus-latest")).toBe(true);
+    expect(checks("openrouter", "openrouter/auto")).toBe(true);
+    expect(checks("openrouter", "~moonshotai/kimi-latest")).toBeUndefined();
   });
 });

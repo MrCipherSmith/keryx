@@ -168,6 +168,7 @@ import {
 } from "../tui/session-info";
 import { loadSessionLimits, startSessionLimits } from "./model-limits";
 import { withContextWindow, withSessionContextWindow } from "../harness/routing/session-capability";
+import { reasoningCommandModelOf, reasoningCommandReport } from "./reasoning-report";
 import { loadModelProfileStatusRows } from "./model-probe-hint";
 import { ENV_REVIEW_SYSTEM } from "../review/review-system";
 import { desktopReviewerQuestion } from "../review/desk-reviewer-question";
@@ -233,7 +234,7 @@ import {
   REASONING_EFFORT_LEVELS,
   resolveAgentMaxOutputTokens,
   resolveMaxAutoWake,
-  resolveReasoningEffort,
+  resolveReasoningEffortFields,
   agentCompactAt,
   agentContextWindow,
   runAgentTurn,
@@ -3417,13 +3418,18 @@ export async function runAgentRepl(
         // "session + persisted" shape as `/mode ... save`, minus the opt-in
         // flag, since there is no per-project default to distinguish here.
         const wanted = rest.trim();
+        // Flow 550: what the model gets comes from the provider the turns go through.
+        const report = reasoningCommandReport(reasoningCommandModelOf(deps));
         if (wanted.length === 0) {
           const described = describeReasoningEffortSource({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(configDir).reasoningEffort,
+            modelDefault: report.ownDefault(),
           });
+          const support = report.supportLine(described.effort);
           agentIo.onSystem?.(
             `Reasoning effort: ${described.effort} (${described.source})\n` +
+              (support !== undefined ? `${support}\n` : "") +
               `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
           );
         } else if (!isReasoningEffortLevel(wanted)) {
@@ -3438,16 +3444,11 @@ export async function runAgentRepl(
           // rebuilds it (no `/model`-style deps swap), so mutating this one
           // field takes effect starting with the very next turn.
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort }, configDir);
           } });
           agentIo.onSystem?.(`Reasoning effort: ${wanted}\n`);
-          const compatProvider = providerByName(deps.providerId);
-          if (compatProvider !== undefined && compatProvider.reasoning === undefined) {
-            agentIo.onSystem?.(
-              `Note: ${deps.providerId} is OpenAI-compatible with no "reasoning" entry — its reasoning is ` +
-                "configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-            );
-          }
+          for (const line of report.setLines(wanted, { saved: true })) agentIo.onSystem?.(`${line}\n`);
         }
       } else if (command === "/plan") {
         const planArgs = rest.split(/\s+/).filter((p) => p.length > 0);
@@ -3592,7 +3593,12 @@ export async function runAgentRepl(
         // Flow 374: the same rows the TUI modal shows, as a table. The ones whose
         // command this REPL does not have are marked "(TUI only)".
         const rows = buildSettingsRows(
-          await loadSettingsSnapshot(sessionCwd, { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride }, configDir),
+          await loadSettingsSnapshot(
+            sessionCwd,
+            // Flow 550: the row shows what the next turn sends, the model's own default included.
+            { permissionMode, plan: readOnly, reasoningOverride: reasoningSessionOverride, reasoningModel: reasoningCommandModelOf(deps) },
+            configDir,
+          ),
         );
         agentIo.onSystem?.(formatSettingsTable(rows, { available: new Set(READLINE_AGENT_COMMANDS) }));
       } else {
@@ -4654,7 +4660,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           // `setReasoningOverride`) > KERYX_REASONING_EFFORT env > the
           // operator's persisted global setting > "off". See
           // `resolveReasoningEffort`'s doc comment.
-          reasoningEffort: resolveReasoningEffort({
+          ...resolveReasoningEffortFields({
             sessionOverride: reasoningSessionOverride,
             globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
           }),
@@ -5257,7 +5263,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
         // `/model`-style deps-rebuild path), and also updates
         // `reasoningSessionOverride` so a value stays consistent if anything
         // else in this scope ever reads it, plus persists to `ShellConfig`.
-        reasoningEffort: resolveReasoningEffort({
+        ...resolveReasoningEffortFields({
           sessionOverride: reasoningSessionOverride,
           globalEffort: loadShellConfig(runtime.cacheDir).reasoningEffort,
         }),

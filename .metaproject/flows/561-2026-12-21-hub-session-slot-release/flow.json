@@ -1,0 +1,459 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "561",
+  "slug": "hub-session-slot-release",
+  "title": "Hub releases a held session slot and run",
+  "status": "implemented",
+  "createdAt": "2026-12-21T10:13:50.720Z",
+  "updatedAt": "2026-12-21T14:55:54.656Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-21T13:59:13.748Z",
+      "note": "bridge.resume-refusal.network.test.ts passes in the focused run of 268 tests, 0 failed"
+    },
+    "AC2": {
+      "at": "2026-12-21T13:59:14.079Z",
+      "note": "bridge.queue-lookup.network.test.ts passes in the focused run"
+    },
+    "AC3": {
+      "at": "2026-12-21T13:59:14.401Z",
+      "note": "bridge.lost-answer.network.test.ts passes: lost refusals and commands that never arrived"
+    },
+    "AC4": {
+      "at": "2026-12-21T13:59:14.731Z",
+      "note": "bridge.lost-answer.network.test.ts passes: applied commands whose answers were lost"
+    },
+    "AC5": {
+      "at": "2026-12-21T13:59:15.052Z",
+      "note": "bridge.lost-answer.network.test.ts passes: settle-crashed-command, and the crash steps for a message start, a workspace command and a cancel"
+    },
+    "AC6": {
+      "at": "2026-12-21T13:59:15.369Z",
+      "note": "bridge.lost-answer.network.test.ts and bridge.refused-events.network.test.ts pass: the refused run ends as rejected and the session closes"
+    },
+    "AC7": {
+      "at": "2026-12-21T13:59:15.686Z",
+      "note": "bridge.expired-idle-refusal.network.test.ts passes in the focused run"
+    },
+    "AC8": {
+      "at": "2026-12-21T13:59:16.017Z",
+      "note": "recovery-runbook.md and protocol.md updated; the later checks compared their changed sentences with the code"
+    },
+    "AC9": {
+      "at": "2026-12-21T13:59:16.342Z",
+      "note": "two review rounds and four checks of later fixes; every blocker and major finding is fixed with a test. The last small fix was not reviewed again, only tested"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1696"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "origin": {
+    "kind": "agent-finding",
+    "source": "Flow 550 review round 8 verifier reports (handoff: Hub session slot held for good)"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "Lost answer settles the slot",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Unknown run ends on an exact refusal",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "release-expired-idle refuses when the Hub would not accept it",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "Recovery documentation",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-21T10:13:50.720Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-21T10:14:33.874Z",
+      "event": "task-added",
+      "detail": "T5: Lost answer settles the slot"
+    },
+    {
+      "at": "2026-12-21T10:14:34.207Z",
+      "event": "task-added",
+      "detail": "T6: Unknown run ends on an exact refusal"
+    },
+    {
+      "at": "2026-12-21T10:14:34.540Z",
+      "event": "task-added",
+      "detail": "T7: release-expired-idle refuses when the Hub would not accept it"
+    },
+    {
+      "at": "2026-12-21T10:14:34.877Z",
+      "event": "task-added",
+      "detail": "T8: Recovery documentation"
+    },
+    {
+      "at": "2026-12-21T10:14:35.207Z",
+      "event": "frozen",
+      "detail": "9 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-21T10:14:35.532Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-21T13:59:13.748Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bridge.resume-refusal.network.test.ts passes in the focused run of 268 tests, 0 failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:14.079Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bridge.queue-lookup.network.test.ts passes in the focused run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:14.401Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bridge.lost-answer.network.test.ts passes: lost refusals and commands that never arrived (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:14.731Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bridge.lost-answer.network.test.ts passes: applied commands whose answers were lost (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:15.052Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: bridge.lost-answer.network.test.ts passes: settle-crashed-command, and the crash steps for a message start, a workspace command and a cancel (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:15.369Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bridge.lost-answer.network.test.ts and bridge.refused-events.network.test.ts pass: the refused run ends as rejected and the session closes (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:15.686Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bridge.expired-idle-refusal.network.test.ts passes in the focused run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:16.017Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: recovery-runbook.md and protocol.md updated; the later checks compared their changed sentences with the code (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:16.342Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: two review rounds and four checks of later fixes; every blocker and major finding is fixed with a test. The last small fix was not reviewed again, only tested (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:59:16.647Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-21T13:59:16.961Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-21T13:59:17.281Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-21T13:59:17.595Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-21T13:59:17.909Z",
+      "event": "task-done",
+      "detail": "T5: Lost answer settles the slot"
+    },
+    {
+      "at": "2026-12-21T13:59:18.228Z",
+      "event": "task-done",
+      "detail": "T6: Unknown run ends on an exact refusal"
+    },
+    {
+      "at": "2026-12-21T13:59:18.553Z",
+      "event": "task-done",
+      "detail": "T7: release-expired-idle refuses when the Hub would not accept it"
+    },
+    {
+      "at": "2026-12-21T13:59:18.870Z",
+      "event": "task-done",
+      "detail": "T8: Recovery documentation"
+    },
+    {
+      "at": "2026-12-21T14:55:54.656Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1696 (warning: PR is not a draft)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.resume-refusal.network.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.queue-lookup.network.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.lost-answer.network.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.lost-answer.network.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.lost-answer.network.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.lost-answer.network.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "GIT_TEMPLATE_DIR=$(mktemp -d) bun test ./src/lib/hub-machine/bridge.expired-idle-refusal.network.test.ts"
+    },
+    "AC8": {
+      "kind": "judged"
+    },
+    "AC9": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-21T13:59:13.748Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:14.079Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:14.401Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:14.731Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:15.052Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:15.369Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:15.686Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:16.017Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    },
+    {
+      "at": "2026-12-21T13:59:16.342Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:562e1a495265cb15f1eb919e91fb3ff16355794a4a7a4f791ba5150f7504579d"
+    }
+  ]
+}

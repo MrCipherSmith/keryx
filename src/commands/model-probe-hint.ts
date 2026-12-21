@@ -35,9 +35,14 @@ function fieldOf(profile: ModelCapabilityProfile, path: ProbeMeasurableField): C
   }
 }
 
+/** The probe measures two of the quirks; a curated row that states another one leaves them unknown. */
+function knowsProbedQuirk({ quirks: { value } }: ModelCapabilityProfile): boolean {
+  return value !== "unknown" && (value.maxTokensField !== undefined || value.rejectsUnknownFields !== undefined);
+}
+
 /** The probe-measurable fields no layer knows for this model. */
 export function unknownProbeFields(profile: ModelCapabilityProfile): ProbeMeasurableField[] {
-  return PROBE_MEASURABLE_FIELDS.filter((path) => fieldOf(profile, path).source === "unknown");
+  return PROBE_MEASURABLE_FIELDS.filter((path) => (path === "quirks" ? !knowsProbedQuirk(profile) : fieldOf(profile, path).source === "unknown"));
 }
 
 function formatValue(value: unknown): string {

@@ -1,0 +1,81 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "550",
+  "dispatch_id": "550-T7",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "reasoningEffortSupport and /reasoning reporting in shell, TUI and ACP (AC6, AC7)",
+    "description": "Plan section 5. T5 and T6 are committed (git log): read src/harness/routing/reasoning-effort-turn.ts, effectiveReasoningEffort in model-capability-resolve.ts, the compat engine's writeReasoningEffort in src/harness/provider/compat/openai-compat-provider.ts and the curated rows. (a) New pure src/harness/routing/reasoning-effort-support.ts: reasoningEffortSupport(profile, requested) -> { kind: 'sent', level, clampedFrom?: requested, accepted?: levels } | { kind: 'not-sent', reason: 'off' | 'no-levels' | 'no-wire' | 'unknown-api' }. It must mirror what is actually sent: api 'anthropic-messages' | 'responses' | 'gemini' -> the native adapter always sends a level: effectiveReasoningEffort(profile, requested) ?? requested; api 'chat-completions' -> sent only when reasoning.wire is { kind: 'field' } and effectiveReasoningEffort returns a level (exactly the compat engine's rule), else 'no-wire' / 'no-levels'; api unknown -> 'unknown-api'; 'off' -> 'off'. Test file src/harness/routing/reasoning-effort-support.test.ts covering every branch with resolved profiles of real curated rows (deepseek-v4-pro, grok-4.7, an anthropic model, an openai model, openrouter deepseek/\u2026 and an unknown openrouter family, ollama). (b) Readline shell (src/commands/shell.ts /reasoning ~3398) and TUI (src/tui/tui-shell.ts /reasoning ~9539): after setting a level, print one line for the current model, e.g. `deepseek/deepseek-v4-pro gets high (asked medium; accepts low, high, max)`, `\u2026 gets high`, or `grok/grok-4.7: no effort is sent \u2014 keryx knows no effort field for this model on its API`. Remove the stale note that says an OpenAI-compatible provider's reasoning is configured in llm-providers.json and the setting has no effect. With no argument, `/reasoning` shows the effective level and its tier including the new 'model' tier (pass modelDefault to describeReasoningEffortSource from the current model's profile loaded with loadModelCapabilityProfile(providerId, modelId, { dir }) \u2014 never with globalEffort), then the same support line. When the current model has its own default and the user sets a level, add: `saved as the global default; after a restart this model's own default (<level>) applies`. (c) ACP (src/acp/server.ts, the /reasoning handling near reasoningFor ~3211/3231): the reply text includes the same support line. Share the line formatting in one helper (e.g. formatReasoningEffortSupport in the same routing file) so the three hosts print identical text. Add/adjust tests next to the existing /reasoning tests (src/commands/shell.test.ts, src/session/commands/reasoning.test.ts, src/tui/settings-model.test.ts, ACP server tests) where they assert output. If any native command schema or command source changes, run `bun scripts/verify-native-coverage.ts --check`; if it reports stale, run with --write and list both generated files in changed_files.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC6: `reasoningEffortSupport(profile, requested)` reports the level sent and the clamp when it differs, or that nothing is sent and why (no levels, no wire this API can send). [verify: exec `bun test src/harness/routing/reasoning-effort-support.test.ts`]",
+    "AC7: `/reasoning <level>` in the readline shell, the TUI and ACP reports what the current model gets, using `reasoningEffortSupport`; `/reasoning` with no argument names the model-default tier when it is the one in effect; the \"configured per-provider in llm-providers.json \u2026 no effect\" note is removed. [verify: judged]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T7.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/harness/routing/reasoning-effort-turn.ts",
+    "src/harness/routing/model-capability-resolve.ts",
+    "src/harness/provider/compat/openai-compat-provider.ts",
+    "src/commands/shell.ts",
+    "src/tui/tui-shell.ts",
+    "src/acp/server.ts",
+    "src/commands/agent.ts",
+    "src/session/commands/reasoning.ts",
+    "src/tui/settings-state.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T7.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts && pwd && git branch --show-current` (expect feat-/model-profile-p3-effort); run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Another worker may edit other files of this checkout in parallel: touch only the files your task needs; do not reformat or revert files you did not change.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep (a hook refuses them). Long command output through `keryx ctx run -- <cmd>`.",
+    "Run tests with an empty git template: `GIT_TEMPLATE_DIR=$(mktemp -d) bun test <files>`. Run only the tests related to your files, not the full suite.",
+    "Do not change request building (agent loop, adapters, compat engine) or curated rows; this task is reporting only.",
+    "Do not touch src/harness/routing/session-capability.test.ts (T10)."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-20T09:34:21Z",
+    "created_by": "flow-orchestrator"
+  }
+}

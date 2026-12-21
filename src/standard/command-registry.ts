@@ -1912,7 +1912,7 @@ export const COMMAND_DESCRIPTORS: CommandDescriptor[] = [
       { name: "cache-mode", type: "enum", required: false, values: ["auto-prefix", "key", "breakpoints", "none"], desc: "how the provider caches a prompt prefix" },
       { name: "cache-read-ratio", type: "number", required: false, desc: "cached / uncached input price, (0, 1]" },
       { name: "cache-write-ratio", type: "number", required: false, desc: "cache write price multiple" },
-      { name: "quirk", type: "string", required: false, desc: "max-tokens-field=max_tokens|max_completion_tokens, temperature=true|false or rejects-unknown-fields=true|false" },
+      { name: "quirk", type: "string", required: false, desc: "max-tokens-field=max_tokens|max_completion_tokens, temperature=true|false, rejects-unknown-fields=true|false, requires-tool-replay=true|false or thinking-bound-to-prefix=true|false" },
       { name: "capability", type: "string", required: false, desc: "any profile field as <path>=<json>, e.g. reasoning.wire={\"kind\":\"field\",\"path\":\"reasoning_effort\"}" },
     ],
     sideEffects: ["writes the chosen fields (source: \"operator\") to the per-user model-profile store"],

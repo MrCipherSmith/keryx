@@ -1,3 +1,4 @@
+import { ENDED_COMMANDS_SQL } from "./command-status";
 import type { Database } from "bun:sqlite";
 import type { OperationRecord, QueueRow, StoredCommand } from "./model";
 import {remoteBudgets,type RemoteBudgets} from './budgets';
@@ -94,15 +95,29 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
     /** Nested calls use a SQLite savepoint on this same shared connection. */
     atomic<T>(action:()=>T):T { return db.transaction(action)(); },
     sessionRuns(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_run WHERE sessionId=?").get(sessionId)!.n;},
-    unresolvedSessionCommands(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_command WHERE sessionId=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ('applied','not-applied','rejected','expired-unconfirmed')").get(sessionId)!.n;},
-    dispatchCommands<T>():T[]{return db.query<{body:string},[]>("SELECT body FROM remote_command WHERE json_extract(body,'$.status')='pending' ORDER BY machineId,seq,id").all().map(r=>JSON.parse(r.body) as T);},
-    expiringCommands<T>(now:number):T[]{return db.query<{body:string},[string]>("SELECT body FROM remote_command WHERE COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND json_extract(body,'$.envelope.expiresAt')<=? AND (json_extract(body,'$.status')='pending' OR (json_extract(body,'$.status') IN ('received','admitted') AND (json_extract(body,'$.capacity') IN ('cancel','denial') OR json_extract(body,'$.envelope.kind')='cancel-run'))) ORDER BY machineId,seq,id").all(new Date(now).toISOString()).map(r=>JSON.parse(r.body) as T);},
+    unresolvedSessionCommands(sessionId:string):number{return db.query<{n:number},[string]>(`SELECT COUNT(*) AS n FROM remote_command WHERE sessionId=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ${ENDED_COMMANDS_SQL}`).get(sessionId)!.n;},
+    /**
+     * Commands still to be delivered (`pending`), and the delivered ones the machine is asked about again: any without a final answer (it
+     * keeps the operation unclear and the session from a local release), and one that still holds a session's slot whatever its answer was,
+     * though one the machine accepted only after its deadline, since until then it may be at work on it. A command of a run a
+     * person resolved as lost is over: its machine may have nothing to say. Hub asks by sending the same immutable envelope. That can only bring
+     * an answer, never an effect: the machine's ledger answers a command it has decided with the receipt it recorded, it refuses one past
+     * its deadline before any effect, and no effect starts without an authorization that Hub refuses for an expired command or one with a
+     * final receipt. So neither the author's present authority nor the present inventory matters for it. The command asked about longest
+     * ago comes first, so one nobody can answer does not hold back the others.
+     */
+    dispatchCommands<T>(now:string):T[]{return db.query<{body:string},[string]>(`SELECT body FROM remote_command WHERE json_extract(body,'$.status')='pending'
+      OR (json_extract(body,'$.deliveredAt') IS NOT NULL AND (
+        (json_extract(body,'$.status') IN ('unknown','expired-unconfirmed') AND COALESCE(json_extract(body,'$.envelope.runId'),json_extract(body,'$.envelope.target.runId'),'') NOT IN (SELECT id FROM remote_run WHERE json_extract(body,'$.state')='lost'))
+        OR ((json_extract(body,'$.status') NOT IN ('received','admitted') OR json_extract(body,'$.envelope.expiresAt')<=?) AND id IN (SELECT json_extract(body,'$.pending.commandId') FROM remote_session UNION ALL SELECT json_extract(body,'$.pendingClosure.commandId') FROM remote_session))))
+      ORDER BY machineId,json_extract(body,'$.status')<>'pending',CASE json_extract(body,'$.status') WHEN 'pending' THEN seq END,json_extract(body,'$.deliveredAt'),seq,id`).all(now).map(r=>JSON.parse(r.body) as T);},
+    expiringCommands<T>(now:number):T[]{return db.query<{body:string},[string]>("SELECT body FROM remote_command WHERE json_extract(body,'$.envelope.expiresAt')<=? AND (json_extract(body,'$.status')='pending' OR (COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND json_extract(body,'$.status') IN ('received','admitted') AND (json_extract(body,'$.capacity') IN ('cancel','denial') OR json_extract(body,'$.envelope.kind')='cancel-run'))) ORDER BY machineId,seq,id").all(new Date(now).toISOString()).map(r=>JSON.parse(r.body) as T);},
     unresolvedSessionRuns(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_run WHERE sessionId=? AND json_extract(body,'$.state') NOT IN ('succeeded','failed','cancelled','rejected','lost')").get(sessionId)!.n;},
     hasAdmittedTurn(runId:string):boolean{return !!db.query<{id:string},[string]>("SELECT id FROM remote_session_event WHERE json_extract(body,'$.kind')='turn-admitted' AND json_extract(body,'$.runId')=? LIMIT 1").get(runId);},
     retryableSessions(now:number):string[]{return db.query<{sessionId:string},[number]>("SELECT DISTINCT sessionId FROM remote_queue WHERE json_extract(body,'$.item.state')='queued' AND json_extract(body,'$.admissionCommandId') IS NULL AND json_extract(body,'$.retryAfter')<=?").all(now).map(r=>r.sessionId);},
     releaseRunCapacity(runId:string):void{db.query("UPDATE remote_command SET body=json_set(body,'$.capacityReleased',json('true')) WHERE json_extract(body,'$.envelope.runId')=? OR json_extract(body,'$.envelope.target.runId')=?").run(runId,runId);},
-    pendingCancel(runId:string):boolean{return !!db.query<{id:string},[string]>("SELECT id FROM remote_command WHERE json_extract(body,'$.envelope.runId')=? AND json_extract(body,'$.capacity')='cancel' AND json_extract(body,'$.status') NOT IN ('applied','not-applied','rejected','expired-unconfirmed') LIMIT 1").get(runId);},
-    commandUsage(capacity:'ordinary'|'cancel'|'denial') {return db.query<{count:number;bytes:number},[string]>("SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(body AS BLOB))),0) AS bytes FROM remote_command WHERE COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND COALESCE(json_extract(body,'$.capacity'),'ordinary')=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ('applied','not-applied','rejected','expired-unconfirmed')").get(capacity)!;},
+    pendingCancel(runId:string):boolean{return !!db.query<{id:string},[string]>(`SELECT id FROM remote_command WHERE json_extract(body,'$.envelope.runId')=? AND json_extract(body,'$.capacity')='cancel' AND json_extract(body,'$.status') NOT IN ${ENDED_COMMANDS_SQL} LIMIT 1`).get(runId);},
+    commandUsage(capacity:'ordinary'|'cancel'|'denial') {return db.query<{count:number;bytes:number},[string]>(`SELECT COUNT(*) AS count,COALESCE(SUM(length(CAST(body AS BLOB))),0) AS bytes FROM remote_command WHERE COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND COALESCE(json_extract(body,'$.capacity'),'ordinary')=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ${ENDED_COMMANDS_SQL}`).get(capacity)!;},
     activeRuns():number{return db.query<{n:number},[]>("SELECT COUNT(*) AS n FROM remote_run WHERE json_extract(body,'$.state') NOT IN ('succeeded','failed','cancelled','rejected','lost')").get()!.n;},
     stagingBytes(base?:string):number{return db.query<{n:number},[string]>("SELECT COALESCE(SUM(length(CAST(body AS BLOB))),0) AS n FROM remote_capability_page WHERE id LIKE ?").get(base?`${base}:%`:'%')!.n;},
     projectionPages<T>(base:string):T[]{return db.query<{body:string},[string]>("SELECT body FROM remote_capability_page WHERE id LIKE ? ORDER BY seq,id").all(`${base}:%`).map(r=>JSON.parse(r.body) as T);},
@@ -122,7 +137,7 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
       const result = db.query(`INSERT INTO ${table}(id,projectId,machineId,sessionId,runId,seq,body) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET body=excluded.body,projectId=COALESCE(excluded.projectId,projectId),machineId=COALESCE(excluded.machineId,machineId),sessionId=COALESCE(excluded.sessionId,sessionId),runId=COALESCE(excluded.runId,runId),seq=COALESCE(excluded.seq,seq) WHERE ${unchangedOwner}`).run(id, identity.projectId ?? null, identity.machineId ?? null, identity.sessionId ?? null, identity.runId ?? null, identity.seq ?? null, JSON.stringify(value));
       if (!result.changes) throw new RemoteStorageFailure("Remote resource identity cannot change owner");
     },
-    unresolvedCommands(machineId: string): number { return db.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM remote_command WHERE machineId=? AND COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ('applied','not-applied','rejected','expired-unconfirmed')").get(machineId)!.n; },
+    unresolvedCommands(machineId: string): number { return db.query<{ n: number }, [string]>(`SELECT COUNT(*) AS n FROM remote_command WHERE machineId=? AND COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ${ENDED_COMMANDS_SQL}`).get(machineId)!.n; },
     clearCapabilityStaging(machineId: string) { db.query("DELETE FROM remote_capability_page WHERE machineId=?").run(machineId); },
     delete(table: RemoteTable, id: string) { db.query(`DELETE FROM ${table} WHERE id=?`).run(id); },
   };

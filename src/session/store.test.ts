@@ -698,6 +698,7 @@ test("flow 268 T11: a save/resume round-trip preserves reasoning (text, redacted
               kind: "thinking_signature",
               data: { signature: "sig-xyz", nested: { depth: 2, list: [1, 2, 3] } },
             },
+            { providerId: "openai-compat", kind: "reasoning", data: "step 1", producer: { provider: "cerebras", model: "kimi-k3" }, boundTo: { prefix: "p1", previous: "t0" } },
           ],
           durationMs: 42,
           tokens: 17,
@@ -715,6 +716,7 @@ test("flow 268 T11: a save/resume round-trip preserves reasoning (text, redacted
         kind: "thinking_signature",
         data: { signature: "sig-xyz", nested: { depth: 2, list: [1, 2, 3] } },
       },
+      { providerId: "openai-compat", kind: "reasoning", data: "step 1", producer: { provider: "cerebras", model: "kimi-k3" }, boundTo: { prefix: "p1", previous: "t0" } },
     ]);
     expect(assistant?.reasoning?.durationMs).toBe(42);
     expect(assistant?.reasoning?.tokens).toBe(17);
@@ -762,6 +764,7 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
             { providerId: "p", kind: "k" }, // missing data
             "nonsense",
             { providerId: "p", kind: "k", data: null },
+            { providerId: "p", kind: "k2", data: 1, producer: { provider: "p" }, boundTo: { previous: "t0" } }, // malformed producer and binding
           ],
         },
       }),
@@ -776,8 +779,8 @@ test("flow 268 T11: a transcript line with malformed reasoning is ignored while 
     expect(resumed.history.map((m) => m.content)).toEqual(["hi", "a", "b", "c"]);
     expect(resumed.history[1]?.reasoning).toBeUndefined();
     expect(resumed.history[2]?.reasoning).toBeUndefined();
-    // The one well-formed replay entry (data: null is still a present key) survives.
-    expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }]);
+    // The well-formed replay entries (data: null is still a present key) survive, without a malformed producer or binding.
+    expect(resumed.history[3]?.reasoning?.replay).toEqual([{ providerId: "p", kind: "k", data: null }, { providerId: "p", kind: "k2", data: 1 }]);
   } finally {
     rmSync(proj, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });

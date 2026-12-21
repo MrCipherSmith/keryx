@@ -155,7 +155,10 @@ export interface SessionHostPort {
   events(query?: SessionPageQuery): Promise<Control["SessionEventPage"]>;
   catalogue(): Promise<Control["CommandCatalogue"]>;
   routingAvailability(): Promise<Control["RoutingAvailability"]>;
+  /** Every item ever queued, a page at a time. Work still to be done is read with `pendingQueue`: it can lie past the first page. */
   queue(query?: SessionPageQuery): Promise<Control["QueuePage"]>;
+  /** All queued and suspended items, of which a session holds at most LIMITS.pendingSessionItems. */
+  pendingQueue(): Promise<Pick<Control["QueuePage"], "items" | "queueVersion">>;
   apply(operation: SessionHostOperation): Promise<SessionHostReceipt>;
   subscribe(afterCursor: number, sink: (event: Control["SessionEvent"]) => void): () => void;
   dispose(reason?: string): Promise<void>;
@@ -173,7 +176,8 @@ export interface SessionHostPort {
   /** Local-only native identity for owner inspection; never serialized to Hub. */
   nativeSessionId(): string;
   /** Closes an exact expired idle owner only after actual owned runtime cessation, then releases its lapsed controller. Expiry selects the target; it never proves a stop. */
-  recoverExpiredIdle(target: LocalOwnerRecoveryTarget): Promise<LocalOwnerRecoveryResult>;
+  /** `refusal` is asked last, when every local condition holds and nothing has been stopped yet: a code refuses the release with no effect. */
+  recoverExpiredIdle(target: LocalOwnerRecoveryTarget, refusal?: () => Promise<string | undefined>): Promise<LocalOwnerRecoveryResult>;
   /** True while this host restored a human-resolved lost crash and nothing but a controller change applied since: only an explicit resume makes it idle. */
   resumableAfterLost(): boolean;
 }

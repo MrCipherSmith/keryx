@@ -1,11 +1,13 @@
 import { canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control } from "../../remote-control/protocol";
 import { fail } from "../domain";
+import { commandRunId } from "./guards";
+import type { SessionHold } from "../../remote-control/session-hold";
 import type { RemoteRepository } from "./storage";
 import type { MachineRecord, OperationRecord, RunRow, SessionRow, StoredCommand } from "./model";
 export type ReleasedControllerRow = { receipt: Control["ControllerReceipt"]; commandId: string; operationId: string; source?: "human-command" } | { source:"local-cessation"; receipt:Control["ControllerReceipt"]; eventSeq:number; closedEventSeq:number; epoch:number; ledgerId:string; receivedAt:string };
 /** D15: terminal history is retained; physical cessation never relabels a run lost. */
 function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
-  const launches=new Set<string>();
+  const launches=new Set<string>(),lost=new Set<string>();
   for(const run of repo.sessionValues<RunRow>("remote_run",row.record.sessionId)){
     if(!["succeeded","failed","cancelled","rejected","lost"].includes(run.state)||run.incident||!run.terminalAt||run.machineId!==row.record.machineId||run.projectId!==row.record.projectId||run.checkoutId!==row.record.checkoutId||run.sessionId!==row.record.sessionId)return false;
     const command=repo.get<StoredCommand>("remote_command",run.commandId);if(!command||command.projectId!==run.projectId||command.machineId!==run.machineId)return false;
@@ -19,21 +21,39 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
     }else{
       const stored=repo.terminalEvent<import("./events").StoredRunEvent>(run.runId,run.state),event=stored?.event;
       const explicitNonadmission=(command.status==="not-applied"||command.status==="rejected")&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
+      // The machine itself reported that the run was rejected before any native start, for example a command whose card nobody allowed.
+      const neverStarted=explicitNonadmission||run.state==="rejected"&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
       if(!event){if(run.state!=="rejected"||!explicitNonadmission)return false;}
-      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!explicitNonadmission)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
+      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!neverStarted)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
     }
-    launches.add(run.commandId);
+    launches.add(run.commandId);if(run.state==="lost")lost.add(run.runId);
   }
   for(const command of repo.sessionValues<StoredCommand>("remote_command",row.record.sessionId)){
-    if(["applied","not-applied","rejected"].includes(command.status))continue;
+    // A cancel or denial that expired before it left Hub reached nobody.
+    if(["applied","not-applied","rejected"].includes(command.status)||command.status==="expired-unconfirmed"&&command.deliveredAt===undefined)continue;
+    // Every process of a lost run is confirmed gone, so none of its commands can still act, whatever became of it.
+    if(lost.has(commandRunId(command.envelope)??""))continue;
     if(command.status!=="admitted"||!launches.has(command.envelope.commandId))return false;
   }
   return true;
 }
+/** Why Hub refuses the events of a local release of this session, whatever they say; `accepted` when it does not. */
+function localRelease(repo:RemoteRepository,row:SessionRow):SessionHold["localRelease"] {
+  if(row.pending||row.pendingClosure||row.pendingController)return "session-busy";
+  if(row.record.controller&&Date.parse(row.record.controller.expiresAt)>Date.now())return "controller-live";
+  return knownTerminalCessation(repo,row)?"accepted":"recovery-required";
+}
+/**
+ * For the session's own machine, before it releases the session by itself: a machine that released one Hub refuses could never replay the
+ * events, and would stay offline. `accepted` stays true: with the lease lapsed on Hub's own clock Hub takes no new change of the session.
+ */
+export function sessionHold(repo:RemoteRepository,row:SessionRow):SessionHold {
+  return {commandId:row.pending?.commandId??row.pendingClosure?.commandId??null,localRelease:localRelease(repo,row)};
+}
 /** Accept only deescalation after the owning local process measured actual cessation. */
 export function observeLocalCessation(repo:RemoteRepository,row:SessionRow,m:MachineRecord,event:Extract<Control["SessionEvent"],{kind:"controller-changed"}>):void {
   const previous=row.record.controller, receipt=event.receipt, lease=receipt.lease, proof=row.closedProof;
-  if (!previous || !["held","expired"].includes(previous.state) || Date.parse(previous.expiresAt)>Date.now() || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.epoch!==m.epoch || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || row.pending || row.pendingClosure || row.pendingController || !knownTerminalCessation(repo,row)) fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
+  if (!previous || !["held","expired"].includes(previous.state) || !proof || proof.eventSeq!==row.record.sessionEventCursor || proof.ledgerId!==m.ledgerId || row.record.state!=="closed" || row.record.activeRunId || row.record.activeTurnId || localRelease(repo,row)!=="accepted") fail(409,"recovery-required","Local cessation requires an exact expired closed host with exact known terminal history without uncertain work");
   if(receipt.sessionVersion!==row.record.version+1 || lease.version!==previous.version+1 || canonicalDigest({...lease,version:previous.version,state:previous.state})!==canonicalDigest(previous) || lease.state!=="released") fail(409,"stale-reference","Local cessation cannot change controller ownership or extend authority");
   if(repo.get("remote_controller_release",lease.controllerLeaseId)||repo.get("remote_operation",lease.controllerLeaseId)||repo.get("remote_command",lease.controllerLeaseId))fail(409,"payload-conflict","Controller release provenance alias already occupied");
   repo.put("remote_controller_release",lease.controllerLeaseId,{source:"local-cessation",receipt,eventSeq:event.sessionEventSeq,closedEventSeq:proof.eventSeq,epoch:m.epoch,ledgerId:m.ledgerId,receivedAt:new Date().toISOString()} satisfies ReleasedControllerRow,{projectId:row.record.projectId,machineId:m.machineId,sessionId:row.record.sessionId});

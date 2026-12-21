@@ -2,6 +2,7 @@ import type { ApprovalProjection, Control } from '../../remote-control/protocol'
 import type { RemoteRepository } from './storage';
 import type { ApprovalRow, QueueRow, RunRow, StoredCommand } from './model';
 import type { CommandConfirmationRow } from './config';
+import { commandEnded } from './command-status';
 
 const settledQueueStates = { queued: false, suspended: false, admitted: false, applied: true, rejected: true, removed: true } satisfies Record<Control['QueueItem']['state'], boolean>;
 const settledApprovalStates = { waiting: false, recorded: false, delivered: false, applied: true, 'not-applied': true, expired: true } satisfies Record<ApprovalProjection['status'], boolean>;
@@ -29,9 +30,8 @@ export function flowExecutionUnsettled(repo: RemoteRepository, projectId: string
     }
     if (repo.all<ApprovalRow>('remote_approval_projection', { projectId }).some(row => runIds.has(row.runId) && !settledApprovalStates[row.status])) return 'Legacy approval is unsettled';
     if (repo.all<CommandConfirmationRow>('remote_confirmation', { projectId }).some(row => !row.consumed && associated(requestAssociation(row.original), flowId))) return 'Legacy command confirmation is unsettled';
-    const settledCommands = new Set(['applied', 'not-applied', 'rejected', 'expired-unconfirmed']);
     for (const command of repo.all<StoredCommand>('remote_command', { projectId })) {
-        if (settledCommands.has(command.status)) continue;
+        if (commandEnded(command.status)) continue;
         const envelope = command.envelope;
         const payload = envelope.body;
         const association = 'association' in payload ? payload.association : 'request' in payload ? requestAssociation(payload.request) : undefined;

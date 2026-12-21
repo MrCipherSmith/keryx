@@ -1,0 +1,774 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "563",
+  "slug": "model-capability-profile-p4-replay-cache",
+  "title": "Model capability profile P4: reasoning replay and cache routing",
+  "status": "done",
+  "createdAt": "2026-12-21T11:36:04.166Z",
+  "updatedAt": "2026-12-21T16:12:21.918Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-21T13:13:04.354Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC2": {
+      "at": "2026-12-21T13:13:04.719Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC3": {
+      "at": "2026-12-21T13:13:05.074Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC4": {
+      "at": "2026-12-21T13:13:05.415Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC5": {
+      "at": "2026-12-21T13:13:05.764Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC7": {
+      "at": "2026-12-21T13:13:06.121Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC8": {
+      "at": "2026-12-21T13:13:06.477Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21)"
+    },
+    "AC6": {
+      "at": "2026-12-21T13:13:06.837Z",
+      "note": "bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21). Byte identity without an override is pinned by a baseline recorded from the old code; the review reran it on main. The unit tests of the removed anthropicModelFamily helper went with it"
+    },
+    "AC9": {
+      "at": "2026-12-21T13:13:07.191Z",
+      "note": "check:static exit 0, tsc clean, verify-native-coverage --check exit 0 (2026-12-21); pins rewritten after the merge of main"
+    },
+    "AC10": {
+      "at": "2026-12-21T13:13:07.535Z",
+      "note": "ADR rollout, scope as built, P6 table, sources file and CHANGELOG updated; what was not checked live is named"
+    },
+    "AC11": {
+      "at": "2026-12-21T13:13:07.887Z",
+      "note": "OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1694"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "origin": {
+    "kind": "human-request",
+    "quote": "Не выпускай, мне нужно что бы ты доделал все по плану!",
+    "source": "chat 2026-12-21"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5 and T6"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are part of T5 and T6"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T13:13:03.992Z",
+            "outcome": "started",
+            "detail": "Three independent reviewers (logic, architecture, tests) on 52647de3e: 0 blockers, 3 majors confirmed and fixed (budget figure of a level without one, proven cache key dropped on a strict gateway, describe forwarded by hand and untested in six wrappers), one major answered by the vendor docs with AC2 reworded, minors fixed"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "Compat engine: replay, cache key, quirks and token count from the profile",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "Native adapters clamp effort from the profile",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Integrate, live check, docs",
+      "kind": "verify",
+      "status": "done",
+      "dependsOn": [
+        "T5",
+        "T6"
+      ],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T13:13:03.311Z",
+            "outcome": "started",
+            "detail": "Live check 2026-12-21: OpenRouter openai/gpt-oss-20b 4-round tool loop sent reasoning_details and session_id back, all 200; DeepSeek deepseek-flash and grok-4.7 with reasoning_effort low, tool loops all 200. DeepSeek also answered 200 to tool requests without reasoning_content, against its page. Not checked: Moonshot, Z.AI, Cerebras, MiniMax (no key), signed Claude reasoning through OpenRouter (HTTP 402, no balance)"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-21T11:36:04.166Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-21T11:39:41.645Z",
+      "event": "task-added",
+      "detail": "T5: Compat engine: replay, cache key, quirks and token count from the profile"
+    },
+    {
+      "at": "2026-12-21T11:39:42.028Z",
+      "event": "task-added",
+      "detail": "T6: Native adapters clamp effort from the profile"
+    },
+    {
+      "at": "2026-12-21T11:39:42.395Z",
+      "event": "task-added",
+      "detail": "T7: Integrate, live check, docs"
+    },
+    {
+      "at": "2026-12-21T11:39:42.769Z",
+      "event": "frozen",
+      "detail": "11 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-21T11:39:43.159Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-21T11:39:43.541Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-21T11:39:43.916Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-21T11:39:44.284Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-21T12:41:51.467Z",
+      "event": "task-done",
+      "detail": "T5: Compat engine: replay, cache key, quirks and token count from the profile"
+    },
+    {
+      "at": "2026-12-21T12:41:51.958Z",
+      "event": "task-done",
+      "detail": "T6: Native adapters clamp effort from the profile"
+    },
+    {
+      "at": "2026-12-21T12:48:46.967Z",
+      "event": "ac-updated",
+      "detail": "AC2: \"Every `reasoning.replay` mode has a round-trip test on the compat engine or its native adapter: `none`, `reasoning-content`, `split`, `reasoning`, `reasoning-details`, `encrypted-item`. A replay item is sent back only to a model of the same provider and the same model id that produced it, except where today's DeepSeek and MiniMax behaviour is wider. [verify: exec `bun test src/harness/provider`]\" -> \"Every `reasoning.replay` mode has a round-trip test on the compat engine or its native adapter: `none`, `reasoning-content`, `split`, `reasoning`, `reasoning-details`, `encrypted-item`. On the compat engine a replay item is sent back only to a model of the same provider and the same model id that produced it, except where the DeepSeek and MiniMax behaviour is wider; the native adapters keep sending their items to every model of their provider. [verify: exec `bun test src/harness/provider`]\" (Review finding L-3: Anthropic documents that the whole history is kept on a model switch and unusable blocks are dropped without an error, so the native adapters must not filter by model)"
+    },
+    {
+      "at": "2026-12-21T12:48:47.312Z",
+      "event": "ac-updated",
+      "detail": "AC4: \"When the profile names a `cache.keyTransport`, the compat engine sends the session's cache key there (body field, header, or both), cut to 64 characters; without a transport, without a session key, or with `quirks.rejectsUnknownFields` the body carries none. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" -> \"When the profile names a `cache.keyTransport`, the compat engine sends the session cache key there (body field, header, or both), cut to 64 characters; without a transport or without a session key the request carries none. A gateway that rejects unknown fields still gets the key, because a transport is known only from its page, a probe or the operator. An explicit `requestParams` or provider header of the same name wins. [verify: exec `bun test src/harness/provider/compat`]\" (Review finding L-2: the probe can prove the key accepted and unknown fields rejected on the same gateway; the old rule then dropped a proven key)"
+    },
+    {
+      "at": "2026-12-21T13:13:03.311Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — Live check 2026-12-21: OpenRouter openai/gpt-oss-20b 4-round tool loop sent reasoning_details and session_id back, all 200; DeepSeek deepseek-flash and grok-4.7 with reasoning_effort low, tool loops all 200. DeepSeek also answered 200 to tool requests without reasoning_content, against its page. Not checked: Moonshot, Z.AI, Cerebras, MiniMax (no key), signed Claude reasoning through OpenRouter (HTTP 402, no balance)"
+    },
+    {
+      "at": "2026-12-21T13:13:03.655Z",
+      "event": "task-done",
+      "detail": "T7: Integrate, live check, docs"
+    },
+    {
+      "at": "2026-12-21T13:13:03.992Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 1) — Three independent reviewers (logic, architecture, tests) on 52647de3e: 0 blockers, 3 majors confirmed and fixed (budget figure of a level without one, proven cache key dropped on a strict gateway, describe forwarded by hand and untested in six wrappers), one major answered by the vendor docs with AC2 reworded, minors fixed"
+    },
+    {
+      "at": "2026-12-21T13:13:04.354Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:04.719Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.074Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.415Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:05.764Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.121Z",
+      "event": "ac-confirmed",
+      "detail": "AC7: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.477Z",
+      "event": "ac-confirmed",
+      "detail": "AC8: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:06.837Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: bun test on src/commands/providers.test.ts, restored-history, src/harness/provider and src/harness/routing: 1516 pass, 0 fail (2026-12-21). Byte identity without an override is pinned by a baseline recorded from the old code; the review reran it on main. The unit tests of the removed anthropicModelFamily helper went with it (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.191Z",
+      "event": "ac-confirmed",
+      "detail": "AC9: check:static exit 0, tsc clean, verify-native-coverage --check exit 0 (2026-12-21); pins rewritten after the merge of main (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.536Z",
+      "event": "ac-confirmed",
+      "detail": "AC10: ADR rollout, scope as built, P6 table, sources file and CHANGELOG updated; what was not checked live is named (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:13:07.887Z",
+      "event": "ac-confirmed",
+      "detail": "AC11: OpenRouter, DeepSeek and grok loops accepted; the journal names the providers without a key (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T13:14:07.590Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1694 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-21T13:14:07.936Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-21T16:12:12.221Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-21T16:12:21.916Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-21T16:12:21.918Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded; operator: Да"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat src/commands/providers.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/session/restored-history.test.ts src/harness/provider"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun run check:static && bunx tsc --noEmit && bun scripts/verify-native-coverage.ts --check"
+    },
+    "AC10": {
+      "kind": "judged"
+    },
+    "AC11": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-21T13:13:04.354Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:04.719Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.074Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.415Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:05.764Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.121Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC7",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.477Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC8",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:06.837Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.191Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC9",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.535Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC10",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T13:13:07.887Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC11",
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T16:12:21.918Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
+      "headCommit": "ba4e488f2"
+    }
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-21T16:12:21.916Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "11 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "ba4e488f2 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "ba4e488f2 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "7 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "563-2026-12-21-model-capability-profile-p4-replay-cache is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1694: 0 comment(s) collected over 1 round(s) up to the PR head 4498300f028c3c5fed92fa79ce03d96f598468fc (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "ba4e488f2",
+    "ref": "origin/main",
+    "at": "2026-12-21T16:12:21.918Z"
+  }
+}

@@ -19,6 +19,8 @@
 // Determinism / offline: unchanged — `fetch` is always injected via
 // `deps.fetch`, nothing is ever persisted (storage-off).
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 import {
   OpenAiCompatEngine,
   type OpenAiCompatCapabilityGrant,
@@ -84,5 +86,10 @@ export class OllamaProvider implements ProviderPort {
 
   stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
     return this.engine.stream(request, opts);
+  }
+
+  /** The engine's own answer; `makeProvider` gives Ollama no profile resolver, so it sends no effort. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return this.engine.reasoningEffortSent(modelId, requested);
   }
 }

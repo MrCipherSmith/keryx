@@ -11,6 +11,7 @@ import {
 import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
+import { wrapProvider } from "../../lib/wrap-provider";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,
@@ -59,6 +60,8 @@ export interface ReviewAgentNativeAdapterOptions {
   readonly nowMs?: () => number;
   /** How long cancel waits for the in-process turn to actually settle before failing unconfirmed. */
   readonly cancellationGraceMs?: number;
+  /** Test seam: the agent loop a dispatch runs its turn on (`runAgentTurn` by default). */
+  readonly runTurn?: typeof runAgentTurn;
 }
 
 export class ReviewAgentNativeAdapterError extends Error {
@@ -158,8 +161,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
             : { requestApproval: (tool, input, meta) => options.requestApproval!(request, tool, input, meta) }),
           ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
         };
-        const countedProvider: ProviderPort = {
-          describe: () => binding.provider.describe(),
+        const countedProvider: ProviderPort = wrapProvider(binding.provider, {
           async *stream(providerRequest, streamOptions) {
             modelRounds += 1;
             let sawModelEnd = false;
@@ -174,9 +176,9 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
               lastProviderAttemptCompleted = sawModelEnd && !sawProviderError;
             }
           },
-        };
+        });
         const history: NormalizedMessage[] = [];
-        const outcome = await runAgentTurn(
+        const outcome = await (options.runTurn ?? runAgentTurn)(
           io,
           {
             cwd: options.cwd,

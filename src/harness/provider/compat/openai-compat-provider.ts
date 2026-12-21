@@ -37,17 +37,22 @@
 // failure `malformed`.
 
 import { redactSensitiveText } from "../../../security/service";
+import { isReasoningEffortLevel, type ReasoningEffortLevel } from "../../../lib/reasoning-effort";
+import type { ModelCapabilityProfile } from "../../routing/model-capability";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import { compatCacheKey, writeCacheKeyHeaders } from "./cache-key-transport";
+import { compatReasoningEffortOnWire, isWritableCompatPayloadKey } from "./reasoning-effort-wire";
 import { isLoopbackHost, isPrivateEgressHost, isPrivateLanHost } from "../../mutation/guard";
 import { AnthropicSSEParser } from "../anthropic/sse";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import { ThinkTagParser } from "./think-tag-parser";
+import { boundReasoningDetails, CompatReplayCollector, resolveAssistantReplay, resolveCompatReasoning, type CompatReasoningConfig } from "./reasoning-replay";
 import { FieldThinkTagStripper } from "./think-tag-stripper";
 import type {
   NormalizedError,
   NormalizedEvent,
-  NormalizedMessage,
   NormalizedRequest,
   NormalizedUsage,
   ProviderCapabilities,
@@ -84,7 +89,20 @@ export interface OpenAiCompatCapabilityGrant {
    * model that works today must keep working. Declared per provider in the registry
    * and confirmed per provider; the loopback Ollama path leaves it alone.
    */
-  readonly streamUsage?: boolean;  /**
+  readonly streamUsage?: boolean;
+  /**
+   * The capability profile of a model on this provider. The engine takes the effort
+   * wire, the reasoning replay, the cache key transport and the wire quirks from it,
+   * per request, for the request's own model. An empty id asks for what holds for
+   * every model of the provider. Absent, or no profile: none of these is sent.
+   */
+  readonly modelProfile?: (modelId: string) => ModelCapabilityProfile | undefined;
+  /**
+   * The provider's registry type (an account `openrouter-2` has type `openrouter`),
+   * recorded on replay items as their producer. Default: the request's `providerId`.
+   */
+  readonly providerType?: string;
+  /**
    * Optional bearer credential for an authenticated OpenAI-compatible gateway
    * (e.g. OpenRouter). When set, an `Authorization: Bearer <apiKey>` header is
    * sent. Read from env by the caller; never logged or echoed here.
@@ -109,31 +127,13 @@ export interface OpenAiCompatCapabilityGrant {
    * Custom-provider reasoning configuration (flow 268 T10 / AC4-AC5), threaded
    * verbatim from `CustomCompatProvider.reasoning`
    * (`src/lib/provider-config.ts`) via `OpenAiCompatProvider.reasoning`
-   * (`src/commands/providers.ts`) and `makeProvider`. Absent means the
-   * pre-existing default behaviour: `delta.content` passes through unchanged,
-   * and `reasoning`/`reasoning_content`/`reasoning_details` are still read
-   * (see AC5 — that part is unconditional, for every format).
+   * (`src/commands/providers.ts`) and `makeProvider`. Present, it replaces the
+   * profile's replay as a whole (`resolveCompatReasoning`). Absent, a model with
+   * no replay in its profile keeps the default behaviour: `delta.content` passes
+   * through unchanged, and `reasoning`/`reasoning_content`/`reasoning_details` are
+   * still read (see AC5 — that part is unconditional, for every format).
    */
-  readonly reasoning?: {
-    /**
-     * `"field"` (default when absent): reasoning read from the
-     * `reasoning`/`reasoning_content` delta field.
-     * `"inline-tags"`: `delta.content` is routed through `ThinkTagParser`
-     * (MiniMax's default `<think>…</think>` shape).
-     * `"split"`: content passes through unchanged; reasoning is expected
-     * out-of-band (typically paired with a `requestParams` opt-in, e.g.
-     * MiniMax's `reasoning_split: true`).
-     */
-    readonly format?: "field" | "inline-tags" | "split";
-    /**
-     * Shallow-merged into the compat request payload AFTER the base fields.
-     * `model`, `messages`, `stream`, and `tools` are never overridable —
-     * those keys are ignored when merging.
-     */
-    readonly requestParams?: Readonly<Record<string, unknown>>;
-    /** Stored/threaded only; a later task reads this to pick a replay strategy. */
-    readonly replay?: "none" | "deepseek" | "minimax";
-  };
+  readonly reasoning?: CompatReasoningConfig;
 }
 
 /** Injected dependencies. `fetch` is mandatory (never the global); `grant` gates egress. */
@@ -212,6 +212,33 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/**
+ * Writes the requested reasoning effort into `payload` where
+ * `compatReasoningEffortOnWire` says (the same decision `reasoningEffortSent`
+ * reports). Nothing is written for a skip. A dotted path (`reasoning.effort`) nests,
+ * merging into an object already at its head.
+ */
+function writeReasoningEffort(
+  payload: Record<string, unknown>,
+  requested: ReasoningEffortLevel,
+  profile: ModelCapabilityProfile | undefined,
+  requestParams: Readonly<Record<string, unknown>> | undefined,
+): void {
+  const decision = compatReasoningEffortOnWire(profile, requested, requestParams);
+  if (decision.kind === "skip") return;
+  const keys = [...decision.path];
+  const last = keys.pop();
+  if (last === undefined) return;
+  let target = payload;
+  for (const key of keys) {
+    const existing = target[key];
+    const next = isPlainObject(existing) ? existing : {};
+    target[key] = next;
+    target = next;
+  }
+  target[last] = decision.support.level;
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return isPlainObject(value) ? value : {};
 }
@@ -260,6 +287,23 @@ function mergeUsage(
     usage.cacheReadTokens = cacheReadTokens;
   }
   return usage;
+}
+
+/**
+ * Output tokens with the reasoning tokens in them. xAI counts reasoning outside
+ * `completion_tokens` (measured 2026-12-21: prompt 1724, completion 11, reasoning 89,
+ * total 1824) and bills it as output; everyone else includes it. The response's own
+ * total tells the two apart, so without one the completion count stands.
+ */
+function outputTokensOf(
+  promptTokens: number | undefined,
+  completionTokens: number | undefined,
+  reasoningTokens: number | undefined,
+  totalTokens: number | undefined,
+): number | undefined {
+  if (promptTokens === undefined || completionTokens === undefined || reasoningTokens === undefined || reasoningTokens <= 0) return completionTokens;
+  const withReasoning = completionTokens + reasoningTokens;
+  return totalTokens === promptTokens + withReasoning ? withReasoning : completionTokens;
 }
 
 /**
@@ -347,80 +391,6 @@ const MAX_ERROR_REASON_CHARS = 300;
 
 /** Default first-byte / idle stream deadline (flow 268 T5), overridable via {@link OpenAiCompatProviderDeps}. */
 const DEFAULT_STREAM_TIMEOUT_MS = 120_000;
-
-/**
- * Stable providerId stamped on every `reasoning_replay` item this engine
- * emits (flow 268 T12 / AC7), and the ONLY providerId this engine reads back
- * off `NormalizedMessage.reasoning.replay` when building a later request — an
- * item stamped by a different adapter (Anthropic's `thinking_signature`,
- * Gemini's `thought_signature`, …) is ignored rather than guessed at. Shared
- * across every OpenAI-compat identity (DeepSeek, MiniMax, OpenRouter, …)
- * because the replay SHAPE (deepseek `reasoning_content` echo, minimax
- * `reasoning_details`/raw `<think>` content) is a property of the wire
- * protocol this engine speaks, not of any one gateway's identity.
- */
-const COMPAT_REPLAY_PROVIDER_ID = "openai-compat";
-
-/** One MiniMax `reasoning_details` item accumulated across streamed fragments. */
-interface ReasoningDetailSlot {
-  /** Grouping key: `idx:<index>`, `id:<id>`, or `"none"` when the item carries neither. */
-  key: string;
-  /** Every field from the FIRST fragment holding this key, except `text`. */
-  fields: Record<string, unknown>;
-  /** `text` concatenated across every fragment sharing this key, in arrival order. */
-  text: string;
-}
-
-/**
- * Resolve what an assistant {@link NormalizedMessage} sends on a LATER
- * request under `grant.reasoning.replay` (flow 268 T12 / AC7):
- *
- * - `"deepseek"`, request carries tools: an owned `reasoning_content` replay
- *   item becomes the message's `reasoning_content` field — DeepSeek's
- *   thinking mode 400s on a tool-bearing request whose prior assistant turns
- *   omit it. Without tools the field is never added (DeepSeek ignores it
- *   there, and an unconditional echo would just be dead weight on the wire).
- * - `"minimax"`: an owned `raw_content` replay item REPLACES `content`
- *   verbatim (the original `<think>…</think>` text must round-trip
- *   unedited); an owned `reasoning_details` replay item is attached as the
- *   message's `reasoning_details` field. Either, both, or neither may be
- *   present on one message.
- * - `"none"`/absent, or a message with no OWNED replay item (wrong
- *   `providerId`, or none at all): `content` passes through unchanged and no
- *   extra field is added — the pre-replay behavior.
- */
-function resolveAssistantReplay(
-  message: NormalizedMessage,
-  replay: "none" | "deepseek" | "minimax" | undefined,
-  requestHasTools: boolean,
-): { content: string; extra: Record<string, unknown> } {
-  if (replay === undefined || replay === "none") {
-    return { content: message.content, extra: {} };
-  }
-  const owned = (message.reasoning?.replay ?? []).filter((item) => item.providerId === COMPAT_REPLAY_PROVIDER_ID);
-  if (replay === "deepseek") {
-    const extra: Record<string, unknown> = {};
-    if (requestHasTools) {
-      const item = owned.find((candidate) => candidate.kind === "reasoning_content");
-      if (item !== undefined && typeof item.data === "string" && item.data.length > 0) {
-        extra.reasoning_content = item.data;
-      }
-    }
-    return { content: message.content, extra };
-  }
-  // replay === "minimax"
-  let content = message.content;
-  const rawContent = owned.find((candidate) => candidate.kind === "raw_content");
-  if (rawContent !== undefined && typeof rawContent.data === "string") {
-    content = rawContent.data;
-  }
-  const extra: Record<string, unknown> = {};
-  const details = owned.find((candidate) => candidate.kind === "reasoning_details");
-  if (details !== undefined) {
-    extra.reasoning_details = details.data;
-  }
-  return { content, extra };
-}
 
 /** Sentinel returned by {@link raceReadAgainstDeadline} when the deadline elapses first. */
 const READ_TIMED_OUT = Symbol("compat-read-timed-out");
@@ -580,20 +550,18 @@ export class OpenAiCompatEngine implements ProviderPort {
     return this.identity.providerLabel ?? this.identity.providerId;
   }
 
-  describe(): ProviderDescription {
+  describe(modelId = ""): ProviderDescription {
+    const grant = this.deps.grant;
+    const reasoning = resolveCompatReasoning(grant?.reasoning, grant?.modelProfile?.(modelId));
     const capabilities: ProviderCapabilities = {
       streaming: true,
       toolCalls: true,
       parallelToolCalls: true,
       structuredOutput: false,
-      // Trivially correct from instance state alone (AC of flow 268 T10):
-      // `true` exactly when the grant carries an explicit `reasoning`
-      // configuration, `false` otherwise (the pre-existing default — every
-      // OTHER compat provider keeps advertising `false` even though
-      // `reasoning`/`reasoning_content` parsing itself is unconditional; that
-      // wider claim is not "trivially correct" from `describe()` alone and is
-      // left alone here).
-      reasoningMetadata: this.deps.grant?.reasoning !== undefined,
+      // `true` when the provider has an explicit `reasoning` config or the model's
+      // reasoning is replayed, `false` otherwise, even though `reasoning` /
+      // `reasoning_content` parsing itself is unconditional.
+      reasoningMetadata: grant?.reasoning !== undefined || reasoning.replay !== "none",
       promptCaching: false,
       vision: false,
       tokenCounting: false,
@@ -602,9 +570,9 @@ export class OpenAiCompatEngine implements ProviderPort {
     return {
       capabilities,
       descriptor: { providerId: this.identity.providerId, providerRevision: this.identity.providerRevision },
-      // Flow 534: the one replay mode whose remote API refuses a tool-bearing request when an
-      // earlier assistant tool-call turn lacks its `reasoning_content` (see `resolveAssistantReplay`).
-      ...(this.deps.grant?.reasoning?.replay === "deepseek" ? { requiresToolReplay: true as const } : {}),
+      // Flow 534: the remote API refuses a tool-bearing request when an earlier assistant
+      // tool-call turn lacks its `reasoning_content` (see `resolveAssistantReplay`).
+      ...(reasoning.requiresToolReplay ? { requiresToolReplay: true as const } : {}),
     };
   }
 
@@ -623,6 +591,17 @@ export class OpenAiCompatEngine implements ProviderPort {
       },
       remoteState: { storage: false, retention: false, continuation: false },
     };
+  }
+
+  /**
+   * What a request for `modelId` asking `requested` carries as its effort (flow 550):
+   * the decision `stream` writes the payload from, read with the same profile and the
+   * same `requestParams`. No resolver (the loopback Ollama path) means no wire.
+   */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    const grant = this.deps.grant;
+    const profile = grant?.modelProfile?.(modelId);
+    return compatReasoningEffortOnWire(profile, requested, resolveCompatReasoning(grant?.reasoning, profile).requestParams).support;
   }
 
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {
@@ -699,6 +678,10 @@ export class OpenAiCompatEngine implements ProviderPort {
 
     try {
     const url = `${baseUrl.replace(/\/+$/, "")}${grant.chatPath ?? "/v1/chat/completions"}`;
+    const profile = grant.modelProfile?.(request.modelId);
+    const reasoning = resolveCompatReasoning(grant.reasoning, profile);
+    const quirks = profile === undefined || profile.quirks.value === "unknown" ? {} : profile.quirks.value;
+    const producer = { provider: grant.providerType ?? request.providerId, model: request.modelId };
     // DeepSeek's thinking-mode `reasoning_content` echo (flow 268 T12 / AC7)
     // only applies "when the request carries tools" (protocol fact) — an
     // empty/absent `tools` array is "no tools" for this purpose.
@@ -732,7 +715,7 @@ export class OpenAiCompatEngine implements ProviderPort {
         continue;
       }
       if (message.role === "assistant" && linked.linkedCalls.length > 0) {
-        const { content, extra } = resolveAssistantReplay(message, grant.reasoning?.replay, requestHasTools);
+        const { content, extra } = resolveAssistantReplay(message, reasoning, requestHasTools, producer);
         messages.push({
           role: "assistant",
           content,
@@ -746,57 +729,66 @@ export class OpenAiCompatEngine implements ProviderPort {
         continue;
       }
       if (message.role === "assistant") {
-        const { content, extra } = resolveAssistantReplay(message, grant.reasoning?.replay, requestHasTools);
+        const { content, extra } = resolveAssistantReplay(message, reasoning, requestHasTools, producer);
         messages.push({ role: "assistant", content, ...extra });
         continue;
       }
       messages.push({ role: message.role, content: message.content });
     }
+    const tools = request.tools?.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        ...(tool.description !== undefined ? { description: tool.description } : {}),
+        parameters: tool.inputSchema,
+      },
+    }));
+    // Claude behind a gateway: its signed blocks keep the prefix check of its own API.
+    const bound = quirks.thinkingBoundToPrefix === true && reasoning.replay === "reasoning-details" ? boundReasoningDetails(messages, request.messages, tools) : undefined;
     const payload: Record<string, unknown> = {
       model: request.modelId,
       stream: true,
       // Output token limit (flow 268 T6): `max_tokens` is the widely-supported
-      // default across OpenAI-compat gateways (Ollama, OpenRouter, DeepSeek,
-      // Z.AI, Cerebras, Groq, Moonshot, Grok, vLLM). Some gateways (MiniMax)
-      // also accept `max_completion_tokens`, but no provider-specific switching
-      // is done here — a later task adds per-provider `requestParams`
-      // overrides. `budget.maxOutputTokens` is a required, always-populated
-      // field on every `NormalizedRequest` (every call site defaults it —
-      // see `resolveAgentMaxOutputTokens`/`runShell`'s own chat-mode
-      // fallback), but this engine used to silently drop it rather than
-      // serialize it — always send it, unconditionally, so a configured
-      // override actually reaches the wire.
-      max_tokens: request.budget.maxOutputTokens,
+      // default across OpenAI-compat gateways; a model whose profile names
+      // `max_completion_tokens` gets that field instead. `budget.maxOutputTokens`
+      // is a required, always-populated field on every `NormalizedRequest` (every
+      // call site defaults it — see `resolveAgentMaxOutputTokens`/`runShell`'s own
+      // chat-mode fallback), so it is always sent.
+      [quirks.maxTokensField ?? "max_tokens"]: request.budget.maxOutputTokens,
       // See `OpenAiCompatCapabilityGrant.streamUsage`: without this the stream
       // reports no token usage whatsoever.
       ...(this.deps.grant?.streamUsage === true ? { stream_options: { include_usage: true } } : {}),
-      messages,
+      messages: bound?.messages ?? messages,
       // `temperature` stays conditional: it is genuinely absent (not merely
-      // defaulted) on every request until an operator configures one (AC3).
-      ...(request.options?.temperature !== undefined ? { temperature: request.options.temperature } : {}),
-      ...(request.tools !== undefined
-        ? {
-            tools: request.tools.map((tool) => ({
-              type: "function",
-              function: {
-                name: tool.name,
-                ...(tool.description !== undefined ? { description: tool.description } : {}),
-                parameters: tool.inputSchema,
-              },
-            })),
-          }
-        : {}),
+      // defaulted) on every request until an operator configures one (AC3), and
+      // left out for a model that fixes its own.
+      ...(request.options?.temperature !== undefined && quirks.temperature !== false ? { temperature: request.options.temperature } : {}),
+      ...(tools !== undefined ? { tools } : {}),
     };
-    // Custom-provider `reasoning.requestParams` (AC5), shallow-merged AFTER
-    // every base field above. `model`/`messages`/`stream`/`tools` are the
-    // fields the request's own shape and tool wiring depend on — silently
-    // dropped from the merge rather than allowed to override them. Every
-    // other key (e.g. MiniMax's `reasoning_split`, or an override of
-    // `max_tokens`) passes through.
-    const requestParams = grant.reasoning?.requestParams;
+    // Effort (flow 550): the one rule `reasoningEffortSent` reports. A
+    // `requestParams` key at the wire's head is left to the merge below, so an
+    // explicit operator value still wins.
+    const requestParams = reasoning.requestParams;
+    const requested = request.options?.reasoning;
+    if (requested !== undefined && requested !== "off" && isReasoningEffortLevel(requested)) {
+      writeReasoningEffort(payload, requested, profile, requestParams);
+    }
+    // The session's cache key, at the field the profile names. A field the request
+    // already carries keeps its own value.
+    const cacheKey = compatCacheKey(profile, request.promptCacheKey);
+    if (cacheKey?.body !== undefined && !Object.hasOwn(payload, cacheKey.body)) {
+      payload[cacheKey.body] = cacheKey.value;
+    }
+    // `requestParams` (AC5; an operator's, or the split mode's own), shallow-merged AFTER
+    // every base field above. The reserved keys (`model`/`messages`/`stream`/
+    // `tools`, shared with the effort writer) are the fields the request's own
+    // shape and tool wiring depend on — silently dropped from the merge rather
+    // than allowed to override them, as are prototype keys. Every other key
+    // (e.g. MiniMax's `reasoning_split`, or an override of `max_tokens`) passes
+    // through.
     if (requestParams !== undefined) {
       for (const [key, value] of Object.entries(requestParams)) {
-        if (key === "model" || key === "messages" || key === "stream" || key === "tools") continue;
+        if (!isWritableCompatPayloadKey(key)) continue;
         payload[key] = value;
       }
     }
@@ -823,6 +815,7 @@ export class OpenAiCompatEngine implements ProviderPort {
     if (grant.headers !== undefined) {
       Object.assign(headers, grant.headers);
     }
+    writeCacheKeyHeaders(headers, cacheKey);
     const init: RequestInit = {
       method: "POST",
       headers,
@@ -911,7 +904,7 @@ export class OpenAiCompatEngine implements ProviderPort {
     // ever fed `delta.content` — when the grant asks for it. Every other
     // format leaves `delta.content` passing straight through as `text_delta`,
     // unchanged from before this task.
-    const thinkTagParser = grant.reasoning?.format === "inline-tags" ? new ThinkTagParser() : undefined;
+    const thinkTagParser = reasoning.format === "inline-tags" ? new ThinkTagParser() : undefined;
     const pushThinkSegments = (segments: ReturnType<ThinkTagParser["push"]>): void => {
       for (const segment of segments) {
         if (segment.text.length === 0) continue;
@@ -935,7 +928,7 @@ export class OpenAiCompatEngine implements ProviderPort {
     // `</think>` line (flow 268 T24 live-smoke evidence) even though
     // `delta.content` never carries tags in that mode. Strips it out of every
     // emitted `reasoning_delta`; NEVER applied to replay accumulation
-    // (`reasoningFieldRaw`/`reasoningDetailSlots` below stay byte-exact).
+    // (`replayCollector` below stays byte-exact).
     const fieldTagStripper = thinkTagParser === undefined ? new FieldThinkTagStripper() : undefined;
     const flushFieldTagStripper = (): void => {
       if (fieldTagStripper === undefined) return;
@@ -953,9 +946,9 @@ export class OpenAiCompatEngine implements ProviderPort {
     // `text_delta`. Strip it the same way `fieldTagStripper` strips a stray
     // tag out of the reasoning field, but with its OWN instance: this one is
     // fed `delta.content` (the text stream), never the reasoning field, and
-    // the two must not share hold-back state. NEVER applied to `rawContentRaw`
-    // below, which stays the byte-exact T12 replay source.
-    const contentTagStripper = grant.reasoning?.format === "split" ? new FieldThinkTagStripper() : undefined;
+    // the two must not share hold-back state. NEVER applied to what
+    // `replayCollector` below is given, the byte-exact T12 replay source.
+    const contentTagStripper = reasoning.format === "split" ? new FieldThinkTagStripper() : undefined;
     const flushContentTagStripper = (): void => {
       if (contentTagStripper === undefined) return;
       const rest = contentTagStripper.flush();
@@ -964,71 +957,13 @@ export class OpenAiCompatEngine implements ProviderPort {
       }
     };
 
-    // Compat replay accumulation (flow 268 T12 / AC7): populated ONLY for the
-    // mode that needs it, across the whole round, and reported ONCE via
-    // `emitReplayEvents()` at the same normal-termination points
+    // Compat replay accumulation (flow 268 T12 / AC7) across the whole round,
+    // reported ONCE via `emitReplayEvents()` at the same normal-termination points
     // `flushThinkTagParser()` is called — never on abort/timeout/error paths.
-    const replayMode = grant.reasoning?.replay;
-    let reasoningFieldRaw = ""; // deepseek: raw `reasoning`/`reasoning_content` delta text, concatenated verbatim.
-    let rawContentRaw = ""; // minimax: raw `delta.content`, concatenated verbatim, BEFORE any think-tag parsing.
-    const reasoningDetailSlots: ReasoningDetailSlot[] = []; // minimax split: merged `reasoning_details` fragments, first-seen order.
-    const reasoningDetailSlotIndex = new Map<string, number>();
-    /**
-     * Merge one streamed `reasoning_details` item into its slot: grouped by
-     * `index` (preferred, stable across fragments), then `id`, else the
-     * single `"none"` slot shared by every index/id-less item — mirrors the
-     * tool-call accumulator's key precedence above.
-     */
-    const accumulateReasoningDetail = (item: Record<string, unknown>): void => {
-      const index = asNumber(item.index);
-      const id = asString(item.id);
-      const key = index !== undefined ? `idx:${index}` : id !== undefined && id.length > 0 ? `id:${id}` : "none";
-      let slotIndex = reasoningDetailSlotIndex.get(key);
-      if (slotIndex === undefined) {
-        const { text: _text, ...fields } = item;
-        slotIndex = reasoningDetailSlots.length;
-        reasoningDetailSlots.push({ key, fields, text: "" });
-        reasoningDetailSlotIndex.set(key, slotIndex);
-      }
-      const slot = reasoningDetailSlots[slotIndex];
-      if (slot !== undefined) {
-        slot.text += asString(item.text) ?? "";
-      }
-    };
-    /**
-     * Emit this round's replay payload(s) once, at a NORMAL termination
-     * point. `"deepseek"` emits `reasoning_content` when the round produced
-     * field reasoning text; `"minimax"` prefers merged `reasoning_details`
-     * (split mode) and otherwise falls back to `raw_content` when the raw
-     * stream carried inline `<think>` tags (or the engine was explicitly
-     * configured to parse them via `format: "inline-tags"`).
-     */
+    const replayCollector = new CompatReplayCollector(reasoning, producer, bound?.next);
     const emitReplayEvents = (): void => {
-      if (replayMode === "deepseek") {
-        if (reasoningFieldRaw.length > 0) {
-          bodies.push({
-            kind: "reasoning_replay",
-            replay: { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "reasoning_content", data: reasoningFieldRaw },
-          });
-        }
-        return;
-      }
-      if (replayMode === "minimax") {
-        if (reasoningDetailSlots.length > 0) {
-          const data = reasoningDetailSlots.map((slot) => ({ ...slot.fields, text: slot.text }));
-          bodies.push({
-            kind: "reasoning_replay",
-            replay: { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "reasoning_details", data },
-          });
-          return;
-        }
-        if (rawContentRaw.length > 0 && (thinkTagParser !== undefined || rawContentRaw.includes("<think>"))) {
-          bodies.push({
-            kind: "reasoning_replay",
-            replay: { providerId: COMPAT_REPLAY_PROVIDER_ID, kind: "raw_content", data: rawContentRaw },
-          });
-        }
-      }
+      const replay = replayCollector.item();
+      if (replay !== undefined) bodies.push({ kind: "reasoning_replay", replay });
     };
 
     const cancelReader = (): void => {
@@ -1232,12 +1167,15 @@ export class OpenAiCompatEngine implements ProviderPort {
           // Other compatible gateways do not define the unit of their cost field.
           const charge = openRouterCharge ? asNumber(usage.cost) : undefined;
           const written = asNumber(asRecord(usage.prompt_tokens_details).cache_write_tokens);
+          const promptTokens = asNumber(usage.prompt_tokens);
+          const totalTokens = asNumber(usage.total_tokens);
+          const reasoningTokens = asNumber(asRecord(usage.completion_tokens_details).reasoning_tokens);
           bodies.push({
             kind: "usage_update",
             usage: { ...mergeUsage(
-              asNumber(usage.prompt_tokens),
-              asNumber(usage.completion_tokens),
-              asNumber(usage.total_tokens),
+              promptTokens,
+              outputTokensOf(promptTokens, asNumber(usage.completion_tokens), reasoningTokens, totalTokens),
+              totalTokens,
               asNumber(asRecord(usage.prompt_tokens_details).cached_tokens),
             ),
               ...(written !== undefined && written >= 0 ? { cacheWriteTokens: written } : {}),
@@ -1260,18 +1198,18 @@ export class OpenAiCompatEngine implements ProviderPort {
         // `reasoning` field is not trustworthy at the stream boundary (the
         // last `reasoning` chunk was observed to bleed answer text into it).
         // `delta.content` via `thinkTagParser` is the only reasoning source
-        // for this format; `reasoningFieldRaw`/`reasoningDetailSlots` replay
-        // accumulation is likewise skipped here (minimax inline replay reads
-        // `rawContentRaw`, accumulated from `content` below, unaffected).
+        // for this format; replay accumulation from these fields is likewise
+        // skipped here (minimax inline replay reads `content` below, unaffected).
         if (thinkTagParser === undefined) {
           const reasoningField = asString(delta.reasoning) ?? asString(delta.reasoning_content);
-          if (reasoningField !== undefined && reasoningField.length > 0) {
-            if (replayMode === "deepseek") {
-              reasoningFieldRaw += reasoningField;
-            }
+          const hasReasoningField = reasoningField !== undefined && reasoningField.length > 0;
+          const reasoningDetails = asArray(delta.reasoning_details);
+          replayCollector.addDetails(reasoningDetails.map(asRecord), hasReasoningField);
+          if (hasReasoningField) {
+            replayCollector.addReasoningText(reasoningField);
             // Strip a literal <think>/</think> tag a gateway echoes into this
-            // otherwise plain field (T24) — never applied to `reasoningFieldRaw`
-            // above, which stays the byte-exact replay source.
+            // otherwise plain field (T24) — never applied to what the collector
+            // above was given, which stays the byte-exact replay source.
             const stripped = fieldTagStripper?.push(reasoningField) ?? reasoningField;
             if (stripped.length > 0) {
               bodies.push({ kind: "reasoning_delta", text: stripped });
@@ -1282,23 +1220,16 @@ export class OpenAiCompatEngine implements ProviderPort {
             // order. Only consulted when `reasoning`/`reasoning_content` is
             // ABSENT for this delta, so a provider that sends both never
             // double-emits the same text.
-            const reasoningDetails = asArray(delta.reasoning_details);
             if (reasoningDetails.length > 0) {
               const concatenated = reasoningDetails
                 .map((item) => asString(asRecord(item).text))
                 .filter((text): text is string => text !== undefined && text.length > 0)
                 .join("");
               if (concatenated.length > 0) {
-                // Same T24 tag-strip as above; `accumulateReasoningDetail`
-                // below still reads each item's RAW `text` for replay.
+                // Same T24 tag-strip as above.
                 const stripped = fieldTagStripper?.push(concatenated) ?? concatenated;
                 if (stripped.length > 0) {
                   bodies.push({ kind: "reasoning_delta", text: stripped });
-                }
-              }
-              if (replayMode === "minimax") {
-                for (const item of reasoningDetails) {
-                  accumulateReasoningDetail(asRecord(item));
                 }
               }
             }
@@ -1307,9 +1238,7 @@ export class OpenAiCompatEngine implements ProviderPort {
 
         const content = asString(delta.content);
         if (content !== undefined && content.length > 0) {
-          if (replayMode === "minimax") {
-            rawContentRaw += content;
-          }
+          replayCollector.addContent(content);
           if (thinkTagParser !== undefined) {
             // `format: "inline-tags"`: MiniMax's default shape puts reasoning
             // INSIDE `delta.content` as `<think>…</think>` — route it through

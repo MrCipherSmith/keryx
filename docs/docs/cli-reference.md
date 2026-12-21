@@ -1450,11 +1450,32 @@ session state and still see recent context about the busy main turn.
 
 - `/reasoning [off|minimal|low|medium|high|xhigh|max]` sets the session's
   thinking effort for the main agent turn; no argument prints the resolved
-  level and which tier it came from. Precedence, highest first: this
-  session's `/reasoning` override, then `KERYX_REASONING_EFFORT`, then the
-  persisted `reasoningEffort` in the shell config, then `off` (no reasoning
-  requested — the default). Setting it also persists to the shell config, so
-  it survives a restart. Readline (`--no-tui`) has the same command.
+  level, which tier it came from and what the current model gets.
+  Precedence, highest first: this session's `/reasoning` override, then the
+  model's own default effort from its capability profile (`keryx routing
+  profile set <provider>/<model> --effort-default <level>`), then
+  `KERYX_REASONING_EFFORT`, then the persisted `reasoningEffort` in the shell
+  config, then `off` (no reasoning requested — the default). Setting it also
+  persists to the shell config, so it applies again after a restart unless the
+  model has its own default effort, which then wins (`/reasoning` and
+  `/settings` say so when you set it). Readline (`--no-tui`) has the same
+  command.
+- In a native or Hub session, only the session's own `reasoning` command is
+  the session's choice, whether it comes from the CLI, the TUI or the Hub (the
+  Hub panel invokes it as a session command, with the same metered-change
+  confirmation). A Hub config change, such as a model or routing switch, keeps
+  the stored level and never chooses, whatever level it carries, unless a
+  selected model does not offer the stored level: then the change carries a
+  level they all offer, which is stored without becoming the session's choice
+  (the Hub panel asks for that level and then sends it as the `reasoning`
+  command). Until
+  then the model's own default effort outranks the level the session started
+  with, clamped to the nearest level the session's model publishes, and
+  `reasoning`, `/settings` and the Hub panel show the level the next turn
+  sends. A default that reasons is clamped only to a level that reasons (a
+  `minimal` default on a model that publishes `none, low, …` sends `low`, never
+  off); on a tie it takes the lower level. A routed turn uses the default and
+  the levels of the model it was routed to.
 - Each native provider maps the requested level onto its own knob and clamps
   a level it does not support to the nearest one it does, rather than
   sending an unrecognized value:
@@ -1482,12 +1503,18 @@ session state and still see recent context about the busy main turn.
     use `thinkingLevel` (`low` or `high` — `medium` clamps to `high`);
     older or unrecognized model ids use `thinkingBudget`, a token budget per
     level. No effort requested means no `thinkingConfig` at all.
-  - **Custom OpenAI-compatible providers ignore this control.** Their
-    reasoning shape is configured per-provider in `llm-providers.json`
-    instead — see
+  - **OpenAI-compatible providers** get the level when the model's
+    capability profile names the request field it goes in
+    (`reasoning.wire`). Built-in facts cover DeepSeek, Z.AI, Moonshot K3,
+    Groq, Cerebras, MiniMax (`api.minimax.io`) and OpenRouter; for any
+    other model `keryx model probe <provider>/<model>` measures and stores
+    the field, or `keryx routing profile set` writes it. The level is
+    clamped to the levels the profile lists. With no field known, nothing
+    is sent, and `/reasoning <level>` says so for the current model. Other
+    reasoning shapes are configured per-provider in `llm-providers.json` —
+    see
     [Custom-provider reasoning configuration](#custom-provider-reasoning-configuration)
-    below. `/reasoning <level>` still prints a note naming the active
-    provider when it has no `reasoning` entry there.
+    below.
 - **Output budget.** The main turn's per-request output-token budget
   defaults to 8192 — the tightest hard ceiling among currently supported
   providers (DeepSeek's OpenAI-compatible `max_tokens` cap). Precedence,
@@ -8898,11 +8925,11 @@ keryx hub machine unpair [--hub <hub-id>]
 | `--action` | Flags | What it does |
 |---|---|---|
 | `inspect` (default) | `--session` (optional) | Prints sessions, unresolved commands, recovery claims and uncertain runs as JSON, and changes nothing. Without a running `keryx serve` it prints only the unresolved commands and recovery claims from the durable ledger. |
-| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. |
+| `release-expired-idle` | `--session`, `--native-session`, `--controller-lease`, `--controller-version`, `--session-version`, `--history-version`, `--workspace-baseline`, `--request-id` | Closes an expired, idle session so a person can take over its controller in the Hub. Every pin must match the live session. Refuses while the Hub waits for the machine's answer or shows unfinished work of the session. |
 | `release-stale-daemon` | _(none)_ | Runs offline. Removes the daemon lock that a crashed `keryx serve` left, only if that daemon is proven gone. |
 | `confirm-run-absence` | `--run`, `--request-id` | Checks that a crashed run's processes are gone and reports it to the Hub. Releases nothing. |
 | `release-resolved-run` | `--run`, `--reconciliation`, `--request-id` | After a person resolved the run in the Hub, releases that run's local fences. |
-| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command a crash left unresolved, and sends the receipt to the Hub. |
+| `settle-crashed-command` | `--command`, `--request-id` | Records what is known about a session command whose effect is not known (after a crash, or when the machine could not tell), and sends the receipt to the Hub, which then takes changes of the session again. |
 
 Every action except `inspect` and `release-stale-daemon` needs `--request-id`, a new id you keep: repeating it returns the recorded result, and reusing it with other flags is `payload-conflict`. The pins and every refusal code are in the [recovery runbook](https://github.com/MrCipherSmith/keryx/blob/main/docs/requirements/hub-remote-sessions/recovery-runbook.md).
 

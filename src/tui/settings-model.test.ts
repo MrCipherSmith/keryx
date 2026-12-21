@@ -155,6 +155,24 @@ describe("buildSettingsRows", () => {
     expect(of({ effort: "medium", source: "global" })).toMatchObject({ scope: "saved" });
     expect(of({ effort: "medium", source: "global" }).detail).toBeUndefined();
     expect(of({ effort: "off", source: "default" })).toMatchObject({ scope: "saved", detail: "default" });
+    // Flow 550: the model's own default sits above env and saved; a press lasts this session, the default comes back after a restart.
+    const model = of({ effort: "high", source: "model" });
+    expect(model).toMatchObject({ value: "high", scope: "session" });
+    expect(model.detail).toContain("this model's own default");
+    expect(model.actions.find((action) => action.active)?.label).toBe("high");
+    // Review degradation-w1 F-001: a press over the model's own default is not `saved` for good; the default wins after a restart.
+    expect(of({ effort: "low", source: "session", modelWinsOnRestart: true })).toMatchObject({
+      scope: "session", detail: "set this session; this model's own default wins again after a restart" });
+    // Review architecture-w2 F-001: a native session's own starting level is not the saved shell config.
+    const config = of({ effort: "low", source: "config" });
+    expect(config.scope).toBe("session");
+    expect(config.detail).toBe("this session's starting level; a model's own default outranks it");
+    // Review r3 logic-w2 F-002: a native or Hub session keeps its choice with the session and saves no default.
+    const kept = of({ effort: "high", source: "model", keptWithSession: true });
+    expect(kept.scope).toBe("session");
+    expect(kept.detail).not.toContain("restart");
+    expect(kept.detail).toContain("kept with the session");
+    expect(of({ effort: "low", source: "session", keptWithSession: true })).toMatchObject({ scope: "session", detail: "chosen for this session; kept with the session" });
   });
 
   test("reasoning display: one button per mode", () => {

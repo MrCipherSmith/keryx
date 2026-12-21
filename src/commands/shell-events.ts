@@ -14,6 +14,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReviewerActivityEvent } from "../harness/tool/builtin/reviewer-activity";
 import type { NormalizedUsage, ProviderPort } from "../harness/provider/types";
+import { wrapProvider } from "../lib/wrap-provider";
 import type { ReviewUsageCounts } from "../review/run-usage";
 import { estimateTaskCostUsd, readTurnCostProfile } from "../harness/routing/turn-cost";
 import { providerTypeOf } from "../lib/provider-accounts";
@@ -165,8 +166,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
   let pricing: { profile: ReturnType<typeof readTurnCostProfile> } | undefined;
   // Every account of the subscription type is a subscription, not priced per token.
   const subscription = providerTypeOf(provider, userConfigDir) === OPENAI_CODEX_TYPE;
-  return {
-    describe: () => port.describe(),
+  return wrapProvider(port, {
     async *stream(request, opts) {
       const identity = { ...owner, provider, model, requestId: randomUUID() };
       sink.emit({ type: "request_start", ...identity });
@@ -185,7 +185,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
         yield event;
       }
     },
-  };
+  });
 }
 
 /** Open one external request (or a legacy dispatch). Cumulative updates share its identity. */

@@ -6,6 +6,8 @@
 // OpenAI-compatible, Google, or any other) is imported here. A provider adapter
 // maps its wire protocol onto these neutral shapes; unknown provider fields are
 // preserved (namespaced/redacted) in `unknownExtensions` rather than discarded.
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
+import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
 
 /**
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized
@@ -203,6 +205,18 @@ export interface ProviderReplayItem {
   providerId: string;
   kind: string;
   data: unknown;
+  /**
+   * The provider type and model id that produced the item (flow 563), set by an adapter
+   * that serves many models under one `providerId` and must send the item back to the
+   * same one only. Absent on an item of an adapter that does not need it, and on items
+   * stored before the field existed.
+   */
+  producer?: { provider: string; model: string };
+  /**
+   * What the item was written after, set for a model whose thinking is tied to it
+   * (`bound-thinking.ts`): a digest of everything before it, and of the thinking block before it.
+   */
+  boundTo?: { prefix: string; previous?: string };
 }
 
 /**
@@ -474,7 +488,8 @@ export interface ProviderDescription {
    * the restored tool rounds are sent as plain text (`simplifyRestoredToolRounds` in
    * `src/session/restored-history.ts`). Absent means the provider either has no replay data or
    * accepts a history without it. It is not one of the capability flags: it states a rule of the
-   * remote API, not something the adapter can do.
+   * remote API, not something the adapter can do. It can differ between the models of one
+   * provider, so a host asks `describe` about the model the request goes to.
    */
   requiresToolReplay?: true;
 }
@@ -513,11 +528,23 @@ export interface Attempt {
  * any SDK type across this boundary.
  */
 export interface ProviderPort {
-  /** Advertise capabilities and identity as data. */
-  describe(): ProviderDescription;
+  /**
+   * Advertise capabilities and identity as data. `modelId` asks about requests for that
+   * model; without it the answer is what holds for every model of the provider. A
+   * decorator passes `modelId` on.
+   */
+  describe(modelId?: string): ProviderDescription;
   /**
    * Open an attempt-scoped normalized event stream. Every yielded event carries
    * `opts.attemptId`; `opts.signal` cancels the in-flight request.
    */
   stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent>;
+  /**
+   * What a request for `modelId` whose `options.reasoning` is `requested` puts on the
+   * wire as its reasoning effort (flow 550), decided by the same code `stream` builds
+   * the request with, so `/reasoning` reports what is sent instead of a second guess.
+   * Absent on a provider that cannot say (a test double, the offline stand-in): a
+   * host then reports nothing.
+   */
+  reasoningEffortSent?(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport;
 }

@@ -15,13 +15,14 @@ import type {
 import type { Project } from "../../api/types";
 import type { Control } from "../../api/remote";
 import { remoteGet, remoteProject } from "../../api/remote";
-import { sessionPath, useAppliedReceipt, useRemoteAction, useRemoteQuery } from "../../api/remote-hooks";
+import { sessionPath, useAppliedReceipt, useRemoteAction, useRemoteQuery, useSessionSlot } from "../../api/remote-hooks";
 import { useHub } from "../../app/hub-context";
 import { Button, EmptyState, Input, Notice, Select } from "../../components/ui";
 import { ControllerPanel } from "./recovery";
 import { ActionFeedback, Feedback, type Controller } from "./shared";
 import { ChatConversation, ChatModelPicker, ChatUsage } from "./chat-composer";
 import type { SessionChatUsage } from "../../../../../src/remote-control/chat-usage";
+import { useCardAnswers } from "./card-answers";
 import { Confirmation } from "./settings";
 import { SessionRunContext } from "./session-run-context";
 import "./session-workspace.css";
@@ -161,15 +162,16 @@ export function SessionWorkspace({
   );
   const path = sessionPath(record.projectId, record.sessionId);
   const usage = useRemoteQuery<SessionChatUsage>(["session", record.sessionId, "usage"], path + "/usage", usageOpened);
-  const model = useRemoteAction<Control["ConfigReceipt"]>();
+  const model = useRemoteAction<Control["ConfigReceipt"]>({ slotOf: record.sessionId });
   const modelResult = useAppliedReceipt(record, model.data, receipt => receipt.status === "applied" || receipt.status === "rejected");
   const receipt = modelResult.data ?? model.data;
-  const modelPending = receipt?.status === "queued";
+  const modelAnswers = useCardAnswers();
+  const slotHeld = useSessionSlot(record);
   const needsConfirmation = receipt?.status === "confirmation-required" && receipt.confirmation !== null;
   const compatibleCandidates = routing.data?.candidates.filter(item => item.available &&
     item.reasoningEfforts.includes(record.config.reasoningEffort)) ?? [];
   function selectModel(candidateId: string) {
-    if (!control.active || !control.binding || record.state !== "idle" || model.isPending || modelPending ||
+    if (!control.active || !control.binding || record.state !== "idle" || slotHeld ||
         candidateId === record.config.baselineCandidateId ||
         !compatibleCandidates.some(item => item.candidateId === candidateId)) return;
     const current = record.config.routing;
@@ -281,9 +283,11 @@ export function SessionWorkspace({
           <div className="chat-approval-slot" ref={setApprovalDock} />
           {needsConfirmation && receipt.confirmation && <div className="chat-approval-slot">
             <Confirmation key={receipt.confirmation.confirmationId} card={receipt.confirmation}
-              record={record} control={control} kind="config" />
+              record={record} control={control} kind="config" answer={modelAnswers.of(receipt.confirmation)}
+              onSent={decision => modelAnswers.given(receipt.confirmation!, decision)}
+              onFailed={error => modelAnswers.failed(receipt.confirmation!, error)} />
           </div>}
-          {(model.isPending || modelPending || receipt?.status === "rejected" || model.error || modelResult.error) && <ActionFeedback
+          {(model.isPending || receipt?.status === "queued" || receipt?.status === "rejected" || model.error || modelResult.error) && <ActionFeedback
             action={{ ...model, data: receipt, error: model.error ?? modelResult.error }} />}
         </>} composer={composer({
           model: <ChatModelPicker value={record.config.baselineCandidateId}
@@ -291,7 +295,7 @@ export function SessionWorkspace({
               id: item.candidateId, label: item.providerId + " / " + item.modelId,
               disabled: !compatibleCandidates.includes(item),
             }))}
-            disabled={!control.active || record.state !== "idle" || model.isPending || modelPending}
+            disabled={!control.active || record.state !== "idle" || slotHeld}
             onSelect={selectModel} />,
           usage: <ChatUsage usage={usage.data} busy={usageOpened && usage.isPending}
             unavailable={!!usage.error} onOpen={() => { setUsageOpened(true); if (usageOpened) void usage.refetch(); }} />,

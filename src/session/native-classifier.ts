@@ -35,6 +35,7 @@ import type { NativeRoutingBudgetStore } from "./native-routing-budget";
 import { ROUTING_CATEGORIES } from "../harness/routing/table";
 import { MODEL_CLASSES } from "../harness/routing/model-class";
 import { redactSensitiveText } from "../security/service";
+import { wrapProvider } from "../lib/wrap-provider";
 export interface NativeRoutingClassifierOptions {
   cwd: string; configDir?: string; env: Readonly<Record<string, string | undefined>>;
   availability(config: Control["SessionConfig"]): Control["RoutingAvailability"];
@@ -112,7 +113,7 @@ export function createNativeRoutingClassifier(options: NativeRoutingClassifierOp
         const choice = actual(providerId, modelId); if (choice === undefined) throw new NativeClassifierError("classifier-model-not-permitted");
         const metadata: NativeClassifierProvider = { candidateId: choice.candidate.candidateId, providerId: choice.candidate.providerId, modelId: choice.candidate.modelId, actualProviderId: choice.binding.actualProviderId, actualModelId: choice.binding.actualModelId };
         const provider = options.providerFactory(providerId, modelId);
-        return { ...provider, describe: () => provider.describe(), stream: (request, streamOptions) => (async function* () {
+        return wrapProvider(provider, { stream: (request, streamOptions) => (async function* () {
           if (++calls > 1) throw new NativeClassifierError("classifier-call-budget-exceeded");
           let finished!: () => void; const completion = new Promise<void>((resolve) => { finished = resolve; }); pending.add(completion);
           const signal = streamOptions.signal === undefined ? aggregateSignal : AbortSignal.any([streamOptions.signal, aggregateSignal]); let bytes = 0;
@@ -131,7 +132,7 @@ export function createNativeRoutingClassifier(options: NativeRoutingClassifierOp
               yield event;
             }
           } finally { pending.delete(completion); finished(); }
-        })() };
+        })() });
     };
     const confirmStopped = async () => { if (pending.size > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined;

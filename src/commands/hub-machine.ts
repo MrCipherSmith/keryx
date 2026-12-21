@@ -10,7 +10,7 @@ import {canonicalDigest,type Control} from '../remote-control/protocol';
 import {encodeLocalModelCandidate} from '../lib/hub-machine/model-candidates';
 import {loadShellConfig} from '../lib/shell-config';
 import {readMachinePolicy,writeMachinePolicy} from '../lib/hub-machine/policy';
-import { MachineLedger, setAsideLedger } from '../lib/hub-machine/ledger';
+import { MachineLedger, setAsideLedger, targetRun } from '../lib/hub-machine/ledger';
 import { MachineError } from '../lib/hub-machine/errors';
 import { ensurePrivateDirectory, protectedRead } from '../lib/hub-machine/secure-state';
 import { enrollMachine } from '../lib/hub-machine/client';
@@ -163,7 +163,7 @@ export async function hubMachineCommand(args: string[], options: CommandOptions 
     try {
         const unresolved = ledger.unresolved();
         if (command === 'recover') {
-            write(JSON.stringify({ ledgerId: ledger.ledgerId, unresolved:unresolved.map(row=>({commandId:row.id,runId:row.run,checkoutId:row.checkout,phase:row.phase})),localRecovery:ledger.localRecoveryClaims(), next: 'Verify native ownership locally; no lease or command tombstone was changed.' }));
+            write(JSON.stringify({ ledgerId: ledger.ledgerId, unresolved:unresolved.map(row=>({commandId:row.id,runId:row.run??targetRun(row.envelope),checkoutId:row.checkout,phase:row.phase})),localRecovery:ledger.localRecoveryClaims(), next: 'Verify native ownership locally; no lease or command tombstone was changed.' }));
             return;
         }
         if (unresolved.length)

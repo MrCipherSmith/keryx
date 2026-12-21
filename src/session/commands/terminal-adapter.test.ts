@@ -23,7 +23,7 @@ function recordingHost(options: { results?: Results; queue?: Control["QueueItem"
   const host = {
     inspect: async () => structuredClone(record),
     catalogue: async () => catalogue,
-    queue: async (): Promise<Control["QueuePage"]> => ({ items: structuredClone(options.queue ?? []), queueVersion: 4, cursor: 0, hasMore: false }),
+    pendingQueue: async () => ({ items: structuredClone((options.queue ?? []).filter((item) => item.state === "queued" || item.state === "suspended")), queueVersion: 4 }),
     apply: async (operation: SessionHostOperation): Promise<SessionHostReceipt> => {
       operations.push(operation);
       if (operation.kind !== "command") return { receiptId: "receipt", operationId: operation.operationId, sessionId: record.sessionId, kind: operation.kind === "edit-queue" ? "edit-queue" : "remove-queue", status: "applied", observedSessionVersion: record.version, session: structuredClone(record), reason: "none" };
@@ -174,6 +174,11 @@ test("/queue remove|edit N applies the frozen queue operation to the qN pending 
   if (edited.kind !== "edit-queue") throw new Error("not a queue edit");
   expect(edited.request).toMatchObject({ queueItemId: "first", expectedItemVersion: 2, text: "new   text" }); expect(validateControl("QueueEdit", edited.request).ok).toBe(true);
   expect((await sends("/queue remove", { queue })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "first" } });
+  // Review r7: a suspended configuration change is numbered too, and removable; any other suspended item is not.
+  const withSuspended = [{ ...item("held", 0, 1), state: "suspended" as const }, { ...item("change", 1, 7), kind: "config" as const, text: null, state: "suspended" as const }, item("behind", 2, 1)];
+  expect((await sends("/queue remove 1", { queue: withSuspended })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "change", expectedItemVersion: 7 } });
+  expect((await sends("/queue remove 2", { queue: withSuspended })).operations[0]).toMatchObject({ kind: "remove-queue", request: { queueItemId: "behind" } });
+  expect((await sends("/queue remove 3", { queue: withSuspended })).operations).toEqual([]);
   const missing = await sends("/queue remove 3", { queue });
   expect(missing.operations).toEqual([]); expect(missing.receipt).toMatchObject({ status: "rejected", errorCode: "forbidden", commandName: "queue" });
 });

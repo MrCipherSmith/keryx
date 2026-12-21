@@ -100,7 +100,10 @@ import {
   toUsageAnchor,
   type UsageAnchor,
 } from "../harness/provider/context-guard";
+import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harness/routing/reasoning-effort-turn";
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
+import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
+import { wrapProvider } from "../lib/wrap-provider";
 import { compactWithFallback } from "../session/compact";
 import {
   argDigest,
@@ -702,6 +705,13 @@ export interface AgentDeps {
    * field carries the REQUESTED level, not a provider-specific one.
    */
   reasoningEffort?: string;
+  /**
+   * Which tier produced {@link reasoningEffort}. Only `"session"` (a `/reasoning
+   * <level>` the operator gave for this session) outranks the model's own
+   * `reasoning.defaultEffort`; every other value, or absent, lets that default
+   * replace the level (see `resolveTurnReasoningEffort`).
+   */
+  reasoningEffortSource?: ReasoningEffortSource;
   /**
    * Optional independent ceiling on real tool invocations in this turn.
    * Unlike `maxRounds`, this counts only calls that pass lookup, schema
@@ -1404,28 +1414,9 @@ export function resolveAgentMaxOutputTokens(
   return DEFAULT_MAX_OUTPUT_TOKENS;
 }
 
-/**
- * Valid `AgentDeps.reasoningEffort` / `ShellConfig.reasoningEffort` values,
- * in ascending order. `"off"` means "not requested" — the same as the field
- * being absent (see {@link AgentDeps.reasoningEffort}'s doc comment). The
- * remaining six are the union of every adapter's OWN accepted vocabulary
- * (Anthropic: low/medium/high/xhigh/max; OpenAI Responses: minimal/low/
- * medium/high; Gemini: low/medium/high) — a caller may request any of them
- * against any provider, and the adapter that cannot honor a level clamps it
- * to the nearest one it supports (see each adapter's own clamp, e.g.
- * `anthropic-provider.ts`'s `buildThinkingParams`, `openai-provider.ts`'s
- * `clampOpenAiReasoningEffort`, `gemini-provider.ts`'s `buildThinkingConfig`)
- * rather than sending an unsupported string over the wire.
- */
-export const REASONING_EFFORT_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
-
-/** One of {@link REASONING_EFFORT_LEVELS}. */
-export type ReasoningEffortLevel = (typeof REASONING_EFFORT_LEVELS)[number];
-
-/** True when `value` is exactly one of {@link REASONING_EFFORT_LEVELS} (case-sensitive, no trimming). */
-export function isReasoningEffortLevel(value: string): value is ReasoningEffortLevel {
-  return (REASONING_EFFORT_LEVELS as readonly string[]).includes(value);
-}
+// The vocabulary lives in `src/lib/reasoning-effort.ts` (a leaf the capability
+// profile imports too); re-exported so callers keep importing it from here.
+export { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel };
 
 /** Env override for {@link resolveReasoningEffort} (2nd-highest precedence, below a session override). */
 export const ENV_REASONING_EFFORT = "KERYX_REASONING_EFFORT";
@@ -1487,13 +1478,43 @@ export type ReasoningEffortSource = "session" | "env" | "global" | "default";
  * `resolveReasoningEffort`'s own, so the two can never disagree on the
  * resolved value, only on whether the caller also wants to know why.
  */
+export function describeReasoningEffortSource(options?: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource };
+/**
+ * With `modelDefault` (the current model's own `reasoning.defaultEffort`, `undefined`
+ * when it has none) a `"model"` tier sits right after the session override: it
+ * outranks the env and the saved global effort, as a round's request does.
+ */
+export function describeReasoningEffortSource(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+  modelDefault?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model" };
 export function describeReasoningEffortSource(
   options: {
     env?: Record<string, string | undefined>;
     sessionOverride?: string | undefined;
     globalEffort?: string | undefined;
+    modelDefault?: string | undefined;
   } = {},
-): { effort: ReasoningEffortLevel; source: ReasoningEffortSource } {
+): { effort: ReasoningEffortLevel; source: ReasoningEffortSource | "model" } {
+  // Where the model's default sits is the routing rule's call (the one a round's request goes by), not this host's.
+  const host = hostReasoningEffortSource(options);
+  const modelDefault = options.modelDefault !== undefined && isReasoningEffortLevel(options.modelDefault) ? options.modelDefault : undefined;
+  const decided = decideTurnReasoningEffort({ effort: host.effort, source: host.source, modelDefault });
+  return { effort: decided.effort, source: decided.tier };
+}
+
+/** The host's own tiers (session, env, saved global, off), without the model's default. */
+function hostReasoningEffortSource(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { effort: ReasoningEffortLevel; source: ReasoningEffortSource } {
   const env = options.env ?? process.env;
   if (options.sessionOverride !== undefined && isReasoningEffortLevel(options.sessionOverride)) {
     return { effort: options.sessionOverride, source: "session" };
@@ -1509,6 +1530,35 @@ export function describeReasoningEffortSource(
     return { effort: options.globalEffort, source: "global" };
   }
   return { effort: "off", source: "default" };
+}
+
+/**
+ * The `AgentDeps` pair a host sets from its resolved effort: the level
+ * ({@link resolveReasoningEffort}'s value) and which tier produced it, so the loop
+ * can tell a session `/reasoning` (outranks the model's default) from env/saved.
+ */
+export function resolveReasoningEffortFields(options: {
+  env?: Record<string, string | undefined>;
+  sessionOverride?: string | undefined;
+  globalEffort?: string | undefined;
+}): { reasoningEffort: ReasoningEffortLevel; reasoningEffortSource: ReasoningEffortSource } {
+  const { effort, source } = describeReasoningEffortSource(options);
+  return { reasoningEffort: effort, reasoningEffortSource: source };
+}
+
+/**
+ * The effort one request asks for (ADR-0001 P3, owner decision 1): this
+ * session's `/reasoning` level, else the current model's own
+ * `reasoning.defaultEffort`, else the host's resolved env/global/off level.
+ * Read per request, so a model switch applies at once. With no profile or no
+ * model default it is `deps.reasoningEffort` untouched.
+ */
+function turnReasoningEffort(deps: Pick<AgentDeps, "reasoningEffort" | "reasoningEffortSource"> & AgentCapabilityDeps): string | undefined {
+  return resolveTurnReasoningEffort({
+    effort: deps.reasoningEffort,
+    source: deps.reasoningEffortSource,
+    profile: agentCapability(deps).profile,
+  });
 }
 
 /**
@@ -2690,8 +2740,8 @@ function planNoteWrap(deps: Pick<AgentDeps, "controlNonce">): (body: string) => 
   return (body) => wrapHarnessNudge(body, nonce);
 }
 
-function requestMessages(deps: Pick<AgentDeps, "provider" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
-  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+function requestMessages(deps: Pick<AgentDeps, "provider" | "modelId" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true });
   return sent === history ? [...history] : sent;
 }
 
@@ -2708,7 +2758,7 @@ async function addOriginNoteOfRestoredSession(
     history,
     sessionDir: liveSessionDir(options) ?? options.planDir?.(),
     cwd: deps.cwd ?? process.cwd(),
-    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
+    requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true,
     envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
     outsideText: (record) => scrubControlNonce(record, controlNonce),
     now: deps.now ?? (() => new Date().toISOString()),
@@ -2775,15 +2825,13 @@ export async function runAgentTurn(
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
     const beforeAction = io.beforeAction;
-    turnDeps.provider = {
-      ...deps.provider,
-      describe: () => deps.provider.describe(),
+    turnDeps.provider = wrapProvider(deps.provider, {
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();
         yield* deps.provider.stream(request, streamOptions);
       })(),
-    };
+    });
     turnDeps.tools = deps.tools.map((tool) => ({
       ...tool,
       invoke: async (input, context) => {
@@ -3522,11 +3570,11 @@ async function runAgentTurnCore(
       : validateDirectBudget("subagentBudget.advisoryToolCalls", subagentBudget.advisoryToolCalls, 0);
   const maxOutputTokens =
     validateDirectBudget("maxOutputTokens", deps.maxOutputTokens, 1) ?? resolveAgentMaxOutputTokens();
-  // flow 268 T16: `deps.reasoningEffort` is already fully resolved by the
-  // caller (see its doc comment) — "off"/absent both mean "not requested",
-  // and only then is `request.options` omitted entirely (see `baseRequest`/
-  // `finishWithBudgetSummary`'s request below).
-  const reasoningEffort = deps.reasoningEffort;
+  // flow 268 T16: `deps.reasoningEffort` is already resolved by the caller (see
+  // its doc comment) — "off"/absent both mean "not requested", and only then is
+  // `request.options` omitted entirely. Each request reads it through
+  // `turnReasoningEffort`, which lets the current model's own default replace a
+  // level that did not come from this session's `/reasoning`.
   // Flow 265 (AC7): a turn the shell started because a task finished has no
   // operator line — its INPUT is the notification itself. Pushing `userLine`
   // here would put an empty `user` message in history, which is both a lie
@@ -4269,7 +4317,7 @@ async function runAgentTurnCore(
       messages: requestMessages(deps, history),
       tools: toolDefs,
       budget: { maxOutputTokens, runReservation: maxOutputTokens },
-      ...buildRequestOptions(deps, reasoningEffort),
+      ...buildRequestOptions(deps, turnReasoningEffort(deps)),
       ...buildPromptCacheKey(options, history),
       stream: true,
       requestId: deps.idSeq(),
@@ -5845,8 +5893,7 @@ async function finishWithBudgetSummary(
   const now = deps.now ?? (() => new Date().toISOString());
   const maxOutputTokens =
     validateDirectBudget("maxOutputTokens", deps.maxOutputTokens, 1) ?? resolveAgentMaxOutputTokens();
-  // flow 268 T16: same already-resolved field `runAgentTurnCore` reads — see its comment.
-  const reasoningEffort = deps.reasoningEffort;
+  // flow 268 T16: same field `runAgentTurnCore` reads, through `turnReasoningEffort`.
 
   const maxAttempts = info.maxAttempts ?? MAX_ATTEMPTS_PER_HASH;
   const why = `no progress (only repeated/exhausted tool signatures; max ${maxAttempts} attempts each)`;
@@ -5889,7 +5936,7 @@ async function finishWithBudgetSummary(
     messages: requestMessages(deps, history),
     // No tools — force a text wrap-up.
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
-    ...buildRequestOptions(deps, reasoningEffort),
+    ...buildRequestOptions(deps, turnReasoningEffort(deps)),
     ...cacheKey,
     stream: true,
     requestId: deps.idSeq(),
@@ -5989,7 +6036,7 @@ async function finishWithSubmitResult(
     messages: requestMessages(deps, history),
     tools,
     budget: { maxOutputTokens, runReservation: maxOutputTokens },
-    ...buildRequestOptions(deps, deps.reasoningEffort),
+    ...buildRequestOptions(deps, turnReasoningEffort(deps)),
     ...cacheKey,
     stream: true,
     requestId: deps.idSeq(),

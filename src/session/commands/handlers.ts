@@ -18,6 +18,7 @@ import { questionCommands, type SessionQuestionPort } from "./questions";
 
 import { approvalModeCommands, planCommands, type SessionRestriction } from "./plan";
 import { sessionSettingsCommands } from "./session-settings";
+import { refusedBeforeEffect, type RefusalCode } from "../refusal";
 import { goalCommands } from "./goal";
 import { sessionControlCommands } from "./session-control";
 import type { SessionLifecyclePort, SessionLifecycleInput } from "../host-lifecycle";
@@ -66,6 +67,8 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
   const entry = context.catalogue.entries.find((item) => item.commandName === request.commandName);
   let errorCode: Control["CommandOutcome"]["errorCode"] = null;
   let result: unknown = null;
+  /** A handler of a class that may change something was reached: a refusal from here on says nothing about its effect. */
+  let mayHaveActed = false;
   const contribution = [...projectInspectionCommands(), ...acCheckCommands(), ...decisionFollowupCommands(), ...projectRecordCommands(), ...routingCategoryCommands(), ...conversationCommands(), ...questionCommands(), ...sessionControlCommands(), ...goalCommands(), ...sessionSettingsCommands(), ...reasoningCommands(), ...planCommands(), ...approvalModeCommands(), ...settingsInspectionCommands(), ...(context.contributions ?? [])].reverse().find((item) => item.entry.commandName === request.commandName);
   if (request.catalogueDigest !== context.catalogue.catalogueDigest) errorCode = "stale-catalogue";
   else if (request.expectedConfigVersion !== context.record.config.configVersion) errorCode = "policy-changed";
@@ -74,6 +77,7 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
   else if (context.effect === undefined && context.ownedControlPermit?.commandName !== request.commandName && ["busy", "paused"].includes(context.record.state) && entry.busyPolicy === "reject") errorCode = "busy";
   else if (!validateArguments(entry.inputSchema, request.arguments).ok) errorCode = "invalid-arguments";
   else if (contribution !== undefined) {
+    mayHaveActed = entry.mutationClass !== "read";
     try { result = await contribution.execute(context, request); }
     catch { result = { ok: false, error: { code: "domain-refused", message: "The native command did not complete under its current authority." } }; }
     if (typeof result === "object" && result !== null && "ok" in result && result.ok === false) {
@@ -81,6 +85,8 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
     }
   }
   else if (request.commandName === "reasoning") {
+    // The session host applies every valid `reasoning` command itself (host.ts applyConfig, which records the choice), before
+    // this handler is reached; this branch serves direct callers of the handler only.
     const args = request.arguments;
     if (args === null || typeof args !== "object" || Array.isArray(args) || !("effort" in args) || typeof args.effort !== "string"
       || !["none", "minimal", "low", "medium", "high", "xhigh", "max"].includes(args.effort) || Object.keys(args).length !== 1) errorCode = "invalid-arguments";
@@ -114,8 +120,13 @@ export async function executeSessionCommand(context: SessionCommandContext, requ
     status: errorCode === null ? request.commandName === "interrupt" && typeof result === "object" && result !== null && "status" in result && result.status === "unknown" ? "recovery-required" : "applied" : "rejected", sessionVersion: context.record.version, result: wireResult,
     confirmationId: null, errorCode, confirmation: null, runId: context.effect?.runId ?? null, turnId: context.effect?.turnId ?? null });
   if (!parsed.ok) throw new SessionCommandError(parsed.error.code);
-  return deliverableCommandOutcome(parsed.value, context.catalogue);
+  const outcome = deliverableCommandOutcome(parsed.value, context.catalogue);
+  // Review r7: refused before any handler, or by a read, the command changed nothing, and the refusal says so to the bridge.
+  return outcome.status === "rejected" && outcome.errorCode !== null && !mayHaveActed && (errorCode !== null || entry?.mutationClass === "read")
+    ? refusedBeforeEffect(outcome, commandRefusalCode(outcome.errorCode)) : outcome;
 }
+const commandRefusalCode = (code: NonNullable<Control["CommandOutcome"]["errorCode"]>): RefusalCode =>
+  code === "busy" ? "session-busy" : code === "policy-changed" ? "stale-version" : code === "invalid-arguments" || code === "stale-catalogue" || code === "unknown-command" ? code : "scope-denied";
 export class SessionCommandError extends Error { constructor(readonly code: string) { super(code); this.name = "SessionCommandError"; } }
 
 /** The result schema of every text-form native command. */

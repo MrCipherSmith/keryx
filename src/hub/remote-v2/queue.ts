@@ -1,10 +1,12 @@
 import { readOnlyAdmissionState } from "./admission-state";
 import {validateControl} from '../../remote-control/protocol';
+import { entryAdmitsBusyPolicy } from "../../remote-control/busy-policy";
 import { fail, HubFailure } from "../domain";
 import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
 import type { OperationRecord, QueueRow, SessionRow } from "./model";
 import { control, held, machine } from "./guards";
+import { queueBacklog } from "./queue-request";
 import { admitCommand, admitMessage, checkAssociation, completeProjection, type SessionDependencies } from "./sessions";
 import { sessionCommand } from "./commands";
 
@@ -13,9 +15,9 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
   const row = repo.get<SessionRow>("remote_session", sessionId);
   if (!row || row.closing || row.pending || row.record.state !== "idle" || row.record.activeRunId || !deps.online(row.record.machineId)) return;
   // FIFO includes suspended work: a suspended item ahead fences every later one until it is reauthorized or removed, exactly as the native queue does.
-  const head = repo.all<QueueRow>("remote_queue", { sessionId }).filter((q) => q.item.state === "queued" || q.item.state === "suspended").sort((a, b) => a.item.position - b.item.position)[0];
+  const head = queueBacklog(repo, sessionId).sort((a, b) => a.item.position - b.item.position)[0];
   if (!head || head.item.state !== "queued" || head.admissionCommandId) return;
-  if(head.retryAfter!==undefined&&(Date.now()<head.retryAfter||row.record.sessionEventCursor<=(head.retryAfterSessionCursor??0)))return;
+  if (head.retryAfter !== undefined && Date.now() < head.retryAfter) return;
   const operation = repo.get<OperationRecord>("remote_operation", head.item.operationId);
   // Native application emits its receipt/state before the matching queue event.
   // Keep FIFO fenced until that event arrives: this is neither a new admission
@@ -46,6 +48,8 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
     if (head.association) checkAssociation(admissionState, head.association,head.projectId);
     if (!operation) fail(409, "recovery-required", "Queued operation identity missing");
     head.admissionReceipt??=structuredClone(operation.response);
+    // Each kind reads the head's request as its own shape. A misfiled item (review r5 root B, misfiledQueueRow) fails that read,
+    // so it is never delivered: it fences the queue, as it does on the machine, until the operator removes it.
     if (head.item.kind === "message") {
       const request = control("MessageSubmit", head.request);
       const receipt = admitMessage(admissionState, repo, {auth:head.authority, row, body:{ ...request, expectedSessionVersion: row.record.version, expectedConfigVersion: row.record.config.configVersion, controller: head.controller }, operationId:head.item.operationId, originalMessageId:head.item.operationId, deps});
@@ -56,7 +60,7 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
     } else {
       const request = control("CommandInvoke", head.request);
       const projection = completeProjection(repo, row);
-      if (projection.catalogueDigest !== request.catalogueDigest || !projection.catalogue.some((entry) => entry.commandName === request.commandName && entry.availability === "available" && entry.mutationClass === "workspace" && entry.busyPolicy === "queue-at-idle")) fail(409, "stale-catalogue", "Queued command catalogue changed");
+      if (projection.catalogueDigest !== request.catalogueDigest || !projection.catalogue.some((entry) => entry.commandName === request.commandName && entry.availability === "available" && entry.mutationClass === "workspace" && entryAdmitsBusyPolicy(entry, "queue-at-idle"))) fail(409, "stale-catalogue", "Queued command catalogue changed");
       operation.response = admitCommand(admissionState, repo, head.authority, row, { ...request, expectedSessionVersion: row.record.version }, head.item.operationId);
     }
     repo.put("remote_operation", operation.id, operation, { projectId: row.record.projectId, sessionId });

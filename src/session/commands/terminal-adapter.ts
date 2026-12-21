@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canonicalDigest, validateControl, type Control } from "../../remote-control/protocol";
+import { queueItemRemovable } from "../../remote-control/queue-item";
 import type { SessionHostPort } from "../host-types";
 import { isReasoningEffortLevel } from "../../commands/agent";
 import { parseDemoteCommand } from "../../commands/agent-commands";
@@ -218,7 +219,7 @@ export interface TerminalSessionReads {
   readSession(sessionId: string): Promise<Control["SessionRecord"]>;
   readInventory(): Promise<{ inventoryVersion: number; checkouts: readonly { checkoutId: string; headSha: string }[] }>;
 }
-type TerminalHost = Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "queue"> & Partial<TerminalSessionReads>;
+type TerminalHost = Pick<SessionHostPort, "inspect" | "catalogue" | "apply" | "pendingQueue"> & Partial<TerminalSessionReads>;
 /**
  * The local terminal owner's authority. `work` is the operator's explicit work mode (spec 3.1: ad-hoc coding needs an explicit
  * operator work mode; Flow work pins its Flow): a workspace-class command runs as one new local run of this session under it,
@@ -296,8 +297,9 @@ export function createTerminalSessionAdapter(host: TerminalHost, authority: Term
   };
   /** The named qN item of this session's pending queue, edited or removed through the frozen queue operation under its exact versions. */
   const applyQueue = async (action: TerminalQueueAction) => {
-    const current = await host.inspect(); const page = await host.queue();
-    const item = page.items.filter((entry) => entry.state === "queued").sort((left, right) => left.position - right.position)[action.position - 1];
+    const current = await host.inspect(); const page = await host.pendingQueue();
+    // One numbering for both actions: the items that can be removed. An edit that names a configuration change is refused by the host.
+    const item = page.items.filter(queueItemRemovable).sort((left, right) => left.position - right.position)[action.position - 1];
     if (item === undefined) return (await refused("queue", { reason: `No queued item q${action.position} is pending in this session.`, errorCode: "forbidden" }))!;
     const base = { expectedSessionVersion: current.version, controller: { controllerLeaseId: authority.controllerLeaseId, expectedControllerVersion: authority.controllerVersion },
       queueItemId: item.queueItemId, expectedQueueVersion: page.queueVersion, expectedItemVersion: item.version };
