@@ -25,6 +25,7 @@ import path from "node:path";
 import {
   DEFAULT_GATE_FALLBACK_MINUTES,
   DEFAULT_GATE_TIMEOUT_SECONDS,
+  GATE_MAX_STDOUT_BYTES,
   loadTriggersConfig,
   triggerEntryProblems,
   type AgentTaskAction,
@@ -53,7 +54,8 @@ import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
 import { addConfirmedSchedule, removeStoredSchedule, setScheduleEnabled, triggerReportsDir } from "./store";
 import { configDirInsideProjectReason, scheduleKeyPath } from "./schedule-key";
 import { pinGrantedBinary, resolvesInsideProject, type BinaryPin } from "./granted-binary";
-import { pinGate } from "./gate";
+import { gateArgumentPaths, GATE_MAX_STDERR_BYTES, pinGate } from "./gate";
+import { GATE_MAX_ITEMS } from "./gate-guard";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { cardSafe } from "../lib/card-safe";
 
@@ -435,14 +437,24 @@ function renderCard(input: {
   ].map(cardSafe);
 }
 
-/** Flow 562: what the card says about a gate. The operator confirms exactly this command. */
+/**
+ * Flow 562: what the card says about a gate. The operator confirms exactly this command.
+ * The limits are read from the constants that enforce them, never restated as literals.
+ */
 function gateCardLines(gate: AgentTaskGate): string[] {
-  const pinnedArgs = Object.keys(gate.argPins ?? {});
+  const pinnedArgs = Object.entries(gate.argPins ?? {});
+  const namesPaths = gate.argv.slice(1).some((arg) => gateArgumentPaths(arg).some((p) => path.isAbsolute(p)));
   return [
     `gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network, before every model turn): ${gate.argv.map((a) => JSON.stringify(a)).join(" ")}`,
-    `  program pinned: ${gate.pin.realpath}${gate.pin.interpreter !== undefined ? ` (script; interpreter ${gate.pin.interpreter.realpath} pinned)` : ""}${pinnedArgs.length > 0 ? `; argument file(s) ${pinnedArgs.join(", ")} pinned` : ""}; runs from an empty directory, no shell`,
-    `  no output → no model turn ("skipped, no work"); each output line is a work item passed to the turn (redacted, at most 50); a "handled: <item>" line removes that item`,
-    `  limits: ${gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS}s timeout, 64 KB output; a network or credential failure starts nothing; any other failure${gate.failOn !== undefined ? ` (or output matching ${gate.failOn.map((p) => `/${p}/`).join(", ")})` : ""} starts one full run at most every ${gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES} min`,
+    `  program pinned: ${gate.pin.realpath}${gate.pin.interpreter !== undefined ? ` (script; interpreter ${gate.pin.interpreter.realpath} pinned)` : ""}; runs from an empty directory, no shell`,
+    ...(pinnedArgs.length > 0
+      ? [`  argument files pinned: ${pinnedArgs.map(([index, pin]) => `${JSON.stringify(pin.realpath)} (argument ${index})`).join(", ")}`]
+      : []),
+    ...(namesPaths
+      ? ["  a gate may not create or rewrite the files its arguments name: a changed pinned file, or a file that appears later at a path an argument names, refuses the run (keep state in \"handled:\" lines)"]
+      : []),
+    `  no output → no model turn ("skipped, no work"); each output line is a work item passed to the turn (redacted, at most ${GATE_MAX_ITEMS}); a "handled: <item>" line removes that item`,
+    `  limits: ${gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS}s timeout, ${GATE_MAX_STDOUT_BYTES / 1024} KB output, ${GATE_MAX_STDERR_BYTES / 1024} KB stderr; a network or credential failure starts nothing; any other failure${gate.failOn !== undefined ? ` (or output matching ${gate.failOn.map((p) => `/${p}/`).join(", ")})` : ""} starts one full run at most every ${gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES} min`,
   ];
 }
 

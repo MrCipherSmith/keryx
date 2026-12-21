@@ -3277,17 +3277,24 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
   granted-tool output, cut to 500 characters each, and at most 50 are appended to the turn's
   prompt as data, never as instructions. A `handled: <item>` line removes that item from the list
   and is recorded with the run.
-- **Limits.** `--gate-timeout` (seconds, default 600, at most 3600) and a 64 KB stdout cap. On
-  either, the gate's whole process group is killed.
-- **Failures.** A failing exit whose output reads like a network or credential error (401, 403,
-  `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
+- **Limits.** `--gate-timeout` (seconds, default 600, at most 3600), a 64 KB stdout cap and a
+  1 MB stderr cap (past either cap the run is an `output-cap` failure). On the timeout or a cap,
+  the gate's whole process group is killed and the run ends at once. A process the gate leaves
+  behind cannot stretch the wait: after the gate exits, its output gets one second to drain,
+  then its process group is killed (only while it still has members) and the gate's exit code
+  stands. A descendant that left the group cannot be killed by keryx, but it no longer holds the
+  run either.
+- **Failures.** A failing exit whose output reads like a network or credential error (`HTTP 401`,
+  `HTTP/1.1 403`, `status 403`, `401 Unauthorized`, `403 Forbidden`, curl's `returned error: 403`,
+  "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
   `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
   a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
   expression — starts one **full** run (the prompt without an item list), at most once per
   `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
   `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
   in the run record (`agentTask.gate.fallbackAt`). If the run record cannot be read, no fallback
-  starts.
+  starts. A bare 401 or 403, or the word "forbidden" or "unauthorized" with no HTTP context, is
+  how a broken script fails too (`line 403: syntax error`), so it counts as an ordinary failure.
 - **No sandbox.** The gate runs **outside** the unattended sandbox, the way a granted tool does:
   as you, with the environment the timer gives keryx, on the host network, from an empty
   keryx-owned directory (never the project), with `KERYX_TOOL_CALL=1` set so a keryx it starts
@@ -3295,15 +3302,26 @@ starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--rev
 - **Pinned and signed.** The gate's argv is part of the signed schedule content, so editing the
   command, an argument or a limit after confirmation refuses the run with `grants-changed`. The
   program is pinned like a granted binary (realpath, sha256, inode, mtime; a `#!` script's
-  interpreter too; outside the project; no version-manager shim), and every argument that is an
-  absolute path to a file is pinned the same way, so swapping the script a gate hands to an
-  interpreter also refuses the run, and so does an absolute-path argument that names a file that
-  was not there when you confirmed. An argument that names the project, a path inside it, or
-  embeds the project path (`--file=/path/to/project/x`) is refused when the card is drafted and
-  again before every run, because an agent can edit the project. `resume` runs the same checks.
-- **Honest limit.** keryx pins the files a gate names, not what the gate reads by itself (its own
-  configuration, the network, a file it opens by a path it builds). Name a gate you would run
-  yourself with your credentials.
+  interpreter too; outside the project; no version-manager shim), and every file an argument
+  names is pinned the same way — the argument itself (`/opt/gate/check.awk`), the value of a
+  `--flag=value` or `name=value` (`--rcfile=/opt/gate/env.sh`), and the value glued to a short
+  flag (`-f/opt/gate/check.awk`). The card lists each pinned file. Swapping one refuses the run.
+- **Argument files are read-only inputs.** A gate may not create or rewrite the files its
+  arguments name: a pinned file that changed, or a file that appears later at a path an argument
+  names (a `--state /path/state.json` the gate writes on its first run), refuses the run with
+  `grants-changed`. Keep a gate's state in `handled:` lines. A path that names nothing when you
+  confirm is allowed (`gh api /repos/o/r/pulls` is an API path, not a file). An argument that
+  names a directory or a device (`/dev/null` aside) is refused when the card is drafted: keryx can
+  pin only a regular file.
+- **Never the project.** An argument that names the project or a path inside it is refused when
+  the card is drafted and again before every run, because an agent can edit the project. Paths are
+  compared on path boundaries, through symlinks too, never as text: `/home/u/proj-tools/x` is not
+  inside `/home/u/proj`, while a link outside the project that points into it is. A relative path
+  resolves in the gate's empty working directory, so one with a `..` segment, which can only
+  climb out of it, is refused; name the file by its absolute path. `resume` runs the same checks.
+- **Honest limit.** keryx pins the files a gate's arguments name, not what the gate reads by
+  itself (its own configuration, the network, a file it opens by a path it builds, a path inside
+  shell code handed to `sh -c`). Name a gate you would run yourself with your credentials.
 
 **Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
 run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every

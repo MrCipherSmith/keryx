@@ -5,6 +5,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { realpathSync } from "node:fs";
+import { GATE_MAX_STDOUT_BYTES } from "../trigger/config";
+import { GATE_MAX_STDERR_BYTES } from "../trigger/gate";
+import { GATE_MAX_ITEMS } from "../trigger/gate-guard";
 import { draftSchedule, type ScheduleRequest } from "../trigger/schedules";
 import { requestFromArgs } from "./schedule";
 
@@ -50,6 +54,34 @@ describe("draftSchedule with a gate", () => {
     expect(drafted.ok).toBe(false);
     if (drafted.ok) return;
     expect(drafted.problems.some((p) => p.includes("names this project"))).toBe(true);
+  });
+
+  test("the card names each pinned argument file, warns that rewrites refuse, and reads its limits from the constants", async () => {
+    const file = path.join(aside, "find-work.sh");
+    await writeFile(file, "#!/bin/sh\necho item\n", "utf8");
+    await chmod(file, 0o755);
+    const drafted = await draftSchedule(request({ gate: { command: ["/bin/sh", `--rcfile=${file}`] } }), { projectRoot: root, host: HOST });
+    if (!drafted.ok) throw new Error(drafted.problems.join("; "));
+    const card = drafted.draft.card.join("\n");
+    expect(card).toContain(`argument files pinned: ${JSON.stringify(realpathSync(file))} (argument 1)`);
+    expect(card).toContain("may not create or rewrite the files its arguments name");
+    expect(card).toContain(`${GATE_MAX_STDOUT_BYTES / 1024} KB output, ${GATE_MAX_STDERR_BYTES / 1024} KB stderr`);
+    expect(card).toContain(`at most ${GATE_MAX_ITEMS})`);
+  });
+
+  test("a '#!' script as the gate program: the card names its pinned interpreter", async () => {
+    const file = path.join(aside, "find-work");
+    await writeFile(file, "#!/bin/sh\necho item\n", "utf8");
+    await chmod(file, 0o755);
+    const drafted = await draftSchedule(request({ gate: { command: [file] } }), { projectRoot: root, host: HOST });
+    if (!drafted.ok) throw new Error(drafted.problems.join("; "));
+    expect(drafted.draft.card.join("\n")).toContain(`(script; interpreter ${realpathSync("/bin/sh")} pinned)`);
+  });
+
+  test("a gate on a digest is refused", async () => {
+    const drafted = await draftSchedule(request({ prompt: "", digest: {}, gate: { command: ["/bin/sh"] } }), { projectRoot: root, host: HOST });
+    if (drafted.ok) throw new Error("expected a refusal");
+    expect(drafted.problems).toContain("gate: a gate belongs to a free-form agent task — not to a digest or a review");
   });
 
   test("a gate on a review is refused", async () => {
