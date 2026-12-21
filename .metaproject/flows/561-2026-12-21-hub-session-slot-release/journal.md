@@ -10,3 +10,24 @@
 - 2026-12-21 - decision: implemented inline in the main session, not through task workers. The fixes meet in the same functions of `bridge.ts` and `events.ts`, so parallel workers would have edited the same files.
 - 2026-12-21 - decision: an expired command keeps its identity. Hub may send the same envelope again only to ask for the answer; it never authorizes it. This extends the written contract in `protocol.md` and waits for the owner's confirmation.
 - 2026-12-21 - decision: no timer frees a slot. Every release needs an answer of the machine or the operator's settlement.
+- 2026-12-21 - merged origin/main after PR 1685 and PR 1687 landed there. The two sides meet in `events.ts`, `controller-recovery.ts` and `model.ts`; a review pass found no behaviour of either lost.
+- 2026-12-21 - decision: after a serve crash the machine leaves a message start or a workspace command unanswered while the dead daemon holds its capacity. A refusal would end the run in Hub, and only the operator's steps for an open run give back the checkout. Those steps now find workspace commands as well.
+- 2026-12-21 - review: two full rounds, then four checks of the later fixes, each by a reviewer that had not written them. Their findings of blocker and major level are fixed, each with a test that fails without the fix. The last fix (a workspace command admitted but silent, and the offline listing) was not reviewed again; its tests were seen failing without it. Minor findings left open are named in the pull request.
+- 2026-12-21 - the review packages stay out of git: parts of them hold local paths.
+- 2026-12-21T13:59:13.748Z - ac-confirmed: AC1: bridge.resume-refusal.network.test.ts passes in the focused run of 268 tests, 0 failed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:14.079Z - ac-confirmed: AC2: bridge.queue-lookup.network.test.ts passes in the focused run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:14.401Z - ac-confirmed: AC3: bridge.lost-answer.network.test.ts passes: lost refusals and commands that never arrived (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:14.731Z - ac-confirmed: AC4: bridge.lost-answer.network.test.ts passes: applied commands whose answers were lost (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:15.052Z - ac-confirmed: AC5: bridge.lost-answer.network.test.ts passes: settle-crashed-command, and the crash steps for a message start, a workspace command and a cancel (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:15.369Z - ac-confirmed: AC6: bridge.lost-answer.network.test.ts and bridge.refused-events.network.test.ts pass: the refused run ends as rejected and the session closes (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:15.686Z - ac-confirmed: AC7: bridge.expired-idle-refusal.network.test.ts passes in the focused run (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:16.017Z - ac-confirmed: AC8: recovery-runbook.md and protocol.md updated; the later checks compared their changed sentences with the code (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:16.342Z - ac-confirmed: AC9: two review rounds and four checks of later fixes; every blocker and major finding is fixed with a test. The last small fix was not reviewed again, only tested (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T13:59:16.647Z - task-done: T1: Collect remaining context
+- 2026-12-21T13:59:16.961Z - task-done: T2: Implement per plan
+- 2026-12-21T13:59:17.281Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-21T13:59:17.595Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-21T13:59:17.909Z - task-done: T5: Lost answer settles the slot
+- 2026-12-21T13:59:18.228Z - task-done: T6: Unknown run ends on an exact refusal
+- 2026-12-21T13:59:18.553Z - task-done: T7: release-expired-idle refuses when the Hub would not accept it
+- 2026-12-21T13:59:18.870Z - task-done: T8: Recovery documentation
