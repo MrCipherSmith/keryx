@@ -126,7 +126,8 @@ function gatewayFamilyTarget(providerType: string, modelId: string): MatchTarget
   if (!GATEWAY_PROVIDERS.has(providerType)) return undefined;
   const slash = modelId.indexOf("/");
   if (slash <= 0) return undefined;
-  const vendor = modelId.slice(0, slash).toLowerCase();
+  // OpenRouter spells an alias that follows a vendor's newest model `~anthropic/claude-opus-latest`.
+  const vendor = modelId.slice(0, slash).toLowerCase().replace(/^~/, "");
   if (!Object.hasOwn(GATEWAY_VENDOR_FAMILIES, vendor)) return undefined;
   const family = GATEWAY_VENDOR_FAMILIES[vendor]!;
   const bare = modelId.slice(slash + 1);

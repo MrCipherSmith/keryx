@@ -50,6 +50,11 @@ export interface ModelQuirks {
    * comes without its reasoning, so a restored session's tool rounds go to it as text.
    */
   readonly requiresToolReplay?: boolean;
+  /**
+   * `true`: the API refuses a thinking block when anything before it changed since the model
+   * wrote it, so a request leaves such blocks out (`provider/bound-thinking.ts`).
+   */
+  readonly thinkingBoundToPrefix?: boolean;
 }
 
 /**
@@ -205,7 +210,7 @@ function isKeyTransport(value: unknown): boolean {
   return value.headers === undefined || (Array.isArray(value.headers) && value.headers.every(isNonEmptyString));
 }
 
-const QUIRK_FLAGS = ["temperature", "rejectsUnknownFields", "requiresToolReplay"] as const satisfies readonly (keyof ModelQuirks)[];
+const QUIRK_FLAGS = ["temperature", "rejectsUnknownFields", "requiresToolReplay", "thinkingBoundToPrefix"] as const satisfies readonly (keyof ModelQuirks)[];
 
 function isQuirks(value: unknown): boolean {
   if (!isRecord(value)) return false;
