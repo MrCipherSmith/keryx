@@ -70,3 +70,18 @@ Review round 1 of PR #1702 found the what-waits clauses open unfiltered views an
 
 ## 2026-12-21 — review round 1 of PR #1702
 75 findings (0 blocker, 8 major, 46 minor, 21 info); owner upheld 4 owner-decision findings, dismissed review-performance-w2:F-001. AC1 and AC10 rewritten. Fix round: lanes FX-A..FX-E.
+- 2026-12-21T17:39:31.647Z - task-added: T16: Review fix: FX-A desktop issues/toast/approvals
+- 2026-12-21T17:39:31.898Z - task-added: T17: Review fix: FX-B desktop flows + AC9
+- 2026-12-21T17:39:32.148Z - task-added: T18: Review fix: FX-C notifications + run report
+- 2026-12-21T17:39:32.406Z - task-added: T19: Review fix: FX-D schedule gate
+- 2026-12-21T17:39:32.665Z - task-added: T20: Review fix: FX-E turn guard, TUI, rules, docs
+- 2026-12-21T17:40:17.500Z - task-attempt: T16: started (attempt 1) — review round 1 fix lane
+- 2026-12-21T17:40:17.772Z - task-attempt: T17: started (attempt 1) — review round 1 fix lane
+- 2026-12-21T17:40:18.030Z - task-attempt: T18: started (attempt 1) — review round 1 fix lane
+- 2026-12-21T17:40:18.288Z - task-attempt: T19: started (attempt 1) — review round 1 fix lane
+- 2026-12-21T17:40:18.545Z - task-attempt: T20: started (attempt 1) — review round 1 fix lane
+- 2026-12-21T18:08:50.780Z - task-done: T16: Review fix: FX-A desktop issues/toast/approvals
+- 2026-12-21T18:08:51.028Z - task-done: T17: Review fix: FX-B desktop flows + AC9
+- 2026-12-21T18:31:38.979Z - task-done: T20: Review fix: FX-E turn guard, TUI, rules, docs
+- 2026-12-21T18:36:44.329Z - task-done: T19: Review fix: FX-D schedule gate
+- 2026-12-21T19:18:41.185Z - task-done: T18: Review fix: FX-C notifications + run report

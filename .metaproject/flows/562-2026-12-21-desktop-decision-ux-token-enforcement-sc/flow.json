@@ -11,7 +11,7 @@
   "title": "Desktop decision UX, token enforcement, schedule gate and run report",
   "status": "in-progress",
   "createdAt": "2026-12-21T12:18:41.283Z",
-  "updatedAt": "2026-12-21T17:38:28.799Z",
+  "updatedAt": "2026-12-21T19:18:41.185Z",
   "source": {
     "type": "description",
     "ref": null
@@ -344,6 +344,111 @@
       "acRefs": [],
       "evidenceRefs": [],
       "budget": {}
+    },
+    {
+      "id": "T16",
+      "title": "Review fix: FX-A desktop issues/toast/approvals",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T17:40:17.500Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T17",
+      "title": "Review fix: FX-B desktop flows + AC9",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T17:40:17.772Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T18",
+      "title": "Review fix: FX-C notifications + run report",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T17:40:18.030Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T19",
+      "title": "Review fix: FX-D schedule gate",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T17:40:18.288Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T20",
+      "title": "Review fix: FX-E turn guard, TUI, rules, docs",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T17:40:18.545Z",
+            "outcome": "started",
+            "detail": "review round 1 fix lane"
+          }
+        ]
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -574,6 +679,81 @@
       "at": "2026-12-21T17:38:28.799Z",
       "event": "ac-updated",
       "detail": "AC10: \"(H) Every agent-task turn is asked to end with a run report {did_work, summary, blocked, block_reason?, notify?}, parsed strictly and stored in the trigger record (a missing or malformed report is recorded as absent and never changes the outcome); a notification is produced once per distinct block (same block key twice → one notification), redacted, capped and rate-limited; it is sent directly when the run has a delivery sink, queued for the keryx serve ticker to send when the run has none but the project has a delivery target configured, and recorded as undelivered only when no delivery target exists. [verify: exec `bun test src/trigger src/scheduler src/commands/trigger`]\" -> \"(H) Every agent-task turn is asked to end with a run report {did_work, summary, blocked, block_reason?, notify?}, parsed and stored in the trigger record including the sanitised, capped summary (a missing or malformed report is recorded as absent and never changes the outcome); a notification is produced once per distinct block, a block that clears (a later report not blocked) resets its key so the same block recurring notifies again; notifications are redacted, capped and rate-limited, queued for the keryx serve ticker when a delivery target is configured, never recorded as queued unless the enqueue succeeded, and recorded as undelivered when no delivery target exists. [verify: exec `bun test src/trigger src/scheduler src/commands/trigger`]\" (Owner decisions 2026-12-21 (review round 1 of PR #1702): dedupe resets on recovery (review-logic-w3:F-002 upheld), summary stored (review-logic-w1:F-001 upheld); production has no direct-send path, delivery is queue-only (review-testing-practices-w2:F-103); enqueue failures must not be recorded queued (review-highload-w3:F-002).)"
+    },
+    {
+      "at": "2026-12-21T17:39:31.647Z",
+      "event": "task-added",
+      "detail": "T16: Review fix: FX-A desktop issues/toast/approvals"
+    },
+    {
+      "at": "2026-12-21T17:39:31.898Z",
+      "event": "task-added",
+      "detail": "T17: Review fix: FX-B desktop flows + AC9"
+    },
+    {
+      "at": "2026-12-21T17:39:32.148Z",
+      "event": "task-added",
+      "detail": "T18: Review fix: FX-C notifications + run report"
+    },
+    {
+      "at": "2026-12-21T17:39:32.406Z",
+      "event": "task-added",
+      "detail": "T19: Review fix: FX-D schedule gate"
+    },
+    {
+      "at": "2026-12-21T17:39:32.665Z",
+      "event": "task-added",
+      "detail": "T20: Review fix: FX-E turn guard, TUI, rules, docs"
+    },
+    {
+      "at": "2026-12-21T17:40:17.500Z",
+      "event": "task-attempt",
+      "detail": "T16: started (attempt 1) — review round 1 fix lane"
+    },
+    {
+      "at": "2026-12-21T17:40:17.772Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — review round 1 fix lane"
+    },
+    {
+      "at": "2026-12-21T17:40:18.030Z",
+      "event": "task-attempt",
+      "detail": "T18: started (attempt 1) — review round 1 fix lane"
+    },
+    {
+      "at": "2026-12-21T17:40:18.288Z",
+      "event": "task-attempt",
+      "detail": "T19: started (attempt 1) — review round 1 fix lane"
+    },
+    {
+      "at": "2026-12-21T17:40:18.545Z",
+      "event": "task-attempt",
+      "detail": "T20: started (attempt 1) — review round 1 fix lane"
+    },
+    {
+      "at": "2026-12-21T18:08:50.780Z",
+      "event": "task-done",
+      "detail": "T16: Review fix: FX-A desktop issues/toast/approvals"
+    },
+    {
+      "at": "2026-12-21T18:08:51.028Z",
+      "event": "task-done",
+      "detail": "T17: Review fix: FX-B desktop flows + AC9"
+    },
+    {
+      "at": "2026-12-21T18:31:38.979Z",
+      "event": "task-done",
+      "detail": "T20: Review fix: FX-E turn guard, TUI, rules, docs"
+    },
+    {
+      "at": "2026-12-21T18:36:44.329Z",
+      "event": "task-done",
+      "detail": "T19: Review fix: FX-D schedule gate"
+    },
+    {
+      "at": "2026-12-21T19:18:41.185Z",
+      "event": "task-done",
+      "detail": "T18: Review fix: FX-C notifications + run report"
     }
   ],
   "acKinds": {

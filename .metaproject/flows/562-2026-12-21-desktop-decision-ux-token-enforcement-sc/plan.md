@@ -25,10 +25,10 @@ Each lane gets its own worktree from the current tip of `feat/decision-ux-schedu
 
 | Lane | Item | Owns (may write) | Model | Size |
 |---|---|---|---|---|
-| A toast-undo | 4 | `components/Toasts.tsx` (+test), toast rules in `styles/components.css`, the dismiss call sites it wires (review finding dismiss in `reviews/ReviewPanel.tsx`, issue move in `issues/IssuesBoard.tsx`) | Sonnet 5.5 | M |
+| A toast-undo | 4 | `components/Toasts.tsx` (+test), toast rules in `styles/components.css`, the issue move in `issues/IssuesBoard.tsx` (AC1 narrowed by the owner to the issue move; the review finding dismiss is not wired) | Sonnet 5.5 | M |
 | B flow-next-step | 1, 3 | `flows/model.ts`, `flows/stateActions.test.ts`, `flows/model.test.ts`, `flows/FlowDetail.tsx`, `flows/FlowsBoard.tsx` | Sonnet 5.5 | S–M |
 | C token-guard | 11 (S1, S2) | new `styles/tokens.test.ts`, `styles/tokens.css`, `styles/themes.css`, raw-literal lines in `styles.css`, `styles/feed.css`, `styles/panels.css`, `styles/delegate.css` | Sonnet 5.5 | S–M |
-| D ask-no-preselect | 7b | `session/Approvals.tsx` (+its dom test); the TUI choice code only if it pre-selects too (`src/tui/composer-choice.ts`, `src/tui/ask-user-bridge.ts`) | Haiku 5.5 (escalate to Sonnet on NEEDS_CONTEXT) | S |
+| D ask-no-preselect | 7b | `session/Approvals.tsx` (+its dom test), following the recommendation-journal arm (`_meta.keryx.preselected`; AC5 rewritten by the owner) | Sonnet 5.5 (first planned on Haiku 5.5; its attempt broke the experiment's arms and was redone on Sonnet) | S |
 | E turn-guard-action | 12 | `src/review/turn-guard.ts` (+tests) | Sonnet 5.5 | S |
 | F schedule-gate | 13, 14 | `src/trigger/config.ts`, new `src/trigger/gate.ts` + `gate-guard.ts`, `src/commands/trigger-agent-task.ts`, `src/trigger/record.ts`, `src/trigger/schedule-key.ts` and `schedule-verify.ts` (the gate enters the signed hash), schedule docs | **Opus 5.5** — the gate runs outside the sandbox and must be inside the confirmed/signed hash; a mistake is a security hole | M |
 | G what-waits | 2 | new selector + line in `apps/desktop/src/shell/`, a "Needs you" list in `flows/FlowsBoard.tsx`, reuse of review/session attention sets | Sonnet 5.5 | M |
@@ -45,9 +45,11 @@ Every lane adds its own `CHANGELOG.md` `[Unreleased]` line and the matching guid
 
 - **Opus 5.5 (this session):** planning, every lane review, every merge, conflict resolution that
   needs judgment, the final `review-orchestrator` round, lane F implementation.
-- **Sonnet 5.5:** lanes A, B, C, E, G, H, I; every real CI failure fix (reads logs, fixes, I push);
-  review fix rounds.
-- **Haiku 5.5:** lane D; CI flake reruns; the closing consistency pass over CHANGELOG lines and
+- **Sonnet 5.5:** lanes A, B, C, D, E, G, H, I; every real CI failure fix (reads logs, fixes, I push);
+  review fix lanes FX-A, FX-B, FX-E (T16, T17, T20).
+- **Opus 5.5 fix lanes:** FX-C notifications/state (T18) and FX-D gate (T19) — security- and
+  concurrency-relevant.
+- **Haiku 5.5:** CI flake reruns; the closing consistency pass over CHANGELOG lines and
   docs links across lanes before the PR into `main`.
 
 ## Process per lane
