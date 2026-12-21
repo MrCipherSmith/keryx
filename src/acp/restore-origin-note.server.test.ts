@@ -118,6 +118,29 @@ test.each(["editor", "shell"] as const)(
 );
 
 test.each(["editor", "shell"] as const)(
+  "%s profile: the note says the tool rounds are plain text when the session's model needs its replay data",
+  async (profile) => {
+    const { provider, requests } = recordingProvider([textRound("answer 0")]);
+    const asked: (string | undefined)[] = [];
+    const describe = (modelId?: string): ReturnType<typeof provider.describe> => {
+      asked.push(modelId);
+      return { ...provider.describe(), ...(modelId === undefined ? {} : { requiresToolReplay: true as const }) };
+    };
+    const h = shellHarness({ profile, serverOptions: { provider: { ...provider, describe } } });
+    open.push(h);
+    await h.initialize();
+    const sessionId = restoredSession(h).summary.id;
+    await load(h, sessionId);
+
+    await promptAndWait(h, sessionId, PERSON_LINE);
+
+    expect(notesIn(requests[0]?.messages ?? [])[0]?.content).toContain("Earlier tool rounds are given as plain-text records");
+    expect(asked).toContain(requests[0]!.modelId);
+  },
+  TIMEOUT_MS,
+);
+
+test.each(["editor", "shell"] as const)(
   "%s profile: a Hub value that imitates the control marker or an instruction is sent as quoted data, never in the marked line",
   async (profile) => {
     const { provider, requests } = recordingProvider([textRound("answer 0")]);

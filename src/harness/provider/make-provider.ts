@@ -26,17 +26,17 @@
 // credential from `accountCredentialEnv` (the account's own key, or none — never
 // the first account's), hands a codex account its own grant, and builds a further
 // compat account against its own endpoint when the caller passes no `baseUrl`.
-import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } from "../../commands/providers";
+import { providerByName, resolveProviderBaseUrl } from "../../commands/providers";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
 import { liveLoginAccess } from "../../lib/oauth/live-access";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import type { ModelCapabilityProfile } from "../routing/model-capability";
-import { loadModelCapabilityProfile } from "../routing/model-capability-resolve";
-import { modelProfilesStoreStamp } from "../routing/session-capability";
+import { resolveModelCapability } from "../routing/model-capability-resolve";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
+import { storeProfileResolver } from "./reasoning-profile-resolver";
 import { GeminiProvider } from "./gemini/gemini-provider";
 import { OllamaProvider } from "./ollama/ollama-provider";
 import { OpenAiProvider } from "./openai/openai-provider";
@@ -131,7 +131,11 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
           ...(forceRefresh === undefined ? {} : { forceRefresh }),
         })
       : undefined);
-    return new OpenAiCodexProvider({ fetch: opts.fetch, ...(authorize === undefined ? {} : { authorize }) });
+    return new OpenAiCodexProvider({
+      fetch: opts.fetch,
+      ...(authorize === undefined ? {} : { authorize }),
+      reasoningProfile: storeProfileResolver(name, opts.configDir),
+    });
   }
   return makeKeyedProvider(name, type, env, opts);
 }
@@ -154,6 +158,16 @@ function credentialSource(name: string, opts: MakeProviderOpts): Record<string, 
   return resolved;
 }
 
+/**
+ * The capability profile of a model on provider `name`, for the compat engine: the stored
+ * one, or the curated values when the store cannot be read.
+ */
+function compatModelProfile(name: string, type: string, baseUrl: string, configDir: string | undefined): (modelId: string) => ModelCapabilityProfile {
+  const stored = storeProfileResolver(name, configDir, baseUrl);
+  const curated = (modelId: string): ModelCapabilityProfile => resolveModelCapability({ providerId: name, providerType: type, modelId, baseUrl });
+  return (modelId) => stored(modelId) ?? curated(modelId);
+}
+
 /** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
 function makeKeyedProvider(name: string, type: string, env: Record<string, string | undefined>, opts: MakeProviderOpts): ProviderPort {
   if (type === "anthropic") {
@@ -161,14 +175,14 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "openai") {
     const apiKey = env.OPENAI_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "gemini") {
     // GEMINI_API_KEY preferred; GOOGLE_API_KEY as fallback when the former is
@@ -180,7 +194,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "ollama") {
     return new OllamaProvider({
@@ -218,36 +232,10 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     const extraHeaders = extraRequestHeaders(type);
     const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir, env)?.baseUrl : undefined;
     const resolvedBaseUrl = opts.baseUrl ?? accountBaseUrl ?? resolveProviderBaseUrl(compat, env);
-    // MiniMax default preset (flow 268 T24): only when the provider carries
-    // no EXPLICIT `reasoning` config of its own — see
-    // `resolveCompatReasoningPreset`'s doc comment for why.
-    const reasoning = resolveCompatReasoningPreset(compat.reasoning, resolvedBaseUrl);
-    // The profile of a model on this provider, for the effort wire (flow 550). The
-    // engine asks on every round and `/reasoning` asks through the same engine, so one
-    // answer is kept per model id until `model-profiles.json` changes (its mtime and
-    // size, as `resolveSessionCapability` keys it): `keryx routing profile set` or
-    // `keryx model probe` may write it mid-session. A throw reads as no profile and is
-    // never kept, so the next round tries again.
-    const profiles = new Map<string, { readonly stamp: string; readonly profile: ModelCapabilityProfile }>();
-    const reasoningProfile = (modelId: string): ModelCapabilityProfile | undefined => {
-      const stamp = JSON.stringify(modelProfilesStoreStamp(opts.configDir));
-      const cached = profiles.get(modelId);
-      if (cached?.stamp === stamp) return cached.profile;
-      profiles.delete(modelId);
-      try {
-        const profile = loadModelCapabilityProfile(name, modelId, {
-          baseUrl: resolvedBaseUrl,
-          ...(opts.configDir === undefined ? {} : { dir: opts.configDir }),
-        });
-        profiles.set(modelId, { stamp, profile });
-        return profile;
-      } catch {
-        return undefined;
-      }
-    };
     const grant: {
       network: true;
-      reasoningProfile?: (modelId: string) => ModelCapabilityProfile | undefined;
+      modelProfile: (modelId: string) => ModelCapabilityProfile;
+      providerType: string;
       baseUrl: string;
       allowLoopback?: true;
       allowPrivateLan?: true;
@@ -256,11 +244,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       currentApiKey?: NonNullable<OpenAiCompatCapabilityGrant["currentApiKey"]>;
       streamUsage?: true;
       headers?: Readonly<Record<string, string>>;
-      reasoning?: {
-        format?: "field" | "inline-tags" | "split";
-        requestParams?: Record<string, unknown>;
-        replay?: "none" | "deepseek" | "minimax";
-      };
+      reasoning?: NonNullable<OpenAiCompatCapabilityGrant["reasoning"]>;
     } = {
       network: true,
       // Only where the gateway is known to honour it. Without the field a stream
@@ -270,14 +254,15 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       // Today that is grok alone; the rest are unchecked, not unsupported.
       ...(compat.streamUsage === true ? { streamUsage: true as const } : {}),
       baseUrl: resolvedBaseUrl,
-      reasoningProfile,
+      modelProfile: compatModelProfile(name, type, resolvedBaseUrl, opts.configDir),
+      providerType: type,
       ...(compat.allowLoopback === true ? { allowLoopback: true } : {}),
       ...(compat.allowPrivateLan === true ? { allowPrivateLan: true } : {}),
       ...(compat.chatPath !== undefined ? { chatPath: compat.chatPath } : {}),
       ...(apiKey !== undefined ? { apiKey } : {}),
       ...(currentApiKey !== undefined ? { currentApiKey } : {}),
       ...(extraHeaders !== undefined ? { headers: extraHeaders } : {}),
-      ...(reasoning !== undefined ? { reasoning } : {}),
+      ...(compat.reasoning !== undefined ? { reasoning: compat.reasoning } : {}),
     };
     // The label is the registry's own, so an error names the gateway that sent it.
     // A grok session used to report `Ollama API returned HTTP 403` — and whoever

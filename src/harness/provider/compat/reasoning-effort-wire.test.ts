@@ -51,7 +51,7 @@ describe("curated rows", () => {
   });
 
   test("a model with no declared wire, or no profile at all, writes nothing", () => {
-    expect(compatReasoningEffortOnWire(curated("grok", "grok-4.7"), "high").support).toEqual({ kind: "not-sent", reason: "no-wire" });
+    expect(compatReasoningEffortOnWire(curated("grok", "grok-4.6"), "high").support).toEqual({ kind: "not-sent", reason: "no-wire" });
     expect(compatReasoningEffortOnWire(undefined, "high").support).toEqual({ kind: "not-sent", reason: "no-wire" });
   });
 
@@ -105,7 +105,7 @@ describe("a requestParams key at the wire's head overrides the level", () => {
     expect(compatReasoningEffortOnWire(undefined, "high", { reasoning: { effort: "low" } }).support).toEqual({ kind: "overridden", key: "reasoning" });
     // A reasoning object without its own effort sets no level: nothing is reported as sent.
     expect(compatReasoningEffortOnWire(undefined, "high", { reasoning: { enabled: true } }).support).toEqual({ kind: "not-sent", reason: "no-wire" });
-    expect(compatReasoningEffortOnWire(curated("grok", "grok-4.7"), "high", params).support).toEqual({ kind: "overridden", key: "reasoning_effort" });
+    expect(compatReasoningEffortOnWire(curated("grok", "grok-4.6"), "high", params).support).toEqual({ kind: "overridden", key: "reasoning_effort" });
   });
 
   test("a refused or non-field wire still reports it", () => {

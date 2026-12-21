@@ -55,7 +55,8 @@ function provider(scripts: Script[], replay: Replay): { provider: AgentDeps["pro
   if (replay === "no-flag") return scripted;
   return {
     requests: scripted.requests,
-    provider: { ...scripted.provider, describe: () => ({ ...scripted.provider.describe(), requiresToolReplay: true }) },
+    // The rule holds for the turn's own model (`makeDeps`), so a host that asks about no model or another one misses it.
+    provider: { ...scripted.provider, describe: (modelId) => ({ ...scripted.provider.describe(), ...(modelId === "m" ? { requiresToolReplay: true as const } : {}) }) },
   };
 }
 

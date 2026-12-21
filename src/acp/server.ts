@@ -4451,7 +4451,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           history: state.history,
           sessionDir: registry.canPersist(sessionId) ? state.handle.dir : undefined,
           cwd: state.resolvedRoot,
-          requiresToolReplay: provider.describe().requiresToolReplay === true,
+          requiresToolReplay: provider.describe(modelId).requiresToolReplay === true,
           // The marker goes on the server's own sentences only; what the Hub recorded is a line of data without it.
           envelope: (notice) => `${harnessEnvelopePrefix(nonce)} ${scrubControlNonce(notice, nonce)}`,
           outsideText: (record) => scrubControlNonce(record, nonce),

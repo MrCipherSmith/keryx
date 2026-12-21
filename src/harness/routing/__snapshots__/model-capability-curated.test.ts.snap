@@ -835,8 +835,11 @@ exports[`resolved profile per curated family (empty store) compat openrouter 1`]
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -900,8 +903,9 @@ exports[`resolved profile per curated family (empty store) compat openrouter 1`]
       "value": "unknown",
     },
     "replay": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -972,8 +976,11 @@ exports[`resolved profile per curated family (empty store) compat deepseek 1`] =
   },
   "providerId": "deepseek",
   "quirks": {
-    "source": "unknown",
-    "value": "unknown",
+    "pattern": "*/*@api.deepseek.com",
+    "source": "curated",
+    "value": {
+      "requiresToolReplay": true,
+    },
   },
   "reasoning": {
     "clamp": {
@@ -2115,8 +2122,11 @@ exports[`resolved profile per curated family (empty store) gateway anthropic ven
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2190,9 +2200,9 @@ exports[`resolved profile per curated family (empty store) gateway anthropic ven
       ],
     },
     "replay": {
-      "pattern": "anthropic/*",
+      "pattern": "openrouter/*",
       "source": "curated",
-      "value": "encrypted-item",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -2215,8 +2225,11 @@ exports[`resolved profile per curated family (empty store) gateway google vendor
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2290,9 +2303,9 @@ exports[`resolved profile per curated family (empty store) gateway google vendor
       ],
     },
     "replay": {
-      "pattern": "gemini/*",
+      "pattern": "openrouter/*",
       "source": "curated",
-      "value": "encrypted-item",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -2315,8 +2328,11 @@ exports[`resolved profile per curated family (empty store) gateway openai vendor
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2390,9 +2406,9 @@ exports[`resolved profile per curated family (empty store) gateway openai vendor
       ],
     },
     "replay": {
-      "pattern": "openai/*",
+      "pattern": "openrouter/*",
       "source": "curated",
-      "value": "encrypted-item",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -2415,8 +2431,11 @@ exports[`resolved profile per curated family (empty store) gateway deepseek vend
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2480,9 +2499,9 @@ exports[`resolved profile per curated family (empty store) gateway deepseek vend
       "value": "unknown",
     },
     "replay": {
-      "pattern": "*/*@api.deepseek.com",
+      "pattern": "openrouter/*",
       "source": "curated",
-      "value": "reasoning-content",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -2505,8 +2524,11 @@ exports[`resolved profile per curated family (empty store) gateway minimax vendo
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2570,9 +2592,9 @@ exports[`resolved profile per curated family (empty store) gateway minimax vendo
       "value": "unknown",
     },
     "replay": {
-      "pattern": "*/*@api.minimax.io",
+      "pattern": "openrouter/*",
       "source": "curated",
-      "value": "split",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",
@@ -2595,8 +2617,11 @@ exports[`resolved profile per curated family (empty store) gateway vendor withou
   },
   "cache": {
     "keyTransport": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": {
+        "body": "session_id",
+      },
     },
     "mode": {
       "source": "unknown",
@@ -2660,8 +2685,9 @@ exports[`resolved profile per curated family (empty store) gateway vendor withou
       "value": "unknown",
     },
     "replay": {
-      "source": "unknown",
-      "value": "unknown",
+      "pattern": "openrouter/*",
+      "source": "curated",
+      "value": "reasoning-details",
     },
     "wire": {
       "pattern": "openrouter/*",

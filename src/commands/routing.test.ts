@@ -305,10 +305,10 @@ test("keryx routing profile set: the new profile fields are stored with source '
 
 test("keryx routing profile set --quirk adds a key to the operator's stored quirks", async () => {
   const d = await deps();
-  await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--quirk", "temperature=false"], d));
+  await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--quirk", "temperature=false", "--quirk", "requires-tool-replay=true"], d));
   await capture(() => routingCommand(["profile", "set", "grok/grok-new", "--quirk", "max-tokens-field=max_completion_tokens"], d));
   const profile = loadModelCapabilityProfile("grok", "grok-new", { dir: d.userConfigDir });
-  expect(profile.quirks.value).toMatchObject({ temperature: false, maxTokensField: "max_completion_tokens" });
+  expect(profile.quirks.value).toMatchObject({ temperature: false, requiresToolReplay: true, maxTokensField: "max_completion_tokens" });
 });
 
 test("keryx routing profile set --effort-levels none stores an empty list: no effort control", async () => {

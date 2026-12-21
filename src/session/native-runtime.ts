@@ -25,7 +25,7 @@ import type { PolicyProfile } from "../harness/policy/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
-import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
+import { wrapProvider } from "../lib/wrap-provider";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { createSessionRouting } from "./routing";
 import type { SessionWorkspacePort } from "./host-types";
@@ -99,7 +99,7 @@ export interface NativeOwnedProcessEvent { phase: "intent" | "started" | "failed
  * class, whose method sits on the prototype.
  */
 export function observedNativeProvider(inner: ProviderPort, stream: ProviderPort["stream"]): ProviderPort {
-  return withReasoningEffortSentOf(inner, { describe: () => inner.describe(), stream });
+  return wrapProvider(inner, { stream });
 }
 export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   const jobOwners = new AsyncLocalStorage<JobOwner>();
@@ -214,7 +214,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
     onNativeTurn: (turn) => { children.set(turn, jobOwners.getStore()); void turn.then(() => children.delete(turn), () => children.delete(turn)); },
     configuredMaxToolCalls: options.deps?.maxToolCalls ?? 100,
     getParentModel: () => selected,
-    makeProvider: providerFor, describeProvider: (providerId, modelId) => providerFor(providerId, modelId).describe(),
+    makeProvider: providerFor, describeProvider: (providerId, modelId) => providerFor(providerId, modelId).describe(modelId),
     getDetectedProviders: () => [{ name: selected.providerId, models: [selected.modelId] }], getSlateSession: () => slateSession,
     ...(options.deps?.hooks === undefined ? {} : { hooks: options.deps.hooks.runtime }),
   });

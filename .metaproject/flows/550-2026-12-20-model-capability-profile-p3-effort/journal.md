@@ -321,3 +321,15 @@ Owner's instruction (2026-12-21): «После приёмки вливай main 
 Owner's instruction (2026-12-21, after the previous one): «Когда CI будет зелёным, вливай PR». It covers the flow 550 pull request only, not the pull requests of the two separate sessions, and no release.
 - 2026-12-21T11:19:21.205Z - task-done: T30: Round-9 fix lane P: every confirmation card ends visibly, refusal causes and the removable-item rule have one definition
 - 2026-12-21T11:19:21.554Z - task-done: T29: Round-9 fix lane O: the fate of a queue item after a refused admission, refusal cause of messages, tests for surviving mutants
+- 2026-12-21T12:40:47.884Z - ac-confirmed: AC1: 63 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:48.423Z - ac-confirmed: AC2: 24 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:49.309Z - ac-confirmed: AC3: 29 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:49.930Z - ac-confirmed: AC4: 243 tests on the merged tree of PR #1685 (2026-12-21), 0 failures; the grok exclusion held at merge, flow 563 later gave grok-4.7 a measured wire (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:50.412Z - ac-confirmed: AC5: 666 provider tests on the merged tree of PR #1685 (2026-12-21), 0 failures; after merging main again the provider, routing and oauth suites passed 1437 tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:50.828Z - ac-confirmed: AC6: 65 tests on the merged tree of PR #1685 (2026-12-21), 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:51.273Z - ac-confirmed: AC7: covered by the same 65-test run and the shell, TUI, ACP and Hub suites, 0 failures (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:51.864Z - ac-confirmed: AC8: ADR rollout status names #1685; sources file and CHANGELOG committed (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:52.313Z - ac-confirmed: AC9: check:static and verify-native-coverage --check exit 0 at a08223984 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:52.770Z - ac-confirmed: AC10: PR #1685: 22 checks passed, 4 skipped, 0 failed at a08223984; merged as abf7ba5a4 (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-21T12:40:53.371Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-21T12:40:56.551Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1685 (warning: PR is not a draft)

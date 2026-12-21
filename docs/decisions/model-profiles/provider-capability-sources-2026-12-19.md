@@ -13,6 +13,19 @@ Collected from official docs. Key rows re-checked against the source pages by a 
 - DeepSeek per 1M input, hit vs miss: flash $0.003/$0.006 vs $0.15/$0.30 (off-peak/peak); v4-pro $0.022/$0.044 vs $0.66/$1.32. Ratio ≈0.02–0.03. VERIFIED (OpenRouter's 0.1 is wrong or outdated).
 - Z.AI GLM-5.3: $1.4 in / $0.26 cached / $4.4 out (≈0.19). VERIFIED (cache page's "usually 50%" conflicts; pricing page wins).
 
+## Corrections of 2026-12-21 (input for P4 and P6)
+
+These replace what the sections around them say.
+
+- xAI: the prompt caching page now documents the HTTP header `x-grok-conv-id` as working like `prompt_cache_key`, on both Chat Completions and Responses; the body field wins when both are sent. The "do not ship it as an HTTP header" note above is outdated. Neither changed the cached share in the P6 measurement, so keryx sends neither.
+- xAI `reasoning_effort` on Chat Completions: still not documented. Measured on `grok-4.7`: an invalid value is a 400, and `low` thinks less than `high` (numbers in the ADR, "Why P6 was dropped").
+- xAI usage: reasoning tokens are not part of `completion_tokens` (prompt 1724, completion 11, reasoning 89, total 1824).
+- Moonshot (platform.kimi.ai/docs/guide/use-thinking-models, /docs/api/chat): K3 series sends back `reasoning_content`, takes `prompt_cache_key`, fixes the temperature at 1.0. `kimi-k2.7-code` also preserves thinking and takes the key; it has no row yet.
+- Z.AI (docs.z.ai, thinking-mode guide and API reference): GLM-5.4 and later preserve `reasoning_content` by default. For earlier models on the Coding Plan endpoint the guide and the reference contradict each other, so they have no row.
+- Cerebras (inference-docs.cerebras.ai, reasoning and prompt-caching): reasoning goes back in the `reasoning` field. The caching page names only `inkling-2-small` for `prompt_cache_key`; the API reference says all models. Only the named model has a row.
+- OpenRouter (openrouter.ai/docs/guides/best-practices, reasoning-tokens and prompt-caching): `reasoning_details` goes back unchanged and in order; `session_id` (up to 256 characters) pins a session to one upstream provider.
+- Groq documents neither a replay nor a cache key.
+
 ## Effort on Chat Completions, re-checked 2026-12-20 (input for P3)
 
 Second pass, official pages read 2026-12-20. VERIFIED unless a cell says otherwise.

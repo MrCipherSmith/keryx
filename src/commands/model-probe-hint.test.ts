@@ -69,6 +69,13 @@ describe("loadModelProfileStatusRows", () => {
     expect(loadModelProfileStatusRows({ providerId: "", modelId: "" })).toEqual([]);
   });
 
+  test("a quirk the probe does not measure leaves its quirks unknown", async () => {
+    const dir = await configDir();
+    const profile = loadModelCapabilityProfile("deepseek", "deepseek-v4-pro", { dir });
+    expect(profile.quirks.value).toEqual({ requiresToolReplay: true });
+    expect(unknownProbeFields(profile)).toContain("quirks");
+  });
+
   test("unknownProbeFields lists only the measurable fields no layer knows", async () => {
     const dir = await configDir();
     const profile = loadModelCapabilityProfile("grok", "grok-4.7", { dir });

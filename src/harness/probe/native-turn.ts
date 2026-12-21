@@ -5,7 +5,7 @@ import type { ProbeTask } from "../../learning/probe-schema";
 import { builtinReadOnlyTools } from "../tool/builtin/interactive-tools";
 import { makeProvider } from "../provider/make-provider";
 import type { NormalizedMessage, ProviderPort } from "../provider/types";
-import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
+import { wrapProvider } from "../../lib/wrap-provider";
 import { loadModelProfiles, profileKey } from "../routing/model-profile";
 import { createProbeGitPort } from "./git-port";
 import { executeProbe, type ProbeTurnInput, type ProbeTurnResult } from "./runner";
@@ -33,8 +33,7 @@ export class ProbeTurnLimitError extends Error {
 /** Count attempts, including retries, at the last boundary before network I/O. */
 export function boundedProbeProvider(provider: ProviderPort): ProviderPort {
   let requests = 0;
-  return withReasoningEffortSentOf(provider, {
-    describe: () => provider.describe(),
+  return wrapProvider(provider, {
     async *stream(request, options) {
       if (++requests > REQUEST_LIMIT || Buffer.byteLength(JSON.stringify(request), "utf8") > INPUT_BYTES
         || request.budget.maxOutputTokens > OUTPUT_TOKENS)
@@ -66,8 +65,7 @@ export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string,
     const bounded = boundedProbeProvider(options.provider ?? makeProvider(providerId, modelId, { fetch }));
     let terminalSeen = false;
     let streamFailed = false;
-    const provider: ProviderPort = withReasoningEffortSentOf(bounded, {
-      describe: () => bounded.describe(),
+    const provider: ProviderPort = wrapProvider(bounded, {
       async *stream(request, streamOptions) {
         terminalSeen = false;
         try {

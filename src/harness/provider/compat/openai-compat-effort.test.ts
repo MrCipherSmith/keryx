@@ -1,6 +1,6 @@
 // Flow 550 (ADR-0001 P3): the compat engine writes a requested reasoning effort at
 // the model profile's `field` wire path. The profile comes from the grant's
-// `reasoningProfile` resolver; nothing is sent where the profile gives no wire or
+// `modelProfile` resolver; nothing is sent where the profile gives no wire or
 // no levels, and an explicit `reasoning.requestParams` still wins.
 import { describe, expect, test } from "bun:test";
 import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
@@ -63,14 +63,14 @@ const TOP_LEVEL: PartialCapabilities = {
 
 describe("the effort is written at the wire's path", () => {
   test("top-level reasoning_effort", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, "high");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, "high");
     expect(body.reasoning_effort).toBe("high");
     expect(body.reasoning).toBeUndefined();
   });
 
   test("nested reasoning.effort", async () => {
     const body = await sentBody(
-      { ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "reasoning.effort" } }) },
+      { ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "reasoning.effort" } }) },
       "max",
     );
     expect(body.reasoning).toEqual({ effort: "max" });
@@ -78,18 +78,18 @@ describe("the effort is written at the wire's path", () => {
   });
 
   test("the clamp applies: medium on low/high/max is sent as high", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, "medium");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, "medium");
     expect(body.reasoning_effort).toBe("high");
   });
 
   test("a level above the model's top falls to the nearest accepted one", async () => {
     const profile = profileOf({ ...TOP_LEVEL, "reasoning.levels": ["low", "medium", "high"], "reasoning.clamp": {} });
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profile }, "max");
+    const body = await sentBody({ ...baseGrant, modelProfile: profile }, "max");
     expect(body.reasoning_effort).toBe("high");
   });
 
   test("an unrelated payload field is left alone", async () => {
-    const withEffort = await sentBody({ ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, "low");
+    const withEffort = await sentBody({ ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, "low");
     const without = await sentBody(baseGrant, undefined);
     const { reasoning_effort: _sent, ...rest } = withEffort;
     expect(rest).toEqual(without);
@@ -100,32 +100,32 @@ describe("nothing is sent", () => {
   const profile = profileOf(TOP_LEVEL);
 
   test("for no request", async () => {
-    expect(await sentBody({ ...baseGrant, reasoningProfile: profile }, undefined)).toEqual(await sentBody(baseGrant, undefined));
+    expect(await sentBody({ ...baseGrant, modelProfile: profile }, undefined)).toEqual(await sentBody(baseGrant, undefined));
   });
 
   test("for off", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profile }, "off");
+    const body = await sentBody({ ...baseGrant, modelProfile: profile }, "off");
     expect(body.reasoning_effort).toBeUndefined();
     expect(body).toEqual(await sentBody(baseGrant, undefined));
   });
 
   test("for a model whose levels are unknown", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, "high");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, "high");
     expect(body.reasoning_effort).toBeUndefined();
   });
 
   test("for a model whose levels are empty", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.levels": [] }) }, "high");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.levels": [] }) }, "high");
     expect(body.reasoning_effort).toBeUndefined();
   });
 
   test("for an unknown wire", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ "reasoning.levels": ["low", "high"] }) }, "high");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ "reasoning.levels": ["low", "high"] }) }, "high");
     expect(body).toEqual(await sentBody(baseGrant, undefined));
   });
 
   test("for a wire that is not a field", async () => {
-    const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "adaptive" } }) }, "high");
+    const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "adaptive" } }) }, "high");
     expect(body).toEqual(await sentBody(baseGrant, undefined));
   });
 
@@ -134,14 +134,14 @@ describe("nothing is sent", () => {
   });
 
   test("when the resolver has no profile", async () => {
-    expect(await sentBody({ ...baseGrant, reasoningProfile: () => undefined }, "high")).toEqual(await sentBody(baseGrant, undefined));
+    expect(await sentBody({ ...baseGrant, modelProfile: () => undefined }, "high")).toEqual(await sentBody(baseGrant, undefined));
   });
 });
 
 describe("a wire at a reserved or prototype key writes nothing (review F-002 / F-005)", () => {
   test("a prototype path pollutes nothing and sends no effort", async () => {
     for (const path of ["__proto__.polluted", "constructor.polluted", "__proto__"]) {
-      const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
+      const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
       expect(body).toEqual(await sentBody(baseGrant, undefined));
       expect(({} as Record<string, unknown>)["polluted"]).toBeUndefined();
       expect(Object.prototype).not.toHaveProperty("polluted");
@@ -150,7 +150,7 @@ describe("a wire at a reserved or prototype key writes nothing (review F-002 / F
 
   test("a reserved key keeps the request's own field", async () => {
     for (const path of ["model", "messages", "stream", "tools"]) {
-      const body = await sentBody({ ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
+      const body = await sentBody({ ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path } }) }, "high");
       expect(body).toEqual(await sentBody(baseGrant, undefined));
       expect(body.model).toBe(identity.defaultModel.modelId);
     }
@@ -168,11 +168,11 @@ describe("a wire at a reserved or prototype key writes nothing (review F-002 / F
 describe("reasoningEffortSent reports what the payload carries", () => {
   const nested = { ...TOP_LEVEL, "reasoning.wire": { kind: "field" as const, path: "reasoning.effort" } };
   const cases: { name: string; grant: OpenAiCompatCapabilityGrant; level: ReasoningEffortLevel; field: (body: Record<string, unknown>) => unknown }[] = [
-    { name: "accepted level", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "high", field: (b) => b.reasoning_effort },
-    { name: "clamped level", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "medium", field: (b) => b.reasoning_effort },
-    { name: "nested path", grant: { ...baseGrant, reasoningProfile: profileOf(nested) }, level: "max", field: (b) => (b.reasoning as Record<string, unknown> | undefined)?.effort },
-    { name: "off", grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL) }, level: "off", field: (b) => b.reasoning_effort },
-    { name: "no levels", grant: { ...baseGrant, reasoningProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, level: "high", field: (b) => b.reasoning_effort },
+    { name: "accepted level", grant: { ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, level: "high", field: (b) => b.reasoning_effort },
+    { name: "clamped level", grant: { ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, level: "medium", field: (b) => b.reasoning_effort },
+    { name: "nested path", grant: { ...baseGrant, modelProfile: profileOf(nested) }, level: "max", field: (b) => (b.reasoning as Record<string, unknown> | undefined)?.effort },
+    { name: "off", grant: { ...baseGrant, modelProfile: profileOf(TOP_LEVEL) }, level: "off", field: (b) => b.reasoning_effort },
+    { name: "no levels", grant: { ...baseGrant, modelProfile: profileOf({ "reasoning.wire": { kind: "field", path: "reasoning_effort" } }) }, level: "high", field: (b) => b.reasoning_effort },
     { name: "no resolver", grant: baseGrant, level: "high", field: (b) => b.reasoning_effort },
     {
       name: "requestParams effort, no resolver",
@@ -182,25 +182,25 @@ describe("reasoningEffortSent reports what the payload carries", () => {
     },
     {
       name: "requestParams effort, resolver without a profile",
-      grant: { ...baseGrant, reasoningProfile: () => undefined, reasoning: { requestParams: { reasoning_effort: "max" } } },
+      grant: { ...baseGrant, modelProfile: () => undefined, reasoning: { requestParams: { reasoning_effort: "max" } } },
       level: "off",
       field: (b) => b.reasoning_effort,
     },
     {
       name: "requestParams effort, refused wire path",
-      grant: { ...baseGrant, reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "messages.0" } }), reasoning: { requestParams: { reasoning_effort: "max" } } },
+      grant: { ...baseGrant, modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "messages.0" } }), reasoning: { requestParams: { reasoning_effort: "max" } } },
       level: "high",
       field: (b) => b.reasoning_effort,
     },
     {
       name: "requestParams nested effort, no wire",
-      grant: { ...baseGrant, reasoningProfile: profileOf({ "reasoning.levels": ["low", "high"] }), reasoning: { requestParams: { reasoning: { effort: "low" } } } },
+      grant: { ...baseGrant, modelProfile: profileOf({ "reasoning.levels": ["low", "high"] }), reasoning: { requestParams: { reasoning: { effort: "low" } } } },
       level: "high",
       field: (b) => b.reasoning,
     },
     {
       name: "requestParams override",
-      grant: { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
+      grant: { ...baseGrant, modelProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
       level: "low",
       field: (b) => b.reasoning_effort,
     },
@@ -220,7 +220,7 @@ describe("reasoningEffortSent reports what the payload carries", () => {
 describe("an explicit requestParams value wins", () => {
   test("same top-level key", async () => {
     const body = await sentBody(
-      { ...baseGrant, reasoningProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
+      { ...baseGrant, modelProfile: profileOf(TOP_LEVEL), reasoning: { requestParams: { reasoning_effort: "max" } } },
       "low",
     );
     expect(body.reasoning_effort).toBe("max");
@@ -230,7 +230,7 @@ describe("an explicit requestParams value wins", () => {
     const body = await sentBody(
       {
         ...baseGrant,
-        reasoningProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "reasoning.effort" } }),
+        modelProfile: profileOf({ ...TOP_LEVEL, "reasoning.wire": { kind: "field", path: "reasoning.effort" } }),
         reasoning: { requestParams: { reasoning: { effort: "low" } } },
       },
       "max",
