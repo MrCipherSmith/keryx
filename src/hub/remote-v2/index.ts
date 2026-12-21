@@ -50,6 +50,8 @@ function runTransition(repo: Pick<HubStore["remote"], "get">, before: RunRow | u
   if (event.kind === "approval-request") return repo.get<ApprovalRow>("remote_approval_projection", event.approvalId)?.status === "waiting" ? { type: "approval-waiting", ...target } : undefined;
   return event.kind === "state" && event.state !== before.state && ["succeeded", "failed", "cancelled"].includes(event.state) ? { type: "turn-finished", ...target } : undefined;
 }
+/** The pause before Hub repeats a question that got no answer: it doubles from the first to the second value. */
+const ASK_MS = 30_000, ASK_LIMIT_MS = 600_000;
 export function createRemoteControl(ports: RemotePorts) {
   const { store } = ports; let transportsClosed = false;
   const trackedTransports = new Set<ServerWebSocket<RemoteSocketData>>();
@@ -96,14 +98,16 @@ export function createRemoteControl(ports: RemotePorts) {
     const outgoing = store.writeTransaction((_state, repo) => {
       const expired=expirePendingCommands(repo);
       const deliveries: { socket: ServerWebSocket<RemoteSocketData>; command: StoredCommand; epoch: number }[] = [];
-      for (const command of repo.dispatchCommands<StoredCommand>()) {
+      for (const command of repo.dispatchCommands<StoredCommand>(iso())) {
         const socket = machines.get(command.machineId), m = repo.get<MachineRecord>("remote_machine", command.machineId);
         if (!socket || socket.data.kind !== "machine" || !socket.data.daemonId || !m || m.revoked || m.recoveryRequired || m.connectedEpoch !== m.epoch || m.inventoryEpoch !== m.epoch || !m.projectIds.includes(command.projectId) || !socketAuthorityCurrent(m,socket.data)) continue;
         const sessionId = "target" in command.envelope ? command.envelope.target.sessionId : command.envelope.sessionId;
         if (command.status !== "pending") {
           // One question at a time: the machine holds what it receives in a small buffer until it is ready. One it cannot answer gives way.
-          if (command.deliveryEpoch === m.epoch || (socket.data.asked && Date.now() - socket.data.asked.at < 5000)) continue;
-          socket.data.asked = { commandId: command.envelope.commandId, at: Date.now() };
+          // The pause after each unanswered one bounds the copies a machine of an earlier release collects over connections that fail before it is ready.
+          const pause = command.unanswered ? Math.min(ASK_LIMIT_MS, ASK_MS * 2 ** (command.unanswered - 1)) : 0;
+          if (command.deliveryEpoch === m.epoch || (socket.data.asked && Date.now() - socket.data.asked.at < 5000) || Date.now() < Date.parse(command.deliveredAt ?? "") + pause) continue;
+          socket.data.asked = { commandId: command.envelope.commandId, at: Date.now() }; command.unanswered = (command.unanswered ?? 0) + 1;
         } else {
           if (Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId)) continue;
           const row = repo.get<SessionRow>("remote_session", sessionId);

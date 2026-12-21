@@ -1,8 +1,9 @@
 import {Database} from 'bun:sqlite';
 import {expect,test} from 'bun:test';
 import {tmpdir} from 'node:os';
-import {bridgeHarness,gated,wait,type Machine,type Session} from './bridge.test-support';
-import {okReply} from '../../commands/agent.test-helpers';
+import {bridgeHarness,gated,newFilePatch,wait,type Machine,type Session} from './bridge.test-support';
+import {MachineError} from './errors';
+import {callRound,okReply} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
 import {settledUnknownReceiptId} from '../../remote-control/settled-receipt';
 import {openHubStore} from '../../hub/store';
@@ -236,3 +237,75 @@ for(const what of ['remove-queue','edit-queue'] as const)
   const id=await lost;await expire(m,id);open();await wait(()=>hostOf(m,s).inspect(),v=>v.activeRunId===null);await back(m);await free(s);expect((await command(id)).status).toBe('applied');
   if(what==='edit-queue')await wait(async()=>asked(m,'Edited in line'),v=>v===1);await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await free(s);expect(asked(m,'Waiting in line')).toBe(0);await runs(s,lease,'After the queue change');
  },30_000);
+
+/** Changes Hub's stored command, as the time that passes or another release would. */
+function stored(id:string,change:(c:Record<string,unknown>)=>void){const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{const c=repo.get<Record<string,unknown>>('remote_command',id)!;change(c);repo.put('remote_command',id,c);});}finally{store.close();}}
+/** Two frames reach Hub in the order they were sent: once this one is answered, so are those before it. */
+const receiptOf=async(id:string,status:string)=>wait(()=>command(id),v=>v.receipt?.status===status);
+
+for(const what of ['resume-session','remove-queue'] as const)
+ test(`AC4 ${what} applied and seen by Hub, only its receipt lost: the operation reads applied again`,async()=>{
+  const {m,s,lease}=await start();let open=()=>{};
+  if(what==='resume-session')await closes(s,lease);
+  else {open=gated(m.provider);const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);await success(await settled(()=>s.message(lease,'Waiting in line')));await wait(()=>s.queue(),v=>v.items.length===1);await free(s);}
+  const before=await known(),lost=lose(m,what,'receipt',before);
+  const {operationId}=await success<{operationId:string}>(await settled(async()=>{const c=await s.read();if(what==='resume-session')return s.post('/resume',{expectedSessionVersion:c.version,controller:s.binding(lease),expectedHistoryVersion:c.historyVersion,expectedWorkspaceBaseline:c.workspaceBaseline});
+   const q=await s.queue(),item=q.items[0]!;return s.post(`/queue/${item.queueItemId}`,{expectedSessionVersion:c.version,controller:s.binding(lease),expectedQueueVersion:q.queueVersion,expectedItemVersion:item.version,queueItemId:item.queueItemId},undefined,'DELETE');}));
+  const id=await lost;await expire(m,id);await back(m);await free(s);await receiptOf(id,'applied');
+  expect(await shown(s,operationId)).toMatchObject({http:200,status:'applied'});expect(await row(s)).toMatchObject({baselineVerified:true});
+  open();await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await runs(s,lease,'After the late receipt');
+ },30_000);
+
+test('AC4 an allowed approval whose receipt was lost is asked about, and then nothing of the session is open',async()=>{
+ const m=await h.machine({scripts:[callRound('patch','apply_patch',newFilePatch('allowed.txt','yes')),okReply,okReply]});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+ const turn=await s.turn(lease,'Create a file after approval');const question=await s.approval(turn.runId!);const lost=lose(m,'answer-approval','receipt',await known());
+ expect((await s.answer(lease,turn.runId!,question,'allow-once')).status).toBe(200);const id=await lost;await expire(m,id);expect((await command(id)).status).toBe('unknown');
+ await back(m);expect((await wait(()=>command(id),v=>v.status!=='unknown')).status).toBe('applied');await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);
+ const own=m.state.machine,hold=await fetch(`${h.hub().origin}/hub/v2/machines/${own.machineId}/sessions/${s.sessionId}/hold`,{headers:{Authorization:`Bearer ${own.secret}`}});expect(await hold.json()).toMatchObject({commandId:null,localRelease:'controller-live'});
+ expect((await h.hubCommands() as unknown as Command[]).filter(c=>c.envelope.commandId!==id&&!['applied','admitted'].includes(c.status))).toEqual([]);
+},30_000);
+
+test('a close that ended by its events stays applied when the machine then repeats that it had accepted it',async()=>{
+ const {m,s,lease}=await start();const open=gated(m.provider);const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);
+ const {id}=await loses(m,s,lease,'close-session','everything');await expire(m,id);open();await wait(()=>hostOf(m,s).inspect(),v=>v.state==='closed');
+ // The answer comes last, whichever way the reconnect orders it.
+ const i=inner(m),receive=i.receive.bind(i);let late:Frame|undefined;i.receive=async f=>{if(f.payload.commandId===id){late=f;return;}return receive(f);};
+ await back(m);await free(s);await wait(s.read,v=>v.state==='closed');expect((await command(id)).status).toBe('applied');await wait(async()=>late,v=>v!==undefined,3000);await receive(late!);
+ await receiptOf(id,'admitted');expect((await command(id)).status).toBe('applied');
+},30_000);
+
+test('a command Hub already holds as admitted is asked about too while the session waits for it',async()=>{
+ const {m,s,lease}=await start();const {id}=await loses(m,s,lease,'reasoning','receipt');
+ // As after a crash between the event that admits a change and the session state behind it: the slot is held, and only the receipt frees it.
+ stored(id,c=>{c.status='admitted';(c.envelope as {expiresAt:string}).expiresAt=new Date(Date.now()-1).toISOString();});const i=inner(m),original=i.command.bind(i),asked:string[]=[];i.command=f=>{asked.push(f.payload.commandId!);return original(f);};
+ const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{const r=repo.get<{pending?:unknown}>('remote_session',s.sessionId)!;r.pending??={commandId:id,operationId:'none',expectedAppliedVersion:Number.MAX_SAFE_INTEGER};repo.put('remote_session',s.sessionId,r);});}finally{store.close();}
+ await back(m);await wait(async()=>asked.includes(id),v=>v);
+});
+
+test('a full send buffer delays the answer Hub asked for, and does not lose it',async()=>{
+ const {m,s,lease}=await start();const {id,operationId}=await loses(m,s,lease,'tasks.kill','refusal');await expire(m,id);
+ const i=inner(m),send=i.send.bind(i);let full=3;i.send=f=>{if(f.payload.commandId===id&&full>0){full--;throw new MachineError('quota-exceeded');}send(f);};
+ const connections=()=>m.state.machine.machineId&&h.hubState(db=>(JSON.parse(db.query<{body:string},[string]>('SELECT body FROM remote_machine WHERE id=?').get(m.state.machine.machineId)!.body) as {epoch:number}).epoch);
+ await back(m);const epoch=await connections();await wait(()=>command(id),v=>v.receipt!==undefined);await free(s);expect(full).toBe(0);expect(await connections()).toBe(epoch);expect(await shown(s,operationId)).toMatchObject({code:'scope-denied'});await takesChange(s,lease);
+});
+
+test('Hub waits longer after each question that got no answer, so connections that fail early do not pile up copies',async()=>{
+ const {m,s,lease}=await start();const {id}=await loses(m,s,lease,'reasoning','command');await expire(m,id);
+ const i=inner(m),receive=i.receive.bind(i);let copies=0;i.receive=async f=>{if(f.payload.commandId===id){copies++;return;}return receive(f);};
+ const reconnect=async()=>{if(m.bridge.connected)away(m);await back(m);await Bun.sleep(100);return copies;};const ago=(seconds:number)=>{stored(id,c=>{c.deliveredAt=new Date(Date.now()-seconds*1000).toISOString();});};
+ expect(await reconnect()).toBe(1);expect(await reconnect()).toBe(1);ago(31);expect(await reconnect()).toBe(2);ago(31);expect(await reconnect()).toBe(2);ago(61);expect(await reconnect()).toBe(3);
+ stored(id,c=>{c.unanswered=30;});ago(590);expect(await reconnect()).toBe(3);ago(601);Reflect.deleteProperty(i,'receive');await reconnect();await free(s);expect((await command(id) as {unanswered?:number}).unanswered).toBeUndefined();
+},30_000);
+
+test('a cancel that is refused leaves the run it names its capacity',async()=>{
+ const {m,s,lease}=await start();const open=gated(m.provider);const turn=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Goes on')));await s.waitRun(turn.runId!,v=>v.state==='running');await free(s);expect(await h.poolRows(m.state)).toBe(1);
+ const lost=lose(m,'cancel-run','command',await known());expect((await s.cancel(lease,turn.runId!)).status).toBe(200);const id=await lost;await expire(m,id);expect((await command(id)).status).toBe('expired-unconfirmed');
+ await back(m);expect((await wait(()=>command(id),v=>v.status!=='expired-unconfirmed')).status).toBe('rejected');expect(await h.poolRows(m.state)).toBe(1);
+ open();await s.waitRun(turn.runId!,v=>v.state==='succeeded');await wait(()=>h.poolRows(m.state),v=>v===0);
+});
+
+test('AC5 a Hub that does not answer costs the inspection its list of held commands, not the inspection',async()=>{
+ const {m,listed}=await unsure('command',post.reasoning!);const bridge=m.bridge as unknown as {holdLimitMs:number};bridge.holdLimitMs=50;
+ const connection=inner(m).connection as unknown as {request(path:string):Promise<unknown>},request=connection.request.bind(connection);connection.request=path=>path.endsWith('/hold')?new Promise(()=>{}):request(path);
+ expect(await listed()).toMatchObject({sessions:[{}],unresolved:[],truncated:true});
+});

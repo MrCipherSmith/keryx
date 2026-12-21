@@ -96,19 +96,19 @@ export function remoteRepository(db: Database, options:Partial<RemoteBudgets>={}
     sessionRuns(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_run WHERE sessionId=?").get(sessionId)!.n;},
     unresolvedSessionCommands(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_command WHERE sessionId=? AND COALESCE(json_extract(body,'$.status'),'unknown') NOT IN ('applied','not-applied','rejected','expired-unconfirmed')").get(sessionId)!.n;},
     /**
-     * Commands still to be delivered (`pending`), and the delivered ones the machine is asked about again because something waits for their
-     * answer: a session's slot (also one whose answer did not settle it), a run without a known end, or a control whose effect is not
-     * confirmed. A command nothing waits for, such as the start of a run a person resolved as lost, is not asked about: its machine may
-     * have nothing to say. Hub asks by sending the same immutable envelope. That can only bring an answer, never an effect: the machine's
-     * ledger answers a command it has decided with the receipt it recorded, it refuses one past its deadline before any effect, and no
-     * effect starts without an authorization that Hub refuses for an expired command or one with a final receipt. So neither the author's
-     * present authority nor the present inventory matters for it.
+     * Commands still to be delivered (`pending`), and the delivered ones the machine is asked about again: any without a final answer (it
+     * keeps the operation unclear and the session from a local release), and one that still holds a session's slot whatever its answer was,
+     * though one the machine accepted only after its deadline, since until then it may be at work on it. The start of a run a person resolved as lost is over: its machine may have nothing to say. Hub asks by sending the same
+     * immutable envelope. That can only bring an answer, never an effect: the machine's ledger answers a command it has decided with the
+     * receipt it recorded, it refuses one past its deadline before any effect, and no effect starts without an authorization that Hub
+     * refuses for an expired command or one with a final receipt. So neither the author's present authority nor the present inventory
+     * matters for it. The command asked about longest ago comes first, so one nobody can answer does not hold back the others.
      */
-    dispatchCommands<T>():T[]{return db.query<{body:string},[]>(`SELECT body FROM remote_command WHERE json_extract(body,'$.status')='pending'
-      OR (json_extract(body,'$.deliveredAt') IS NOT NULL AND json_extract(body,'$.status') NOT IN ('received','admitted') AND (json_extract(body,'$.status')='expired-unconfirmed'
-        OR id IN (SELECT json_extract(body,'$.pending.commandId') FROM remote_session UNION ALL SELECT json_extract(body,'$.pendingClosure.commandId') FROM remote_session)
-        OR (json_extract(body,'$.status')='unknown' AND id IN (SELECT json_extract(body,'$.commandId') FROM remote_run WHERE json_extract(body,'$.state') NOT IN ('succeeded','failed','cancelled','rejected','lost')))))
-      ORDER BY machineId,seq,id`).all().map(r=>JSON.parse(r.body) as T);},
+    dispatchCommands<T>(now:string):T[]{return db.query<{body:string},[string]>(`SELECT body FROM remote_command WHERE json_extract(body,'$.status')='pending'
+      OR (json_extract(body,'$.deliveredAt') IS NOT NULL AND (
+        (json_extract(body,'$.status') IN ('unknown','expired-unconfirmed') AND id NOT IN (SELECT json_extract(body,'$.commandId') FROM remote_run WHERE json_extract(body,'$.state')='lost' AND json_extract(body,'$.commandId') IS NOT NULL))
+        OR ((json_extract(body,'$.status') NOT IN ('received','admitted') OR json_extract(body,'$.envelope.expiresAt')<=?) AND id IN (SELECT json_extract(body,'$.pending.commandId') FROM remote_session UNION ALL SELECT json_extract(body,'$.pendingClosure.commandId') FROM remote_session))))
+      ORDER BY machineId,json_extract(body,'$.status')<>'pending',CASE json_extract(body,'$.status') WHEN 'pending' THEN seq END,json_extract(body,'$.deliveredAt'),seq,id`).all(now).map(r=>JSON.parse(r.body) as T);},
     expiringCommands<T>(now:number):T[]{return db.query<{body:string},[string]>("SELECT body FROM remote_command WHERE COALESCE(json_extract(body,'$.capacityReleased'),0)=0 AND json_extract(body,'$.envelope.expiresAt')<=? AND (json_extract(body,'$.status')='pending' OR (json_extract(body,'$.status') IN ('received','admitted') AND (json_extract(body,'$.capacity') IN ('cancel','denial') OR json_extract(body,'$.envelope.kind')='cancel-run'))) ORDER BY machineId,seq,id").all(new Date(now).toISOString()).map(r=>JSON.parse(r.body) as T);},
     unresolvedSessionRuns(sessionId:string):number{return db.query<{n:number},[string]>("SELECT COUNT(*) AS n FROM remote_run WHERE sessionId=? AND json_extract(body,'$.state') NOT IN ('succeeded','failed','cancelled','rejected','lost')").get(sessionId)!.n;},
     hasAdmittedTurn(runId:string):boolean{return !!db.query<{id:string},[string]>("SELECT id FROM remote_session_event WHERE json_extract(body,'$.kind')='turn-admitted' AND json_extract(body,'$.runId')=? LIMIT 1").get(runId);},

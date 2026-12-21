@@ -18,9 +18,9 @@ Hub accepts one change of a session at a time and answers every other one with `
 |---|---|---|
 | The command never arrived, or was refused | The operation failed with the refusal's code (`command-expired` when it never arrived in time). Nothing was applied. A run it was to start is `rejected`. | Send it again if you still want it. |
 | The command was applied | The operation as applied, with its effect. It ran once. | Nothing. |
-| The command started, and nobody knows how it ended | The operation stays `recovery-required` and the session stays busy. `recover` lists the command under `unresolved`. With `"truncated":true` the list may be incomplete, for example because Hub could not be asked: run `recover` again. | [Step 5](#5-settle-a-session-command-whose-effect-is-not-known). For a run, [steps 2 to 4](#2-confirm-the-absence-of-the-runs-processes). |
+| The command started, and nobody knows how it ended | The operation stays `recovery-required` and the session stays busy. `recover` lists the command under `unresolved`. With `"truncated":true` the list may be incomplete, because Hub could not be asked or did not answer within 8 seconds, or because there are more than 50 such commands: run `recover` again, or `recover --session <id>` for one session. | [Step 5](#5-settle-a-session-command-whose-effect-is-not-known). For a run, [steps 2 to 4](#2-confirm-the-absence-of-the-runs-processes). |
 
-So with a session that stays busy, first make sure that the machine is connected. Never unpair the machine for it.
+So with a session that stays busy, first make sure that the machine is connected. If earlier connections broke before the machine could answer, Hub waits up to 10 minutes before it asks again. Never unpair the machine for it.
 
 ## How the channel is set up
 

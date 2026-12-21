@@ -141,6 +141,8 @@ export class MachineBridge {
     private inventoryContent: string | undefined;
     private flushingOutbox = false;
     private congested = false;
+    /** Recorded answers Hub asked for again. A full send buffer keeps them here, since Hub asks once per connection. */
+    private readonly owedAnswers = new Map<string, () => MachineToHubFrame>();
     constructor(private readonly options: MachineBridgeOptions) { if (options.runLogByteLimit !== undefined && (!Number.isSafeInteger(options.runLogByteLimit) || options.runLogByteLimit < 8192 || options.runLogByteLimit > 10 * 1024 * 1024))
         throw new MachineError('invalid-log-quota'); if (options.inventoryIntervalMs !== undefined && (!Number.isSafeInteger(options.inventoryIntervalMs) || options.inventoryIntervalMs < 100 || options.inventoryIntervalMs > 60000))
         throw new MachineError('invalid-inventory-interval'); }
@@ -429,23 +431,38 @@ export class MachineBridge {
         this.flushingOutbox = true;
         let pending = false;
         try {
+            const deliver = (frame: MachineToHubFrame): boolean => {
+                try {
+                    this.send(frame);
+                    return true;
+                }
+                catch (cause) {
+                    if (cause instanceof MachineError && ['quota-exceeded', 'machine-offline'].includes(cause.code))
+                        return false;
+                    throw cause;
+                }
+            };
             const batchSize = 500;
             const events = this.ledger!.unsentEvents(batchSize);
             for (const { stream, seq, payload } of events) {
                 const frame = stream.startsWith('session:') ? this.envelope('session-event', payload as Control['SessionEvent']) : this.envelope('run-event', payload as FrameOf<'run-event'>['payload']);
-                try {
-                    this.send(frame);
-                }
-                catch (cause) {
-                    if (cause instanceof MachineError && ['quota-exceeded', 'machine-offline'].includes(cause.code)) {
-                        pending = true;
-                        break;
-                    }
-                    throw cause;
+                if (!deliver(frame)) {
+                    pending = true;
+                    break;
                 }
                 this.ledger!.markSent(stream, seq);
             }
+            // An answer is read after the events the machine recorded before it.
             pending ||= events.length === batchSize;
+            for (const [commandId, answer] of pending ? [] : this.owedAnswers) {
+                // Dropped first, so that one the machine cannot send at all does not cost it every connection.
+                this.owedAnswers.delete(commandId);
+                if (!deliver(answer())) {
+                    this.owedAnswers.set(commandId, answer);
+                    pending = true;
+                    break;
+                }
+            }
         }
         catch (cause) {
             this.notice(cause);
@@ -573,7 +590,8 @@ export class MachineBridge {
             }
             else {
                 const run = this.runs.get(frame.payload.runId);
-                if (run?.poolNonce) {
+                // Only the refused start gives its capacity back: the run a refused cancel or approval names goes on.
+                if (run?.poolNonce && frame.payload.kind === 'start-turn') {
                     this.pool!.release(this.options.enrollment.hubId, frame.payload.runId, run.poolNonce);
                     delete run.poolNonce;
                 }
@@ -625,7 +643,8 @@ export class MachineBridge {
         if (claim.status === 'replay') {
             const receipt = this.ledger!.commandReceipt(e.hubId, c.commandId);
             if (receipt) {
-                this.send(this.envelope(frame.type === 'command' ? 'command-receipt' : 'session-command-receipt', receipt as never));
+                this.owedAnswers.set(c.commandId, () => this.envelope(frame.type === 'command' ? 'command-receipt' : 'session-command-receipt', receipt as never));
+                this.flushOutbox();
                 return;
             }
             if (claim.phase === 'unknown' || claim.phase === 'lost')
@@ -1431,9 +1450,14 @@ export class MachineBridge {
         }
         return { ok: true, value };
     }
+    private readonly holdLimitMs = 8000;
     /** Hub's word on what it still holds of a session (controller-recovery.ts sessionHold). Unreadable throws, an older Hub included. */
     private async sessionHold(sessionId: string): Promise<SessionHold> {
-        const hold = readSessionHold(await this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`));
+        // The operator's command waits for this answer, and gives up after 15 s (local-control.ts).
+        let late: ReturnType<typeof setTimeout> | undefined;
+        const overdue = new Promise<never>((_resolve, reject) => { late = setTimeout(() => { reject(new MachineError('machine-offline')); }, this.holdLimitMs); });
+        const answer = this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`);
+        const hold = readSessionHold(await Promise.race([answer, overdue]).finally(() => { clearTimeout(late); }));
         if (!hold)
             throw new MachineError('invalid-frame');
         return hold;
@@ -1443,9 +1467,7 @@ export class MachineBridge {
         if (!this.connection?.connected)
             return 'machine-offline';
         try {
-            // The operator's command waits for this answer, and gives up after 15 s (local-control.ts).
-            let late: ReturnType<typeof setTimeout> | undefined;
-            const { localRelease } = await Promise.race([this.sessionHold(sessionId), new Promise<never>((_resolve, reject) => { late = setTimeout(() => { reject(new MachineError('machine-offline')); }, 8000); })]).finally(() => { clearTimeout(late); });
+            const { localRelease } = await this.sessionHold(sessionId);
             return localRelease === 'accepted' ? undefined : localRelease;
         }
         catch (cause) {
