@@ -557,6 +557,7 @@ the card, Esc denies and Enter allows once, after any part of the call hidden
 below the fold has been read or shown in full. Choosing a waiting session from
 the menu bar puts focus on its card. A decision keryx asks only you to take
 (close a review round, waive a gate) is a card with No and Yes; Esc says No.
+The assistant chat shows its approvals in the same card, above its message box.
 
 An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch

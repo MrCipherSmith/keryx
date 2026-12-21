@@ -107,6 +107,25 @@ test("Enter on the request details never approves", async () => {
   expect(answers).toEqual([]);
 });
 
+test("Esc in the card belongs to the card: the full-width review view above it does not close", async () => {
+  const { reviewKeyAction } = await import("../changes/reviewOpen");
+  const esc = { code: "Escape", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false };
+  const card = await show(COMMAND);
+  expect(reviewKeyAction(esc, card, true)).toBeNull();
+  expect(reviewKeyAction(esc, card.querySelector("button"), true)).toBeNull();
+  expect(reviewKeyAction(esc, document.body, true)).toBe("close");
+});
+
+test("a reveal finds only the revealed session's card, and none in a hidden view", async () => {
+  const { shownPermissionCard } = await import("./Approvals");
+  const card = await show(COMMAND);
+  expect(shownPermissionCard("s1")).toBe(card);
+  expect(shownPermissionCard("s2")).toBeUndefined();
+  host.hidden = true;
+  expect(shownPermissionCard("s1")).toBeUndefined();
+  host.hidden = false;
+});
+
 test("an operator card declines on Esc and approves only from Yes", async () => {
   const card = await show(OPERATOR);
   expect(card.textContent).toContain("Close review round 2?");

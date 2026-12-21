@@ -165,7 +165,8 @@ try {
   await until("New session — project");
   await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
   await until("Release notes — project");
-  const approval = [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find(el => !el.closest("[hidden]"));
+  const shownApproval = () => [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find(el => !el.closest("[hidden]"));
+  let approval = shownApproval();
   assert.ok(approval);
   assert.ok(approval.contains(document.activeElement), "selecting another waiting session focuses its approval");
   await React.act(async () => {
@@ -173,6 +174,25 @@ try {
     await new Promise(requestAnimationFrame);
   });
   assert.ok(approval.contains(document.activeElement), "selecting the shown waiting session keeps its approval focused");
+  // Another session is chosen and still loads: the card on screen is the old session's, so the next Enter must not reach it.
+  let finishSlowLoad!: () => void;
+  loadGate = new Promise(resolve => { finishSlowLoad = resolve; });
+  await React.act(async () => {
+    await emit("projects://open-session", "slow-session");
+    await new Promise(requestAnimationFrame);
+  });
+  assert.equal(loads.at(-1), "slow-session");
+  assert.ok(approval.isConnected, "the waiting session stays on screen until the other one has loaded");
+  assert.ok(!approval.contains(document.activeElement), "choosing another session does not focus the shown session's approval");
+  await React.act(async () => { finishSlowLoad(); });
+  loadGate = undefined;
+  await until("New session — project");
+  await React.act(async () => { await emit("projects://open-session", saved.sessionId); });
+  await until("Release notes — project");
+  await React.act(async () => { await new Promise(requestAnimationFrame); });
+  approval = shownApproval();
+  assert.ok(approval);
+  assert.ok(approval.contains(document.activeElement));
   await React.act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   });
@@ -213,7 +233,7 @@ try {
   await click("Release notes", ".session-item");
   assert.match(host.querySelector('[role="dialog"]')?.textContent ?? "", /Release notes.+Switch to the window that holds it/);
   await until("New session — project");
-  assert.deepEqual(loads, ["saved", "planning", "unknown-session", "saved", "saved"]);
+  assert.deepEqual(loads, ["saved", "planning", "unknown-session", "slow-session", "saved", "saved"]);
   assert.equal(newSessions, 1);
 
   sessionInOtherWindow = false;

@@ -4,7 +4,7 @@
 export const ENTER_GUARD_MS = 300;
 
 /**
- * Elements that handle Enter themselves, per dialog. The permission dialog counts its text fields too
+ * Elements that handle Enter themselves, per dialog. The permission card counts its text fields too
  * (Enter there must never approve); in ask_user, Enter in the free-text field submits the answer, so
  * only buttons, links and summaries count.
  */

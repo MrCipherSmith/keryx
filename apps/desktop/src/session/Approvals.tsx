@@ -169,8 +169,15 @@ export function PermissionCard(props: PermissionProps) {
   return card ? <OperatorCardPrompt {...props} card={card} /> : <ToolPermissionPrompt {...props} />;
 }
 
-/** The frame both permission prompts share; `data-permission-card` lets a deliberate reveal focus it. */
-function PermissionFrame({ title, icon, tone, bodyLabel, onKeyDown, footer, children }: {
+/** The card on screen for `sessionId`'s request, if any: a view switch must never land on another session's approval. */
+export function shownPermissionCard(sessionId: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>("[data-permission-card]")]
+    .find((el) => el.dataset.permissionCard === sessionId && !el.closest("[hidden]"));
+}
+
+/** The frame both permission prompts share; `data-permission-card` names the session that asks (see `shownPermissionCard`). */
+function PermissionFrame({ sessionId, title, icon, tone, bodyLabel, onKeyDown, footer, children }: {
+  sessionId: string;
   title: string;
   icon: IconName;
   tone: "warn" | "danger";
@@ -181,7 +188,7 @@ function PermissionFrame({ title, icon, tone, bodyLabel, onKeyDown, footer, chil
 }) {
   const id = useId();
   return (
-    <section className={`ask-card permission-card tone-${tone}`} data-permission-card aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}>
+    <section className={`ask-card permission-card tone-${tone}`} data-permission-card={sessionId} aria-labelledby={id} tabIndex={-1} onKeyDown={onKeyDown}>
       <header className="ask-card-head permission-card-head" role="status">
         <Icon name={icon} size={14} />
         <h2 id={id} className="permission-card-title">{title}</h2>
@@ -213,6 +220,7 @@ function OperatorCardPrompt({ pending, queued, onAnswer, card }: PermissionProps
   const decline = () => onAnswer(pending, reject ? { outcome: "selected", optionId: reject.optionId } : { outcome: "cancelled" });
   return (
     <PermissionFrame
+      sessionId={pending.sessionId}
       title={visibleProse(card.title)}
       icon="shield"
       tone="warn"
@@ -312,6 +320,7 @@ function ToolPermissionPrompt({ pending, modeId, queued, onAnswer }: PermissionP
 
   return (
     <PermissionFrame
+      sessionId={pending.sessionId}
       title={child ? `Allow @${visibleText(child.child)} to ${copy.verb}?` : `Allow keryx to ${copy.verb}?`}
       bodyLabel="Request details"
       icon={copy.icon}

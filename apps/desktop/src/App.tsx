@@ -62,7 +62,7 @@ import { SessionSubjectLinks } from "./session/SessionSubjectLinks";
 import type { FlowCard } from "./platform/commands";
 import { laneOf, workPrompt } from "./flows/model";
 import { useFlows } from "./flows/useFlows";
-import { AskUserDialog, FatalDialog } from "./session/Approvals";
+import { AskUserDialog, FatalDialog, shownPermissionCard } from "./session/Approvals";
 import type { ComposerHandle } from "./session/Composer";
 import { ProvidersDialog, useProvidersDialog, type ProvidersApi } from "./session/ProvidersDialog";
 import { SessionView } from "./session/SessionView";
@@ -522,19 +522,27 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const acp = useRef(s);
   acp.current = s;
 
-  const revealSession = useCallback(() => {
+  const [revealed, setRevealed] = useState<{ sessionId: string } | null>(null);
+  const revealSession = useCallback((sessionId: string) => {
     setLinkedFlow(null);
     showView("session");
-    // A session revealed while it waits for an approval focuses that approval card instead of the message box.
-    requestAnimationFrame(() => {
+    setRevealed({ sessionId });
+  }, [showView]);
+  // In an effect, so the switch to a held session (same batch) is on screen first. A session that waits for an approval
+  // focuses its own card instead of the message box. While it still loads, the previous session's card is on screen:
+  // focusing that one would let the next Enter approve its request.
+  useEffect(() => {
+    if (!revealed) return;
+    const frame = requestAnimationFrame(() => {
       if (overlayOpen()) return;
-      const approval = [...document.querySelectorAll<HTMLElement>("[data-permission-card]")].find((el) => !el.closest("[hidden]"));
+      const approval = shownPermissionCard(revealed.sessionId);
       if (approval) approval.focus();
       else composer.current?.focus();
     });
-  }, [showView]);
+    return () => cancelAnimationFrame(frame);
+  }, [revealed]);
   const openListedSession = useCallback((sessionId: string) => {
-    revealSession();
+    revealSession(sessionId);
     void acp.current.loadSession(sessionId);
   }, [revealSession]);
   // ⌘J and the palette's "Next to check": the host picks the session (waiting first, then not viewed, oldest first).
@@ -620,7 +628,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
       const k = e.key.toLowerCase();
-      // While any dialog or overlay is up (an approval above all) the shortcuts stand down;
+      // While any dialog or overlay is up the shortcuts stand down;
       // only the palette itself may be toggled closed again.
       if (overlayOpen()) {
         if (k === "k" && paletteOpen.current) {
