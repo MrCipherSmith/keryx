@@ -332,7 +332,9 @@ terminal: every session re-arms its terminal input on `SIGUSR2`.
 message, the guard checks — advisory only, never blocking — whether the
 request looks done and whether the message contradicts what the tools really
 did (a claimed passing test suite when the last test run failed, a failure
-never mentioned). A likely-incomplete or contradicted turn prints one compact
+never mentioned, or a claimed action such as "I created / wrote / ran / pushed /
+deleted …" that no tool call of the turn could have done; negated or future
+wording raises nothing, and a turn with no tool calls is not checked for it). A likely-incomplete or contradicted turn prints one compact
 notice line; `/guard` opens a modal with this session's history, each entry's
 deterministic facts, Jev's probabilities when it was asked, and the reason.
 Deterministic contradictions are caught even without a Jev credential. Turn on

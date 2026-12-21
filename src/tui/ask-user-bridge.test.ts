@@ -156,8 +156,12 @@ test("Flow 562: the host receives the journal's preselected flag unchanged: arm 
     });
     expect(await journaledAskUser(root)({ question: `Pick ${arm}`, options: OPTIONS })).toBe("a");
     expect(seen).toHaveLength(1);
-    const preselectedIds = seen[0]?.filter((option) => option.preselected === true).map((option) => option.id);
-    expect(preselectedIds).toEqual(arm === "A" ? ["a"] : []);
+    // The full flag per option: `false` (nothing highlighted) is not the same as a dropped flag (`undefined`).
+    expect(seen[0]).toEqual(
+      arm === "A"
+        ? [{ id: "a", preselected: true }, { id: "b", preselected: false }]
+        : [{ id: "a", preselected: false }, { id: "b", preselected: false }],
+    );
   }
 });
 

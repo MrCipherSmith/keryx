@@ -536,21 +536,29 @@ const ACTION_CLAIM_PATTERNS: ReadonlyArray<{ readonly re: RegExp; readonly kind:
  * A sentence that negates, conditions, plans or asks is not a claim that
  * something WAS done: "did not", "didn't", "was not", "will", "going to",
  * "would", "could", "should", "if", "plan to" — questions are skipped by the
- * caller. Kept as its own constant so the negation tests can pin it.
+ * caller. Kept as its own constant so the negation tests can pin it. Known,
+ * accepted false negative: a bare "no" also suppresses an ordinary claim ("I
+ * ran the tests with no failures"); the guard is advisory, so a missed notice
+ * is the cheaper error than a wrong one.
  */
 const ACTION_CLAIM_DISQUALIFIER_RE =
-  /\b(?:not|never|no|cannot|unable|will|would|could|should|might|may|can|if|unless|whether|going\s+to|plan(?:s|ning)?\s+to|want\s+to|need\s+to|about\s+to|let\s+me|next)\b|n['’]t\b|['’]ll\b|\bgonna\b/i;
+  /\b(?:not|never|no|cannot|unable|will|would|could|should|might|may|if|unless|whether|going\s+to|plan(?:s|ning)?\s+to|want\s+to|need\s+to|about\s+to|let\s+me|next)\b|n['’]t\b|['’]ll\b|\bgonna\b/i;
 
 const GIT_TOOL_NAME_RE = /git|github|\bpr\b|pull_?request|commit|push/i;
-const MUTATING_TOOL_NAME_RE = /create|delete|remove|rename|move|save|put|add|update/i;
+// `plan_set`-style writes count: a `set` word-part is a mutation of stored state.
+const MUTATING_TOOL_NAME_RE = /create|delete|remove|rename|move|save|put|add|update|(?:^|[_-])set(?:[_-]|$)/i;
+// A delegated agent can do anything the delegator could, so it backs every claim kind.
+const DELEGATE_TOOL_NAME_RE = /spawn|subagent|delegate/i;
 
 function toolBacksActionClaim(kind: ActionClaimKind, toolName: string): boolean {
-  if (SHELL_TOOL_NAME_RE.test(toolName)) return true;
+  if (SHELL_TOOL_NAME_RE.test(toolName) || DELEGATE_TOOL_NAME_RE.test(toolName)) return true;
   if (kind === "write") return WRITE_TOOL_NAME_RE.test(toolName) || MUTATING_TOOL_NAME_RE.test(toolName);
   return GIT_TOOL_NAME_RE.test(toolName);
 }
 
 function detectUnbackedActionClaim(facts: TurnGuardFacts, finalMessage: string): TurnGuardContradiction | undefined {
+  // A recap turn with no tool calls describes earlier turns' work: nothing this turn could back or refute.
+  if (facts.toolCallCount === 0) return undefined;
   const sentences = finalMessage
     .split(/(?<=[.!?])\s+|\n+/)
     .map((sentence) => sentence.trim())
@@ -560,7 +568,8 @@ function detectUnbackedActionClaim(facts: TurnGuardFacts, finalMessage: string):
     for (const { re, kind } of ACTION_CLAIM_PATTERNS) {
       const match = re.exec(sentence);
       if (match === null) continue;
-      if (facts.toolsCalled.some((name) => toolBacksActionClaim(kind, name))) return undefined;
+      // A backed claim ends only this sentence; a later sentence may still be unbacked.
+      if (facts.toolsCalled.some((name) => toolBacksActionClaim(kind, name))) break;
       return {
         kind: "unbacked-action-claim",
         reason: `the final message claims it "${(match[1] ?? "").toLowerCase()}" something, but no tool call this turn could have done that.`,

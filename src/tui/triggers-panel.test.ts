@@ -7,7 +7,7 @@ import path from "node:path";
 import { SIDEBAR_TEXT_WIDTH } from "./shell-chrome";
 import { applyThemeId, getThemeId, roleColor } from "./theme";
 import { loadTriggerLedgerView } from "./trigger-ledger";
-import { formatTriggerSpend, mountTriggersPanel, NET_MARKER, projectTriggersPanel } from "./triggers-panel";
+import { formatTriggerSpend, mountTriggersPanel, NET_MARKER, outcomeRole, projectTriggersPanel } from "./triggers-panel";
 import {
   appendRuns,
   chunkColors,
@@ -166,4 +166,10 @@ test("review F3: spend uses the governance report's own USD format — $0.004 is
   expect(formatTriggerSpend(present(0.25, 2)).text).toBe("spent $0.25 · 2 not recorded");
   expect(formatTriggerSpend(present(1.23456)).text).toBe("spent $1.2346");
   expect(formatTriggerSpend({ state: "absent" }).text).toBe("spent $0 · nothing fired yet");
+});
+
+test("outcomeRole: an unreachable or failed gate needs attention; a benign skip stays muted", () => {
+  expect(outcomeRole("gate-unreachable")).toBe("attention");
+  expect(outcomeRole("gate-failed")).toBe("attention");
+  expect(outcomeRole("skipped-no-work")).toBe("muted");
 });

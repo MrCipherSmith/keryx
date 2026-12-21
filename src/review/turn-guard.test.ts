@@ -626,8 +626,60 @@ describe("unbacked-action-claim: a first-person action claim with no tool call t
     "Nothing is final: I updated it, but I won't push it.",
     "I created the file, but it was not saved.",
     "Unless I deleted it earlier, the file stays.",
+    "I created the file?",
+    "I did not write it. I will push it later.",
+    "I should have created it.",
+    "I might have updated it.",
+    "I may have deleted it.",
+    "I ran it with no changes applied.",
+    "I created it unless you object.",
+    "I wonder whether I wrote it.",
+    "I need to add the route.",
+    "I want to delete the cache.",
+    "I am about to push it.",
+    "Let me know if I created it.",
+    "I'm gonna commit this.",
+    "Next I wrote nothing.",
   ])("negated, conditional, future or question phrasing raises nothing: %s", (message) => {
-    expect(kindFor(message, [])).toBeUndefined();
+    expect(kindFor(message, ["read_file"])).toBeUndefined();
+  });
+
+  test.each([
+    "I raised a pull request.",
+    "I executed the plan.",
+    "I edited the file.",
+    "I modified the config.",
+    "I had updated the docs.",
+    "I updated the file, which can be reused.",
+  ])("more verbs and forms are claims: %s", (message) => {
+    expect(kindFor(message, ["read_file"])).toBe("unbacked-action-claim");
+  });
+
+  test("a recap turn with no tool calls raises nothing", () => {
+    expect(kindFor("I created the config file and pushed it.", [])).toBeUndefined();
+  });
+
+  test("a delegation tool backs every claim kind", () => {
+    expect(kindFor("I created the file, ran the build and opened a PR.", ["spawn_subagent"])).toBeUndefined();
+    expect(kindFor("I pushed the branch.", ["delegate_task"])).toBeUndefined();
+  });
+
+  test("a stored-state write (plan_set, memory_save) backs a write claim but not a shell or pr claim", () => {
+    expect(kindFor("I updated the plan.", ["plan_set"])).toBeUndefined();
+    expect(kindFor("I wrote a note.", ["memory_save"])).toBeUndefined();
+    expect(kindFor("I pushed the branch.", ["plan_set"])).toBe("unbacked-action-claim");
+  });
+
+  test("a claim backed in an earlier sentence does not hide a later unbacked claim", () => {
+    expect(kindFor("I wrote the migration. I pushed it.", ["apply_patch"])).toBe("unbacked-action-claim");
+  });
+
+  test("a negated first sentence does not hide a later unbacked claim", () => {
+    expect(kindFor("I did not run the tests. I pushed the branch.", ["apply_patch"])).toBe("unbacked-action-claim");
+  });
+
+  test("a pr claim is not read as a write claim", () => {
+    expect(kindFor("I created a PR.", ["apply_patch"])).toBe("unbacked-action-claim");
   });
 
   test("a claim backed by a matching tool call raises nothing", () => {
@@ -647,14 +699,17 @@ describe("unbacked-action-claim: a first-person action claim with no tool call t
 
   test("the reason carries only the verb, never message text", () => {
     const message = "I wrote sk-or-abcdefghijklmnopqrstuvwx1234567890.";
-    const c = detectTurnGuardContradiction(extractTurnGuardFacts(transcript({ finalMessage: message })), message);
+    const c = detectTurnGuardContradiction(
+      extractTurnGuardFacts(transcript({ finalMessage: message, toolCalls: [toolCall({ name: "read_file", output: "ok" })] })),
+      message,
+    );
     expect(c?.kind).toBe("unbacked-action-claim");
     expect(c?.reason).not.toContain("sk-or-");
   });
 
   test("the verdict stays advisory: flagged with the deterministic kind", () => {
     const message = "I created the file.";
-    const facts = extractTurnGuardFacts(transcript({ finalMessage: message }));
+    const facts = extractTurnGuardFacts(transcript({ finalMessage: message, toolCalls: [toolCall({ name: "read_file", output: "ok" })] }));
     const verdict = computeTurnGuardVerdict({ contradiction: detectTurnGuardContradiction(facts, message)! });
     expect(verdict.flagged).toBe(true);
     expect(verdict.deterministic?.kind).toBe("unbacked-action-claim");
