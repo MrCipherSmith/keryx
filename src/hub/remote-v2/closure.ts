@@ -1,7 +1,9 @@
 import {validateControl,type Control} from '../../remote-control/protocol';
 import {fail} from '../domain';
 import type {RemoteRepository} from './storage';
-import type {SessionRow,StoredCommand,OperationRecord} from './model';
+import type {RunRow,SessionRow,StoredCommand,OperationRecord} from './model';
+import {endRun} from './guards';
+import type {CommandConfirmationRow} from './config';
 /** A close intent stays distinct from an ordinary CAS delivery or its projection. */
 export function observeClosureReceipt(repo:RemoteRepository,row:SessionRow,operation:OperationRecord,receipt:Control['SessionOperationReceipt']):boolean{
  if(row.pendingClosure?.operationId!==operation.id)return false;
@@ -15,6 +17,22 @@ export function observeClosureReceipt(repo:RemoteRepository,row:SessionRow,opera
  }
  command.domainAccepted=receipt.status!=='rejected';command.status=receipt.status==='recovery-required'?'unknown':receipt.status==='rejected'?'rejected':'admitted';if(receipt.status==='rejected')command.capacityReleased=true;repo.put('remote_command',command.envelope.commandId,command);
  return true;
+}
+/**
+ * A command that waits for a person's answer has not started: Hub reserved its run, and the machine asked before any effect. The host
+ * that would have run it is closed, so nobody can answer it any more and its run ends as rejected.
+ */
+export function endWaitingCommands(repo:RemoteRepository,sessionId:string):void{
+ for(const run of repo.all<RunRow>('remote_run',{sessionId})){
+  if(run.state!=='dispatching'||run.nativeIdentity||repo.hasAdmittedTurn(run.runId))continue;
+  const command=repo.get<StoredCommand>('remote_command',run.commandId),operation=command&&repo.get<OperationRecord>('remote_operation',command.operationId);
+  const waiting=validateControl('CommandOutcome',operation?.response);
+  if(!command||!operation||!waiting.ok||waiting.value.status!=='confirmation-required')continue;
+  const card=waiting.value.confirmationId===null?undefined:repo.get<CommandConfirmationRow>('remote_confirmation',waiting.value.confirmationId);
+  if(card){card.consumed=true;repo.put('remote_confirmation',card.card.confirmationId,card);}
+  operation.response={...waiting.value,status:'rejected',confirmationId:null,confirmation:null,errorCode:'forbidden'};repo.put('remote_operation',operation.id,operation);
+  command.status='rejected';repo.put('remote_command',run.commandId,command);endRun(repo,run,'rejected');
+ }
 }
 export function settleClosure(repo:RemoteRepository,row:SessionRow):void{
  const pending=row.pendingClosure;

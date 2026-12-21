@@ -1,5 +1,5 @@
 import { confirmMessageDelivery, observeMessageDelivery } from "./message-delivery";
-import {observeClosureReceipt,settleClosure} from './closure';
+import {endWaitingCommands,observeClosureReceipt,settleClosure} from './closure';
 import {applicationObserved} from './application-proof';
 import {releaseQueuedAttempt} from './queue-retry';
 import {observeLocalCessation,type ReleasedControllerRow} from "./controller-recovery";
@@ -11,14 +11,27 @@ import { commandRunId, control, endRun, projectionKey, saveSession } from "./gua
 import { redact } from "./results";
 import { addReportedUsage } from "./chat-usage";
 import type { ConfirmationRow, CommandConfirmationRow } from "./config";
+import { keepRefusedRunEvent, keepRefusedSessionEvent, observeRefusedAnswer, refusalOf, storeRunEvent, storeSessionEvent, type Ingested } from "./refused-events";
 type ReceiptPayload = FrameOf<"command-receipt">["payload"] | FrameOf<"session-command-receipt">["payload"];
-export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"]): number {
+/** `observe` runs with the event: what it refuses is refused as a whole. */
+export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"], observe?: () => void): Ingested {
   const row = repo.get<SessionRow>("remote_session", event.sessionId);
   if (!row || row.record.machineId !== m.machineId || row.record.projectId !== event.projectId || row.record.checkoutId !== event.checkoutId || !m.projectIds.includes(event.projectId)) fail(403, "scope-denied", "Session event ownership denied");
   const key = `${event.sessionId}:${event.sessionEventSeq}`;
   const old = repo.get<Control["SessionEvent"]>("remote_session_event", key);
-  if (old) { if (canonicalDigest(old) !== canonicalDigest(event)) fail(409, "payload-conflict", "Session event changed"); return row.record.sessionEventCursor; }
+  if (old) { if (canonicalDigest(old) !== canonicalDigest(event)) fail(409, "payload-conflict", "Session event changed"); return { seq: row.record.sessionEventCursor }; }
   if (event.sessionEventSeq !== row.record.sessionEventCursor + 1) fail(409, "replay-gap", "Contiguous critical session events required");
+  const refusal = refusalOf(repo, () => { applySessionEvent(repo, m, row, event); storeSessionEvent(repo, m, row, event); observe?.(); });
+  if (refusal) keepRefusedSessionEvent(repo, m, event, refusal);
+  return { seq: event.sessionEventSeq, ...(refusal ? { error: refusal.code } : {}) };
+}
+/** Applies a close Hub could not record while a run of the session was unresolved. True when it did. */
+export function settleWaitingClose(repo: RemoteRepository, m: MachineRecord, sessionId: string): boolean {
+  const row = repo.get<SessionRow>("remote_session", sessionId), waiting = row?.waitingClose;
+  if (!row || !waiting || row.record.machineId !== m.machineId || repo.unresolvedSessionRuns(sessionId) > 0) return false;
+  return refusalOf(repo, () => { applySessionEvent(repo, m, row, { ...waiting, sessionEventSeq: row.record.sessionEventCursor }); saveSession(repo, row); }) === undefined;
+}
+function applySessionEvent(repo: RemoteRepository, m: MachineRecord, row: SessionRow, event: Control["SessionEvent"]): void {
   if (event.kind === "session-state") {
     const next = event.session;
     if (next.sessionId !== row.record.sessionId || next.projectId !== row.record.projectId || next.machineId !== m.machineId || next.checkoutId !== row.record.checkoutId || next.agentProfileId !== row.record.agentProfileId) fail(409, "stale-reference", "Immutable session identity changed");
@@ -27,11 +40,13 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
       const expiryOnly = previous?.state === "held" && lease?.state === "expired" && Date.parse(previous.expiresAt) <= Date.now() && canonicalDigest({ ...previous, state: "expired" }) === canonicalDigest(lease);
       if (!expiryOnly) fail(409, "stale-reference", "Controller authority changes require an exact accepted controller receipt");
     }
+    if(next.state==='closed')endWaitingCommands(repo,row.record.sessionId);
     if(next.state==='closed'&&repo.unresolvedSessionRuns(row.record.sessionId)>0)fail(409,'recovery-required','Unknown or active work prevents a closed projection');
     // Machine publishes applied projection; never roll back newer accepted controller/queue versions.
     if (next.version < row.record.version) fail(409, "stale-version", "Applied machine projection regressed");
     if (next.workspaceBaseline === "0".repeat(64) && next.state !== "opening") fail(409, "workspace-conflict", "Measured baseline required for ready session");
     if(next.state==='closed')row.closedProof={eventSeq:event.sessionEventSeq,epoch:m.epoch,ledgerId:m.ledgerId,receivedAt:new Date().toISOString()};else delete row.closedProof;
+    delete row.waitingClose;
     // The machine's own applied projection supersedes Hub's overlay of a human lost resolution, except one that agrees with it: a crashed
     // session the restarted machine re-hosted stays recovery-required without the lost run (a controller change may precede its resume).
     row.record = { ...next, sessionEventCursor: event.sessionEventSeq }; row.baselineVerified = next.state !== "opening";
@@ -82,8 +97,9 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
     if (delivered && delivered.operationId === operation.id && receipt.status!=="rejected") { delivered.status = "admitted"; repo.put("remote_command", delivered.envelope.commandId, delivered, { machineId: m.machineId, projectId: event.projectId, sessionId: event.sessionId, seq: delivered.envelope.hubSequence }); }
     const original = receiptRequest(repo, m, event, operation, "ConfigChange");
     if (receipt.status === "confirmation-required") {
+      // A card recorded while the machine was offline can arrive after its deadline. It is kept: the confirm route refuses to answer it.
       const card = receipt.confirmation;
-      if (!card || card.sessionId !== event.sessionId || card.actorId !== operation.actorId || card.operationDigest !== operation.payloadDigest || card.policyDigest !== row.record.config.policyDigest || card.expectedConfigVersion !== row.record.config.configVersion || canonicalDigest(card.controller) !== canonicalDigest(original.controller) || Date.parse(card.expiresAt) <= Date.now() || Date.parse(card.expiresAt) > Date.now() + 300000) fail(409, "stale-reference", "Machine confirmation does not bind original operation");
+      if (!card || card.sessionId !== event.sessionId || card.actorId !== operation.actorId || card.operationDigest !== operation.payloadDigest || card.policyDigest !== row.record.config.policyDigest || card.expectedConfigVersion !== row.record.config.configVersion || canonicalDigest(card.controller) !== canonicalDigest(original.controller) || Date.parse(card.expiresAt) > Date.now() + 300000) fail(409, "stale-reference", "Machine confirmation does not bind original operation");
       if(resolveEventOperation(repo,m.machineId,event.projectId,event.sessionId,card.operationId).id!==operation.id)fail(409,'stale-reference','Configuration confirmation operation alias differs');
       repo.put("remote_confirmation", card.confirmationId, { card, original, authority: { actor: { id: operation.actorId, kind: "human", role: "operator" }, sessionDigest: operation.sessionDigest }, consumed: false, receipt } satisfies ConfirmationRow, { projectId: event.projectId, machineId: m.machineId, sessionId: event.sessionId });
     }
@@ -92,7 +108,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
       if (!receipt.configVersion || !receipt.effectiveFromTurnOrdinal || row.record.activeRunId) fail(409, "stale-reference", "Applied configuration requires an idle next-turn boundary");
       // Configuration fields and CAS version arrive together in SessionRecord.
     }
-  } else if (event.kind === "command-outcome") {
+  } else if (event.kind === "command-outcome" && !observeRefusedAnswer(repo, row, event)) {
     const outcome = event.outcome;
     const projection = repo.get<Projection>("remote_projection", projectionKey(m.machineId, event.projectId, event.checkoutId, row.record.agentProfileId));
     const entry = projection?.catalogue.find((c) => c.commandName === outcome.commandName);
@@ -102,7 +118,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
     if (outcome.sessionId !== event.sessionId || original.commandName !== outcome.commandName) fail(409, "stale-reference", "Command outcome differs from original invocation");
     if (outcome.status === "confirmation-required") {
       const card = outcome.confirmation;
-      if (!card || card.confirmationId !== outcome.confirmationId || card.sessionId !== event.sessionId || card.actorId !== operation.actorId || card.operationDigest !== operation.payloadDigest || card.policyDigest !== row.record.config.policyDigest || card.expectedConfigVersion !== row.record.config.configVersion || canonicalDigest(card.controller) !== canonicalDigest(original.controller) || Date.parse(card.expiresAt) <= Date.now() || Date.parse(card.expiresAt) > Date.now() + 300000) fail(409, "stale-reference", "Command confirmation does not bind original invocation");
+      if (!card || card.confirmationId !== outcome.confirmationId || card.sessionId !== event.sessionId || card.actorId !== operation.actorId || card.operationDigest !== operation.payloadDigest || card.policyDigest !== row.record.config.policyDigest || card.expectedConfigVersion !== row.record.config.configVersion || canonicalDigest(card.controller) !== canonicalDigest(original.controller) || Date.parse(card.expiresAt) > Date.now() + 300000) fail(409, "stale-reference", "Command confirmation does not bind original invocation");
       const cardOperation = resolveEventOperation(repo, m.machineId, event.projectId, event.sessionId, card.operationId);
       if (cardOperation.id !== operation.id) fail(409, "stale-reference", "Confirmation operation alias differs");
       const prior = repo.get<CommandConfirmationRow>("remote_confirmation", card.confirmationId);
@@ -156,7 +172,6 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
     repo.put("remote_history", event.message.messageId, event.message, { sessionId: event.sessionId, projectId: event.projectId, machineId: m.machineId, seq: event.message.historyCursor }); row.record.historyCursor = event.message.historyCursor; row.record.historyVersion++;
   }
   settleClosure(repo,row);
-  repo.put("remote_session_event", key, event, { projectId: event.projectId, machineId: m.machineId, sessionId: event.sessionId, seq: event.sessionEventSeq }); row.record.sessionEventCursor = event.sessionEventSeq; saveSession(repo, row); return event.sessionEventSeq;
 }
 function receiptRequest<K extends "ConfigChange" | "CommandInvoke">(repo:RemoteRepository,machine:MachineRecord,event:Pick<Control["SessionEvent"],"sessionId"|"projectId"|"checkoutId">,operation:OperationRecord,kind:K):Control[K]{
   const replacement=validateControl("QueueReauthorize",operation.request);
@@ -187,28 +202,54 @@ const terminal = new Set(["succeeded", "failed", "cancelled", "rejected", "lost"
 const transitions: Record<RunRow["state"], Set<RunRow["state"]>> = {
   dispatching: new Set(["received", "rejected", "unknown"]), received: new Set(["starting", "rejected", "unknown"]), starting: new Set(["running", "failed", "unknown"]), running: new Set(["waiting-approval", "paused", "cancelling", "succeeded", "failed", "unknown"]), "waiting-approval": new Set(["running", "paused", "cancelling", "failed", "unknown"]), paused: new Set(["running", "cancelling", "failed", "unknown"]), cancelling: new Set(["cancelled", "succeeded", "failed", "unknown"]), unknown: new Set(), succeeded: new Set(), failed: new Set(), cancelled: new Set(), rejected: new Set(), lost: new Set(),
 };
+/**
+ * Hub calls a delivered start unknown when its delivery time ran out unanswered. The machine's first word on that run is the missing
+ * answer, so the run goes on from where Hub left it, and its operation is no longer in doubt.
+ */
+function observedState(repo: RemoteRepository, run: RunRow): RunRow["state"] {
+  if (run.state !== "unknown" || run.lastLocalSeq !== 0) return run.state;
+  const command = repo.get<StoredCommand>("remote_command", run.commandId), operation = command && repo.get<OperationRecord>("remote_operation", command.operationId);
+  if (command?.status === "unknown") { command.status = "received"; repo.put("remote_command", run.commandId, command); }
+  if (operation?.deliveryFailure?.error.code === "recovery-required") { operation.status = 200; delete operation.deliveryFailure; repo.put("remote_operation", operation.id, operation); }
+  return "dispatching";
+}
 /** `logBytes` is a log chunk's size as the machine sent and counted it; Hub's own ingestion mask may change the stored text's size. */
 export type StoredRunEvent = { event: FrameOf<"run-event">["payload"]; payloadDigest: string; retained: boolean; logBytes?: number };
 export function storedRunEvent(record: StoredRunEvent | FrameOf<"run-event">["payload"]): FrameOf<"run-event">["payload"] { return "event" in record ? record.event : record; }
-export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: FrameOf<"run-event">["payload"]): number | {error:"recovery-required"} {
+export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: FrameOf<"run-event">["payload"]): Ingested {
   const run = repo.get<RunRow>("remote_run", raw.runId);
   if (!run || run.machineId !== m.machineId || run.projectId !== raw.projectId || run.checkoutId !== raw.checkoutId || run.sessionId !== raw.sessionId || run.turnId !== raw.turnId || !m.projectIds.includes(raw.projectId)) fail(403, "scope-denied", "Run event ownership denied");
   const key = `${raw.runId}:${raw.localSeq}`;
   const old = repo.get<StoredRunEvent | FrameOf<"run-event">["payload"]>("remote_event", key);
-  if (old) { if (("event" in old ? old.payloadDigest : canonicalDigest(old)) !== canonicalDigest(raw)) {if(raw.kind==='state'&&terminal.has(run.state)&&raw.state!==run.state)return terminalConflict(repo,m,run,raw);fail(409, "payload-conflict", "Run event changed on replay");} return run.lastLocalSeq; }
+  if (old) { if (("event" in old ? old.payloadDigest : canonicalDigest(old)) !== canonicalDigest(raw)) {if(raw.kind==='state'&&terminal.has(run.state)&&raw.state!==run.state)return terminalConflict(repo,m,run,raw);fail(409, "payload-conflict", "Run event changed on replay");} return { seq: run.lastLocalSeq }; }
   if (raw.kind === "log-gap") {
     if (raw.fromSeq !== run.lastLocalSeq + 1 || raw.toSeq < raw.fromSeq || raw.localSeq !== raw.toSeq + 1 || raw.toSeq - raw.fromSeq >= 100000) fail(409, "replay-gap", "Gap must cover exactly the next retained discarded-log range");
     const known = repo.all<StoredRunEvent | FrameOf<"run-event">["payload"]>("remote_event", { runId: run.runId }).map(storedRunEvent);
     if (known.some((event) => event.localSeq >= raw.fromSeq && event.localSeq <= raw.toSeq && event.kind !== "log")) fail(409, "replay-gap", "Critical events cannot be covered by a log gap");
   } else if (raw.localSeq !== run.lastLocalSeq + 1) fail(409, "replay-gap", "Contiguous durable event replay required");
+  if (raw.kind === "state" && terminal.has(run.state) && raw.state !== run.state) {
+    // The first terminal state stands and the contradiction is recorded. The event keeps its place, so the machine does not send it for ever.
+    const conflict = terminalConflict(repo, m, run, raw);
+    storeRunEvent(repo, m, run, raw, { payloadDigest: canonicalDigest(raw), retained: true });
+    return { ...conflict, seq: raw.localSeq };
+  }
+  const refusal = refusalOf(repo, () => applyRunEvent(repo, m, run, raw));
+  if (refusal) keepRefusedRunEvent(repo, m, raw, refusal);
+  return { seq: raw.localSeq, ...(refusal ? { error: refusal.code } : {}) };
+}
+function applyRunEvent(repo: RemoteRepository, m: MachineRecord, run: RunRow, raw: FrameOf<"run-event">["payload"]): void {
   const event = structuredClone(raw); let logBytes: number | undefined;
   if (event.kind === "log-gap") run.chatUsageGap = true;
   if (event.kind === "state") {
-    if (terminal.has(run.state) && event.state !== run.state) return terminalConflict(repo,m,run,raw);
-    if (event.state !== run.state && !transitions[run.state].has(event.state)) fail(409, "stale-reference", "Run transition needs actual lifecycle evidence");
+    const from = observedState(repo, run);
+    if (event.state === "cancelling") run.cancelRequested = true;
+    // A cancel can overtake the native start. It is noted and moves nothing: the run may still report that it started, or that it never will.
+    const early = event.state === "cancelling" && ["dispatching", "received", "starting"].includes(from) && !run.nativeIdentity && !event.nativeIdentity;
+    const cancelled = event.state === "cancelled" && run.cancelRequested === true && ["starting", "running", "waiting-approval", "paused"].includes(from);
+    if (event.state !== from && !early && !cancelled && !transitions[from].has(event.state)) fail(409, "stale-reference", "Run transition needs actual lifecycle evidence");
     if (run.nativeIdentity && canonicalDigest(event.nativeIdentity) !== canonicalDigest(run.nativeIdentity)) fail(409, "stale-reference", "Native owner identity changed or disappeared");
     if (event.nativeIdentity) { if (event.nativeIdentity.sessionId !== run.sessionId || event.nativeIdentity.turnId !== run.turnId) fail(409, "stale-reference", "Native identity mismatch"); run.nativeIdentity = event.nativeIdentity; }
-    run.state = event.state; run.version++; run.observedAt = event.observedAt;
+    run.state = early ? from : event.state; run.version++; run.observedAt = event.observedAt;
     if (event.state === "running") run.chatStartedAt ??= event.observedAt;
     if (terminal.has(run.state)) {
       repo.releaseRunCapacity(run.runId);
@@ -229,10 +270,9 @@ export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: Fr
     if (event.stream === "tool-summary") addReportedUsage(run, event.text);
   } else if (event.kind === "approval-request") {
     const deadline = Date.parse(event.expiresAt);
-    if (!Number.isFinite(deadline) || deadline > Date.now() + 300000) fail(400, "approval-expired", "Approval deadline invalid");
     // A question the machine recorded while disconnected can arrive after its own deadline: it is kept, already expired and never answerable,
-    // because refusing a critical event would wedge the run's replay.
-    event.summary = redact(event.summary); repo.put("remote_approval_projection", event.approvalId, { ...event, status: deadline <= Date.now() ? "expired" : "waiting" }, { runId: run.runId, sessionId: run.sessionId, projectId: run.projectId, machineId: m.machineId });
+    // because refusing a critical event would wedge the run's replay. One too far ahead, from a wrong machine clock, is no more answerable.
+    event.summary = redact(event.summary); repo.put("remote_approval_projection", event.approvalId, { ...event, status: deadline > Date.now() && deadline <= Date.now() + 300000 ? "waiting" : "expired" }, { runId: run.runId, sessionId: run.sessionId, projectId: run.projectId, machineId: m.machineId });
   } else if (event.kind === "approval-outcome") {
     const pending = repo.get<FrameOf<"run-event">["payload"] & { status: string; expiresAt: string }>("remote_approval_projection", event.approvalId);
     if (!pending || pending.runId !== run.runId) fail(409, "stale-reference", "Approval waiter missing");
@@ -240,7 +280,7 @@ export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: Fr
     const expired = (pending.status === "waiting" || pending.status === "expired") && event.decision === "deny" && event.application === "not-applied" && Date.parse(pending.expiresAt) <= Date.parse(event.observedAt);
     repo.put("remote_approval_projection", event.approvalId, { ...pending, status: expired ? "expired" : event.application, decision: event.decision }, { runId: run.runId, sessionId: run.sessionId, projectId: run.projectId, machineId: m.machineId });
   }
-  repo.put("remote_event", key, { event, payloadDigest: canonicalDigest(raw), retained: true, ...(logBytes === undefined ? {} : { logBytes }) } satisfies StoredRunEvent, { projectId: run.projectId, machineId: m.machineId, sessionId: run.sessionId, runId: run.runId, seq: event.localSeq }); run.lastLocalSeq = event.localSeq; run.notificationVersion = (run.notificationVersion ?? 0) + 1; repo.put("remote_run", run.runId, run, { projectId: run.projectId, machineId: m.machineId, sessionId: run.sessionId, runId: run.runId }); return event.localSeq;
+  storeRunEvent(repo, m, run, event, { payloadDigest: canonicalDigest(raw), retained: true, ...(logBytes === undefined ? {} : { logBytes }) });
 }
 /**
  * Does this receipt say the command never applied, so its session fence settles now? `rejected` is a delivery refusal: the machine
@@ -254,10 +294,11 @@ function knownNonApplication(p: ReceiptPayload): boolean {
 }
 /**
  * A session command the machine rejected before starting it fails its operation with the machine's own code, as an expired delivery
- * does. A FIFO admission of a queued item is the exception: its refusal does not reject the still-queued logical operation.
+ * does. A FIFO admission of a queued item is the exception: its refusal does not reject the still-queued logical operation. A refused
+ * answer to a card comes back as not applied, and its operation would otherwise wait for ever.
  */
 function failRejectedDelivery(repo: RemoteRepository, command: StoredCommand, p: ReceiptPayload): void {
-  if (p.status !== "rejected") return;
+  if (p.status !== "rejected" && command.envelope.kind !== "confirm-command") return;
   if (repo.all<QueueRow>("remote_queue", { sessionId: p.sessionId }).some((queued) => queued.admissionCommandId === p.commandId)) return;
   const operation = repo.get<OperationRecord>("remote_operation", command.operationId);
   if (!operation || p.errorCode === null) return;

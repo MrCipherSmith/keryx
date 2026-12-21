@@ -41,6 +41,9 @@ const knownRefusal = (command: SessionCommand, receipt: SessionHostReceipt): Fra
         return 'recovery-required';
     if (receipt.errorCode === 'busy')
         return 'session-busy';
+    // A refused answer to a card applied nothing: the card and the operation behind it stay as they were.
+    if (command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation')
+        return receipt.errorCode === 'policy-changed' ? 'stale-version' : receipt.errorCode === 'forbidden' ? 'scope-denied' : 'recovery-required';
     return command.kind === 'invoke-command' && isOwnedControlCommand(command.body.commandName) && receipt.errorCode === 'forbidden' ? 'scope-denied' : 'recovery-required';
 };
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
@@ -266,6 +269,7 @@ export class MachineBridge {
             await this.publishUnknown(remote);
         if (inherited.length > 0)
             snapshot = await read();
+        this.releaseEndedWaits(snapshot.runs);
         for (const remote of snapshot.runs) {
             if (['succeeded', 'failed', 'cancelled', 'rejected', 'lost'].includes(remote.state))
                 continue;
@@ -291,6 +295,25 @@ export class MachineBridge {
             if (!verifyReconciliationReceipt(receipt, report, e.machineId, Date.now()))
                 throw new MachineError('invalid-reconciliation');
             this.ledger!.recordReconciliation(report, receipt);
+        }
+    }
+    /**
+     * Hub ends the run of a command that still waited for its answer when the machine closed the session. Nothing ran for it, so its slot
+     * is free: here, or in the pool of a gone daemon that never reported anything on the run.
+     */
+    private releaseEndedWaits(remotes: RemoteRun[]): void {
+        const hubId = this.options.enrollment.hubId, ended = new Set(remotes.filter(remote => remote.state === 'rejected').map(remote => remote.runId));
+        for (const [runId, run] of this.runs)
+            if (ended.has(runId) && !run.started && !run.nativeIdentity && !run.terminal) {
+                if (run.poolNonce)
+                    this.pool!.release(hubId, runId, run.poolNonce);
+                this.runs.delete(runId);
+            }
+        const reported = new Set(this.ledger!.cursors().map(cursor => cursor.stream));
+        for (const { runId, daemonId } of this.pool!.reservations(hubId)) {
+            const daemon = daemonId !== this.daemonId && ended.has(runId) && !reported.has(`run:${runId}`) ? this.ledger!.daemonRecord(daemonId) : null;
+            if (daemon && processPresence(daemon) === 'absent')
+                this.pool!.releaseRecovered(hubId, runId, daemonId);
         }
     }
     private scheduleReconnect(): void { if (this.stopped || this.reconnectTimer)
@@ -692,10 +715,11 @@ export class MachineBridge {
             }
             else {
                 const run = this.runs.get(command.runId);
-                if (run)
+                // Only a run that runs can be cancelling. One that has not started ends as rejected, or says so itself once it did start.
+                if (run?.nativeIdentity && !run.terminal) {
                     run.cancelling = true;
-                if (run && !run.terminal)
-                    this.runEvent(command.runId, { kind: 'state', state: 'cancelling', reasonCode: 'none', ...(run.nativeIdentity ? { nativeIdentity: run.nativeIdentity } : {}) });
+                    this.runEvent(command.runId, { kind: 'state', state: 'cancelling', reasonCode: 'none', nativeIdentity: run.nativeIdentity });
+                }
                 const result = await application.apply(grant => hosted.host.cancel({ runId: command.runId, turnId: command.turnId, actorId: grant.authorizedBy, request: { expectedRunVersion: command.expectedRunVersion, expectedSessionVersion: command.expectedSessionVersion, controller: command.controller, reason: command.body.reason } }));
                 if (!result.ok)
                     throw result.error;

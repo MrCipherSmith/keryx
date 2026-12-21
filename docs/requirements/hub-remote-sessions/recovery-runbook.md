@@ -95,6 +95,17 @@ A fenced session refuses controller claims, renewals and takeovers, and refuses 
 
 `serve` shutdown disposes every session within a bound: a routing selection or run that does not settle in two seconds, or a session service that does not confirm its close, leaves that session `recovery-required` with its native lease held, instead of hanging shutdown.
 
+## Reports Hub could not record
+
+A machine takes no work until Hub acknowledged every event it recorded. Hub acknowledges an event it cannot apply too, so one such event never keeps the machine or its other sessions offline. The session page then says that part of the record is missing and lists each event with its kind, code and reason; the same list is at `GET /hub/v2/projects/:p/sessions/:s/refused-events`.
+
+- The session shows `recovery-required` until the machine reports its state again, which every operation on it does. The list stays, because what those events carried is not in Hub's history.
+- A queued item whose change Hub could not record is suspended and runs only after a person reauthorizes it.
+- A run whose state change Hub could not follow becomes `unknown`: resolve it as after a serve crash, below.
+- A session the machine closed while Hub still holds an unresolved run closes on Hub as soon as that run is resolved.
+
+A machine that an older Hub left offline this way comes back when Hub is updated; nothing on the machine has to be edited. An execution slot that an older `keryx serve` still holds for a command nobody answered is freed when keryx on that machine is updated and `serve` restarted.
+
 ## Unknown outcomes
 
 If the stop could not be proven, the request returns `recovery-required`, the session becomes `recovery-required`, and the native session lease stays held. The claim is recorded `unknown`:

@@ -391,6 +391,10 @@ export function SessionSurface({
   const opening = useRemoteQuery<{ errorCode: string | null }>(
     ["opening-status",record.sessionId],path+"/opening-status",record.state==="opening",
   );
+  const refused = useRemoteQuery<{ refusedEvents: { seq: number; kind: string; code: string; message: string; at: string }[] }>(
+    ["refused-events",record.sessionId],path+"/refused-events",
+  );
+  const refusedEvents = refused.data?.refusedEvents ?? [];
   const openingError = record.state === "opening" ? opening.data?.errorCode : null;
   return (
     <>
@@ -402,6 +406,15 @@ export function SessionSurface({
         <details>
           <summary>{t("sessionOpeningDetails")}</summary>
           <code>{openingError}</code>
+        </details>
+      </Notice>
+    )}
+    {refusedEvents.length > 0 && (
+      <Notice tone="error">
+        {t("sessionEventsRefused")}
+        <details>
+          <summary>{t("sessionOpeningDetails")}</summary>
+          <ul>{refusedEvents.map(event => <li key={`${event.kind}:${event.seq}:${event.at}`}><code>{event.kind} #{event.seq}: {event.code}</code> {event.message}</li>)}</ul>
         </details>
       </Notice>
     )}
