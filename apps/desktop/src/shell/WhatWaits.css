@@ -1,0 +1,13 @@
+/* The line above the work area: what waits for the user across flows, reviews and sessions. */
+.what-waits {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-1) var(--sp-3); border-bottom: 1px solid var(--border);
+  background: var(--warn-soft); color: var(--fg); font-size: var(--fs-sm);
+}
+.what-waits-sep { color: var(--fg-subtle); }
+.what-waits button {
+  border: 0; background: transparent; padding: 2px var(--sp-1); border-radius: var(--r-md);
+  color: var(--fg); font: inherit; font-weight: 600; text-decoration: underline; cursor: default;
+}
+.what-waits button:hover { background: var(--bg-hover); }
+.what-waits button:focus-visible { outline: 2px solid var(--focus); outline-offset: -1px; }

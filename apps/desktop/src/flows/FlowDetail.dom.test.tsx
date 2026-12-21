@@ -43,13 +43,15 @@ test("secondary actions live in a text menu and retain their behavior", async ()
   await React.act(async () => root.render(<Panel cwd="/project" card={card} version={1} linked={[]} onWorkOn={() => {}} onOpenIssue={(dir) => opened.push(dir)} onChanged={() => {}} />));
   const trigger = button("Actions");
   expect(trigger).not.toBeUndefined();
-  expect(button("Start")).toBeUndefined();
+  // Only the one primary step sits outside the menu, filled; the rest wait in the menu.
+  expect(button("Start")?.className).toContain("btn-primary");
+  expect(host.querySelectorAll(".btn-primary").length).toBe(1);
   await React.act(async () => trigger?.click());
   expect(trigger?.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector('[role="menu"][aria-label="Flow actions"]')).not.toBeNull();
   expect(button("Criteria frozen")?.disabled).toBe(true);
   expect(host.textContent).toContain("The acceptance criteria are already frozen.");
-  await React.act(async () => button("Start")?.click());
+  await React.act(async () => Array.from(host.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent?.includes("Start"))?.click());
   expect(calls.some((c) => c.command === "flows_action" && c.args?.dir === card.dir && (c.args.action as { type: string }).type === "start")).toBe(true);
   expect(host.querySelector('[role="menu"]')).toBeNull();
   await React.act(async () => trigger?.click());
@@ -64,11 +66,14 @@ test("secondary actions live in a text menu and retain their behavior", async ()
 test("a late mutation does not close a newly opened form", async () => {
   let resolveAction: (value: unknown) => void = () => {};
   deferredAction = new Promise(resolve => { resolveAction = resolve; });
-  detailCard = { ...card, status: "initializing" };
+  // The criteria count is the card's own (`acTotal`), the same one the Needs-you list reads.
+  detailCard = { ...card, status: "initializing", acTotal: 1 };
   await React.act(async () => root.render(<Panel key="pending" cwd="/project" card={detailCard} version={1} linked={[]} onWorkOn={() => {}} onChanged={() => {}} />));
   await React.act(async () => button("Actions")?.click());
   await React.act(async () => button("Freeze criteria…")?.click());
-  await React.act(async () => button("Freeze criteria")?.click());
+  // The primary step outside the menu carries the same words now: confirm inside the dialog, not on the first match.
+  const confirm = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((el) => el.textContent?.trim() === "Freeze criteria");
+  await React.act(async () => confirm?.click());
   expect(calls.some(c => c.command === "flows_action" && (c.args?.action as { type: string }).type === "freeze")).toBe(true);
   await React.act(async () => button("Cancel")?.click());
   await React.act(async () => button("Actions")?.click());

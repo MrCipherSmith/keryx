@@ -65,6 +65,8 @@ export function outcomeRole(outcome: TriggerRunOutcomeKind): TextRole {
   if (outcome === "ok" || outcome === "reservation-resolved") return "ok";
   if (outcome === "failed") return "error";
   if (outcome === "lock-refused" || outcome === "budget-refused" || outcome === "dispatch-refused") return "attention";
+  // A gate that never ran (credentials expired) or failed with no fallback does no work on every fire.
+  if (outcome === "gate-unreachable" || outcome === "gate-failed") return "attention";
   return "muted";
 }
 

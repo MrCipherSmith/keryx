@@ -102,7 +102,8 @@ export function resolvesInsideProject(projectRoot: string, file: string): boolea
   return isInside(root, realOr(file)) || isInside(root, path.resolve(file));
 }
 
-function isInside(parent: string, child: string): boolean {
+/** True when `child` is `parent` or below it, compared on path boundaries (never as a text prefix). */
+export function isInside(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
   return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel));
 }
@@ -163,7 +164,8 @@ function shimReason(program: string, file: string): string | undefined {
   return undefined;
 }
 
-function pinFile(file: string): FilePin {
+/** Pin one file: realpath, sha256, inode and mtime. Throws when it cannot be read. */
+export function pinFile(file: string): FilePin {
   const real = realpathSync(file);
   const st = statSync(real);
   return { realpath: real, sha256: createHash("sha256").update(readFileSync(real)).digest("hex"), ino: st.ino, mtimeMs: st.mtimeMs };
@@ -217,7 +219,8 @@ export function pinGrantedBinary(
   }
 }
 
-async function checkFile(label: string, file: string, pin: FilePin): Promise<{ ok: true; identity: FileIdentity } | { ok: false; reason: string }> {
+/** Re-check one pinned file: same realpath, inode, mtime and sha256, unchanged while it was hashed. */
+export async function checkFile(label: string, file: string, pin: FilePin): Promise<{ ok: true; identity: FileIdentity } | { ok: false; reason: string }> {
   let real: string;
   try {
     real = realpathSync(file);

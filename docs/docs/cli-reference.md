@@ -332,7 +332,9 @@ terminal: every session re-arms its terminal input on `SIGUSR2`.
 message, the guard checks — advisory only, never blocking — whether the
 request looks done and whether the message contradicts what the tools really
 did (a claimed passing test suite when the last test run failed, a failure
-never mentioned). A likely-incomplete or contradicted turn prints one compact
+never mentioned, or a claimed action such as "I created / wrote / ran / pushed /
+deleted …" that no tool call of the turn could have done; negated or future
+wording raises nothing, and a turn with no tool calls is not checked for it). A likely-incomplete or contradicted turn prints one compact
 notice line; `/guard` opens a modal with this session's history, each entry's
 deterministic facts, Jev's probabilities when it was asked, and the reason.
 Deterministic contradictions are caught even without a Jev credential. Turn on
@@ -3094,8 +3096,8 @@ exists to prevent.
 Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
-(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`, or
-`failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
+`failed`, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -3241,7 +3243,8 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
     --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
-    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] [--yes]
+    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
+    [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
 keryx schedule add --digest --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
@@ -3302,6 +3305,68 @@ previous run alive refuses. The run's `report.md` is copied to
 `.metaproject/data/trigger/reports/<name>/<runId>.md`. See
 [Review a pull request with nobody at the keyboard](guides/autonomous-review.md).
 
+**Gate (`add --gate`).** A gate is a command keryx runs before each model turn to find out
+whether there is work, so a schedule that fires often costs nothing when nothing changed.
+`--gate` names the program (on `PATH`, or an absolute path) and each `--gate-arg` one argument,
+passed verbatim, in order — there is no shell. Write `--gate-arg=<arg>` for an argument that
+starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--review-pr`.
+
+- **What its output means.** No output (or only `handled:` lines) records `skipped-no-work` and
+  starts no model turn. Every other non-blank line is a work item: the items are redacted like
+  granted-tool output, cut to 500 characters each, and at most 50 are appended to the turn's
+  prompt as data, never as instructions. A `handled: <item>` line removes that item from the list
+  and is recorded with the run.
+- **Limits.** `--gate-timeout` (seconds, default 600, at most 3600), a 64 KB stdout cap and a
+  1 MB stderr cap (past either cap the run is an `output-cap` failure). On the timeout or a cap,
+  the gate's whole process group is killed and the run ends at once. A process the gate leaves
+  behind cannot stretch the wait: after the gate exits, its output gets one second to drain,
+  then its process group is killed (only while it still has members) and the gate's exit code
+  stands. A descendant that left the group cannot be killed by keryx, but it no longer holds the
+  run either.
+- **Failures.** A failing exit whose output reads like a network or credential error (`HTTP 401`,
+  `HTTP/1.1 403`, `status 403`, `401 Unauthorized`, `403 Forbidden`, curl's `returned error: 403`,
+  "Bad credentials", `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
+  `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
+  a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
+  expression — starts one **full** run (the prompt without an item list; the gate's redacted
+  failure text is quoted in it as data printed by the gate, never as instructions), at most once
+  per `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
+  `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
+  in the schedule's own state file (`.metaproject/data/.locks/dispatch-schedule-<name>.state.json`),
+  written under the schedule's lock before the full run's turn starts, so a run that is killed or
+  whose run record is lost still counts; the run record repeats it as `agentTask.gate.fallbackAt`.
+  If that state file cannot be read or written, no fallback starts. The gate runs only after the
+  sandbox, provider and routing checks have passed, so a refused run never runs it. A bare 401 or
+  403, or the word "forbidden" or "unauthorized" with no HTTP context, is how a broken script fails
+  too (`line 403: syntax error`), so it counts as an ordinary failure.
+- **No sandbox.** The gate runs **outside** the unattended sandbox, the way a granted tool does:
+  as you, with the environment the timer gives keryx, on the host network, from an empty
+  keryx-owned directory (never the project), with `KERYX_TOOL_CALL=1` set so a keryx it starts
+  cannot create or change a schedule. The card says so. That is why what it runs is pinned:
+- **Pinned and signed.** The gate's argv is part of the signed schedule content, so editing the
+  command, an argument or a limit after confirmation refuses the run with `grants-changed`. The
+  program is pinned like a granted binary (realpath, sha256, inode, mtime; a `#!` script's
+  interpreter too; outside the project; no version-manager shim), and every file an argument
+  names is pinned the same way — the argument itself (`/opt/gate/check.awk`), the value of a
+  `--flag=value` or `name=value` (`--rcfile=/opt/gate/env.sh`), and the value glued to a short
+  flag (`-f/opt/gate/check.awk`). The card lists each pinned file. Swapping one refuses the run.
+- **Argument files are read-only inputs.** A gate may not create or rewrite the files its
+  arguments name: a pinned file that changed, or a file that appears later at a path an argument
+  names (a `--state /path/state.json` the gate writes on its first run), refuses the run with
+  `grants-changed`. Keep a gate's state in `handled:` lines. A path that names nothing when you
+  confirm is allowed (`gh api /repos/o/r/pulls` is an API path, not a file). An argument that
+  names a directory or a device (`/dev/null` aside) is refused when the card is drafted: keryx can
+  pin only a regular file.
+- **Never the project.** An argument that names the project or a path inside it is refused when
+  the card is drafted and again before every run, because an agent can edit the project. Paths are
+  compared on path boundaries, through symlinks too, never as text: `/home/u/proj-tools/x` is not
+  inside `/home/u/proj`, while a link outside the project that points into it is. A relative path
+  resolves in the gate's empty working directory, so one with a `..` segment, which can only
+  climb out of it, is refused; name the file by its absolute path. `resume` runs the same checks.
+- **Honest limit.** keryx pins the files a gate's arguments name, not what the gate reads by
+  itself (its own configuration, the network, a file it opens by a path it builds, a path inside
+  shell code handed to `sh -c`). Name a gate you would run yourself with your credentials.
+
 **Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
 run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every
 command that would need approval is **denied** (read-only calls and granted tools still
@@ -3347,6 +3412,7 @@ systemd and launchd only on both.
 - the network mode;
 - every granted tool, with the absolute binary it runs, the repositories it may
   touch, and the account it acts as;
+- the gate, when there is one: its exact argv, what is pinned, and its limits and fallback;
 - the backend and file paths, and the exact command the scheduler will execute;
 - the linger status;
 - the limits.
@@ -3364,6 +3430,50 @@ exactly those of a dispatched `flow-next` (see [trigger](#trigger)). The differe
 - the roster is `get_cwd`, `list_dir`, `read_file`, `shell_exec` (inside the hardened
   sandbox) and the granted tools. There is no `apply_patch`, web, MCP, subagents or
   `ask_user`.
+
+**Run report and notification.** Every `agent-task` turn is asked to end its final
+message with one JSON object: `{"did_work": boolean, "summary": string, "blocked": boolean,
+"block_reason"?: string, "notify"?: string}` (summary at most 500 characters, `block_reason`
+200, `notify` 400). The report is parsed **strictly**: an unknown key, a wrong type or a field
+past its limit means no report at all. The run record's `agentTask.runReport` holds
+`report: "present"` with `didWork`, `summary`, `blocked`, `blockReason` and `notify` (each text
+redacted, link-defanged and capped as below), or `report: "absent"` when the message carries
+no valid report; a missing report never fails or changes the outcome of a run. The written
+report shows the turn's prose and the parsed report (summary, block reason, notify), not the
+JSON object. The schema is also exported as `RUN_REPORT_SCHEMA_JSON` for a runner that can take
+it inline; the agent-task turn itself is only asked for the object in its prompt. When the
+report sets `notify`, or `blocked: true`, the dispatcher **queues** ONE notification in the
+schedule's delivery queue; a run never sends it itself. The `keryx serve` ticker sends it to
+the project's remote session topic, else the `Digest` service topic, so it goes out only while
+serve runs and covers the project (its working directory or a registered project):
+
+- once per distinct block: the key is a sha256 of the schedule name and the normalised
+  `block_reason` (or `notify` text), and a run whose key equals the last one queued for that
+  schedule records `notification.status: "duplicate"` and queues nothing. A later report that
+  is not blocked and asks for nothing clears the key, so a block that clears and comes back
+  is told again;
+- at most one notification per schedule per interval (60 minutes by default); a different
+  block inside the interval records `rate-limited` with `nextAllowedAt`;
+- the key and the time are kept in the schedule's own state file (beside its lock in
+  `.metaproject/data/.locks/`), written under the schedule's lock before the message is
+  queued, so a lost or late run record cannot let the same block be queued twice. If that
+  file cannot be read or written, the request is recorded `undelivered` and nothing is queued;
+- the text is model-chosen, so it is stripped of control and invisible characters, scrubbed
+  with the same redaction as a granted tool's output (on the whole text, before anything is
+  cut), and link-defanged: `scheme://` becomes `scheme[:]//`, `mailto:`/`tel:` become
+  `mailto[:]`/`tel[:]`, a `//host` becomes `[//]host`, and every dot of a host name or IP
+  address becomes `[.]`, so the message holds nothing Telegram can auto-link or fetch a link
+  preview for. It is capped at 400 characters. The recipient is always the operator's own
+  configured target: the report names no address;
+- with Telegram set up for the user (the same remote config serve rests on) the request is
+  recorded `notification.status: "queued"`. A queued request counts for the once-per-block key.
+  With no Telegram target configured at all it is recorded `undelivered` and nothing is queued;
+  an undelivered request does not count. A queue that cannot be written in time (its lock is
+  busy) is also recorded `undelivered`, never `queued`;
+- the ticker flushes every stored `agent-task` schedule that has something queued, on every
+  tick (the same bounded backoff as a digest's queue). It holds the queue's lock only to claim
+  and to write back, never while a message is being sent. Serve itself fires only digests; a
+  schedule fired by its own OS timer queues as above.
 
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,

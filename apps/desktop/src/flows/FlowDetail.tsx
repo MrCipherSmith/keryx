@@ -18,7 +18,8 @@ import { Dialog, EmptyState, Spinner } from "../components/ui";
 import { Menu, type MenuItem } from "../components/Menu";
 import { useToast } from "../components/Toasts";
 import { StatusPill } from "./FlowsBoard";
-import { flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
+import { useFlowAction } from "./useFlowAction";
+import { criteriaCountOf, flowRef, nextStepHint, readCompletionReadiness, stateActions, terminalCommands, validateArg, type GateView, type StateActionId } from "./model";
 
 const ACTION_ICON: Record<StateActionId, IconName> = {
   freeze: "snowflake",
@@ -64,7 +65,6 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
   const [detail, setDetail] = useState<FlowDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
-  const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<Form | null>(null);
   const toast = useToast();
   const alive = useRef(false);
@@ -91,43 +91,27 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
     void load();
   }, [load, version]);
 
+  const { run: runAction, busy } = useFlowAction(cwd, card.dir, card.id, onChanged);
   const run = useCallback(
     async (action: FlowAction, label: string): Promise<boolean> => {
-      setBusy(action.type);
-      try {
-        const r = await flowsAction(cwd, card.dir, action);
-        onChanged();
-        if (r.ok) {
-          if (action.type === "next" && alive.current) {
-            setForm({ kind: "next", output: r.stdout.trim() || "(no output)" });
-          } else {
-            const first = r.stdout.trim().split("\n")[0];
-            toast({ level: "ok", title: `${label} · Flow #${card.id}`, body: first || undefined,
-              ...(action.type === "next" && { detail: r.stdout.trim() || "(no output)" }) });
-          }
-        } else {
-          toast({
-            level: "error",
-            title: `${label} failed · Flow #${card.id}${r.exitCode !== null ? ` (exit ${r.exitCode})` : ""}`,
-            detail: [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join("\n\n") || "No output.",
-          });
-        }
-        if (alive.current) void load();
-        return r.ok && alive.current;
-      } catch (e) {
-        toast({ level: "error", title: `${label} failed · Flow #${card.id}`, detail: errMessage(e) });
-        return false;
-      } finally {
-        if (alive.current) setBusy(null);
-      }
+      const ok = await runAction(action, label, {
+        onOk: r => {
+          if (action.type !== "next" || !alive.current) return false;
+          setForm({ kind: "next", output: r.stdout.trim() || "(no output)" });
+          return true;
+        },
+      });
+      if (alive.current) void load();
+      return ok;
     },
-    [cwd, card.dir, card.id, toast, onChanged, load],
+    [runAction, load],
   );
 
   const c = detail?.card ?? card;
   const prUrl = c.prUrl;
-  const criteriaCount = detail?.criteria.length ?? 0;
+  const criteriaCount = criteriaCountOf(c);
   const actions = stateActions(c, criteriaCount);
+  const primary = detail ? actions.find((a) => a.primary) : undefined;
   const step = detail ? nextStepHint(c, criteriaCount) : null;
   const onAction = (id: StateActionId) => {
     if (id === "freeze") setForm({ kind: "freeze" });
@@ -201,8 +185,13 @@ export function FlowDetailPanel({ cwd, card, version, onOpenIssue, linked, onWor
           ) : null}
         </dl>
         <div className="sheet-actions">
+          {primary ? (
+            <Button variant="primary" disabled={busy !== null || !detail} title={primary.hint} onClick={() => onAction(primary.id)}>
+              <Icon name={ACTION_ICON[primary.id]} size={14} /> {primary.label.replace(/…$/, "")}
+            </Button>
+          ) : null}
           <Button
-            ref={workBtn} variant="primary" onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
+            ref={workBtn} variant={primary ? undefined : "primary"} onClick={() => (linked.length === 0 ? onWorkOn("new") : setWorkMenu((m) => !m))}
             aria-haspopup={linked.length > 0 ? "menu" : undefined}
             aria-expanded={linked.length > 0 ? workMenu : undefined}
             title={linked.length === 0 ? "Start a new session for this flow" : "Continue in a linked session or start a new one"}

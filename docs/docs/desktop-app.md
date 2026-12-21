@@ -130,6 +130,14 @@ choose **Settings → Desktop → Bundled keryx**, then retry.
 
 Select a project in the left sidebar. Its navigation is **Sessions**, **Flows**,
 **Reviews** and **Metaproject**; switching sections preserves the session draft.
+Under the section tabs, one line says what waits for you, for example "2 reviews
+wait for you · 1 flow is blocked · 1 session asks you". Select a part to open
+its filtered view: the reviews that wait for you in Reviews (the **Needs you**
+toggle), the blocked flows or the flows waiting for your next step on the Flows
+board (the **Needs you** filter), or the next waiting session. A part whose data
+is still loading or could not be read, including a failed Reviews refresh, is
+left out instead of showing 0 or a stale count, and the line is hidden when
+nothing waits.
 **Settings** at the bottom of the sidebar opens app-wide preferences. While the
 project's GitHub account is connected, the **GitHub** button on the side-panel
 rail (the last group) opens compact pull request and issue lists in the panel:
@@ -894,17 +902,24 @@ follows macOS appearance and applies the palette saved for the current mode.
 
 ⌘2 opens the project's flows from `.metaproject/flows/`:
 
+- a **Needs you** list above the lanes shows the flows that wait for you:
+  blocked ones first, then ones whose next step (Freeze criteria or Start) is
+  yours. A row opens the flow; the list scrolls when it is long and is hidden
+  when nothing waits. The **Needs you** filter in the toolbar narrows the board
+  to the blocked flows or to the flows waiting for your next step;
 - one lane per status (Initializing, Ready, In progress, Implemented,
   Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
-  red badge;
+  red badge. Click the badge to see why the flow is blocked (or that the reason could not be read) and to unblock it;
 - cards show tasks done/total, confirmed criteria, owner and PR;
 - ⌘F searches by title or id; there is a board and a list view;
 - a card opens the detail panel: Overview, Criteria, Tasks, Journal, Gates.
 
 Actions in the detail panel run `keryx flow …` in the project. Open **Actions**
 for Freeze criteria (asks for confirmation), Start, Block/Unblock, or Next task.
-Unavailable actions show why they are disabled (Start stays off until the
-criteria are frozen). Adding a task, recording an attempt and marking a task done
+The one step the flow waits on (Unblock, Freeze criteria or Start) also sits
+next to **Work on this flow** as a filled button, and **Work on this flow** is
+plain while it is there. Unavailable actions show why they are disabled (Start
+stays off until the criteria are frozen). Adding a task, recording an attempt and marking a task done
 are in the Tasks tab. Commands with their own gates (`complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`) are offered as "copy
 command" for a terminal.

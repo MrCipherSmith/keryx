@@ -1,4 +1,4 @@
-import type { ActionResult, FlowCard } from "../platform/commands";
+import type { ActionResult, FlowCard, FlowJournalEntry } from "../platform/commands";
 
 export interface GateView {
   name?: string;
@@ -86,6 +86,8 @@ export interface StateAction {
   enabled: boolean;
   /** Why it is off, or what it does when on: the button's tooltip. */
   hint: string;
+  /** The one step the flow waits on (the same one `nextStepHint` names); at most one action is primary. */
+  primary: boolean;
 }
 
 /**
@@ -100,7 +102,10 @@ export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteri
   const done = card.status === "done";
   const initializing = card.status === "initializing";
 
-  const freeze: StateAction = blocked
+  // The one step the flow waits on: the same `nextStep` that words `nextStepHint`.
+  const primaryId = nextStep(card, criteriaCount)?.id ?? null;
+
+  const freeze: Omit<StateAction, "primary"> = blocked
     ? { id: "freeze", label: "Freeze criteria…", enabled: false, hint: "Unblock the flow first." }
     : !initializing
       ? { id: "freeze", label: "Criteria frozen", enabled: false, hint: "The acceptance criteria are already frozen." }
@@ -108,7 +113,7 @@ export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteri
         ? { id: "freeze", label: "Freeze criteria…", enabled: false, hint: "Add at least one real criterion (ACn) to acceptance-criteria.md first." }
         : { id: "freeze", label: "Freeze criteria…", enabled: true, hint: "Seal the acceptance criteria; the flow moves to Ready." };
 
-  const start: StateAction = blocked
+  const start: Omit<StateAction, "primary"> = blocked
     ? { id: "start", label: "Start", enabled: false, hint: "Unblock the flow first." }
     : initializing
       ? { id: "start", label: "Start", enabled: false, hint: "Freeze the criteria first; then the flow can start." }
@@ -116,27 +121,56 @@ export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteri
         ? { id: "start", label: "Start", enabled: true, hint: "Move the flow to In progress." }
         : { id: "start", label: "Start", enabled: false, hint: done ? "The flow is done." : "The flow has already started." };
 
-  const blocking: StateAction = blocked
+  const blocking: Omit<StateAction, "primary"> = blocked
     ? { id: "unblock", label: "Unblock", enabled: true, hint: "Return the flow to the state it was blocked from." }
     : done
       ? { id: "block", label: "Block…", enabled: false, hint: "A done flow cannot be blocked." }
       : { id: "block", label: "Block…", enabled: true, hint: "Mark the flow blocked, with a reason." };
 
-  const next: StateAction = done
+  const next: Omit<StateAction, "primary"> = done
     ? { id: "next", label: "Next task", enabled: false, hint: "The flow is done." }
     : { id: "next", label: "Next task", enabled: true, hint: "Show which task keryx would take next (read-only)." };
 
-  return [freeze, start, blocking, next];
+  return [freeze, start, blocking, next].map((a) => ({ ...a, primary: a.id === primaryId && a.enabled }));
+}
+
+/** Why the flow was blocked: the newest journal entry that records a block (`blocked: <reason>`), or null when none does. `entries` are newest first. */
+export function blockReason(entries: readonly FlowJournalEntry[]): string | null {
+  for (const e of entries) {
+    if (e.event === "blocked") return e.detail?.trim() || null;
+    const m = /^blocked: (.+)$/s.exec(e.detail ?? "");
+    if (m) return m[1]!.trim();
+  }
+  return null;
+}
+
+/**
+ * The single place that decides what a flow waits on the user for: the action that moves it on (`id`, the primary
+ * state action) and the line that names it (`hint`). blocked → unblock; initializing with criteria → freeze;
+ * ready → start; initializing without criteria waits on the criteria being written (no action of ours); else nothing.
+ */
+export function nextStep(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): { id: StateActionId | null; hint: string } | null {
+  if (card.blocked || card.status === "blocked") return { id: "unblock", hint: "Blocked: unblock the flow to continue." };
+  if (card.status === "initializing") {
+    return criteriaCount === 0
+      ? { id: null, hint: "Next: write the acceptance criteria, then freeze them." }
+      : { id: "freeze", hint: "Next: freeze the criteria, then start the flow." };
+  }
+  if (card.status === "ready") return { id: "start", hint: "Next: start the flow." };
+  return null;
 }
 
 /** The one-line next step the action bar shows under the buttons, or null when nothing is pending. */
 export function nextStepHint(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): string | null {
-  if (card.blocked || card.status === "blocked") return "Blocked: unblock the flow to continue.";
-  if (card.status === "initializing") {
-    return criteriaCount === 0 ? "Next: write the acceptance criteria, then freeze them." : "Next: freeze the criteria, then start the flow.";
-  }
-  if (card.status === "ready") return "Next: start the flow.";
-  return null;
+  return nextStep(card, criteriaCount)?.hint ?? null;
+}
+
+/**
+ * The criteria count every "what is the next step" rule is fed with: the card's own `acTotal` (the board, the Needs-you
+ * list, the top line and the detail panel all read the same card), never a second count taken from elsewhere.
+ */
+export function criteriaCountOf(card: Pick<FlowCard, "acTotal">): number {
+  return card.acTotal;
 }
 
 /** Free-text CLI argument rules (the Rust core refuses the same). */

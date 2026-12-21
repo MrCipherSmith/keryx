@@ -1,19 +1,32 @@
 import { Badge, Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { flowsCreate, type FlowCard } from "../platform/commands";
+import { flowsCreate, flowsGet, type FlowCard } from "../platform/commands";
 import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { WorkspaceLayout } from "../components/workspace/WorkspaceLayout";
 import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
 import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
-import { LANES, STATUS_LABEL, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { Menu } from "../components/Menu";
+import { LANES, STATUS_LABEL, blockReason, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { NeedsYou } from "./NeedsYou";
+import { flowNeed, type FlowNeed } from "./needsYouFlows";
+import { useFlowAction } from "./useFlowAction";
 import type { useFlows } from "./useFlows";
 
 type Flows = ReturnType<typeof useFlows>;
 
-export interface FlowFilters { query: string; owner: string }
+export interface FlowFilters {
+  query: string;
+  owner: string;
+  /** Show only the flows that wait for the user for this reason (the "what waits" line sets it). */
+  need?: FlowNeed | "";
+  /** A new number each time something outside asks for the need filter: the board switches to its board view for it. */
+  needRequest?: number;
+}
+
+const NEED_LABEL: Record<FlowNeed, string> = { blocked: "Needs you: blocked", next: "Needs you: next step" };
 
 interface Props {
   cwd: string;
@@ -38,7 +51,9 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   const toast = useToast();
   const [creating, setCreating] = useState(false);
   const { query, owner } = filters;
+  const need = filters.need ?? "";
   const [view, setView] = useState<"board" | "list">(() => {
+    if (need) return "board";
     try {
       return localStorage.getItem("keryx.flows.view") === "list" ? "list" : "board";
     } catch {
@@ -52,6 +67,14 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   const navigationRefresh = useRef<{ token: number; version: number } | null>(null);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const q = useDeferredValue(query);
+
+  // The Needs-you list is a board element: an outside request for the filter shows the board.
+  const handledRequest = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (filters.needRequest === handledRequest.current) return;
+    handledRequest.current = filters.needRequest;
+    if (need) setView("board");
+  }, [filters.needRequest, need]);
 
   useEffect(() => {
     try {
@@ -82,8 +105,8 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
   }, [flows.cards]);
 
   const visible = useMemo(
-    () => flows.cards.filter((c) => matches(c, q) && (!owner || c.owner === owner)).sort(byUpdatedDesc),
-    [flows.cards, q, owner],
+    () => flows.cards.filter((c) => matches(c, q) && (!owner || c.owner === owner) && (!need || flowNeed(c) === need)).sort(byUpdatedDesc),
+    [flows.cards, q, owner, need],
   );
 
   const lanes = useMemo(() => {
@@ -168,6 +191,14 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
             </option>
           ))}
         </select>
+        <select className="select-compact" value={need} onChange={(e) => onFiltersChange({ ...filters, need: e.target.value as FlowNeed | "" })} aria-label="Needs you">
+          <option value="">All flows</option>
+          {(Object.keys(NEED_LABEL) as FlowNeed[]).map((n) => (
+            <option key={n} value={n}>
+              {NEED_LABEL[n]}
+            </option>
+          ))}
+        </select>
         <div className="grow" />
         <div className="segmented" role="radiogroup" aria-label="View">
           <button role="radio" aria-checked={view === "board"} onClick={() => setView("board")} title="Board">
@@ -215,13 +246,16 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
         } />
       ) : visible.length === 0 && !flows.loading && flows.cards.length > 0 ? (
         <EmptyState icon="search" title="No flows match">
-          <Button onClick={() => onFiltersChange({ query: "", owner: "" })}
+          <Button onClick={() => onFiltersChange({ query: "", owner: "", need: "" })}
 >
             Clear filters
           </Button>
         </EmptyState>
       ) : view === "board" ? (
-        <Board onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
+        <>
+        <NeedsYou cards={visible} onOpen={setOpenDir} />
+        <Board cwd={cwd} onChanged={() => { if (mounted.current) void flows.refresh(); }} onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
+        </>
       ) : (
         <ListView onOpenSession={onOpenSession} cards={visible} onOpen={setOpenDir} openDir={openDir} />
       )}
@@ -238,7 +272,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
               const result = await flowsCreate(cwd, title.trim());
               if (!result.ok) throw new Error(result.stderr.trim() || result.stdout.trim() || "The command failed.");
               setCreating(false);
-              onFiltersChange({ query: "", owner: "" });
+              onFiltersChange({ query: "", owner: "", need: "" });
               await flows.refresh();
             } catch (e) {
               toast({ level: "error", title: "Could not create flow", body: errMessage(e) });
@@ -251,12 +285,16 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
 }
 
 function Board({
+  cwd,
+  onChanged,
   lanes,
   onOpen,
   onOpenSession,
   openDir,
   loading,
 }: {
+  cwd: string;
+  onChanged: () => void;
   lanes: Map<LaneId, FlowCard[]>;
   onOpen: (dir: string) => void;
   onOpenSession: Props["onOpenSession"];
@@ -268,13 +306,15 @@ function Board({
   return (
     <div className="board" role="list" aria-label="Flow lanes">
       {all.map((l) => (
-        <Lane key={l.id} id={l.id} label={l.label} cards={lanes.get(l.id) ?? []} onOpen={onOpen} onOpenSession={onOpenSession} openDir={openDir} loading={loading} />
+        <Lane key={l.id} cwd={cwd} onChanged={onChanged} id={l.id} label={l.label} cards={lanes.get(l.id) ?? []} onOpen={onOpen} onOpenSession={onOpenSession} openDir={openDir} loading={loading} />
       ))}
     </div>
   );
 }
 
 function Lane({
+  cwd,
+  onChanged,
   id,
   label,
   cards,
@@ -283,6 +323,8 @@ function Lane({
   openDir,
   loading,
 }: {
+  cwd: string;
+  onChanged: () => void;
   id: LaneId;
   label: string;
   cards: FlowCard[];
@@ -330,7 +372,7 @@ function Lane({
         ) : cards.length === 0 ? (
           <div className="lane-empty">Nothing here</div>
         ) : (
-          shown.map((c) => <FlowCardView key={c.dir} card={c} onOpen={onOpen} onOpenSession={onOpenSession} selected={c.dir === openDir} />)
+          shown.map((c) => <FlowCardView key={c.dir} cwd={cwd} onChanged={onChanged} card={c} onOpen={onOpen} onOpenSession={onOpenSession} selected={c.dir === openDir} />)
         )}
         {cards.length > limit ? (
           <button className="lane-more" onClick={() => setLimit((n) => n + (isDone ? DONE_CAP : LANE_CAP))}>
@@ -343,11 +385,15 @@ function Lane({
 }
 
 const FlowCardView = memo(function FlowCardView({
+  cwd,
+  onChanged,
   card,
   onOpen,
   onOpenSession,
   selected,
 }: {
+  cwd: string;
+  onChanged: () => void;
   card: FlowCard;
   onOpen: (dir: string) => void;
   onOpenSession: Props["onOpenSession"];
@@ -360,7 +406,6 @@ const FlowCardView = memo(function FlowCardView({
     <button type="button" className="flow-card-main" onClick={event => { event.currentTarget.focus(); onOpen(card.dir); }} aria-current={selected ? "true" : undefined} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
-        {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
         {card.error ? <Badge tone="danger">Unreadable</Badge> : null}
         {card.completionExceptions ? <Badge tone="warn" title="Completed with recorded exceptions">Exceptions</Badge> : null}
         <span className="grow" />
@@ -401,10 +446,66 @@ const FlowCardView = memo(function FlowCardView({
         ) : null}
       </div>
     </button>
-    <div className="card-actions"><FlowSessionButton card={card} onOpenSession={onOpenSession} /></div>
+    <div className="card-actions">
+      {card.blocked ? <BlockedBadge cwd={cwd} card={card} onChanged={onChanged} /> : null}
+      <FlowSessionButton card={card} onOpenSession={onOpenSession} />
+    </div>
     </article>
   );
 });
+
+/** What the popover knows about the block reason: still reading, read (null: none recorded), or the read failed. */
+type Reason = { status: "loading" } | { status: "ok"; text: string | null } | { status: "error" };
+
+/**
+ * The Blocked badge as a button: it opens a small popover with the block reason and the one way out, Unblock,
+ * run by the same action runner as the detail panel (one action at a time per flow). The board stays a read-only projection otherwise.
+ */
+function BlockedBadge({ cwd, card, onChanged }: { cwd: string; card: FlowCard; onChanged: () => void }) {
+  const { run, busy } = useFlowAction(cwd, card.dir, card.id, onChanged);
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<Reason>({ status: "loading" });
+  const alive = useRef(true);
+  const generation = useRef(0);
+  useEffect(() => () => { alive.current = false; }, []);
+
+  const close = () => { generation.current++; setOpen(false); };
+  const toggle = () => {
+    if (open) { close(); return; }
+    const request = ++generation.current;
+    setOpen(true);
+    setReason({ status: "loading" });
+    const current = () => alive.current && request === generation.current;
+    flowsGet(cwd, card.dir).then(
+      d => { if (current()) setReason({ status: "ok", text: blockReason(d.journal) }); },
+      () => { if (current()) setReason({ status: "error" }); },
+    );
+  };
+
+  const reasonText = reason.status === "loading" ? "Loading the reason…"
+    : reason.status === "error" ? "Could not read the reason. Open the flow for details."
+      : reason.text ?? "No reason recorded.";
+  // The menu's name carries the reason, so a screen reader announces it when the menu opens (focus lands on Unblock).
+  const label = reason.status === "loading" ? `Flow #${card.id} is blocked` : `Flow #${card.id} is blocked. ${reasonText}`;
+
+  return (
+    <>
+      <button type="button" ref={setAnchor} className="badge-button" aria-haspopup="menu" aria-expanded={open}
+        title="Why is this flow blocked?" onClick={event => { event.stopPropagation(); toggle(); }}>
+        <Badge tone="danger">Blocked</Badge>
+      </button>
+      {open ? (
+        <Menu anchor={anchor} label={label} width={300} onClose={close}
+          items={[
+            { kind: "header", id: "reason", label: reasonText },
+            { id: "unblock", label: "Unblock", icon: "circleCheck", description: "Return the flow to the state it was blocked from.", disabled: busy !== null,
+              onSelect: () => void run({ type: "unblock" }, "Flow unblocked") },
+          ]} />
+      ) : null}
+    </>
+  );
+}
 
 function FlowSessionButton({ card, onOpenSession }: { card: FlowCard; onOpenSession: Props["onOpenSession"] }) {
   const label = `Open flow #${card.id} in Sessions`;

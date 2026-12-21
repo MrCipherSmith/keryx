@@ -175,7 +175,7 @@
 .review-session-log li[data-kind="answer"] strong { color: var(--accent-text); }
 .review-transcript-tools { font-size: var(--fs-sm); }
 .review-transcript-tools ol { margin-block-start: var(--sp-2); border-inline-start: 1px solid var(--border); }
-.review-transcript-tools li > div { font-family: var(--font-mono, monospace); }
+.review-transcript-tools li > div { font-family: var(--mono); }
 @media (max-width: 600px) {
   .review-session-overlay .dialog-head, .review-session-overlay .dialog-body, .review-session-overlay .dialog-foot { padding-inline: var(--sp-3); }
   .review-session-overlay .desk-run-facts { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }

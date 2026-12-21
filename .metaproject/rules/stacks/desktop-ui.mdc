@@ -1,0 +1,66 @@
+---
+description: "Keryx Desktop UI rules for writers and reviewers: tokens only, one filled primary action per view, shared components, reduced motion, undo on queue removals, no equal-weight button lists. Use when adding or changing anything under apps/desktop/src."
+globs: ["apps/desktop/src/**"]
+paths: ["apps/desktop/src/**"]
+alwaysApply: false
+metadata:
+  origin: authored
+---
+
+# Keryx Desktop UI
+
+Rules for every change under `apps/desktop/src/`. The copy-verbatim snippets live in
+`apps/desktop/src/design/canon.md`: start from the snippet that matches what you are building,
+change text only, never structure. `apps/desktop/src/design/canon.dom.test.tsx` renders each
+snippet from the real components, so the page and the components cannot drift apart.
+
+## Rules
+
+1. **Tokens only.** Colour, spacing, radius, shadow and motion come from `styles/tokens.css`
+   (`var(--accent)`, `var(--sp-3)`, …). Write no raw colour literal (`#fff`, `rgb(...)`, `hsl(...)`)
+   in CSS or TSX. A literal that must stay (a third-party palette, a syntax theme) carries
+   `/* token-ok: <reason> */` on the same line, and the reason says why no token fits.
+   `apps/desktop/src/styles/tokens.test.ts` fails on a literal that has neither a pragma on its
+   line nor an allowlisted file; it accepts any text after `token-ok:`, so the reason is yours to
+   write and a reviewer's to check.
+2. **One filled primary action per view.** A view, dialog or card has at most one
+   `<Button variant="primary">`: the step the user is most likely to take next, or none when no
+   step waits on the user. Everything else
+   beside it is a default or `ghost` button; a destructive action is `variant="danger"`. The flow
+   detail panel (`flows/FlowDetail.tsx`, the `primary` entry of `stateActions` in `flows/model.ts`)
+   is the pattern: the model marks one action primary, the view renders that one filled and the
+   rest as plain buttons or in a menu.
+3. **Never a list of equal-weight buttons where one step is next.** Name the next step with the
+   primary button and put the alternatives in a `Menu` or behind default and `ghost` buttons.
+4. **Reuse `apps/desktop/src/components/`.** `Button` and `IconButton` (`Button.tsx`), `Menu`,
+   `Toasts` (`useToast`, with `action` for Undo), `Icon`, `Badge` and `Banner` (`Status.tsx`),
+   and `Dialog`, `Sheet`, `EmptyState`, `Spinner` (`ui.tsx`). A new component is for a need none of
+   these meets; say which one you checked. Do not spell their class names (`btn`, `badge`,
+   `inline-banner`, `menu`) on a bare element.
+5. **Reduced motion is respected.** Animation and transition durations come from the `--dur*`
+   tokens, which `tokens.css` zeroes under `prefers-reduced-motion: reduce`, and its
+   `*, *::before, *::after` floor caps every animation. Do not set a duration in a literal, and do
+   not start motion from script (`requestAnimationFrame` loops, Web Animations) without checking
+   `matchMedia("(prefers-reduced-motion: reduce)")`.
+6. **A queue removal can be undone.** Removing or moving an item out of a queue runs at once and
+   shows `toast({ level: "info", title, action: { label: "Undo", run } })`, as `IssuesBoard.tsx`
+   does. Confirm-before-delete dialogs are for removals that cannot be restored.
+
+## Review severities
+
+| Condition | Severity |
+|---|---|
+| Raw colour literal with no `token-ok` pragma | `minor` (the token guard already fails CI) |
+| `token-ok` pragma with an empty or vacuous reason | `minor` (the guard cannot see it) |
+| Two or more `variant="primary"` buttons in one view | `major`: the user cannot tell the next step |
+| A new component duplicating `components/` with no stated reason | `major` |
+| A queue removal with no Undo and no way back | `major` |
+| Duration or motion that ignores reduced motion | `major` |
+| Structure changed away from a canon snippet with no stated reason | `minor` |
+
+## Done when
+
+- The change copies a `canon.md` snippet where one fits, and every view it touches has at most one
+  filled primary action.
+- A snippet you add to `canon.md` has a case in `canon.dom.test.tsx` in the same change.
+- `cd apps/desktop && bun test src/design` and the token guard pass.

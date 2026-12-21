@@ -111,7 +111,8 @@ Usage:
   keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \\
       --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \\
       [--max-seconds 600] [--network off|full|allowlist] \\
-      [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] [--yes]
+      [--domain example.com]... [--port 443]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \\
+      [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
   keryx schedule add --digest --name <name> --every "<cadence>" \\
       --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \\
       [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
@@ -148,6 +149,21 @@ shell reaches only --domain names, through a loopback proxy keryx runs; Linux on
 model call and every granted tool already run outside the sandbox on your network.
 The allowlist restricts host AND port: 443 (CONNECT/HTTPS) and 80 (plain HTTP) by
 default, or exactly the --port list when you give one (applies to every --domain).
+
+Gate (--gate): a command keryx runs before each model turn to find work, OUTSIDE the
+sandbox, as you, from an empty directory, with no shell (--gate-arg passes each argument
+verbatim; write --gate-arg=-x for one that starts with "-"). Its program, and every file an
+argument names (/path, --flag=/path, -f/path), are pinned and signed with the schedule:
+editing or swapping them refuses the run, and so does a file that appears later at a path
+an argument names — a gate may not create or rewrite its argument files. An argument may
+not name a directory or device (/dev/null aside), a path inside this project, or a relative
+path with "..". Empty output skips the run ("skipped-no-work", no model call); each output
+line is a work item handed to the turn, and a "handled: <item>" line removes that item.
+Limits: --gate-timeout (default 600 s), 64 KB of output and 1 MB of stderr; a process the
+gate leaves behind never extends the wait. A network or credential failure (HTTP 401/403,
+ECONNREFUSED, …) starts nothing; any other failure (exit code, timeout, output cap, a
+--gate-fail-on match) starts one full run at most once per --gate-fallback-minutes
+(default 60).
 
 "add --digest" creates a GitHub and board digest instead of a free-form task. It reads open
 issues and PRs, reviews waiting for you and failed CI for each --repo (default
@@ -274,6 +290,19 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
   if (reviewRef === undefined && (budgetMinutes !== undefined || budgetTokens !== undefined || stallMinutes !== undefined)) {
     throw new Error("--budget-minutes, --budget-tokens and --stall-minutes belong to a review: add --review-pr <url>");
   }
+  const gateProgram = flag(args, "--gate");
+  if (args.includes("--gate") && gateProgram === undefined) throw new Error("--gate needs the program to run");
+  // An argument that starts with "-" must be written `--gate-arg=<arg>`: the space form would
+  // leave it in argv, where `--gate-arg --yes` would also read as this command's own --yes.
+  const dashed = args.findIndex((arg, i) => arg === "--gate-arg" && (args[i + 1] ?? "").startsWith("-"));
+  if (dashed >= 0) throw new Error(`write --gate-arg=${args[dashed + 1]} for a gate argument that starts with "-"`);
+  const gateArgs = flagValues(args, "--gate-arg");
+  const gateTimeout = numberFlag(args, "--gate-timeout");
+  const gateFallback = numberFlag(args, "--gate-fallback-minutes");
+  const gateFailOn = flagValues(args, "--gate-fail-on");
+  if (gateProgram === undefined && (gateArgs.length > 0 || gateTimeout !== undefined || gateFallback !== undefined || gateFailOn.length > 0)) {
+    throw new Error("--gate-arg, --gate-timeout, --gate-fallback-minutes and --gate-fail-on belong to a gate: add --gate <program>");
+  }
   return {
     name: flag(args, "--name")!,
     cadence: cadence!,
@@ -300,6 +329,16 @@ export function requestFromArgs(args: readonly string[]): ScheduleRequest {
     repos,
     ...(domains.length > 0 ? { domains } : {}),
     ...(ports.length > 0 ? { ports } : {}),
+    ...(gateProgram !== undefined
+      ? {
+          gate: {
+            command: [gateProgram, ...gateArgs],
+            ...(gateTimeout !== undefined ? { timeoutSeconds: gateTimeout } : {}),
+            ...(gateFallback !== undefined ? { fallbackIntervalMinutes: gateFallback } : {}),
+            ...(gateFailOn.length > 0 ? { failOn: gateFailOn } : {}),
+          },
+        }
+      : {}),
   };
 }
 

@@ -17,6 +17,7 @@ import { basename, errMessage } from "./lib/format";
 import { Dialog, overlayOpen } from "./components/ui";
 import { checkNext, openNativeSession, openNextToCheck, useNextToCheckShortcut } from "./session/nextToCheck";
 import { AppShell, PROJECT_VIEWS, projectViewForKey, isGlobalView, leaveAssistant, type View } from "./shell/AppShell";
+import { flowNeedOfClause, whatWaitsClauses, type WaitClause, type WaitTarget } from "./shell/whatWaits";
 import { CommandPalette, type PaletteItem } from "./shell/CommandPalette";
 import { openReview } from "./changes/reviewOpen";
 import { globalViewExit, navigationPaletteItems, type BoardKind, type NavigationPaletteInput } from "./shell/paletteNav";
@@ -353,6 +354,12 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const pullsReading = github.pulls.board.enabled;
   useEffect(() => { if (pullsReading) setBoardIdentity(pullsTarget); }, [pullsReading, pullsTarget]);
   const [verifiedReviewList, setVerifiedReviewList] = useState<ReviewsSnapshot | null>(null);
+  // The last read of the Reviews list failed: its (stale) count must not stand in the "what waits" line.
+  const [reviewsReadFailed, setReviewsReadFailed] = useState(false);
+  // "N reviews wait for you" asks the Reviews view for the waiting reviews; handed over once, like a focus request.
+  const [reviewsWaiting, setReviewsWaiting] = useState<number | null>(null);
+  const reviewsWaitingNonce = useRef(0);
+  const reviewsWaitingHandled = useCallback((nonce: number) => setReviewsWaiting(old => old === nonce ? null : old), []);
   const [projectSettings, setProjectSettings] = useState(false);
   const [onboardingDismissed, setOnboardingDismissed] = useState(false);
   const [linkedFlow, setLinkedFlow] = useState<{ dir: string; token: number } | null>(null);
@@ -790,6 +797,26 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   // The board's account (the Pull requests indicator is the GitHub rail button's since Stage 4).
   const pullsViewer = github.pulls.snapshot?.viewer;
   const reviewsIndicator = !reviewDisconnected && reviewsNotice?.binding === reviewViewer ? reviewsNotice?.indicator ?? null : null;
+  // What waits for the user, from the data the boards already load (no poller of its own). A source still loading or
+  // failed is null and leaves its clause out; it is never counted as zero.
+  const reviewsForLine = reviewDisconnected || localBrowsing || reviewsReadFailed ? null : verifiedReviewList?.reviews ?? null;
+  const flowsForLine = flows.refreshedAt !== null && !flows.error ? flows.cards : null;
+  const sessionsForLine = state.phase === "ready" ? waitingSessions : null;
+  const whatWaits = useMemo(() => whatWaitsClauses({ flows: flowsForLine, reviews: reviewsForLine, sessions: sessionsForLine }),
+    [flowsForLine, reviewsForLine, sessionsForLine]);
+  // Each clause opens its filtered view: Reviews shows the reviews that wait for the viewer, Flows the board filtered to
+  // the clause's flows; the sessions clause goes to the next waiting session, as ⌘J does.
+  const openWhatWaits = useCallback((target: WaitTarget, clause?: WaitClause) => {
+    if (target === "sessions") { void checkNext(nextToCheckAct); return; }
+    if (target === "reviews") {
+      setReviewsWaiting(++reviewsWaitingNonce.current);
+      go("reviews");
+      return;
+    }
+    const need = clause ? flowNeedOfClause(clause) : "";
+    setFlowFilters(old => ({ query: "", owner: "", need, needRequest: (old.needRequest ?? 0) + 1 }));
+    go("flows");
+  }, [go, nextToCheckAct]);
   const sessionModel = modelOption(state.configOptions);
   const reviewModels = useMemo(() => modelChoices(sessionModel).flatMap(option => {
     const provider = providerOf(option);
@@ -1066,7 +1093,7 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
   const reviewsList = (
     <ReviewsView key={reviewViewer ?? "active-gh"} expectedViewer={reviewViewer} active={workView === "reviews"} cwd={cwd}
       focus={reviewsFocus} onFocusHandled={reviewsFocusHandled} reloadSignal={github.watcher.polls}
-      rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} flows={flows.cards} reviewModels={reviewModels}
+      rulesTarget={boardIdentity} onIndicatorChange={updateReviewsNotice} onVerifiedList={setVerifiedReviewList} onReadFailed={setReviewsReadFailed} waitingFocus={reviewsWaiting} onWaitingHandled={reviewsWaitingHandled} flows={flows.cards} reviewModels={reviewModels}
       onChoosePullRequest={choosePullRequest(githubConnected)} pullRequestsUnavailable={noPullRequests} onCheckReviewRouting={checkReviewRouting}
       sessionMarks={s.marks} onResumeReview={resumeInterruptedReview} onStopSessionReview={stopSessionReview} onRestartReview={restartReviewFromReviews} runCommand={boardReviewRun} onOpenOriginSession={openOriginReviewSession} onOpenReviewSession={openReviewWorkspace} onFixFindings={fixFindingsFromReviews} onDiagnose={diagnoseReview} onOpenFlow={openFlow} />
   );
@@ -1102,6 +1129,8 @@ function ProjectWindow({ identity, cwd, config, removedProjects, recentProjects,
       status={status}
       flowsActive={flowsActive}
       reviewsIndicator={reviewsIndicator}
+      whatWaits={whatWaits}
+      onWhatWaits={openWhatWaits}
       github={githubGroup}
       projects={projects.filter(project => !removedProjects?.includes(project))}
       activity={activity}

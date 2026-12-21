@@ -52,7 +52,7 @@ project-specific guide was found.
 - Prefer the repository's styling system consistently (Tailwind, CSS modules, design tokens, or
   the established local framework).
 - Avoid inline `style` except for genuinely dynamic positioning or third-party integration seams.
-- Theme colors and spacing come from local tokens, not ad hoc literals.
+- Theme colors and spacing come from local tokens, not ad hoc literals. Apply any project stack rule whose globs match the changed files, with its review severities.
 - Use the established UI kit and wrapper layer; do not bypass shared wrappers without a reason.
 - Reuse existing icons/assets before adding new ones.
 

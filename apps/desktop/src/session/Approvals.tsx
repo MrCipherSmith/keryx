@@ -463,10 +463,15 @@ function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 
   // Free text only when keryx allows it; an older keryx without the extras and no options still needs a field.
   const allowFree = meta?.allowFreeform === true || (meta === undefined && options.length === 0);
   const irreversible = meta?.irreversible === true;
-  // An irreversible question pre-checks nothing: one stray Enter must not pick an answer.
-  const [picked, setPicked] = useState<string[]>(() =>
-    !irreversible && recommended && options.some((o) => o.label === recommended) ? [recommended] : [],
-  );
+  // An option starts checked when the journal's arm names it (`_meta.keryx.preselected` is its label); `null` means the arm
+  // preselects nothing; absent (no journal, an older keryx) falls back to the recommended option, as the TUI does. An
+  // irreversible question pre-checks nothing, and a label that is no option is ignored.
+  const flag = meta?.preselected;
+  const named = typeof flag === "string" ? flag : flag === undefined ? recommended : undefined;
+  const preselected = !irreversible && options.some((o) => o.label === named) ? named : undefined;
+  const [picked, setPicked] = useState<string[]>(() => (preselected !== undefined ? [preselected] : []));
+  // Where focus lands on open: the option the arm preselected; otherwise the first one, so the recommended row gets no head start.
+  const focusIndex = Math.max(0, options.findIndex((o) => o.label === preselected));
   const [free, setFree] = useState("");
 
   // The raw label is the answer sent back; only what is shown is escaped.
@@ -534,7 +539,7 @@ function AskUserPicker({ pending, onAnswer, onSendToTelegram, modal, queued = 0 
                   name={`ask-${pending.id}`}
                   checked={on}
                   onChange={() => toggle(o.label)}
-                  data-autofocus={(recommended ? o.label === recommended : i === 0) ? true : undefined}
+                  data-autofocus={i === focusIndex ? true : undefined}
                 />
                 <span>
                   <span className="choice-label">

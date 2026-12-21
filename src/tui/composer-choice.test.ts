@@ -352,6 +352,54 @@ otuiTest("AC2: with nothing preselected Enter answers nothing; Down then Enter p
   h.destroy();
 });
 
+otuiTest("Flow 562: an own-answer menu with nothing preselected: Enter answers nothing; Down then Enter picks the first row", async () => {
+  const otui = requireOtui();
+  const h = await mountChrome(otui);
+  let settled: string | undefined;
+  const pending = showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, {
+    title: "Which way?",
+    cancelId: "none",
+    acceptDelayMs: 0,
+    ownAnswer: {},
+    options: [
+      { id: "a", label: "Alpha", description: "", recommended: true, preselected: false },
+      { id: "b", label: "Beta", description: "", preselected: false },
+    ],
+  }).then((result) => {
+    settled = result.kind === "id" ? result.id : undefined;
+    return settled;
+  });
+  await h.flush();
+  expect(h.captureCharFrame()).toContain("(Recommended) Alpha");
+  h.mockInput.pressEnter();
+  await h.flush();
+  expect(settled).toBeUndefined();
+  h.mockInput.pressArrow("down");
+  await h.flush();
+  h.mockInput.pressEnter();
+  expect(await pending).toBe("a");
+  h.destroy();
+});
+
+otuiTest("Flow 562: an own-answer menu whose recommended option the arm preselected: one Enter answers it", async () => {
+  const otui = requireOtui();
+  const h = await mountChrome(otui);
+  const pending = showComposerChoiceDetailed(otui.core, h.renderer, h.chrome.dock, {
+    title: "Which way?",
+    cancelId: "none",
+    acceptDelayMs: 0,
+    ownAnswer: {},
+    options: [
+      { id: "a", label: "Alpha", description: "", recommended: true, preselected: true },
+      { id: "b", label: "Beta", description: "", preselected: false },
+    ],
+  }).then((result) => (result.kind === "id" ? result.id : undefined));
+  await h.flush();
+  h.mockInput.pressEnter();
+  expect(await pending).toBe("a");
+  h.destroy();
+});
+
 // Flow 401: the own-answer row, the text step and the reason key (AC1, AC2, AC3).
 const OWN_OPTIONS = [
   { id: "a", label: "Option A", description: "the safe one", recommended: true },

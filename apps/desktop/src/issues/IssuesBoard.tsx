@@ -1,5 +1,6 @@
 import { Badge } from "../components/Status";
 import { Button } from "../components/Button";
+import { useToast } from "../components/Toasts";
 import { useProjectLocation } from "../project/ProjectLocation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayReason, issueKey, issueViewerKey, type IssueRef, type IssueViewer } from "../../../../src/integrations/issues-contract";
@@ -227,6 +228,22 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
     finally { activeWork.current = false; if (alive.current) setWorking(null); }
   };
   const project = snapshot?.project;
+  const toast = useToast();
+  const moveRef = useRef<(row: Row, destination: string | null) => Promise<void>>(async () => {});
+  // An Undo pressed while another move is in flight waits here and runs when that move ends; it is never dropped.
+  const queuedUndo = useRef<{ row: Row; destination: string | null } | null>(null);
+  const writable = !readOnly && !!snapshot && !!project?.canWrite && !!project.fieldId;
+  /** True when the Undo was accepted (run now or queued); false keeps the toast and says why. */
+  function undo(row: Row, destination: string | null): boolean {
+    if (!writable || !row.itemId) { setNotice("Undo is not available: this Project can no longer be changed."); return false; }
+    if (activeMove.current) {
+      queuedUndo.current = { row, destination };
+      setNotice("Undo is queued and runs when the current move finishes.");
+      return true;
+    }
+    void moveRef.current(row, destination);
+    return true;
+  }
   async function move(row: Row, destination: string | null) {
     if (readOnly || !snapshot || !project?.canWrite || !project.fieldId || !row.itemId || activeMove.current || destination === row.optionId) return;
     activeMove.current = true; setMoving(row.itemId); setNotice("");
@@ -241,6 +258,12 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
       }
       const option = project.options.find(value => value.id === result.optionId)?.name ?? "No status";
       setNotice(result.outcome === "conflict" ? "Another update changed this item to " + option + "." : "Project Status: " + option);
+      if (result.outcome !== "conflict") {
+        // Undo goes back through this same function, from the state the move produced.
+        const moved: Row = { ...row, optionId: result.optionId };
+        const previous = row.optionId ?? null;
+        toast({ level: "info", title: "Moved to " + option, body: row.issue.title, action: { label: "Undo", run: () => undo(moved, previous) } });
+      }
       setSnapshot(current => current && current.project?.id === project.id ? {
         ...current, rows: current.rows.map(r => r.itemId === result.itemId ? { ...r, optionId: result.optionId } : r),
       } : current);
@@ -249,8 +272,14 @@ function Collection({ cwd, login, source, target, prefsKey, sourceControls, clea
       const message = errMessage(cause);
       if (isAccessError(message)) accessLost(message);
       else { setNotice(message); void load(); }
-    } finally { activeMove.current = false; if (alive.current) setMoving(null); }
+    } finally {
+      activeMove.current = false; if (alive.current) setMoving(null);
+      const queued = queuedUndo.current; queuedUndo.current = null;
+      if (queued && alive.current) void moveRef.current(queued.row, queued.destination);
+    }
   }
+
+  moveRef.current = move;
 
   /** The issue's work row and actions, each with visible text on the card, the list row and the panel alike. */
   function workActions(row: Row) {
