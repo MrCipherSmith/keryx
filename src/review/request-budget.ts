@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
-import { withReasoningEffortSentOf } from "../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import { usageCounts } from "./run-usage";
 
 export const REVIEW_REQUEST_BUDGET = "KERYX_REVIEW_REQUEST_BUDGET";

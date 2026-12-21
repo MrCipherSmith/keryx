@@ -5,8 +5,9 @@
 // them: the turn-local provider `runAgentTurn` builds for its `beforeAction` boundary
 // (`commands/agent.ts`) and the one-shot classifier provider (`session/native-classifier.ts`);
 // both spread the inner provider, so they keep an own-property method and drop a prototype one.
-import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
-import type { ProviderPort } from "./types";
+// In `src/lib` because review (`review/request-budget.ts`) wraps a provider too and may not import the harness at run time.
+import type { ReasoningEffortLevel } from "./reasoning-effort";
+import type { ProviderPort } from "../harness/provider/types";
 
 /**
  * `wrapper` with `inner`'s `reasoningEffortSent`, when `inner` has one. A wrapper

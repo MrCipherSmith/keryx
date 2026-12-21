@@ -25,7 +25,7 @@ import type { PolicyProfile } from "../harness/policy/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
-import { withReasoningEffortSentOf } from "../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { createSessionRouting } from "./routing";
 import type { SessionWorkspacePort } from "./host-types";

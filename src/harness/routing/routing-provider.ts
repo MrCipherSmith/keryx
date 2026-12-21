@@ -1,5 +1,5 @@
 import type { NormalizedError, NormalizedEvent, NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort, StreamOptions } from "../provider/types";
-import { withReasoningEffortSentOf } from "../provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import type { NormalizedRoutingConfig } from "./config";
 import type { RoutingReason } from "./decision";
 import type { ModelRef } from "./model-class";
