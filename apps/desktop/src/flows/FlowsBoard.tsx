@@ -10,6 +10,7 @@ import { useToast } from "../components/Toasts";
 import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
 import { Menu } from "../components/Menu";
 import { LANES, STATUS_LABEL, blockReason, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { NeedsYou } from "./NeedsYou";
 import type { useFlows } from "./useFlows";
 
 type Flows = ReturnType<typeof useFlows>;
@@ -222,7 +223,10 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
           </Button>
         </EmptyState>
       ) : view === "board" ? (
+        <>
+        <NeedsYou cards={visible} onOpen={setOpenDir} />
         <Board cwd={cwd} onChanged={() => { if (mounted.current) void flows.refresh(); }} onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
+        </>
       ) : (
         <ListView onOpenSession={onOpenSession} cards={visible} onOpen={setOpenDir} openDir={openDir} />
       )}

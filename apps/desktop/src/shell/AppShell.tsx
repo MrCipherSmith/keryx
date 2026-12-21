@@ -17,6 +17,8 @@ import { Kbd } from "../components/ui";
 import { projectHue, projectInitials, type ProjectActivity } from "./projectRail";
 import type { LiveProject } from "../platform/projects";
 import type { ReviewsTabIndicator } from "../reviews/ReviewsView";
+import { WhatWaitsLine } from "./WhatWaitsLine";
+import type { WaitClause, WaitTarget } from "./whatWaits";
 
 /** `assistant` is global like `settings`: the operator assistant belongs to no project, so the project menu is not drawn there. */
 export type View = "session" | "flows" | "reviews" | "metaproject" | "assistant" | "settings";
@@ -80,6 +82,10 @@ interface ShellProps {
   status: { tone: "ok" | "busy" | "warn" | "danger" | "idle"; label: string; detail?: string };
   flowsActive: number;
   reviewsIndicator?: ReviewsTabIndicator;
+  /** The clauses of the "what waits for you" line (see `whatWaitsClauses`); the line is not drawn while there are none. */
+  whatWaits?: readonly WaitClause[];
+  /** A clause was pressed: show the view it leads to. */
+  onWhatWaits?: (target: WaitTarget) => void;
   /** The GitHub side-panel group, given only while GitHub is connected (§7.2); without it that group takes no room. */
   github?: SideGitHubGroup | undefined;
   /** The projects on the rail, in the user's order; `cwd` is one of them. */
@@ -192,6 +198,7 @@ export function AppShell(p: ShellProps) {
             })}
           </nav>
         )}
+        {!isGlobalView(p.view) && p.whatWaits && p.onWhatWaits ? <WhatWaitsLine clauses={p.whatWaits} onOpen={p.onWhatWaits} /> : null}
         <div className="project-content">{p.children}</div>
       </main>
       <SidePanel
