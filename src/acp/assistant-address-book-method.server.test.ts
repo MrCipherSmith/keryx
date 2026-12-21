@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ADDRESS_BOOK_ENV, refreshAddressBook } from "../assistant/address-book";
+import { ADDRESS_BOOK_ENV, addressBookPath, readAddressBook, refreshAddressBook, writeAddressBook } from "../assistant/address-book";
 import type { FeedCandidate, SessionFeedDeps } from "../assistant/session-feed";
 import { registerProject } from "../lib/project-registry";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -95,6 +95,35 @@ test(
     const result = (await ask(configDir)).result as { enabled: boolean; projects: unknown[] };
     expect(result.enabled).toBe(true);
     expect(result.projects).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "flag on, projects known but no stored book (no daemon ran): the first opening builds and stores it, with its sessions",
+  async () => {
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const { configDir, alpha } = await machine();
+    rmSync(addressBookPath(configDir));
+    const result = (await ask(configDir)).result as { projects: Record<string, unknown>[]; sessions: Record<string, unknown>[] };
+    expect(result.projects).toEqual([{ handle: "alpha", name: "alpha", path: alpha }]);
+    expect(result.sessions).toHaveLength(1);
+    expect(readAddressBook(configDir).ok).toBe(true);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "flag on, a stored book nobody refreshed: it is rebuilt before it is shown; a fresh one is shown as stored",
+  async () => {
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const { configDir, alpha } = await machine();
+    const ghost = { handle: "ghost", name: "ghost", path: "/work/ghost", sources: ["desktop" as const] };
+    const store = (refreshedAt: Date) => writeAddressBook(configDir, { schemaVersion: 1, refreshedAt: refreshedAt.toISOString(), projects: [ghost], skipped: 0, warnings: [] });
+    store(new Date(Date.now() + 1_000));
+    expect((await ask(configDir)).result?.["projects"]).toEqual([{ handle: "ghost", name: "ghost", path: "/work/ghost" }]);
+    store(new Date(Date.now() - 60 * 60_000));
+    expect((await ask(configDir)).result?.["projects"]).toEqual([{ handle: "alpha", name: "alpha", path: alpha }]);
   },
   TIMEOUT_MS,
 );

@@ -16,6 +16,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 ### Fixed
 
 - Assistant address book (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`), found in a live check: a live session is now found in every project of the book, not only in projects registered from the CLI, so `@project` relays to it instead of offering a new session; keryx's note on the mentions no longer appears in the operator's message when the chat is reopened; the new-session card names the project by its `@handle`. In the `@` popup, projects of the same name show their paths, a long request keeps its detail visible, and projects and sessions show without waiting for the requests.
+- The `@` popup no longer needs the assistant daemon: with no stored address book, or an outdated one, the chat rebuilds it when the popup opens (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`).
 
 ## [0.6.10] - 2026-12-20
 
