@@ -117,7 +117,8 @@ test("machine refusal keeps the exact original text available to its sender", as
 test.each([
   { label: "proven native nonadmission", states: ["received", "starting", "failed"], status: "machine-rejected", reason: "stale-reference" },
   { label: "unconfirmed native cessation", states: ["received", "starting"], status: "unconfirmed", reason: "recovery-required" },
-])("a not-applied receipt with $label keeps the exact message and correct status", async ({ states, status, reason }) => {
+  { label: "unconfirmed native cessation, after its deadline,", states: ["received", "starting"], status: "unconfirmed", reason: "recovery-required", late: true },
+])("a not-applied receipt with $label keeps the exact message and correct status", async ({ states, status, reason, late }) => {
   const f = hub = await fixture();
   const text = "The native host did not admit this message";
   const { session, receipt, command, read } = await submitMessage(f, text);
@@ -132,6 +133,7 @@ test.each([
   }
   expect(await read()).toMatchObject([{ operationId: receipt.operationId, status: "hub-accepted" }]);
 
+  if (late) expireDeliveredCommand(f, command.expiresAt);
   if (status === "unconfirmed") {
     const seq = session.session.sessionEventCursor + 1;
     session.peer.send("session-event", {
@@ -151,6 +153,11 @@ test.each([
   await session.peer.next("heartbeat-ack");
 
   expect(await read()).toMatchObject([{ operationId: receipt.operationId, status, text, reason }]);
+  if (status === "unconfirmed") {
+    const operation = await f.call(`${session.path}/operations/${receipt.operationId}`, { cookie: f.cookie });
+    expect(operation.status).toBe(409);
+    expect(await operation.json()).toMatchObject({ error: { code: "recovery-required", message: expect.stringContaining("not confirmed whether the message started") } });
+  }
 });
 
 async function submitQueuedMessage(f: Fixture, text: string) {

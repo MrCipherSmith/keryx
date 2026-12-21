@@ -349,7 +349,7 @@ function endRefusedRun(repo: RemoteRepository, command: StoredCommand, p: Receip
   failRejectedDelivery(repo, command, p);
 }
 /** A failed FIFO attempt is not a failure of the original queued message. */
-function observeMessageReceipt(repo: RemoteRepository, command: StoredCommand, receipt: ReceiptPayload, updatedRun?: RunRow): void {
+function observeMessageReceipt(repo: RemoteRepository, command: StoredCommand, receipt: ReceiptPayload, updatedRun?: RunRow): "unproven" | undefined {
   if (command.envelope.kind !== "start-turn" && command.envelope.kind !== "submit-message") return;
   if (receipt.status !== "rejected" && receipt.status !== "not-applied" && receipt.status !== "unknown") return;
   const operation = repo.get<OperationRecord>("remote_operation", command.operationId);
@@ -370,6 +370,7 @@ function observeMessageReceipt(repo: RemoteRepository, command: StoredCommand, r
   operation.deliveryFailure = { error: { code: reason, message: rejected
     ? "The machine refused the message before starting it" : "The machine has not confirmed whether the message started" } };
   repo.put("remote_operation", operation.id, operation);
+  return unconfirmed ? "unproven" : undefined;
 }
 
 export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, frame: FrameOf<"command-receipt"> | FrameOf<"session-command-receipt">,authorityValid?:(authority:StoredCommand["authority"],projectId:string)=>boolean): void {
@@ -383,9 +384,9 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
   if (digest !== command.envelope.commandDigest) fail(409, "payload-conflict", "Stored command integrity changed");
   const settled = frame.type === "session-command-receipt" && settledUnknownReceipt(frame.payload) && undecidedReceipt(command.receipt);
   if (command.receipt && !settled && canonicalDigest(command.receipt) !== canonicalDigest(p) && ["applied", "rejected", "not-applied"].includes((command.receipt as {status:string}).status)) fail(409, "payload-conflict", "Terminal command receipt changed");
-  observeMessageReceipt(repo, command, p);
+  const message = observeMessageReceipt(repo, command, p);
   const stillQueued = releaseQueuedAttempt(repo,command,p,authorityValid?.(command.authority,command.projectId)===true);
-  if (knownNonApplication(p) && !stillQueued) settleExpiredRefusal(repo, command, p);
+  if (knownNonApplication(p) && !stillQueued && message !== "unproven") settleExpiredRefusal(repo, command, p);
   if (knownNonApplication(p) && command.status !== "admitted" && command.status !== "applied") {
     const row = repo.get<SessionRow>("remote_session", targetSession);
     if (row?.pending?.commandId === p.commandId) {

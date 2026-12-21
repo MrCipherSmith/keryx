@@ -1,5 +1,6 @@
 import {Database} from 'bun:sqlite';
 import {expect,test} from 'bun:test';
+import {chmodSync,renameSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {bridgeHarness,gated,newFilePatch,wait,type Machine,type Session} from './bridge.test-support';
 import {MachineError} from './errors';
@@ -334,22 +335,44 @@ test('AC3 an allowed approval that never reached the machine reads as not applie
  await back(m);await wait(()=>command(id),v=>v.status==='rejected');expect(await shown(s,operationId)).toMatchObject({http:409,code:'command-expired'});
 },30_000);
 
-test('a serve crash after a start took its capacity and before it began keeps the run open for the documented steps, and those free the capacity and the session',async()=>{
- const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
- const connection=inner(m).connection as unknown as {authorization(...args:unknown[]):Promise<unknown>};let waiting=false,refuse=()=>{};
- connection.authorization=()=>new Promise((_resolve,reject)=>{waiting=true;refuse=()=>{reject(new MachineError('machine-offline'));};});
- const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cut off before it began')));await wait(async()=>waiting,v=>v);const id=(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='start-turn')!.envelope.commandId;
- // What the crash leaves: the ledger's `received` row, the reservation, and a daemon that is gone.
- const ledger=h.ledgerFile(m.state),daemon=await h.sqlite(ledger,db=>db.query<Record<string,string|number>,[]>('SELECT * FROM machine_daemons').get()!),pool=`${m.state.configDir}/hub-machines/executions.sqlite`,reservation=await h.sqlite(pool,db=>db.query<{hubId:string;runId:string;daemonId:string;nonce:string},[]>('SELECT * FROM execution_pool').get()!);expect(reservation.runId).toBe(runId!);
- away(m);refuse();await m.bridge.stop();const gone=Bun.spawn(['true']);await gone.exited;
- const db=new Database(ledger);try{db.query("UPDATE machine_commands SET phase='received',receipt=NULL WHERE id=?").run(id);db.query('INSERT OR REPLACE INTO machine_daemons(daemonId,lockNonce,pid,pgid,startedAt) VALUES(?,?,?,?,?)').run(daemon.daemonId!,daemon.lockNonce!,gone.pid,gone.pid,'gone');}finally{db.close();}
- const slots=new Database(pool);try{slots.query('INSERT INTO execution_pool VALUES(?,?,?,?)').run(reservation.hubId,reservation.runId,reservation.daemonId,reservation.nonce);}finally{slots.close();}
- const {bridge}=await m.restartBridge();await online({bridge});await Bun.sleep(200);await expire({bridge},id);away({bridge});await back({bridge});await Bun.sleep(200);
+/** Holds the machine's next command where it waits for Hub's authorization: claimed, its start marker not written. */
+function waitsForHub(m:Machine){const connection=inner(m).connection as unknown as {authorization(...args:unknown[]):Promise<unknown>};let waiting=false,end=()=>{};connection.authorization=()=>new Promise((_resolve,reject)=>{waiting=true;end=()=>{reject(new MachineError('machine-offline'));};});return {reached:()=>wait(async()=>waiting,v=>v),end:()=>{end();}};}
+/** serve dies here: its ledger and its capacity table stay exactly as they are now, and its process is gone. A new serve takes over, and `id` is past its 60 s. */
+async function dies(m:Machine,id:string,end:()=>void){
+ const files=[h.ledgerFile(m.state),`${m.state.configDir}/hub-machines/executions.sqlite`];for(const file of files){const db=new Database(file);try{db.query('VACUUM INTO ?').run(`${file}.crash`);}finally{db.close();}}
+ away(m);end();await m.bridge.stop();for(const file of files){for(const tail of ['-wal','-shm'])rmSync(`${file}${tail}`,{force:true});renameSync(`${file}.crash`,file);chmodSync(file,0o600);}
+ const gone=Bun.spawn(['true']);await gone.exited;const db=new Database(files[0]!);try{db.query("UPDATE machine_daemons SET pid=?,pgid=?,startedAt='gone'").run(gone.pid,gone.pid);}finally{db.close();}
+ const {bridge}=await m.restartBridge();await online({bridge});await Bun.sleep(200);await expire({bridge},id);away({bridge});await back({bridge});await Bun.sleep(200);return bridge;
+}
+const sentOf=async(kind:string)=>(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind===kind)!.envelope.commandId;
+const phaseOf=(m:Machine,id:string)=>h.sqlite(h.ledgerFile(m.state),db=>db.query<{phase:string},[string]>('SELECT phase FROM machine_commands WHERE id=?').get(id)?.phase);
+
+test('a serve crash after a start took its capacity and before it began keeps the run open for the documented steps, and those free the capacity and the slot',async()=>{
+ const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const hold=waitsForHub(m);
+ const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cut off before it began')));await hold.reached();const id=await sentOf('start-turn');expect(await phaseOf(m,id)).toBe('received');
+ const bridge=await dies(m,id,hold.end);
  expect(await runStates()).toEqual(['unknown']);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
  const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId:runId!}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
  const {reconciliationId,expectedRunVersion}=confirmed.value;await success(await h.post(`/hub/v2/machines/${m.state.machine.machineId}/resolve-run`,{runId,expectedRunVersion,localReconciliationId:reconciliationId,decision:'lost',reason:'The crashed daemon is gone'}));
  expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId:runId!,reconciliationId}})).toMatchObject({ok:true,value:{capacityReleased:true}});
- expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);
+ expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);expect(m.provider.requests).toHaveLength(0);
+},30_000);
+
+test('a workspace command that a serve crash cut off before it began is refused, and its capacity comes back with the slot',async()=>{
+ executed=0;const m=await h.machine({contributions:[risk],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const before=await known(),hold=waitsForHub(m);
+ const {operationId}=await success<{operationId:string}>(await settled(()=>s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}})));await hold.reached();
+ const id=(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='invoke-command'&&!before.has(c.envelope.commandId))!.envelope.commandId;expect(await phaseOf(m,id)).toBe('received');expect(await h.poolRows(m.state)).toBe(1);
+ const bridge=await dies(m,id,hold.end);
+ await free(s);expect(await wait(runStates,v=>v[0]!=='unknown')).toEqual(['rejected']);expect(await h.poolRows(m.state)).toBe(0);expect(executed).toBe(0);const said=await h.hub().call(`${s.path}/operations/${operationId}`,{cookie:h.hub().cookie});expect((await said.json() as {error:unknown}).error).toMatchObject({message:expect.stringContaining('nothing was applied')});expect(bridge.connected).toBe(true);
+},30_000);
+
+test('a cancel that a serve crash cut off before it began is refused, and the run it names keeps its capacity',async()=>{
+ const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const open=gated(m.provider);
+ const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Running')));await s.waitRun(runId!,v=>v.state==='running');await free(s);const hold=waitsForHub(m);
+ expect((await s.cancel(lease,runId!)).status).toBe(200);await hold.reached();const id=await sentOf('cancel-run');expect(await phaseOf(m,id)).toBe('received');
+ await dies(m,id,()=>{hold.end();open();});
+ // Left unanswered, its row would refuse the session's return after the operator's steps for the run.
+ expect(await phaseOf(m,id)).toBe('rejected');expect((await command(id)).status).toBe('rejected');expect(await h.poolRows(m.state)).toBe(1);expect(['unknown','running','cancelling']).toContain((await runStates())[0]!);
 },30_000);
 
 test('the refusal of a command that never arrived waits behind the events before it, so Hub accepts it on the same connection',async()=>{

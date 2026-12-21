@@ -122,7 +122,7 @@ No command clears an unknown expired-idle claim or unlocks a session left `recov
 
 ## After a serve crash
 
-When `serve` dies mid-run (for example `SIGKILL`, a power loss or an out-of-memory kill), the run's Hub record stays non-terminal and three local fences stay in place: the run's capacity reservation, the session's checkout lease and the launch tombstone in the ledger. Supervised tool processes may still be running in their own process groups. Nothing below releases any of them automatically.
+When `serve` dies mid-run (for example `SIGKILL`, a power loss or an out-of-memory kill), the run's Hub record stays non-terminal and three local fences stay in place: the run's capacity reservation, the session's checkout lease and the launch tombstone in the ledger. Supervised tool processes may still be running in their own process groups. Nothing below releases any of them automatically. One case needs no step for its run: a workspace command that `serve` had accepted but not begun. When Hub asks about it after its deadline, the new `serve` refuses it, its run ends `rejected`, and its capacity reservation is released once the crashed daemon and its processes are proven gone. The session's checkout lease stays.
 
 A crash can also land while `serve` applies a session command that starts no run: a queued message, a controller claim or renewal, a config or queue change. Hub may already show its effect (the queued item, the new controller), but the ledger never recorded the command's outcome. That command stays unresolved, and while it does, every re-host of a session on the same checkout is refused (`rehost-uncertain-local-work` in the ledger diagnostics), even after steps 1 to 4. Step 5 settles it.
 
