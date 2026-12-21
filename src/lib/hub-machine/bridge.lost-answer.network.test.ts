@@ -396,7 +396,8 @@ test('the refusal of a command that never arrived waits behind the events before
  const {id}=await loses(m,s,lease,'tasks.kill','command');await expire(m,id);
  // A slow link: the event does not fit the send buffer at first, a small answer would.
  const i=inner(m),send=i.send.bind(i);let refusals=0,full=false;i.send=f=>{if(f.type==='session-event'&&full)throw new MachineError('quota-exceeded');if(f.type==='session-command-receipt')refusals++;send(f);};
- const inbound=i.receive.bind(i);let reached=false;i.receive=async f=>{if(f.payload.commandId===id){full=true;open();await wait(()=>hostOf(m,s).inspect(),v=>v.state==='idle');reached=true;}return inbound(f);};
+ // The link fills up once the machine is online: a run that ends while the machine connects can cost it that attempt, and the next one has to get the events through.
+ const inbound=i.receive.bind(i);let reached=false;i.receive=async f=>{if(f.payload.commandId!==id)return inbound(f);void online(m).then(async()=>{full=true;open();await wait(()=>hostOf(m,s).inspect(),v=>v.state==='idle');reached=true;await inbound(f);});};
  await back(m);await wait(async()=>reached,v=>v);await Bun.sleep(300);expect(refusals).toBe(0);const epoch=await hubEpoch(m);full=false;
  await free(s);expect(refusals).toBe(1);expect(await hubEpoch(m)).toBe(epoch);expect((await command(id)).status).toBe('rejected');
 },30_000);
