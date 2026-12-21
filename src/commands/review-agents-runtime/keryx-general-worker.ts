@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { runAgentTurn, type AgentIO } from "../agent";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
-import { withReasoningEffortSentOf } from "../../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import type { ReviewAgentAdapterRequest, ReviewAgentRequestObservation, ReviewAgentSpawnInput } from "../../review/agents/types";
 import type { ExternalBridgeRequest, ExternalBridgeResponse } from "../../review/agents/external-adapter";
 

@@ -11,7 +11,7 @@ import {
 import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
-import { withReasoningEffortSentOf } from "../../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,

@@ -6,15 +6,15 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { guardUsage } from "../../commands/trigger-dispatch";
-import { observeReviewProvider } from "../../commands/shell-events";
-import { guardReviewRequests } from "../../review/request-budget";
-import { boundedProbeProvider } from "../probe/native-turn";
-import { createMeteredRoutingProvider, createRoutingExecutionProvider } from "../routing/routing-provider";
-import { observedNativeProvider } from "../../session/native-runtime";
+import { guardUsage } from "../commands/trigger-dispatch";
+import { observeReviewProvider } from "../commands/shell-events";
+import { guardReviewRequests } from "../review/request-budget";
+import { boundedProbeProvider } from "../harness/probe/native-turn";
+import { createMeteredRoutingProvider, createRoutingExecutionProvider } from "../harness/routing/routing-provider";
+import { observedNativeProvider } from "../session/native-runtime";
 import { withReasoningEffortSentOf } from "./forward-reasoning-effort";
-import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
-import type { NormalizedRequest, ProviderPort, StreamOptions } from "./types";
+import type { ReasoningEffortSupport } from "../harness/routing/reasoning-effort-support";
+import type { NormalizedRequest, ProviderPort, StreamOptions } from "../harness/provider/types";
 
 const ANSWER: ReasoningEffortSupport = { kind: "sent", level: "high", clampedFrom: "max", accepted: ["low", "high"] };
 

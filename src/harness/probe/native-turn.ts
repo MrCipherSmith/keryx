@@ -5,7 +5,7 @@ import type { ProbeTask } from "../../learning/probe-schema";
 import { builtinReadOnlyTools } from "../tool/builtin/interactive-tools";
 import { makeProvider } from "../provider/make-provider";
 import type { NormalizedMessage, ProviderPort } from "../provider/types";
-import { withReasoningEffortSentOf } from "../provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import { loadModelProfiles, profileKey } from "../routing/model-profile";
 import { createProbeGitPort } from "./git-port";
 import { executeProbe, type ProbeTurnInput, type ProbeTurnResult } from "./runner";

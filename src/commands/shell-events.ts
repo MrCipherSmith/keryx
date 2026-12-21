@@ -14,7 +14,7 @@
 import { randomUUID } from "node:crypto";
 import type { ReviewerActivityEvent } from "../harness/tool/builtin/reviewer-activity";
 import type { NormalizedUsage, ProviderPort } from "../harness/provider/types";
-import { withReasoningEffortSentOf } from "../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import type { ReviewUsageCounts } from "../review/run-usage";
 import { estimateTaskCostUsd, readTurnCostProfile } from "../harness/routing/turn-cost";
 import { providerTypeOf } from "../lib/provider-accounts";

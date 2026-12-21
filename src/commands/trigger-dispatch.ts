@@ -59,7 +59,7 @@ import { builtinReadOnlyTools, type InteractiveTool } from "../harness/tool/buil
 import { makeCommandRunner, shellExecTool, type CommandRunner } from "../harness/tool/builtin/shell-exec-tool";
 import { makeProvider } from "../harness/provider/make-provider";
 import { FakeProvider } from "../harness/provider/fake-provider";
-import { withReasoningEffortSentOf } from "../harness/provider/forward-reasoning-effort";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import type { NormalizedEvent, NormalizedMessage, NormalizedUsage, ProviderPort } from "../harness/provider/types";
 import { planUnattendedSandbox, type UnattendedSandboxInput, type UnattendedSandboxPlan } from "../harness/process/sandbox/unattended";
 import { ensureScratchParent } from "./unattended-scratch";
