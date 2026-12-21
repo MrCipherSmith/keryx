@@ -37,6 +37,7 @@ import { modelProfilesStoreStamp } from "../routing/session-capability";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
+import { storeProfileResolver } from "./reasoning-profile-resolver";
 import { GeminiProvider } from "./gemini/gemini-provider";
 import { OllamaProvider } from "./ollama/ollama-provider";
 import { OpenAiProvider } from "./openai/openai-provider";
@@ -131,7 +132,11 @@ export function makeProvider(name: string, _model: string, opts: MakeProviderOpt
           ...(forceRefresh === undefined ? {} : { forceRefresh }),
         })
       : undefined);
-    return new OpenAiCodexProvider({ fetch: opts.fetch, ...(authorize === undefined ? {} : { authorize }) });
+    return new OpenAiCodexProvider({
+      fetch: opts.fetch,
+      ...(authorize === undefined ? {} : { authorize }),
+      reasoningProfile: storeProfileResolver(name, opts.configDir),
+    });
   }
   return makeKeyedProvider(name, type, env, opts);
 }
@@ -189,14 +194,14 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new AnthropicProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "openai") {
     const apiKey = env.OPENAI_API_KEY;
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new OpenAiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "gemini") {
     // GEMINI_API_KEY preferred; GOOGLE_API_KEY as fallback when the former is
@@ -208,7 +213,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (apiKey === undefined || apiKey.length === 0) {
       return new FakeProvider([]);
     }
-    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey } });
+    return new GeminiProvider({ fetch: opts.fetch, grant: { network: true, apiKey }, reasoningProfile: storeProfileResolver(name, opts.configDir) });
   }
   if (type === "ollama") {
     return new OllamaProvider({
