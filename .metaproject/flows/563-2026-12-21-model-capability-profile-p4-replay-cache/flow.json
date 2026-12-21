@@ -1,0 +1,240 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "563",
+  "slug": "model-capability-profile-p4-replay-cache",
+  "title": "Model capability profile P4: reasoning replay and cache routing",
+  "status": "in-progress",
+  "createdAt": "2026-12-21T11:36:04.166Z",
+  "updatedAt": "2026-12-21T11:39:44.284Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:9dfcc75f1c48090253b2cd6732953c50e8c0fb4e0a5ddb02a90b841a06aa9f20",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "origin": {
+    "kind": "human-request",
+    "quote": "Не выпускай, мне нужно что бы ты доделал все по плану!",
+    "source": "chat 2026-12-21"
+  },
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "superseded by T5 and T6"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "tests are part of T5 and T6"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T5",
+      "title": "Compat engine: replay, cache key, quirks and token count from the profile",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "Native adapters clamp effort from the profile",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "Integrate, live check, docs",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T5",
+        "T6"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-21T11:36:04.166Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-21T11:39:41.645Z",
+      "event": "task-added",
+      "detail": "T5: Compat engine: replay, cache key, quirks and token count from the profile"
+    },
+    {
+      "at": "2026-12-21T11:39:42.028Z",
+      "event": "task-added",
+      "detail": "T6: Native adapters clamp effort from the profile"
+    },
+    {
+      "at": "2026-12-21T11:39:42.395Z",
+      "event": "task-added",
+      "detail": "T7: Integrate, live check, docs"
+    },
+    {
+      "at": "2026-12-21T11:39:42.769Z",
+      "event": "frozen",
+      "detail": "11 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-21T11:39:43.159Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-21T11:39:43.541Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-21T11:39:43.916Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-21T11:39:44.284Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat src/commands/providers.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/harness/routing/model-capability-curated.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/session/restored-history.test.ts src/harness/provider"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "bun test src/harness/provider/compat"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun run check:static && bunx tsc --noEmit && bun scripts/verify-native-coverage.ts --check"
+    },
+    "AC10": {
+      "kind": "judged"
+    },
+    "AC11": {
+      "kind": "judged"
+    }
+  }
+}
