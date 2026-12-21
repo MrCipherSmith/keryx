@@ -3340,6 +3340,38 @@ exactly those of a dispatched `flow-next` (see [trigger](#trigger)). The differe
   sandbox) and the granted tools. There is no `apply_patch`, web, MCP, subagents or
   `ask_user`.
 
+**Run report and notification.** Every `agent-task` turn is asked to end its final
+message with one JSON object: `{"did_work": boolean, "summary": string, "blocked": boolean,
+"block_reason"?: string, "notify"?: string}` (summary at most 500 characters, `block_reason`
+200, `notify` 400). The schema is exported as `RUN_REPORT_SCHEMA_JSON` for a runner that
+validates the final response itself (the `claude` CLI takes it inline through
+`--json-schema`; a path is refused). The run record's `agentTask.runReport` holds
+`report: "present"` with `didWork`, `blocked`, `blockReason` and `notify`, or
+`report: "absent"` when the message carries no valid report; a missing report never fails
+or changes the outcome of a run. When the report sets `notify`, or `blocked: true`, the
+dispatcher queues ONE notification through the digest delivery sink (the project's remote
+session topic, else the `Digest` service topic) when the run happens under `keryx serve`,
+which passes its own Telegram sink:
+
+- once per distinct block: the key is a sha256 of the schedule name and the normalised
+  `block_reason` (or `notify` text), and a run whose key equals the last one sent for that
+  schedule records `notification.status: "duplicate"` and sends nothing;
+- at most one notification per schedule per interval (60 minutes by default); a different
+  block inside the interval records `rate-limited` with `nextAllowedAt`;
+- the text is model-chosen, so it is stripped of control and invisible characters, scrubbed
+  with the same redaction as a granted tool's output (before it is capped), has every
+  `scheme://` defanged so it is not auto-linked, and is capped at 400 characters. The
+  recipient is always the operator's own configured sink: the report names no address;
+- a plain `keryx trigger run` has no hub. When Telegram is set up for the user (the same
+  remote config serve rests on), the notification is queued in the schedule's delivery queue
+  and recorded `notification.status: "queued"`; the serve ticker sends it. A queued request
+  counts as sent for the once-per-block key, so the same block is not queued twice. With no
+  Telegram target configured at all it is recorded `undelivered` and nothing else happens;
+  an undelivered request does not count as sent;
+- under `keryx serve`, the ticker also retries a queued notification of any stored
+  `agent-task` schedule on every tick (the same bounded backoff as a digest's queue). Serve
+  itself fires only digests; a schedule fired by its own OS timer queues as above.
+
 `--mode ask` (the default) makes every shell command an approval request, and an
 unattended run denies every approval request. Granted tools still run under `ask`,
 because they are read-only. `--mode trust` lets non-destructive shell commands run

@@ -12,6 +12,7 @@ import { flushDeliveries, hubSink, type DigestSink } from "../scheduler/digest-d
 import type { DigestDeps } from "../scheduler/digest-run";
 import { createDigestTicker, type DigestTicker } from "../scheduler/digest-ticker";
 import { runTriggerOnce } from "./trigger";
+import type { AgentTaskDeps } from "./trigger-agent-task";
 
 export interface ServeDigestOptions {
   /** The hub of the running serve; `undefined` while Telegram is not connected. */
@@ -41,10 +42,12 @@ export function serveDigestRoots(cwd: string = process.cwd()): string[] {
  * down, a limit hit) is already in the run record, the report and the topic, and must not make
  * serve itself exit non-zero when it is stopped later. The exit code is put back as it was.
  */
-export async function fireDigest(root: string, name: string, digest: DigestDeps): Promise<void> {
+export async function fireDigest(root: string, name: string, digest: DigestDeps, agentTask: AgentTaskDeps = {}): Promise<void> {
   const before = process.exitCode;
   try {
-    await runTriggerOnce(root, name, { digest }, { scheduleOnly: true });
+    // Flow 562: the same sink also carries an agent-task run report's notification, so a run
+    // started under serve delivers it; a run without a hub records it `undelivered`.
+    await runTriggerOnce(root, name, { digest, agentTask: { ...agentTask, ...(digest.sink !== undefined ? { notify: { ...agentTask.notify, sink: digest.sink } } : {}) } }, { scheduleOnly: true });
   } finally {
     process.exitCode = before;
   }
