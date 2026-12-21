@@ -130,6 +130,11 @@ choose **Settings → Desktop → Bundled keryx**, then retry.
 
 Select a project in the left sidebar. Its navigation is **Sessions**, **Flows**,
 **Reviews** and **Metaproject**; switching sections preserves the session draft.
+Under the section tabs, one line says what waits for you, for example "2 reviews
+wait for you · 1 flow is blocked · 1 session asks you". Select a part to open
+Reviews or Flows, or the next waiting session. The Reviews and Flows views open
+unfiltered. A part whose data is still loading or could not be read is left out
+instead of showing 0, and the line is hidden when nothing waits.
 **Settings** at the bottom of the sidebar opens app-wide preferences. While the
 project's GitHub account is connected, the **GitHub** button on the side-panel
 rail (the last group) opens compact pull request and issue lists in the panel:
@@ -869,6 +874,9 @@ follows macOS appearance and applies the palette saved for the current mode.
 
 ⌘2 opens the project's flows from `.metaproject/flows/`:
 
+- a **Needs you** list above the lanes shows the flows that wait for you:
+  blocked ones first, then ones whose next step (Freeze criteria or Start) is
+  yours. A row opens the flow; the list is hidden when nothing waits;
 - one lane per status (Initializing, Ready, In progress, Implemented,
   Completing, Done; Done is collapsed); a blocked flow stays in its lane with a
   red badge. Click the badge to see why the flow is blocked and to unblock it;
