@@ -95,6 +95,9 @@ named.
    `projects.json` and the remote session registry), and refreshes when one changed. So a new list from Desktop, a
    `keryx init` and an edit of `projects.json` reach the book within seconds. It also refreshes on
    `keryx assistant projects --refresh`, and once before answering that an `@` handle is unknown (slice 2).
+   Without a running daemon the chat does it when the `@` popup opens: if there is no readable book, or a source file
+   changed after the book was written, or the book is over 10 minutes old (two missed daemon refreshes). With no book the
+   popup waits for the rebuild. With an old one it waits at most 1 s, then shows it, and the next opening is current.
    - A new project appears at the next refresh.
    - A project whose `index.md` is gone drops out at the next refresh.
    - A folder that does not answer within 2 s keeps its last entry, marked `stale`. The probe is bounded and
@@ -205,7 +208,7 @@ named.
 - Slice 3 unit and wire tests:
   - `src/acp/assistant-address-book-method.server.test.ts`: over the wire, `_keryx/assistant/address_book` returns the
     stored book and the live sessions by id, project and source (no name) with the flag on; `{ enabled: false, ... }`
-    with it off; enabled with no projects when there is no stored book; unknown (-32601) in the shell profile.
+    with it off; a missing or old book rebuilt first; unknown (-32601) in the shell profile.
     `src/acp/assistant-profile.test.ts` lists the method among the assistant profile's extensions.
   - `apps/desktop/src/assistant/addressBook.test.ts`: reading the answer (malformed entries dropped), the sections in
     order, the filter by handle or name, a session shown with its project's handle, a request's label, the cap of eight.
@@ -226,6 +229,6 @@ named.
   - Re-checked the same day on a Desktop build with the fixes, on an unregistered project: its session in the popup and in
     `keryx assistant status`, the relay to it, the clean replay, the paths, the card's `@handle`, and a project session's long
     request in the popup, which arrived after the projects.
-  - Known gap: only the daemon and `keryx assistant projects` write the book (the chat rebuilds it when a mention is
-    unknown). With the daemon stopped and no stored book the popup shows nothing.
+  - Found in that re-check and fixed after it: with the daemon stopped and no stored book the popup showed nothing. The
+    chat now rebuilds the book itself (decision 2).
   - Not checked: a worktree or stale entry in the popup.

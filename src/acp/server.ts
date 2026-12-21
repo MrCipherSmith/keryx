@@ -211,7 +211,7 @@ import {
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
-import { addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects, type AddressBook } from "../assistant/address-book";
+import { ADDRESS_BOOK_CHAT_WAIT_MS, type AddressBook, addressBookDue, addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects } from "../assistant/address-book";
 import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionResolution } from "../assistant/mentions";
 import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
@@ -1693,10 +1693,43 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  /** The rebuild in flight for the `@` popup; opening it again joins that one. */
+  let bookRebuild: Promise<AddressBook | undefined> | undefined;
+
+  /**
+   * The book the `@` popup lists. The daemon keeps it fresh; without a running daemon this chat rebuilds it: with no
+   * readable book it waits for the rebuild, with one that is due it waits briefly and then shows what it has, so the
+   * next opening is current.
+   */
+  async function currentAddressBook(): Promise<AddressBook | undefined> {
+    const dir = addressBookDir();
+    const read = readAddressBook(dir);
+    const stored = read.ok ? read.book : undefined;
+    if (stored !== undefined && !(await addressBookDue(stored, dir))) return stored;
+    bookRebuild ??= refreshAddressBook(dir === undefined ? {} : { dir })
+      .catch((error: unknown) => {
+        options.logError(`acp: the address book could not be rebuilt: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      })
+      .finally(() => {
+        bookRebuild = undefined;
+      });
+    if (stored === undefined) return bookRebuild;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ADDRESS_BOOK_CHAT_WAIT_MS);
+    });
+    try {
+      return (await Promise.race([bookRebuild, waited])) ?? stored;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   /**
    * `_keryx/assistant/address_book` (assistant profile, ADR-0005 slice 3): what Desktop's `@` popup lists. Projects come
-   * from the stored book; sessions from the session feed by id, project and source only (a session's name is other
-   * processes' text and is not sent). With the flag off, or no book yet, the lists are empty.
+   * from the book ({@link currentAddressBook}); sessions from the session feed by id, project and source only (a session's name is other
+   * processes' text and is not sent). With the flag off the lists are empty.
    */
   async function handleAddressBook(): Promise<{
     enabled: boolean;
@@ -1704,16 +1737,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     sessions: { sessionId: string; project: string; source: string }[];
   }> {
     if (!addressBookEnabled()) return { enabled: false, projects: [], sessions: [] };
-    const read = readAddressBook(addressBookDir());
-    const projects = read.ok
-      ? read.book.projects.map((entry) => ({
-          handle: entry.handle,
-          name: entry.name,
-          path: entry.path,
-          ...(entry.worktree ? { worktree: true as const } : {}),
-          ...(entry.stale ? { stale: true as const } : {}),
-        }))
-      : [];
+    const book = await currentAddressBook();
+    const projects = (book?.projects ?? []).map((entry) => ({
+      handle: entry.handle,
+      name: entry.name,
+      path: entry.path,
+      ...(entry.worktree ? { worktree: true as const } : {}),
+      ...(entry.stale ? { stale: true as const } : {}),
+    }));
     let sessions: { sessionId: string; project: string; source: string }[] = [];
     try {
       sessions = (await liveSessionFeed()).sessions.map((row) => ({ sessionId: row.sessionId, project: row.project, source: row.source }));

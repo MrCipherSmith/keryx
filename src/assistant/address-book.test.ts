@@ -15,6 +15,7 @@ import {
   readStoredDesktopProjects,
   refreshAddressBook,
   slugHandle,
+  addressBookDue,
   startAddressBookRefresher,
   storeDesktopProjects,
   type AddressBook,
@@ -285,6 +286,25 @@ describe("refresher", () => {
       expect(stored.ok && stored.book.projects.length).toBe(2);
     } finally {
       await refresher.stop();
+    }
+  });
+});
+
+describe("addressBookDue", () => {
+  test("due when a source file changed after it was written, when two daemon refreshes were missed, or when its time is unreadable", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-ab-due-"));
+    try {
+      const at = (refreshedAt: string) => ({ schemaVersion: 1 as const, refreshedAt, projects: [], skipped: 0, warnings: [] });
+      const now = Date.now();
+      const minutesAgo = (minutes: number) => at(new Date(now - minutes * 60_000).toISOString());
+      expect(await addressBookDue(minutesAgo(9), dir, now)).toBe(false);
+      expect(await addressBookDue(minutesAgo(10), dir, now)).toBe(true);
+      expect(await addressBookDue(at("soon"), dir, now)).toBe(true);
+      storeDesktopProjects(dir, [{ path: "/a/b", name: "B" }]);
+      expect(await addressBookDue(minutesAgo(1), dir, now)).toBe(true);
+      expect(await addressBookDue(at(new Date(now + 60_000).toISOString()), dir, now)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

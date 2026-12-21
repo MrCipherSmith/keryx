@@ -42,6 +42,8 @@ export const ADDRESS_BOOK_ROOTS_TIMEOUT_MS = 5_000;
 export const ROOT_VISIT_MAX = 2_000;
 /** How deep under a root the search looks: the root itself, its children and their children. */
 export const ROOT_DEPTH = 2;
+/** How long the chat waits for a due rebuild when it already has a book to show. */
+export const ADDRESS_BOOK_CHAT_WAIT_MS = 1_000;
 /** The most projects a book holds. */
 export const ADDRESS_BOOK_MAX = 2_000;
 
@@ -548,6 +550,17 @@ export async function refreshAddressBook(options: { readonly dir?: string; reado
   const book = await discoverAddressBook({ ...options, ...(stored.ok ? { previous: stored.book } : {}) });
   writeAddressBook(options.dir, book);
   return book;
+}
+
+/**
+ * True when nobody keeps `book` fresh: a source file changed after it was written, or it missed two of the daemon's
+ * refreshes (the daemon is not running). A running daemon catches a changed file within {@link ADDRESS_BOOK_CHECK_MS}.
+ */
+export async function addressBookDue(book: AddressBook, dir?: string, now: number = Date.now()): Promise<boolean> {
+  const written = Date.parse(book.refreshedAt);
+  if (!Number.isFinite(written) || now - written >= 2 * ADDRESS_BOOK_REFRESH_MS) return true;
+  const changed = await Promise.all(watchedFiles(dir).map((file) => stat(file).then((info) => info.mtimeMs, () => 0)));
+  return changed.some((at) => at > written);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
