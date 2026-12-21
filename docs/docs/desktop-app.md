@@ -160,7 +160,12 @@ for its head commit. Follow a link to continue the conversation on GitHub.
 Use **Refresh** to read the latest data. The view identifies partial results
 and shows the time of the last successful read when an update fails.
 
-The board's columns follow the GitHub state of the pull request only. Keryx
+Moving an issue on the Issues board shows **Undo** for 10 seconds; it moves the
+issue back. The time pauses while the pointer or the focus is on the message. An
+Undo pressed while another move is running waits for it. A newer move replaces
+the Undo of the older one.
+
+The columns of the pull request board follow the GitHub state of the pull request only. Keryx
 work is shown on each card, list row and PR panel in a work row:
 
 - **Flow.** **Flow #N · stage** opens the Flow linked to the pull request.

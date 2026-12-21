@@ -13,7 +13,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
-## [0.7.0] - 2026-12-21
+## [0.7.0] - 2026-12-22
 
 CLI 0.7.0 with Keryx Desktop 0.5.0.
 
@@ -33,8 +33,8 @@ Before you update:
 ### Live check
 
 - Run by: the release agent, on the owner's request and machine (real bot, Telegram group and Keryx Desktop)
-- Build: keryx 0.7.0 and Keryx Desktop 0.5.0, both built locally from 41f8b4742 for Apple Silicon, with the default settings
-- Result: pass, all five steps. In step 2 the Telegram buttons were gone before an old one could be pressed, so that refusal was not seen. Not checked: the signed universal app, Intel Macs, installing from npm or updating from an older version, the chat in the background on this build, a GitHub Copilot login, a Grok session running past its token's expiry, and the Team Hub changes on a deployed Hub. Known and small: a new approval card can cover the last message until you scroll.
+- Build: keryx 0.7.0 and Keryx Desktop 0.5.0, both built locally from 88387e17c for Apple Silicon
+- Result: pass, all five steps. Not checked: an old Telegram button being refused (the buttons are gone before one can be pressed), the signed and x64 Desktop builds, install and upgrade from npm, a Copilot login, a Grok session past its token's expiry, the Team Hub, `keryx schedule add --gate`, the run notification in Telegram, and Undo on the Issues board. Known: a new approval or question card can cover the last message until you scroll
 
 ### Added
 
@@ -64,7 +64,7 @@ Before you update:
 - Hub: `model`, `reasoning` and routing commands can no longer be queued for the idle boundary (409); a configuration change still can. A suspended configuration change can be removed from the queue, from the panel and with `/queue remove`; suspended items now count towards the queue limit.
 - One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
 - The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same, also when the machine's name changes with the network (before, each name got a topic of its own). It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
-- The Desktop and the TUI pre-select a recommended answer only in the journal arm that preselects; elsewhere nothing is selected and one Enter answers nothing (#1692).
+- The TUI pre-selects a recommended answer only in the journal arm that preselects; in the other arms nothing is selected and one Enter answers nothing. Keryx Desktop can show the same, but its questions do not go through the recommendation journal yet: a recommended answer opens selected there, except on an irreversible question (#1692).
 
 ### Fixed
 
