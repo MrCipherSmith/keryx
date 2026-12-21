@@ -9,9 +9,9 @@
   "id": "549",
   "slug": "model-profile-p5-probe",
   "title": "Model capability profile P5: keryx model probe and operator profile fields",
-  "status": "implemented",
+  "status": "done",
   "createdAt": "2026-12-20T09:15:27.261Z",
-  "updatedAt": "2026-12-20T09:45:53.541Z",
+  "updatedAt": "2026-12-21T16:12:11.492Z",
   "source": {
     "type": "description",
     "ref": null
@@ -223,6 +223,25 @@
       "at": "2026-12-20T09:45:53.541Z",
       "event": "ac-confirmed",
       "detail": "AC6: bun run check:static exit 0; bun scripts/verify-native-coverage.ts --check exit 0 (releaseReady, 0 gaps) after the last source change (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-21T16:10:41.438Z",
+      "event": "owner-set",
+      "detail": "not set -> MrCipherSmith (the program owner agreed to be recorded as the owner)"
+    },
+    {
+      "at": "2026-12-21T16:12:00.983Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-21T16:12:11.491Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-21T16:12:11.492Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review; operator: Да"
     }
   ],
   "acKinds": {
@@ -331,6 +350,247 @@
       },
       "criterion": "AC6",
       "acChecksum": "sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081"
+    },
+    {
+      "at": "2026-12-21T16:12:11.492Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081",
+      "headCommit": "792e97a96"
     }
-  ]
+  ],
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow owner set`"
+  },
+  "completionAttempts": [
+    {
+      "at": "2026-12-21T16:12:11.491Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "7 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "792e97a96 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "792e97a96 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "4 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "549-2026-12-20-model-profile-p5-probe is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1662: 0 comment(s) collected over 1 round(s) up to the PR head 13d3425904f12dfb2559643dcf51d7936e155190 (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "The journal records only a self-review",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-549",
+            "questionText": "Complete flow 549 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/549-2026-12-20-model-profile-p5-probe/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: The journal records only a self-review review:terminal-dispositions: no ingested round to read findings from; reason: The journal records only a self-review review:head-commit: no ingested round to compare against the PR head; reason: The journal records only a self-review review:verifier-stats: no ingested round to read verification stats from; reason: The journal records only a self-review Context: {\"head\":\"792e97a96\",\"acChecksum\":\"sha256:6312eea96d255f8a54381a41bc28d4340b5c04a2b2ec45d38454a446e58e4081\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1662\",\"baseBranch\":\"main\",\"mergedCommit\":\"792e97a96\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:05.684Z"
+          },
+          "at": "2026-12-21T16:12:11.491Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "792e97a96",
+    "ref": "origin/main",
+    "at": "2026-12-21T16:12:11.492Z"
+  }
 }
