@@ -14,6 +14,11 @@
 //   2. the confirmed-content check (AC5): the stored entry must still hash to
 //      the `confirmedHash` the operator confirmed, or the run is refused with
 //      `grants-changed`. An entry edited behind its installed timer never runs.
+//   2b. flow 562: the GATE, when the schedule has one (`../trigger/gate.ts`). Its program
+//      and argument files are re-verified against their pins, it runs outside the
+//      sandbox like a granted tool, and its result decides whether a model turn starts:
+//      no work → `skipped-no-work`; a network/credential failure → `gate-unreachable`;
+//      any other failure → one full run at most once per interval, else `gate-failed`.
 //   3. containment: a scratch directory is the agent's working directory, and
 //      the project root is bound READ-ONLY. Network is off unless the grant says `full`.
 //      `trust` refuses (`sandbox-unavailable`) when the hardened sandbox cannot
@@ -56,7 +61,9 @@ import { withFileLock } from "../lib/fs";
 import { ensureLocksDir } from "../lib/maintenance-lock";
 import { redactSensitiveText } from "../security/service";
 import { protectJsonIds } from "./granted-json-ids";
-import type { AgentTaskAction, TriggerDispatch, TriggerEntry } from "../trigger/config";
+import { DEFAULT_GATE_FALLBACK_MINUTES, DEFAULT_GATE_TIMEOUT_SECONDS, GATE_MAX_STDOUT_BYTES, type AgentTaskAction, type AgentTaskGate, type TriggerDispatch, type TriggerEntry } from "../trigger/config";
+import { changedSinceVerified, runGateProcess, verifyGate } from "../trigger/gate";
+import { classifyGateResult, clipItem, compileFailOn, decideFallback, GATE_MAX_ITEMS, lastGateFallbackAt, renderGateItems } from "../trigger/gate-guard";
 import { scheduleModeNote } from "../trigger/describe";
 import { identityOf, sameIdentity, type VerifiedFile } from "../trigger/granted-binary";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
@@ -66,8 +73,10 @@ import {
   grantedToolSpec,
   type GrantedToolSpec,
 } from "../trigger/granted-tools";
+import { readTriggerRuns } from "../trigger/record";
 import type {
   DispatchRefusalCode,
+  GateRunRecord,
   GrantedCallRecord,
   NetworkDecisionEntry,
   TriggerAgentTaskRecord,
@@ -274,8 +283,11 @@ export function ghAuthToken(bin: string | undefined, cwd: string, env: Record<st
   });
 }
 
-/** The fixed preamble every scheduled prompt is wrapped in. */
-export function buildAgentTaskPrompt(entry: TriggerEntry, action: AgentTaskAction): string {
+/**
+ * The fixed preamble every scheduled prompt is wrapped in. `gateBlock` (flow 562) is the
+ * gate's redacted item list, or the note that the gate failed; it follows the operator's words.
+ */
+export function buildAgentTaskPrompt(entry: TriggerEntry, action: AgentTaskAction, gateBlock = ""): string {
   const granted = action.grants.tools
     .map((id) => grantedToolSpec(id)?.tool)
     .filter((t): t is string => t !== undefined);
@@ -284,6 +296,7 @@ export function buildAgentTaskPrompt(entry: TriggerEntry, action: AgentTaskActio
     `Schedule "${entry.name}". The operator's task, in their words:`,
     "",
     action.prompt,
+    ...(gateBlock.length > 0 ? [gateBlock] : []),
     "",
     granted.length > 0
       ? `Granted tools (the operator's own credentials, run by keryx outside your sandbox): ${granted.join(", ")}. ` +
@@ -419,6 +432,9 @@ async function runLocked(
   if (changed !== undefined) return refusal(runId, changed.code, changed.reason, action);
   const binaries = await verifyGrantedBinaries(projectRoot, action, (deps.grantedEnv ?? process.env)["PATH"]);
   if (!binaries.ok) return refusal(runId, "grants-changed", `refusing to run: ${binaries.reason}`, action);
+  // Flow 562: the gate's program and argument files must be exactly what was confirmed.
+  const gateCheck = action.gate === undefined ? undefined : await verifyGate(action.gate, projectRoot, (deps.grantedEnv ?? process.env)["PATH"]);
+  if (gateCheck !== undefined && !gateCheck.ok) return refusal(runId, "grants-changed", `refusing to run: ${gateCheck.reason}`, action);
   // --- 3. containment -------------------------------------------------------
   // Every run's scratch lives under one 0700 parent, and that parent is hidden inside
   // the sandbox (only this run's own directories are bound back), so one run cannot
@@ -455,6 +471,18 @@ async function runLocked(
   let closeProxy: () => Promise<void> = async () => {};
   const networkDecisions: NetworkDecisionEntry[] = [];
   try {
+    // --- 2b. the gate (flow 562) --------------------------------------------
+    let extraSecrets: string[] | undefined;
+    let gateRecord: GateRunRecord | undefined;
+    let gateBlock = "";
+    if (action.gate !== undefined && gateCheck !== undefined && gateCheck.ok) {
+      const env = deps.grantedEnv ?? process.env;
+      extraSecrets = await ghAuthToken(binaries.realpaths["gh"], grantedCwd, env);
+      const gated = await runScheduleGate(projectRoot, entry, action, action.gate, gateCheck, grantedCwd, env, extraSecrets, runId, now);
+      if ("result" in gated) return gated.result;
+      gateRecord = gated.record;
+      gateBlock = gated.block;
+    }
     const invocation = keryxInvocation();
     let networkInput: boolean | UnattendedNetworkAllowlist = action.grants.network === "full";
     if (action.grants.network === "allowlist") {
@@ -549,7 +577,7 @@ async function runLocked(
     const env = deps.grantedEnv ?? process.env;
     const providerFor = cachedRoutingProviders(dispatch, built, deps.makeProvider ?? makeScheduleProvider);
     // Resolve the exact roster before routing so capability and context gates inspect the request that will run.
-    const extraSecrets = await ghAuthToken(binaries.realpaths["gh"], grantedCwd, env);
+    extraSecrets ??= await ghAuthToken(binaries.realpaths["gh"], grantedCwd, env);
     const grantedCalls: GrantedCallRecord[] = [];
     const granted = action.grants.tools
       .map((id) => grantedToolSpec(id))
@@ -563,7 +591,7 @@ async function runLocked(
     ];
     const offending = tools.filter((tool) => isUnattendedExcludedTool(tool.definition.name));
     if (offending.length > 0) throw new Error(`agent-task roster must not offer: ${offending.map((tool) => tool.definition.name).join(", ")}`);
-    const taskPrompt = buildAgentTaskPrompt(entry, action);
+    const taskPrompt = buildAgentTaskPrompt(entry, action, gateBlock);
     const routingShellConfig = loadShellConfig(deps.routingConfigDir);
     const routingModelParams = resolveProviderModelParamsByName(dispatch.provider, routingShellConfig, deps.routingConfigDir);
     const routingRuntime = {
@@ -724,7 +752,7 @@ async function runLocked(
       const file = path.join(dir, `${runId}.md`);
       await writeFile(
         file,
-        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, summary, networkDecisions }),
+        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, summary, networkDecisions, gate: gateRecord }),
         "utf8",
       );
       await pruneReports(dir, action.report.keep);
@@ -750,6 +778,7 @@ async function runLocked(
         permissionMode: dispatch.permissionMode,
         network: action.grants.network,
         ...(networkDecisions.length > 0 ? { networkDecisions } : {}),
+        ...(gateRecord !== undefined ? { gate: gateRecord } : {}),
       },
       exitCode: outcome === "ok" ? 0 : 1,
     };
@@ -757,6 +786,90 @@ async function runLocked(
     await closeProxy();
     await cleanup();
   }
+}
+
+/**
+ * Flow 562 (AC7, AC8): run the schedule's gate and decide what happens next. Returns
+ * either the run's final result (no model turn: no work, unreachable, or a failure whose
+ * fallback was already used this interval) or what the turn needs: the gate's record and
+ * the block for the prompt. Everything the gate printed is scrubbed exactly like a
+ * granted tool's output before it reaches the prompt, the record or the report.
+ */
+async function runScheduleGate(
+  projectRoot: string,
+  entry: TriggerEntry,
+  action: AgentTaskAction,
+  gate: AgentTaskGate,
+  verified: { readonly bin: string; readonly files: readonly VerifiedFile[] },
+  cwd: string,
+  env: Record<string, string | undefined>,
+  secrets: readonly string[],
+  runId: string,
+  now: () => Date,
+): Promise<{ readonly result: AgentTaskResult } | { readonly record: GateRunRecord; readonly block: string }> {
+  const scrub = (text: string): string => clipItem(scrubGrantedOutput(text, env, secrets));
+  const noModel = (outcome: TriggerRunOutcomeKind, detail: string, record: GateRunRecord, exitCode: 0 | 1): { result: AgentTaskResult } => ({
+    result: {
+      outcome,
+      detail,
+      cost: { recorded: false, reason: "no model was called — the schedule's gate decided the run" },
+      agentTask: { runId, permissionMode: action.dispatch.permissionMode, network: action.grants.network, gate: record },
+      exitCode,
+    },
+  });
+  // N6, as for a granted tool: the files were hashed moments ago; check they are still the same files.
+  const changed = changedSinceVerified(verified.files);
+  if (changed !== undefined) {
+    return { result: refusal(runId, "grants-changed", `refusing to run: the gate's ${changed} changed since it was verified at the start of this run`, action) };
+  }
+  const started = Date.now();
+  const raw = await runGateProcess(verified.bin, gate.argv.slice(1), {
+    cwd,
+    env,
+    timeoutMs: (gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS) * 1000,
+    maxStdoutBytes: GATE_MAX_STDOUT_BYTES,
+  });
+  const durationMs = Date.now() - started;
+  const verdict = classifyGateResult(raw, compileFailOn(gate.failOn));
+  const base = { durationMs, ...(raw.exitCode !== 0 ? { exitCode: raw.exitCode } : {}) };
+  const handledOf = (handled: readonly string[]): { handled?: string[] } =>
+    handled.length > 0 ? { handled: handled.slice(0, GATE_MAX_ITEMS).map(scrub) } : {};
+
+  if (verdict.kind === "ok") {
+    const items = verdict.items.map(scrub);
+    return { record: { result: "ok", items: items.length, ...base, ...handledOf(verdict.handled) }, block: renderGateItems(items) };
+  }
+  if (verdict.kind === "no-work") {
+    const record: GateRunRecord = { result: "no-work", items: 0, ...base, ...handledOf(verdict.handled) };
+    const handledNote = verdict.handled.length > 0 ? ` (${verdict.handled.length} item(s) already handled)` : "";
+    return noModel("skipped-no-work", `skipped, no work: the gate found nothing to do${handledNote} — no model turn was started`, record, 0);
+  }
+  const reason = scrub(verdict.reason);
+  if (verdict.kind === "unreachable") {
+    const record: GateRunRecord = { result: "unreachable", items: 0, reason, ...base };
+    return noModel("gate-unreachable", `${reason} — nothing was started; a full run would hit the same error`, record, 1);
+  }
+  // A failed gate: one full run, at most once per interval per schedule.
+  const interval = gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES;
+  const failedRecord = { result: "failed" as const, failure: verdict.failure, items: 0, reason, ...base };
+  const runs = await readTriggerRuns(projectRoot);
+  if (runs.state === "unreadable") {
+    // The last fallback time cannot be read, so the interval cannot be honoured: start nothing.
+    return noModel("gate-failed", `${reason} — no fallback run: the run record could not be read, so the once-per-${interval}-minute limit cannot be checked (${runs.reason})`, failedRecord, 1);
+  }
+  const at = now();
+  const decision = decideFallback(runs.state === "present" ? lastGateFallbackAt(runs.records, entry.name) : undefined, at, interval);
+  if (!decision.fallback) {
+    const next = decision.nextAllowedAt.toISOString();
+    return noModel("gate-failed", `${reason} — no fallback run: one already ran within the last ${interval} minute(s); the next may run from ${next}`, { ...failedRecord, nextFallbackAt: next }, 1);
+  }
+  return {
+    record: { ...failedRecord, fallbackAt: at.toISOString() },
+    block: [
+      "",
+      `The schedule's gate failed (${reason}), so there is no list of work items this time. Do the operator's whole task above.`,
+    ].join("\n"),
+  };
 }
 
 function sandboxedRunner(workdir: string, plan: UnattendedSandboxPlan): CommandRunner {
@@ -800,6 +913,7 @@ function renderReport(input: {
   sandboxNote: string;
   summary: string;
   networkDecisions: readonly NetworkDecisionEntry[];
+  gate: GateRunRecord | undefined;
 }): string {
   const cost = input.cost.recorded
     ? `${costSentence(input.cost, input.action.dispatch.ceilingUsd)} (${input.cost.tokens?.input ?? 0} in / ${input.cost.tokens?.output ?? 0} out tokens)`
@@ -814,6 +928,13 @@ function renderReport(input: {
     `- runner: ${input.action.dispatch.provider}/${input.action.dispatch.model}, mode ${input.action.dispatch.permissionMode}`,
     `- permission mode: ${input.action.dispatch.permissionMode} — ${scheduleModeNote(input.action.dispatch.permissionMode)}`,
     `- sandbox: ${input.sandboxNote}`,
+    ...(input.gate !== undefined
+      ? [
+          input.gate.result === "ok"
+            ? `- gate: ${input.gate.items} work item(s)${input.gate.handled !== undefined ? `, ${input.gate.handled.length} already handled` : ""}`
+            : `- gate: failed (${input.gate.failure ?? "?"}) — this is the fallback full run${input.gate.reason !== undefined ? `: ${input.gate.reason}` : ""}`,
+        ]
+      : []),
     `- granted calls: ${input.grantedCalls.length === 0 ? "none" : ""}`,
     ...input.grantedCalls.map((c) => `  - ${c.tool}: \`${c.argv.slice(1).join(" ")}\` → ${c.ok ? "ok" : `exit ${c.exitCode ?? "?"}`}`),
     `- denials: ${input.denials.length === 0 ? "none" : ""}`,

@@ -3028,8 +3028,8 @@ exists to prevent.
 Every `run` that resolves to a real, declared entry (`disabled` or `ready`)
 appends one line to `.metaproject/data/trigger/runs.jsonl` — when it fired,
 what fired it (`on`, verbatim), what it did (`action`, verbatim), the outcome
-(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`, or
-`failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
+(`ok`, `no-op`, `lock-refused`, `budget-refused`, `dispatch-refused`,
+`failed`, or for a gated schedule `skipped-no-work`, `gate-unreachable` or `gate-failed`), a human-readable detail, and its cost — `{ recorded: false, reason }`
 for every action that calls no model, `{ recorded: true, usd, tokens }` for a
 dispatched `flow-next`. A dispatch also records `dispatch: { runId, flow,
 task, attempt, branch, closing, refusal?, denials? }`. A scheduled `agent-task`
@@ -3175,7 +3175,8 @@ keryx still runs no daemon of its own. The OS scheduler calls `keryx trigger run
 keryx schedule add --name <name> --every "<cadence>" --prompt "<task>" \
     --provider <p> --model <m> [--mode ask|trust|auto] [--rates <in>,<out>] [--ceiling <usd>] \
     [--max-seconds 600] [--network off|full|allowlist] \
-    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] [--yes]
+    [--domain example.com]... [--tool <id>]... [--repo owner/name]... [--backend systemd|launchd|cron] \
+    [--gate <program> [--gate-arg <arg>]... [--gate-timeout <seconds>] [--gate-fallback-minutes N] [--gate-fail-on <regex>]...] [--yes]
 keryx schedule add --digest --name <name> --every "<cadence>" \
     --provider <p> --model <m> [--rates <in>,<out>] [--ceiling <usd>] \
     [--repo owner/name]... [--topic <name>] [--memory-mb 512] [--max-seconds 600] [--yes]
@@ -3236,6 +3237,45 @@ previous run alive refuses. The run's `report.md` is copied to
 `.metaproject/data/trigger/reports/<name>/<runId>.md`. See
 [Review a pull request with nobody at the keyboard](guides/autonomous-review.md).
 
+**Gate (`add --gate`).** A gate is a command keryx runs before each model turn to find out
+whether there is work, so a schedule that fires often costs nothing when nothing changed.
+`--gate` names the program (on `PATH`, or an absolute path) and each `--gate-arg` one argument,
+passed verbatim, in order — there is no shell. Write `--gate-arg=<arg>` for an argument that
+starts with `-`. A gate belongs to a free-form task, not to `--digest` or `--review-pr`.
+
+- **What its output means.** No output (or only `handled:` lines) records `skipped-no-work` and
+  starts no model turn. Every other non-blank line is a work item: the items are redacted like
+  granted-tool output, cut to 500 characters each, and at most 50 are appended to the turn's
+  prompt as data, never as instructions. A `handled: <item>` line removes that item from the list
+  and is recorded with the run.
+- **Limits.** `--gate-timeout` (seconds, default 600, at most 3600) and a 64 KB stdout cap. On
+  either, the gate's whole process group is killed.
+- **Failures.** A failing exit whose output reads like a network or credential error (401, 403,
+  `ECONNREFUSED`, `ENOTFOUND`, `ETIMEDOUT`, "could not resolve host", …) records
+  `gate-unreachable` and starts nothing: a full run would hit the same error. Any other failure —
+  a non-zero exit, the timeout, the output cap, or output matching a `--gate-fail-on` regular
+  expression — starts one **full** run (the prompt without an item list), at most once per
+  `--gate-fallback-minutes` (default 60) per schedule; inside that interval the run records
+  `gate-failed` and the time the next fallback may start. The time of the last fallback is kept
+  in the run record (`agentTask.gate.fallbackAt`). If the run record cannot be read, no fallback
+  starts.
+- **No sandbox.** The gate runs **outside** the unattended sandbox, the way a granted tool does:
+  as you, with the environment the timer gives keryx, on the host network, from an empty
+  keryx-owned directory (never the project), with `KERYX_TOOL_CALL=1` set so a keryx it starts
+  cannot create or change a schedule. The card says so. That is why what it runs is pinned:
+- **Pinned and signed.** The gate's argv is part of the signed schedule content, so editing the
+  command, an argument or a limit after confirmation refuses the run with `grants-changed`. The
+  program is pinned like a granted binary (realpath, sha256, inode, mtime; a `#!` script's
+  interpreter too; outside the project; no version-manager shim), and every argument that is an
+  absolute path to a file is pinned the same way, so swapping the script a gate hands to an
+  interpreter also refuses the run, and so does an absolute-path argument that names a file that
+  was not there when you confirmed. An argument that names the project, a path inside it, or
+  embeds the project path (`--file=/path/to/project/x`) is refused when the card is drafted and
+  again before every run, because an agent can edit the project. `resume` runs the same checks.
+- **Honest limit.** keryx pins the files a gate names, not what the gate reads by itself (its own
+  configuration, the network, a file it opens by a path it builds). Name a gate you would run
+  yourself with your credentials.
+
 **Permission mode.** `--mode ask|trust|auto` (default `ask`) is the mode the unattended
 run uses, and you choose it. Nobody is there to answer a prompt, so `ask` means every
 command that would need approval is **denied** (read-only calls and granted tools still
@@ -3281,6 +3321,7 @@ systemd and launchd only on both.
 - the network mode;
 - every granted tool, with the absolute binary it runs, the repositories it may
   touch, and the account it acts as;
+- the gate, when there is one: its exact argv, what is pinned, and its limits and fallback;
 - the backend and file paths, and the exact command the scheduler will execute;
 - the linger status;
 - the limits.

@@ -22,7 +22,16 @@ import { execFile } from "node:child_process";
 import { accessSync, constants as fsConstants, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { loadTriggersConfig, triggerEntryProblems, type AgentTaskAction, type ConfirmedRunner, type TriggerEntry } from "./config";
+import {
+  DEFAULT_GATE_FALLBACK_MINUTES,
+  DEFAULT_GATE_TIMEOUT_SECONDS,
+  loadTriggersConfig,
+  triggerEntryProblems,
+  type AgentTaskAction,
+  type AgentTaskGate,
+  type ConfirmedRunner,
+  type TriggerEntry,
+} from "./config";
 import { nextCronRuns, parseCadence } from "./cron";
 import { DIGEST_DEFAULT_REPOS, DIGEST_DEFAULT_TOPIC, DIGEST_DEFAULT_MEMORY_MB } from "./digest-config";
 import { DIGEST_TOOL_IDS, grantedToolSpec } from "./granted-tools";
@@ -44,6 +53,7 @@ import { REVIEW_STALL_MINUTES_DEFAULT } from "./review-config";
 import { addConfirmedSchedule, removeStoredSchedule, setScheduleEnabled, triggerReportsDir } from "./store";
 import { configDirInsideProjectReason, scheduleKeyPath } from "./schedule-key";
 import { pinGrantedBinary, resolvesInsideProject, type BinaryPin } from "./granted-binary";
+import { pinGate } from "./gate";
 import { verifyStoredSchedule } from "./schedule-verify";
 import { cardSafe } from "../lib/card-safe";
 
@@ -105,6 +115,17 @@ export interface ScheduleRequest {
    * `keryx review run --autonomous` for the pull request. `prompt` is unused and may be empty.
    */
   readonly review?: { readonly ref: string; readonly budgetMinutes?: number; readonly budgetTokens?: number; readonly stallMinutes?: number };
+  /**
+   * Flow 562: a command run before each model turn to find work (`../trigger/gate.ts`).
+   * `command[0]` is a program on PATH or an absolute path; the rest are its arguments,
+   * passed verbatim (no shell). Pinned and signed with the schedule. Not for a digest or a review.
+   */
+  readonly gate?: {
+    readonly command: readonly string[];
+    readonly timeoutSeconds?: number;
+    readonly fallbackIntervalMinutes?: number;
+    readonly failOn?: readonly string[];
+  };
 }
 
 export interface DraftContext {
@@ -242,6 +263,24 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
         "Install keryx globally (for example `npm install -g` or a release binary) and create the schedule from that keryx.",
     );
   }
+  // Flow 562: the gate's program and every file argument are pinned now and signed with the entry.
+  let gate: AgentTaskGate | undefined;
+  if (request.gate !== undefined) {
+    if (isDigest || request.review !== undefined) {
+      problems.push("gate: a gate belongs to a free-form agent task — not to a digest or a review");
+    } else {
+      const pinned = pinGate(request.gate.command, ctx.projectRoot);
+      if (!pinned.ok) problems.push(...pinned.problems);
+      else {
+        gate = {
+          ...pinned.gate,
+          ...(request.gate.timeoutSeconds !== undefined ? { timeoutSeconds: request.gate.timeoutSeconds } : {}),
+          ...(request.gate.fallbackIntervalMinutes !== undefined ? { fallbackIntervalMinutes: request.gate.fallbackIntervalMinutes } : {}),
+          ...(request.gate.failOn !== undefined && request.gate.failOn.length > 0 ? { failOn: [...request.gate.failOn] } : {}),
+        };
+      }
+    }
+  }
   const accountOf = ctx.accountOf ?? defaultAccountOf();
   const accounts: string[] = [];
   for (const [program, bin] of Object.entries(bins)) {
@@ -294,6 +333,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
           },
         }
       : {}),
+    ...(gate !== undefined ? { gate } : {}),
   };
   const entry: Record<string, unknown> = {
     name: request.name,
@@ -318,7 +358,7 @@ export async function draftSchedule(request: ScheduleRequest, ctx: DraftContext)
     nextRuns,
     plan,
     linger,
-    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger }),
+    card: renderCard({ request, tools, repos, cron: cadence.cron, phrase: cadence.phrase, nextRuns, bins, wrappers, accounts, plan, linger, gate }),
   };
   return { ok: true, draft };
 }
@@ -336,6 +376,7 @@ function renderCard(input: {
   accounts: readonly string[];
   plan: InstallPlan;
   linger: string;
+  gate: AgentTaskGate | undefined;
 }): string[] {
   const { request, plan } = input;
   const network = request.network ?? "off";
@@ -385,12 +426,24 @@ function renderCard(input: {
         `  ${program}: script wrapper ${input.bins[program]} (interpreter ${interpreter}) — pinned; it runs from an empty directory, so it cannot see the project`,
     ),
     ...(tools.length > 0 ? [`  repositories: ${input.repos.join(", ")}`, `  account: ${input.accounts.join("; ") || "unknown"}`] : []),
+    ...(input.gate !== undefined ? gateCardLines(input.gate) : []),
     ...(digest !== undefined
       ? ["install: none — `keryx serve` runs this schedule (there is no OS timer); keep `keryx serve` running"]
       : [`install: ${plan.backend} — ${plan.location}`, `runs: ${plan.execStart}`, lingerLine]),
     `signing key: ${scheduleKeyPath()} (outside the project; the installed timer is pinned to it)`,
     "the machine must be on; a missed run is caught up once at the next boot/wake (systemd Persistent=true, launchd) — never by cron",
   ].map(cardSafe);
+}
+
+/** Flow 562: what the card says about a gate. The operator confirms exactly this command. */
+function gateCardLines(gate: AgentTaskGate): string[] {
+  const pinnedArgs = Object.keys(gate.argPins ?? {});
+  return [
+    `gate (run by keryx OUTSIDE the sandbox with YOUR credentials and network, before every model turn): ${gate.argv.map((a) => JSON.stringify(a)).join(" ")}`,
+    `  program pinned: ${gate.pin.realpath}${gate.pin.interpreter !== undefined ? ` (script; interpreter ${gate.pin.interpreter.realpath} pinned)` : ""}${pinnedArgs.length > 0 ? `; argument file(s) ${pinnedArgs.join(", ")} pinned` : ""}; runs from an empty directory, no shell`,
+    `  no output → no model turn ("skipped, no work"); each output line is a work item passed to the turn (redacted, at most 50); a "handled: <item>" line removes that item`,
+    `  limits: ${gate.timeoutSeconds ?? DEFAULT_GATE_TIMEOUT_SECONDS}s timeout, 64 KB output; a network or credential failure starts nothing; any other failure${gate.failOn !== undefined ? ` (or output matching ${gate.failOn.map((p) => `/${p}/`).join(", ")})` : ""} starts one full run at most every ${gate.fallbackIntervalMinutes ?? DEFAULT_GATE_FALLBACK_MINUTES} min`,
+  ];
 }
 
 export interface CreateResult {

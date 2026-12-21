@@ -93,6 +93,12 @@ export const TRIGGER_RUN_OUTCOME_KINDS = [
   "dispatch-refused",
   "reserved",
   "reservation-resolved",
+  // Flow 562 (AC7): an `agent-task` whose gate found no work — no model turn was started.
+  "skipped-no-work",
+  // Flow 562 (AC8): the gate failed on a network or credential error — nothing was started.
+  "gate-unreachable",
+  // Flow 562 (AC8): the gate failed, and its once-per-interval fallback run was already used.
+  "gate-failed",
 ] as const;
 export type TriggerRunOutcomeKind = (typeof TRIGGER_RUN_OUTCOME_KINDS)[number];
 
@@ -181,6 +187,29 @@ export interface TriggerAgentTaskRecord {
   readonly network?: "off" | "full" | "allowlist";
   /** Flow 301: every proxy allow/deny decision this run made (empty unless `network === "allowlist"`). */
   readonly networkDecisions?: readonly NetworkDecisionEntry[];
+  /** Flow 562: what the schedule's gate did, when the schedule has one. */
+  readonly gate?: GateRunRecord;
+}
+
+/** Flow 562 (AC7, AC8): one gate run, as recorded with the schedule's run. Never the items' text, except `handled`. */
+export interface GateRunRecord {
+  readonly result: "ok" | "no-work" | "failed" | "unreachable";
+  readonly failure?: "exit" | "timeout" | "output-cap" | "pattern";
+  /** Redacted, bounded reason for a failed or unreachable gate. */
+  readonly reason?: string;
+  readonly exitCode?: number | null;
+  readonly durationMs: number;
+  /** Work items passed to the turn. */
+  readonly items: number;
+  /** `handled: <item>` lines, redacted and bounded. */
+  readonly handled?: readonly string[];
+  /**
+   * Set when this run is the gate's FALLBACK full run: when it started. The newest one per
+   * schedule is the "last fallback time" the once-per-interval rule reads back.
+   */
+  readonly fallbackAt?: string;
+  /** Set when the gate failed and no fallback ran: the earliest time the next fallback may run. */
+  readonly nextFallbackAt?: string;
 }
 
 /** Flow 301 (AC7): one allowlist-proxy decision, as recorded in a run's ledger entry. */
