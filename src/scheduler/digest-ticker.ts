@@ -25,6 +25,7 @@
 import path from "node:path";
 import { loadTriggersConfig, type AgentTaskAction, type TriggerEntry } from "../trigger/config";
 import { nextCronRuns } from "../trigger/cron";
+import { readDeliveryState } from "./digest-delivery";
 import { anchorDigest, firedPath, markDigestResumed, minuteFloor, readFired, writeFired, type FiredState } from "../trigger/digest-state";
 
 // The fired-slot state lives in `trigger/digest-state.ts` (the schedule confirm/resume paths there write it);
@@ -160,6 +161,28 @@ export function createDigestTicker(deps: TickerDeps): DigestTicker {
           await deps.flush(root, entry.name);
         } catch (error) {
           deps.onNotice?.(`digest "${entry.name}" delivery failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    }
+    // Flow 562: an agent-task schedule that is not a digest can also hold queued notifications (a run
+    // report's one message). They are only retried here, never fired: its own OS timer fires it.
+    // Only a schedule that already has something waiting is flushed, so no empty queue file is made.
+    for (const rootRaw of seen) {
+      let names: string[];
+      try {
+        const digestNames = new Set(digestEntries(rootRaw).map((e) => e.name));
+        names = loadTriggersConfig(rootRaw)
+          .triggers.filter((t) => t.source === "store" && t.action.kind === "agent-task" && !digestNames.has(t.name))
+          .map((t) => t.name);
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        try {
+          if ((await readDeliveryState(rootRaw, name)).pending.length === 0) continue;
+          await deps.flush(rootRaw, name);
+        } catch (error) {
+          deps.onNotice?.(`agent-task "${name}" delivery failed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
     }

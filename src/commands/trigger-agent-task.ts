@@ -65,6 +65,18 @@ import { DEFAULT_GATE_FALLBACK_MINUTES, DEFAULT_GATE_TIMEOUT_SECONDS, GATE_MAX_S
 import { changedSinceVerified, runGateProcess, verifyGate } from "../trigger/gate";
 import { classifyGateResult, clipItem, compileFailOn, decideFallback, GATE_MAX_ITEMS, lastGateFallbackAt, renderGateItems } from "../trigger/gate-guard";
 import { scheduleModeNote } from "../trigger/describe";
+import { DIGEST_DEFAULT_TOPIC } from "../trigger/digest-config";
+import {
+  blockKeyOf,
+  decideNotification,
+  DEFAULT_NOTIFY_INTERVAL_MINUTES,
+  notificationBody,
+  parseRunReport,
+  RUN_REPORT_PROMPT,
+  sanitiseNotifyText,
+  sanitiseReport,
+} from "../trigger/run-report";
+import { enqueueDelivery, flushDeliveries, type DigestSink } from "../scheduler/digest-delivery";
 import { identityOf, sameIdentity, type VerifiedFile } from "../trigger/granted-binary";
 import { confirmedContentProblem, verifyGrantedBinaries } from "../trigger/schedule-verify";
 import {
@@ -73,12 +85,14 @@ import {
   grantedToolSpec,
   type GrantedToolSpec,
 } from "../trigger/granted-tools";
-import { readTriggerRuns } from "../trigger/record";
+import { lastNotificationSent, readTriggerRuns } from "../trigger/record";
 import type {
   DispatchRefusalCode,
   GateRunRecord,
   GrantedCallRecord,
   NetworkDecisionEntry,
+  RunNotificationRecord,
+  RunReportRecord,
   TriggerAgentTaskRecord,
   TriggerRunCost,
   TriggerRunOutcomeKind,
@@ -89,6 +103,7 @@ import { ensureTriggerDataIgnored, triggerReportsDir } from "../trigger/store";
 import { isUnattendedExcludedTool, unattendedRefusal } from "../trigger/unattended";
 import { resolveProviderModelParamsByName } from "./providers";
 import { loadShellConfig } from "../lib/shell-config";
+import { loadActiveRemoteConfig } from "../remote/channel-record";
 import {
   cachedRoutingProviders,
   resolveUnattendedRouting,
@@ -133,6 +148,22 @@ export interface AgentTaskDeps extends UnattendedRoutingDeps {
    * all of which are deliberately defensive and never throw in practice.
    */
   readonly extraTools?: readonly InteractiveTool[];
+  /**
+   * Flow 562 (AC10): where a run report's one notification goes. The sink is serve's Telegram
+   * path (`hubSink`); with none, a requested notification is recorded `undelivered` and nothing
+   * else happens. `intervalMinutes` is the per-schedule rate limit (default 60).
+   */
+  readonly notify?: {
+    readonly sink?: DigestSink;
+    readonly topic?: string;
+    readonly intervalMinutes?: number;
+    /**
+     * With no sink: is a Telegram target configured (the same check serve's own Telegram path
+     * rests on, `loadActiveRemoteConfig`)? When it is, the notification is only queued and the
+     * serve ticker sends it. Test seam; production omits it.
+     */
+    readonly targetConfigured?: () => boolean;
+  };
 }
 
 const GRANTED_TIMEOUT_MS = 30_000;
@@ -311,6 +342,7 @@ export function buildAgentTaskPrompt(entry: TriggerEntry, action: AgentTaskActio
     } and no credentials. The project is read-only.`,
     "Do not try to change the repository, push, merge, publish or change any schedule. Such calls are refused.",
     "Your FINAL message is the report the operator reads later. Make it a concise summary of what needs their attention.",
+    RUN_REPORT_PROMPT,
   ].join("\n");
 }
 
@@ -741,6 +773,15 @@ async function runLocked(
                     : undefined;
     const outcome: TriggerRunOutcomeKind = why === undefined ? "ok" : "failed";
     const summary = lastAssistantText(history);
+    const runReport = await settleRunReport(
+      projectRoot,
+      entry,
+      summary,
+      (text) => scrubGrantedOutput(text, env, extraSecrets ?? []),
+      deps.notify,
+      runId,
+      now,
+    );
 
     // --- 6. the report, written by the dispatcher (AC2) ----------------------
     let reportPath: string | undefined;
@@ -752,7 +793,7 @@ async function runLocked(
       const file = path.join(dir, `${runId}.md`);
       await writeFile(
         file,
-        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, summary, networkDecisions, gate: gateRecord }),
+        renderReport({ entry, action, runId, at: now().toISOString(), outcome, why, cost, grantedCalls, denials, sandboxNote, summary, networkDecisions, gate: gateRecord, runReport }),
         "utf8",
       );
       await pruneReports(dir, action.report.keep);
@@ -779,12 +820,93 @@ async function runLocked(
         network: action.grants.network,
         ...(networkDecisions.length > 0 ? { networkDecisions } : {}),
         ...(gateRecord !== undefined ? { gate: gateRecord } : {}),
+        runReport,
       },
       exitCode: outcome === "ok" ? 0 : 1,
     };
   } finally {
     await closeProxy();
     await cleanup();
+  }
+}
+
+/** Telegram is set up for this user: serve has a target to deliver to. */
+function defaultTargetConfigured(): boolean {
+  try {
+    return loadActiveRemoteConfig().ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Flow 562 (AC10): read the run report out of the turn's final message and, when it asks the
+ * operator to be told (`notify`, or `blocked`), queue ONE notification.
+ *
+ * What a hostile turn can and cannot do here: it chooses the report's text and nothing else. The
+ * text is stripped of control and invisible characters, run through the same scrubber as a granted
+ * tool's output, has every `scheme://` defanged, and is capped at 400 characters (a block reason
+ * at 200) before it is queued; the message around it is fixed by keryx. A schedule sends at most
+ * one notification per block (sha256 key) and one per interval, so a turn that repeats itself or
+ * varies its text cannot flood the channel, and the recipient is the operator's own configured
+ * sink: the turn names no address, topic or URL. It cannot make a run fail by its report, and a
+ * missing or malformed report is recorded `absent`.
+ */
+async function settleRunReport(
+  projectRoot: string,
+  entry: TriggerEntry,
+  finalMessage: string,
+  redact: (text: string) => string,
+  notify: AgentTaskDeps["notify"],
+  runId: string,
+  now: () => Date,
+): Promise<RunReportRecord> {
+  const report = parseRunReport(finalMessage);
+  if (report === undefined) return { report: "absent" };
+  const clean = sanitiseReport(report, redact);
+  const base: RunReportRecord = {
+    report: "present",
+    didWork: report.didWork,
+    blocked: report.blocked,
+    ...(clean.blockReason !== undefined ? { blockReason: clean.blockReason } : {}),
+    ...(clean.notify !== undefined ? { notify: clean.notify } : {}),
+  };
+  const body = notificationBody(report, clean);
+  if (body === undefined) return base;
+  const blockKey = blockKeyOf(entry.name, report, clean);
+  const done = (notification: RunNotificationRecord): RunReportRecord => ({ ...base, notification });
+  try {
+    const sink = notify?.sink;
+    if (sink === undefined && !(notify?.targetConfigured ?? defaultTargetConfigured)()) {
+      return done({ status: "undelivered", blockKey, detail: "no delivery target is configured" });
+    }
+    const runs = await readTriggerRuns(projectRoot);
+    if (runs.state === "unreadable") {
+      return done({ status: "undelivered", blockKey, detail: "the run record could not be read, so once-per-block cannot be checked" });
+    }
+    const at = now();
+    const decision = decideNotification(
+      runs.state === "present" ? lastNotificationSent(runs.records, entry.name) : undefined,
+      blockKey,
+      at,
+      notify?.intervalMinutes ?? DEFAULT_NOTIFY_INTERVAL_MINUTES,
+    );
+    if (!decision.send) {
+      return decision.reason === "duplicate"
+        ? done({ status: "duplicate", blockKey, detail: "the same block was already notified" })
+        : done({ status: "rate-limited", blockKey, nextAllowedAt: decision.nextAllowedAt.toISOString(), detail: "one notification per interval" });
+    }
+    const name = sanitiseNotifyText(entry.name, 100, redact);
+    const text = `Schedule "${name}": ${body}`;
+    await enqueueDelivery(projectRoot, entry.name, { runId, text, topic: notify?.topic ?? DIGEST_DEFAULT_TOPIC }, at);
+    // No hub in this process: the message waits in the schedule's queue and the serve ticker sends it.
+    if (sink === undefined) return done({ status: "queued", blockKey, at: at.toISOString(), detail: "queued for the serve ticker to deliver" });
+    const results = await flushDeliveries(projectRoot, entry.name, sink, now);
+    const mine = results.find((r) => r.runId === runId);
+    const status = mine === undefined ? "pending" : mine.status === "gave-up" ? "undelivered" : mine.status;
+    return done({ status, blockKey, ...(status !== "undelivered" ? { at: at.toISOString() } : {}), ...(mine !== undefined ? { detail: sanitiseNotifyText(mine.detail, 200, redact) } : {}) });
+  } catch (error) {
+    return done({ status: "undelivered", blockKey, detail: sanitiseNotifyText(error instanceof Error ? error.message : String(error), 200, redact) });
   }
 }
 
@@ -914,6 +1036,7 @@ function renderReport(input: {
   summary: string;
   networkDecisions: readonly NetworkDecisionEntry[];
   gate: GateRunRecord | undefined;
+  runReport: RunReportRecord;
 }): string {
   const cost = input.cost.recorded
     ? `${costSentence(input.cost, input.action.dispatch.ceilingUsd)} (${input.cost.tokens?.input ?? 0} in / ${input.cost.tokens?.output ?? 0} out tokens)`
@@ -935,6 +1058,12 @@ function renderReport(input: {
             : `- gate: failed (${input.gate.failure ?? "?"}) — this is the fallback full run${input.gate.reason !== undefined ? `: ${input.gate.reason}` : ""}`,
         ]
       : []),
+    `- run report: ${
+      input.runReport.report === "absent"
+        ? "absent"
+        : `did_work ${input.runReport.didWork === true ? "yes" : "no"}, blocked ${input.runReport.blocked === true ? "yes" : "no"}` +
+          `${input.runReport.notification !== undefined ? `, notification ${input.runReport.notification.status}` : ""}`
+    }`,
     `- granted calls: ${input.grantedCalls.length === 0 ? "none" : ""}`,
     ...input.grantedCalls.map((c) => `  - ${c.tool}: \`${c.argv.slice(1).join(" ")}\` → ${c.ok ? "ok" : `exit ${c.exitCode ?? "?"}`}`),
     `- denials: ${input.denials.length === 0 ? "none" : ""}`,
