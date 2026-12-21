@@ -25,6 +25,18 @@ describe("DialogQueue", () => {
     expect(q.waiting().has("b")).toBe(false);
   });
 
+  test("requestIds lists the keryx request ids behind one session's open dialogs, as strings (slice 5 catch-up)", () => {
+    const q = new DialogQueue();
+    void q.permission("a", perm("a"), "acp-agent-1");
+    void q.ask("a", ask("a"), 7);
+    void q.permission("a", perm("a"));
+    void q.permission("b", perm("b"), "acp-agent-2");
+    expect(q.requestIds("a")).toEqual(["acp-agent-1", "7"]);
+    q.dropRequest("a", "acp-agent-1");
+    expect(q.requestIds("a")).toEqual(["7"]);
+    expect(q.requestIds("none")).toEqual([]);
+  });
+
   test("a turn that ends drops its session's dialogs as cancelled, and only those", async () => {
     const q = new DialogQueue();
     const late = q.permission("a", perm("a"));

@@ -28,6 +28,8 @@ pub struct Settings {
     pub settings_version: u32,
     /// The change review's view options; absent in older files, which load the defaults.
     pub changes_review: ChangesReview,
+    /// Run the bundled `keryx assistant start` when the app opens. Off by default (ADR-0005 decision 7).
+    pub assistant_autostart: bool,
 }
 
 /// How the change review lays out a diff (spec keryx-desktop-change-review §4, R4).
@@ -143,7 +145,7 @@ fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
     }
     update(path, move |s| {
         *s = Settings { recent_projects: std::mem::take(&mut s.recent_projects), removed_projects: std::mem::take(&mut s.removed_projects),
-            changes_review: s.changes_review, settings_version: SETTINGS_VERSION, ..next }
+            changes_review: s.changes_review, assistant_autostart: s.assistant_autostart, settings_version: SETTINGS_VERSION, ..next }
     })
 }
 
@@ -151,6 +153,11 @@ fn set_settings(path: &Path, next: Settings) -> std::io::Result<Settings> {
 /// Settings form never reverts them, and changing them never re-validates the keryx choice.
 fn set_changes_review(path: &Path, review: ChangesReview) -> std::io::Result<Settings> {
     update(path, move |s| s.changes_review = review)
+}
+
+/// The launch switch is owned by `settings_set_assistant_autostart`: saving the Settings form never reverts it.
+fn set_assistant_autostart(path: &Path, on: bool) -> std::io::Result<Settings> {
+    update(path, move |s| s.assistant_autostart = on)
 }
 
 /// Run blocking settings file I/O off the main thread and the async workers.
@@ -176,6 +183,11 @@ pub async fn settings_set(app: AppHandle, settings: Settings) -> Result<Settings
 #[tauri::command]
 pub async fn settings_set_changes_review(app: AppHandle, changes_review: ChangesReview) -> Result<Settings, String> {
     settings_io(app, move |app| set_changes_review(&settings_path(app)?, changes_review).map_err(|e| e.to_string())).await
+}
+
+#[tauri::command]
+pub async fn settings_set_assistant_autostart(app: AppHandle, assistant_autostart: bool) -> Result<Settings, String> {
+    settings_io(app, move |app| set_assistant_autostart(&settings_path(app)?, assistant_autostart).map_err(|e| e.to_string())).await
 }
 
 #[tauri::command]
@@ -237,6 +249,7 @@ mod tests {
             browser_profile: crate::browser::ProfileSetting::Project,
             settings_version: SETTINGS_VERSION,
             changes_review: ChangesReview { layout: ChangesLayout::Split, wrap: true, blame: true },
+            assistant_autostart: true,
         };
         s.save(&path).unwrap();
         let raw = std::fs::read_to_string(&path).unwrap();
@@ -293,6 +306,21 @@ mod tests {
         let stored = set_changes_review(&path, ChangesReview::default()).unwrap();
         assert_eq!(stored.custom_path.as_deref(), Some("/missing/keryx"));
         assert_eq!(stored.changes_review, ChangesReview::default());
+    }
+
+    #[test]
+    fn assistant_autostart_is_off_by_default_and_the_form_never_reverts_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let form = Settings::load(&path);
+        assert!(!form.assistant_autostart, "off by default, also for files written before the setting");
+        assert!(set_assistant_autostart(&path, true).unwrap().assistant_autostart);
+        // The form was loaded while it was off: saving it keeps the stored switch.
+        let saved = set_settings(&path, Settings { keryx_source: KeryxSource::Path, ..form }).unwrap();
+        assert!(saved.assistant_autostart);
+        assert!(Settings::load(&path).assistant_autostart);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"assistantAutostart\": true"));
+        assert!(!set_assistant_autostart(&path, false).unwrap().assistant_autostart);
     }
 
     #[test]

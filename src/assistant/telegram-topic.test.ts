@@ -3,10 +3,12 @@
 // once.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { ServiceTopics } from "../remote/service-topics";
 import { BotApiError } from "../remote/types";
+import { assistantTopicsPath } from "./paths";
 import { defaultTopicName, telegramFromConfig } from "./telegram-config";
 import {
   ensureAssistantTopic,
@@ -41,10 +43,58 @@ describe("ensureAssistantTopic", () => {
     const id = await ensureAssistantTopic(api, dir, TELEGRAM);
     expect(api.topic(id)?.name).toBe("testhost assistant");
     expect(readAssistantTopicId(dir, TELEGRAM)).toBe(id);
-    // It lives in the service-topics store, under the topic's name.
-    const store = new ServiceTopics({ dir });
+    // It lives in the assistant's own store, under the topic's name; the hub's file is not touched.
+    const store = new ServiceTopics({ file: assistantTopicsPath(dir) });
     store.load();
     expect(store.get("testhost assistant", TELEGRAM.chatId)?.threadId).toBe(id);
+    expect(existsSync(path.join(dir, "remote", "service-topics.json"))).toBe(false);
+  });
+
+  describe("a topic stored in the hub's file by an older version", () => {
+    const hubStore = (): ServiceTopics => {
+      const hub = new ServiceTopics({ dir });
+      hub.load();
+      return hub;
+    };
+
+    test("is moved over once: the same thread, nothing created, the hub's other topics left", async () => {
+      const older = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "Testhost Assistant" });
+      hubStore().put({ name: "Digest", chatId: TELEGRAM.chatId, threadId: 901 });
+      hubStore().put({ name: "Testhost Assistant", chatId: TELEGRAM.chatId, threadId: older.message_thread_id });
+
+      expect(await ensureAssistantTopic(api, dir, TELEGRAM)).toBe(older.message_thread_id);
+      expect(api.callCount("createForumTopic")).toBe(1);
+      expect(hubStore().records().map((record) => record.name)).toEqual(["Digest"]);
+    });
+
+    test("is found again when the machine's name changed with the network, and a custom name is not", async () => {
+      hubStore().put({ name: "macbook.local assistant", chatId: TELEGRAM.chatId, threadId: 904 });
+      hubStore().put({ name: "macbook.lan assistant", chatId: TELEGRAM.chatId, threadId: 905 });
+      const as = (topicName: string) => ({ ...TELEGRAM, topicName });
+      expect(await ensureAssistantTopic(api, dir, as("macbook.local assistant"))).toBe(904);
+      expect(hubStore().records()).toEqual([]);
+      expect(await ensureAssistantTopic(api, dir, as("macbook.home assistant"))).toBe(905);
+      // Telegram no longer has it: the next one is used, and a topic is created only when none is left.
+      forgetAssistantTopic(dir, as("macbook.home assistant"));
+      expect(readAssistantTopicId(dir, as("macbook.home assistant"))).toBe(904);
+      expect(api.callCount("createForumTopic")).toBe(0);
+      expect(readAssistantTopicId(dir, as("Ops"))).toBeUndefined();
+    });
+
+    test("is not taken from another chat", async () => {
+      hubStore().put({ name: TELEGRAM.topicName, chatId: TELEGRAM.chatId - 1, threadId: 902 });
+      expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
+      expect(hubStore().records()).toHaveLength(1);
+    });
+
+    test("is not taken again when a running hub writes it back after the move", async () => {
+      const stale = { name: TELEGRAM.topicName, chatId: TELEGRAM.chatId, threadId: 903 };
+      hubStore().put(stale);
+      expect(readAssistantTopicId(dir, TELEGRAM)).toBe(903);
+      hubStore().put(stale);
+      forgetAssistantTopic(dir, TELEGRAM);
+      expect(readAssistantTopicId(dir, TELEGRAM)).toBeUndefined();
+    });
   });
 
   test("uses the stored topic afterwards instead of creating another", async () => {
@@ -96,7 +146,7 @@ describe("sendToAssistantTopic", () => {
     const first = await sendToAssistantTopic(context(), { text: "one" });
     // Another process points the name at a different topic between two sends.
     const other = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "moved" });
-    const store = new ServiceTopics({ dir });
+    const store = new ServiceTopics({ file: assistantTopicsPath(dir) });
     store.load();
     store.put({ name: TELEGRAM.topicName, chatId: TELEGRAM.chatId, threadId: other.message_thread_id });
 

@@ -14,6 +14,7 @@
 
 import { statSync, unlinkSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { checkDistinctBot, releaseBotIdentity } from "./bot-identity";
 import { botTokenPath, ensureRemoteDir, remoteConfigPath } from "./paths";
 import { isRenderMode, RENDER_MODE_CHOICES, type RenderMode } from "./rendering-mode";
 
@@ -318,13 +319,16 @@ export function isBotTokenShape(value: string): boolean {
 
 /**
  * Write the bot token, atomically and owner-only. The token is validated for shape
- * first and never echoed: a refusal names the expected shape, not the value.
+ * first and never echoed: a refusal names the expected shape, not the value. The bot of
+ * this machine's assistant is refused: one bot, one role (bot-identity.ts).
  */
 export function saveBotToken(token: string, dir?: string): Loaded<true> {
   const trimmed = token.trim();
   if (!TOKEN_SHAPE.test(trimmed)) {
     return { ok: false, reason: "that does not look like a bot token (expected <digits>:<secret>, as BotFather gives it)" };
   }
+  const distinct = checkDistinctBot("hub", trimmed, dir);
+  if (!distinct.ok) return distinct;
   const file = botTokenPath(dir);
   try {
     ensureRemoteDir(dir);
@@ -346,7 +350,9 @@ function removeFile(file: string): boolean {
 
 /** Erase the bot token file. True when it is gone (including when it never existed). */
 export function removeBotToken(dir?: string): boolean {
-  return removeFile(botTokenPath(dir));
+  const removed = removeFile(botTokenPath(dir));
+  if (removed) releaseBotIdentity("hub", dir);
+  return removed;
 }
 
 /** Erase the remote-control config file. True when it is gone. */

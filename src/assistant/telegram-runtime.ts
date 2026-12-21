@@ -11,10 +11,13 @@ import { unlinkSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantPidPath, assistantTelegramStatePath } from "./paths";
 
-/** Where the Telegram side of the assistant stands. `not-configured` means the assistant is idle on Telegram. */
-export type TelegramLoopState = "not-configured" | "invalid" | "lock-held" | "active" | "conflict";
+/**
+ * Where the Telegram side of the assistant stands. `not-configured` means the assistant is idle on Telegram; `same-bot`,
+ * that the remote hub on this machine already uses the bot, so it is not polled here.
+ */
+export type TelegramLoopState = "not-configured" | "invalid" | "lock-held" | "same-bot" | "active" | "conflict";
 
-export const TELEGRAM_TICK_STATES: readonly TelegramLoopState[] = ["not-configured", "invalid", "lock-held", "active", "conflict"];
+export const TELEGRAM_TICK_STATES: readonly TelegramLoopState[] = ["not-configured", "invalid", "lock-held", "same-bot", "active", "conflict"];
 
 export function processIsAlive(pid: number): boolean {
   try {

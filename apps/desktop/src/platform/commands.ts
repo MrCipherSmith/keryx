@@ -32,6 +32,8 @@ export interface Settings {
   /** The change review's view options; the host fills the defaults for older settings files.
    *  Saved only by `settingsSetChangesReview`: `settingsSet` keeps the stored value. */
   changesReview?: ChangesReviewSettings;
+  /** Run `keryx assistant start` when the app opens. Off by default; saved only by `settingsSetAssistantAutostart`. */
+  assistantAutostart?: boolean;
 }
 
 /** The change review's view options (keryx-desktop-change-review spec §4). */
@@ -90,6 +92,9 @@ export const settingsSet = (settings: Settings) => invoke<Settings>("settings_se
 /** Save the change review's view options alone; `settingsSet` keeps the stored ones. */
 export const settingsSetChangesReview = (changesReview: ChangesReviewSettings) =>
   invoke<Settings>("settings_set_changes_review", { changesReview });
+/** Save the "start the assistant when the app opens" switch alone; `settingsSet` keeps the stored one. */
+export const settingsSetAssistantAutostart = (assistantAutostart: boolean) =>
+  invoke<Settings>("settings_set_assistant_autostart", { assistantAutostart });
 export const settingsRestoreProject = (project: string) => invoke<Settings>("settings_restore_project", { project });
 export const settingsAddRecent = (project: string) => invoke<Settings>("settings_add_recent", { project });
 export interface TelegramServeStatus {

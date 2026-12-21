@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { BrandMark } from "../components/BrandMark";
 import { Button } from "../components/Button";
 import { Icon } from "../components/Icon";
@@ -23,9 +23,12 @@ interface Props extends Omit<AssistantStatusProps, "visible"> {
  * assistant: the view that opens last drives it, and a view that comes back finds the same session. Opening the view
  * again (the rail item, the palette) takes the chat back from another window; a view left open shows "Use here".
  */
-export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
+export function AssistantView({ load, pollMs, loadPending, onOpenSettings, chatHost = platformChatHost, chatOptions, visible = true, actions }: Props) {
   const chat = useAssistantChat(chatHost, chatOptions);
   const shown = useRef(visible);
+  // A request picked in the chat's `@` popup: the status panel opens its detail (`n` makes a repeat pick a change).
+  const [openRequest, setOpenRequest] = useState<{ id: string; n: number } | null>(null);
+  const showRequest = useCallback((id: string) => setOpenRequest((prev) => ({ id, n: (prev?.n ?? 0) + 1 })), []);
   const { attach, status } = chat;
   // What the chat hears (a message, a turn starting or ending) can change the sessions and requests the panel shows.
   const chatSignal = `${chat.state.items.length}:${chat.state.busy}`;
@@ -61,8 +64,9 @@ export function AssistantView({ load, pollMs, onOpenSettings, chatHost = platfor
         {actions}
       </div>
       <div className="assistant-layout">
-        <AssistantChat chat={chat} visible={visible} />
-        <AssistantStatus load={load} pollMs={pollMs} visible={visible} refreshSignal={chatSignal} onOpenSettings={onOpenSettings} />
+        <AssistantChat chat={chat} visible={visible} onOpenRequest={showRequest} {...(loadPending ? { loadPending } : {})} />
+        <AssistantStatus load={load} pollMs={pollMs} {...(loadPending ? { loadPending } : {})} visible={visible} refreshSignal={chatSignal}
+          focusRequest={openRequest} onOpenSettings={onOpenSettings} />
       </div>
       {confirming && visible ? (
         <Dialog

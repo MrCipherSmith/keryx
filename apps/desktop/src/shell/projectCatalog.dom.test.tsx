@@ -117,6 +117,9 @@ function fakeApi(project: string): AssistantSettingsApi {
     status: async () => status,
     configShow: async () => ({ schemaVersion: 1, outcome: "ok", path: "/c", source: "defaults", config: { deadlineSeconds: 120, tiers: { triage: "light", judgement: "standard" }, breaker: { consecutive: 3, flood: 20 }, telegram: { chatId: null, allowedUserIds: [], topicName: null }, chat: { provider: null, model: null } } }),
     rightsShow: async () => structuredClone(rightsWithProject(project)),
+    // AssistantSettings renders the launch toggle, which reads this setting on mount.
+    autostart: async () => false,
+    setAutostart: async (on: boolean) => on,
   } as unknown as AssistantSettingsApi;
 }
 

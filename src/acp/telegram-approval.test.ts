@@ -51,6 +51,55 @@ test("turn cancellation settles both sides closed", async () => {
   expect(s.claim({ decision: "allow", fromId: 42 })).toBe(false);
 });
 
+test("slice 5: a remote winner hands cancelDesktop the option it picked", async () => {
+  const closes: (string | undefined)[][] = [];
+  let claim!: (answer: PressedApproval) => boolean;
+  const result = raceProjectedApproval({ desktop: () => new Promise(() => {}), cancelDesktop: (by, kind, optionId) => { closes.push([by, kind, optionId]); },
+    project: (_signal, accept) => { claim = accept; return true; }, current: () => true, choices, turnSignal: new AbortController().signal, timeoutMs: 1000 });
+  expect(claim({ decision: "deny", fromId: 42 })).toBe(true);
+  expect(await result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  expect(closes).toEqual([["telegram", "answered", "reject_once"]]);
+});
+
+test("slice 5: the Desktop outcome is reported after the claim: used when it won, not used when the decision had settled", async () => {
+  const reports: [string, boolean][] = [];
+  const order: string[] = [];
+  const race = (current: () => boolean) => {
+    let resolveDesktop!: (outcome: AcpClientRequestOutcome) => void;
+    let claim!: (answer: PressedApproval) => boolean;
+    const turn = new AbortController();
+    const result = raceProjectedApproval({ desktop: () => new Promise((resolve) => { resolveDesktop = resolve; }),
+      cancelDesktop: (_by, kind) => { order.push(`cancel:${kind}`); },
+      desktopSettled: (outcome, used) => { order.push("desktop"); reports.push([outcome.kind === "result" ? JSON.stringify(outcome.result) : outcome.kind, used]); },
+      project: (_signal, accept) => { claim = accept; return true; }, current, choices, turnSignal: turn.signal, timeoutMs: 1000 });
+    return { result, resolveDesktop: (o: AcpClientRequestOutcome) => resolveDesktop(o), claim: (a: PressedApproval) => claim(a), turn };
+  };
+  const won = race(() => true);
+  won.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  expect(await won.result).toEqual({ outcome: { outcome: "selected", optionId: "reject_once" } });
+  expect(reports.at(-1)).toEqual([JSON.stringify({ outcome: { outcome: "selected", optionId: "reject_once" } }), true]);
+
+  // The turn ended by itself between the Desktop answer and the claim: the answer is not used, the call is denied, and
+  // the report comes after the decision's own close, so the record follows what the tool got.
+  let live = true;
+  const stale = race(() => live);
+  live = false;
+  order.length = 0;
+  stale.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  expect(await stale.result).toBeUndefined();
+  await Promise.resolve();
+  expect(reports.at(-1)).toEqual([JSON.stringify({ outcome: { outcome: "selected", optionId: "allow_once" } }), false]);
+  expect(order).toEqual(["cancel:cancelled", "desktop"]);
+
+  // Telegram won first: the Desktop answer that follows is reported unused.
+  const late = race(() => true);
+  expect(late.claim({ decision: "deny", fromId: 42 })).toBe(true);
+  late.resolveDesktop({ kind: "result", result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
+  await late.result;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(reports.at(-1)?.[1]).toBe(false);
+});
+
 test("deadline expires the shared decision and refuses later callbacks", async () => {
   let claim!: (answer: PressedApproval) => boolean;
   let closed = 0;

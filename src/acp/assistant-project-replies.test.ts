@@ -9,7 +9,7 @@
 //   - the follow-up's answer is mirrored to Telegram (the machine topic, with a copy in the project session's topic),
 //     the framing never is.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -34,6 +34,17 @@ import { acpProfileExtensions, KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { renderAcpPrompt } from "./prompt-content";
 import { ACP_AGENT_METHODS, ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE } from "./protocol";
 import { callsOf, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+
+// With the address book on, opening a session asks on a card first (assistant-mentions.server.test.ts). These tests are
+// about what follows the send, so the book is off here.
+const bookBefore = process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+beforeAll(() => {
+  process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = "0";
+});
+afterAll(() => {
+  if (bookBefore === undefined) delete process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+  else process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = bookBefore;
+});
 
 const TIMEOUT_MS = 60_000;
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
@@ -467,7 +478,9 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       const ask = await h.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain("was not answered within 1 s, so it was denied. A project's reply cannot keep the chat waiting longer.");
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The card closes on the registry's one update: the record expired at the wait's deadline.
+      expect(updates(h.frames, "_keryx/request").filter((u) => u["requestId"] === ask.id).map((u) => u["request"]))
+        .toMatchObject([{ kind: "permission", state: "expired", settled: { to: "expired", by: "keryx", where: "deadline" } }]);
       expect(withdrawn(h, ask.id)).toBe(true);
       const next = h.prompt(sessionId, "still there?");
       expect(((await h.waitFor((f) => f.id === next)) as { error?: unknown }).error).toBeUndefined();
@@ -499,7 +512,9 @@ describe("a follow-up turn nobody watches is bounded (A-F01, A-F02, A-F07)", () 
       const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
       await h.waitFor(() => finishedFollowUps(h) >= 1);
       expect(notesOf(h)).toContain('The question "Push the fix to main?" was not answered within 1 s, so it was declined.');
-      expect(updates(h.frames, "_keryx/telegram/decision").some((u) => u["requestId"] === ask.id && u["phase"] === "closed")).toBe(true);
+      // The card closes on the registry's one update: the record expired at the wait's deadline.
+      expect(updates(h.frames, "_keryx/request").filter((u) => u["requestId"] === ask.id).map((u) => u["request"]))
+        .toMatchObject([{ kind: "question", state: "expired", settled: { to: "expired", by: "keryx", where: "deadline" } }]);
       // The assistant chat in Desktop closes its card on ACP's own cancel, not only on the decision update.
       expect(withdrawn(h, ask.id)).toBe(true);
     } finally {

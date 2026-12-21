@@ -12,8 +12,17 @@ import { DESKTOP_ANSWERED } from "./assistant-leg";
  */
 export async function raceProjectedApproval(options: {
   desktop: () => Promise<AcpClientRequestOutcome>;
-  /** The desktop's request is closed: `settledBy` names who answered instead, absent when nobody did (`kind` says why). */
-  cancelDesktop: (settledBy: Exclude<DecisionSource, "desktop"> | undefined, kind: "answered" | "expired" | "cancelled") => void;
+  /**
+   * The desktop's request is closed: `settledBy` names who answered instead, absent when nobody did (`kind` says why);
+   * `optionId`, the option that answer picked.
+   */
+  cancelDesktop: (settledBy: Exclude<DecisionSource, "desktop"> | undefined, kind: "answered" | "expired" | "cancelled", optionId?: string) => void;
+  /**
+   * The desktop's own request ended with `outcome`; `used` says whether it is the decision's answer (its claim won).
+   * Called after the claim, so a caller that records the outcome records what the tool got: an answer that came after
+   * the decision settled (elsewhere, past its deadline, the turn gone) is not used.
+   */
+  desktopSettled?: (outcome: AcpClientRequestOutcome, used: boolean) => void;
   /** Telegram projection. Its signal aborts when the decision settles any other way. */
   project?: (signal: AbortSignal, claim: (answer: PressedApproval) => boolean) => boolean;
   /** Hub projection. Its signal aborts as soon as the decision settles, whoever settled it. */
@@ -66,7 +75,10 @@ export async function raceProjectedApproval(options: {
         projection.abort(source === "desktop" ? "shell" : source === "assistant" ? "assistant" : "cancelled");
       }
       if (outcome.kind !== "answered") options.cancelDesktop(undefined, outcome.kind);
-      else if (outcome.source !== "desktop") options.cancelDesktop(outcome.source, "answered");
+      else if (outcome.source !== "desktop") {
+        const picked = outcome.value.outcome;
+        options.cancelDesktop(outcome.source, "answered", picked.outcome === "selected" ? picked.optionId : undefined);
+      }
     },
   });
   /** The one option a remote answer may select; no other option kind is reachable remotely. */
@@ -83,7 +95,9 @@ export async function raceProjectedApproval(options: {
   }
   const desktop = options.desktop();
   void desktop.then((outcome) => {
-    if (outcome.kind !== "result" || !decision.claim("desktop", outcome.result)) decision.cancel();
+    const used = outcome.kind === "result" && decision.claim("desktop", outcome.result);
+    if (!used) decision.cancel();
+    options.desktopSettled?.(outcome, used);
   }, () => decision.cancel());
   options.project?.(projection.signal, (answer) => {
     if (!Number.isSafeInteger(answer.fromId) || (answer.fromId ?? 0) <= 0 || (answer.decision !== "allow" && answer.decision !== "deny")) return false;

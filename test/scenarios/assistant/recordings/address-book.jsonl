@@ -1,0 +1,2 @@
+[{"kind":"tool_call_start","toolCallId":"c1","toolName":"projects_list"},{"kind":"tool_call_end","toolCallId":"c1","input":"{}"},{"kind":"model_end"}]
+[{"kind":"text_delta","text":"You can write to @alpha, @one/app and @two/app."},{"kind":"model_end"}]

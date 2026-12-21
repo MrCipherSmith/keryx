@@ -52,3 +52,29 @@ test("every top-level subcommand commands/skills.ts dispatches is listed for the
   const listed = new Set(GROUP_SUBCOMMANDS.get("skills") ?? []);
   expect(dispatched.filter((name) => !listed.has(name))).toEqual([]);
 });
+
+test("every subcommand commands/assistant.ts dispatches is listed for the router", () => {
+  const source = readFileSync(path.join(SRC, "commands", "assistant.ts"), "utf8");
+  const start = source.indexOf("export async function assistantCommand(");
+  const end = source.indexOf("\n}\n", start);
+  expect(start).toBeGreaterThan(-1);
+  const dispatched = [...source.slice(start, end).matchAll(/command === "([a-z][a-z0-9-]*)"/g)].map((m) => m[1] as string);
+  expect(dispatched).toContain("audit");
+  expect(dispatched).toContain("answer");
+  const listed = new Set(GROUP_SUBCOMMANDS.get("assistant") ?? []);
+  expect(dispatched.filter((name) => !listed.has(name))).toEqual([]);
+});
+
+test("`keryx assistant audit` reaches its handler through the real router", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-assistant-route-"));
+  try {
+    const run = spawnSync(process.execPath, [path.join(SRC, "cli.ts"), "assistant", "audit", "--json"], {
+      cwd: dir,
+      encoding: "utf8",
+      env: { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, HOME: dir },
+    });
+    expect(run.stdout + run.stderr).not.toContain("Unknown command");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 60_000);

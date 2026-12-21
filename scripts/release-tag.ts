@@ -8,6 +8,9 @@
  * and the tag could not be reused. `release.yml` keeps a tag push as its only
  * trigger, so this helper is the gate in front of that push.
  *
+ * A CLI version also needs the live check (AV-1.4, `docs/release/assistant-live-check.md`) recorded in its
+ * CHANGELOG section, which `release.yml` publishes as the release notes: who ran it, on which build, the result.
+ *
  *   bun scripts/release-tag.ts 0.6.10                 # CLI tag v0.6.10
  *   bun scripts/release-tag.ts 0.6.10 --desktop 0.4.9 # plus desktop-v0.4.9
  *   bun scripts/release-tag.ts --desktop 0.4.9        # desktop only
@@ -82,6 +85,52 @@ function checkVersions(deps: ReleaseTagDeps, sha: string, opts: ReleaseTagOption
   return undefined;
 }
 
+/** The `## [version]` section of a CHANGELOG, without its heading; undefined when there is none. */
+export function changelogSection(changelog: string, version: string): string | undefined {
+  const lines = changelog.split("\n");
+  const start = lines.findIndex((line) => line.startsWith(`## [${version}]`));
+  if (start === -1) return undefined;
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((line) => line.startsWith("## ["));
+  return (end === -1 ? rest : rest.slice(0, end)).join("\n");
+}
+
+/** A field of the live-check block (`- Run by: …`) with its value; undefined when the line is missing. */
+function liveCheckField(block: string, name: string): string | undefined {
+  const match = new RegExp(`^- ${name}:[ \\t]*(.*)$`, "m").exec(block);
+  return match?.[1]?.trim();
+}
+
+/** A value still holding the template's placeholder, or nothing. */
+function unfilled(value: string | undefined): boolean {
+  return value === undefined || value === "" || /<[^>]*>/.test(value);
+}
+
+/**
+ * Assistant v2 AV-1.4: the version's CHANGELOG section (the GitHub release notes) carries the live check
+ * (`docs/release/assistant-live-check.md`) with who ran it, on which build, and the result. A failed check refuses;
+ * a skip names its reason.
+ */
+export function checkLiveCheck(changelog: string, version: string): string | undefined {
+  const where = "docs/release/assistant-live-check.md";
+  const section = changelogSection(changelog, version);
+  if (section === undefined) return `CHANGELOG.md has no section for [${version}]. Rename [Unreleased] to it on main first.`;
+  const heading = section.split("\n").findIndex((line) => line.trim() === "### Live check");
+  if (heading === -1) return `CHANGELOG.md [${version}] has no "### Live check" block. Run the checklist in ${where} and record it there.`;
+  const block = section.split("\n").slice(heading + 1).join("\n").split(/^### /m)[0]!;
+  const runBy = liveCheckField(block, "Run by");
+  const build = liveCheckField(block, "Build");
+  const result = liveCheckField(block, "Result");
+  const missing = [["Run by", runBy], ["Build", build], ["Result", result]].filter(([, value]) => unfilled(value)).map(([name]) => name);
+  if (missing.length > 0) return `The live check in CHANGELOG.md [${version}] has no ${missing.join(", ")}. Fill it in (${where}).`;
+  if (/^fail/i.test(result!)) return `The live check in CHANGELOG.md [${version}] failed: "${result}". Fix it and run the checklist again.`;
+  if (/^skipped/i.test(result!) && !/^skipped:\s*\S.{4,}/i.test(result!)) {
+    return `The live check in CHANGELOG.md [${version}] is skipped without a reason. Write "Result: skipped: <why>".`;
+  }
+  if (!/^(pass|skipped)/i.test(result!)) return `The live check result in CHANGELOG.md [${version}] must start with pass, fail or skipped: "${result}".`;
+  return undefined;
+}
+
 function latestRun(runs: WorkflowRun[]): WorkflowRun | undefined {
   return [...runs].sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? "") || b.id - a.id)[0];
 }
@@ -133,6 +182,16 @@ export function releaseTag(opts: ReleaseTagOptions, deps: ReleaseTagDeps): Relea
 
   const versionProblem = checkVersions(deps, sha, opts);
   if (versionProblem) return refuse(versionProblem);
+  if (opts.version) {
+    let changelog: string;
+    try {
+      changelog = deps.git(["show", `${sha}:CHANGELOG.md`]);
+    } catch {
+      return refuse(`CHANGELOG.md is unreadable at ${sha.slice(0, 12)}.`);
+    }
+    const liveProblem = checkLiveCheck(changelog, opts.version);
+    if (liveProblem) return refuse(liveProblem);
+  }
 
   const tags = [
     ...(opts.version ? [`v${opts.version}`] : []),

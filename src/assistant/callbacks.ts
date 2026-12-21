@@ -84,11 +84,11 @@ import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
 import { projectOfThread } from "./project-topics";
 import { sessionOfThread } from "./session-topics";
-import { ServiceTopics } from "../remote/service-topics";
+import { hubOwnsTopic } from "../remote/hub-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
-import { lateAnswerNotice, linkedClosure, linkedRecord, registryClosure } from "./registry-closure";
+import { lateAnswerNotice, linkedClosure, linkedRecord, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
 import type { RequestRecord } from "./request-registry";
 import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
@@ -139,6 +139,11 @@ export interface CallbackDeps {
   onEvent?: TelegramEventSink;
   /** Test seam: the process that turns a voice note into text (`kesha`). */
   voice?: VoiceDeps;
+  /**
+   * The assistant service owns the chat (ADR-0002): a message is queued for it even while its chat process restarts,
+   * instead of being refused as "not open in Keryx Desktop". Absent: only an open app chat takes messages.
+   */
+  chatService?: boolean;
 }
 
 export interface SweepReport {
@@ -456,6 +461,51 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     return settled;
   };
 
+  /**
+   * Presses that won the broker for a linked row whose registry record was still open (slice 5): the session may yet
+   * settle the record another way (a Desktop deny it heard first, a cancel) and leave this press unused. Each sweep
+   * reads the record until it settles or the row's deadline passes. In memory: a restart stops watching them.
+   */
+  const pressesToCheck = new Map<string, { request: AssistantRequest; record: EscalationRecord; decision: AssistantAnswer["decision"]; until: number }>();
+
+  /** Whether a settled record took this press: answered in Telegram, with the same decision when it names one. */
+  const recordTookPress = (settled: RequestRecord, decision: AssistantAnswer["decision"]): boolean => {
+    const last = settled.history.at(-1);
+    if (settled.state !== "answered" || last?.where !== "telegram") return false;
+    if (last.decision === undefined || (decision !== "allow" && decision !== "deny")) return true;
+    return last.decision === decision;
+  };
+
+  /**
+   * The linked record of a row this press answered, judged now: `superseded` (settled some other way; the card took the
+   * record's words), `open` (not settled yet), or `fine` (it took the press, or nothing links or can be read).
+   */
+  const judgePress = async (
+    request: AssistantRequest,
+    record: EscalationRecord,
+    decision: AssistantAnswer["decision"],
+  ): Promise<{ kind: "superseded"; record: RequestRecord } | { kind: "open" } | { kind: "fine" }> => {
+    if (request.registryId === undefined) return { kind: "fine" };
+    const settled = linkedRecord(request, deps.dir);
+    if (settled === undefined) return { kind: "fine" };
+    if (settled.state === "open") return { kind: "open" };
+    if (recordTookPress(settled, decision)) return { kind: "fine" };
+    const closure = registryClosure(settled);
+    if (closure === undefined) return { kind: "fine" };
+    event("press-superseded", request.id);
+    await editClosed(record, closure.label, closure.closing);
+    return { kind: "superseded", record: settled };
+  };
+
+  /** One sweep pass over `pressesToCheck`: a record settled some other way puts its words on the card. */
+  const checkPresses = async (): Promise<void> => {
+    for (const [id, press] of [...pressesToCheck]) {
+      const judged = await judgePress(press.request, press.record, press.decision);
+      if (judged.kind === "open" && now() < press.until) continue;
+      pressesToCheck.delete(id);
+    }
+  };
+
   /** The one place an operator answer is recorded. Every caller has already passed the checks above. */
   const commitAnswer = async (
     request: AssistantRequest,
@@ -463,7 +513,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     answer: AssistantAnswer,
     press: { fromId: number; chatId: number },
     option?: { id: string; label: string },
-  ): Promise<"recorded" | "already" | "failed"> => {
+  ): Promise<"recorded" | "already" | "failed" | { superseded: RequestRecord }> => {
     const resolved = resolveRequest(request.id, { status: "answered", answer, decidedBy: "operator", reason: "telegram" }, deps.dir);
     if (!resolved.ok) {
       if (resolved.reason === "already-resolved") return "already";
@@ -492,9 +542,21 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         : answer.decision === "allow"
           ? target?.ok === true ? `allowed by you: ${target.option.id}: ${target.option.label}` : "allowed by you"
           : isAskRow(request) ? "dismissed by you" : "denied by you";
+    // The press won the row, but the row is one projection of the session's record: a record the session settled some
+    // other way in the meantime (it heard a Desktop answer first) is what the tool got, and the card says that instead.
+    const judged = await judgePress(request, record, answer.decision);
+    if (judged.kind === "superseded") return { superseded: judged.record };
     await editClosed(record, "Answered", closing);
+    if (judged.kind === "open") {
+      const until = Date.parse(request.raisedAt) + rowDeadlineMs(request, liveDeadlineMs()) + REGISTRY_SETTLE_GRACE_MS;
+      pressesToCheck.set(request.id, { request, record, decision: answer.decision, until: Number.isFinite(until) ? until : now() + REGISTRY_SETTLE_GRACE_MS });
+    }
     return "recorded";
   };
+
+  /** What a press is told about its answer once recorded, refused or superseded. */
+  const pressNotice = (outcome: Awaited<ReturnType<typeof commitAnswer>>, done: string): string =>
+    typeof outcome === "object" ? lateAnswerNotice(outcome.superseded) : outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.";
 
   const handleCallback = async (query: BotCallbackQuery): Promise<void> => {
     const parsed = parseCallbackData(query.data);
@@ -564,7 +626,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
       const outcome = await commitAnswer(read.request, record, { decision: "other", text: option.id }, { fromId: query.from.id, chatId: chatId as number }, option);
-      await notice(query.id, outcome === "recorded" ? `Answered: ${clip(option.label, 120)}` : outcome === "already" ? "Already answered." : "Could not record the answer.");
+      await notice(query.id, pressNotice(outcome, `Answered: ${clip(option.label, 120)}`));
       return;
     }
 
@@ -594,7 +656,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
 
     const outcome = await commitAnswer(read.request, record, { decision: parsed.verb }, { fromId: query.from.id, chatId: chatId as number });
     const done = parsed.verb === "allow" ? "Allowed." : isAskRow(read.request) ? "Dismissed." : "Denied.";
-    await notice(query.id, outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.");
+    await notice(query.id, pressNotice(outcome, done));
   };
 
   /** 👀 on a message of the topic that was taken. A reaction that fails is harmless. */
@@ -612,18 +674,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   /**
    * An allowed user wrote somewhere the assistant does not read (General, a topic it does not know, a closed one):
    * a short hint says where to write, at most once per thread every `HINT_EVERY_MS`. Topics of the serve-side hub
-   * (`service-topics.json`) are that hub's, and are left alone.
+   * (its sessions' and its service topics) are that hub's, and are left alone.
    */
   const hintWhereToWrite = async (message: BotMessage, telegram: AssistantTelegramConfig, threadId: number | undefined): Promise<void> => {
-    if (threadId !== undefined) {
-      try {
-        const hub = new ServiceTopics(deps.dir === undefined ? {} : { dir: deps.dir });
-        hub.load();
-        if (hub.owns(telegram.chatId, threadId)) return;
-      } catch {
-        // Unreadable: no hub topic is known.
-      }
-    }
+    if (threadId !== undefined && hubOwnsTopic(deps.dir, telegram.chatId, threadId)) return;
     const key = String(threadId ?? "");
     const last = hinted.get(key);
     if (last !== undefined && now() - last < HINT_EVERY_MS) return;
@@ -682,9 +736,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       ...(project === undefined ? {} : { project: project.root }),
       ...(session === undefined ? {} : { session: session.id }),
     });
+    /** A chat takes the message: the service's (queued while its process restarts), else an app chat that is open now. */
+    const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
-      const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatListening(deps.dir) ? NOT_OPEN : undefined;
+      const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;
       if (refusal !== undefined) {
         await say(escapeHtml(refusal));
         return;
@@ -708,7 +764,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
       // Nothing is downloaded for a chat that is not there to take it.
-      if (!chatListening(deps.dir)) {
+      if (!chatTakesMessages()) {
         await say(escapeHtml(NOT_OPEN));
         return;
       }
@@ -863,7 +919,19 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
         return;
       }
     }
-    await commitAnswer(read.request, record, { decision: "other", text: answerText }, { fromId, chatId: message.chat.id });
+    const outcome = await commitAnswer(read.request, record, { decision: "other", text: answerText }, { fromId, chatId: message.chat.id });
+    if (typeof outcome === "object") {
+      // The reply won the row after the session settled the record another way: say so where the reply was written.
+      try {
+        await sendToAssistantTopic(
+          { bot: deps.bot, ...dirOption, telegram },
+          { text: lateAnswerNotice(outcome.superseded) },
+          message.message_thread_id === undefined ? undefined : { threadId: message.message_thread_id },
+        );
+      } catch {
+        event("prompt-failed", waiting.requestId);
+      }
+    }
   };
 
   /** Updates already handled, across restarts: Telegram serves a batch again until the next call confirms it. */
@@ -940,6 +1008,8 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
           if (!stillPending.has(id)) recordedDeadlines.delete(id);
         }
         report.settledInChat = await closeSettledBySession(stillPending);
+        // Presses whose record had not settled yet: a record settled some other way corrects the card.
+        await checkPresses();
         // Copies whose closing edit failed: their buttons are taken away on a later pass.
         await retryCopyEdits();
       } catch {

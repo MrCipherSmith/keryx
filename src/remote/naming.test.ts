@@ -3,7 +3,7 @@
 // name is taken over and keeps its topic.
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { checkName, defaultName, defaultNameCandidates, nameKey } from "./naming";
+import { checkName, checkServiceTopicName, defaultName, defaultNameCandidates, nameKey } from "./naming";
 import { type Harness, makeHarness, STALE_MS } from "./remote.test-helpers";
 
 let h: Harness;
@@ -33,6 +33,13 @@ describe("name rules", () => {
     expect(checkName("   ").ok).toBe(false);
     expect(checkName("x".repeat(129)).ok).toBe(false);
     expect(checkName("bad\u0007name").ok).toBe(false);
+  });
+
+  test("a hub service topic never takes the assistant's name form; a session may", () => {
+    expect(checkServiceTopicName("MacBook.lan  Assistant ").ok).toBe(false);
+    expect(checkServiceTopicName("Digest")).toEqual({ ok: true, name: "Digest" });
+    expect(checkServiceTopicName("assistants")).toEqual({ ok: true, name: "assistants" });
+    expect(checkName("fix assistant").ok).toBe(true);
   });
 });
 

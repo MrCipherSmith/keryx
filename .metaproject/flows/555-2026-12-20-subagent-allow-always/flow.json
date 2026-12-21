@@ -1,0 +1,213 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "555",
+  "slug": "subagent-allow-always",
+  "title": "Subagent allow-always runs the command like the chat's own",
+  "status": "implemented",
+  "createdAt": "2026-12-20T17:22:35.649Z",
+  "updatedAt": "2026-12-20T17:32:12.633Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:e192934c157995a16d092aa49d89f88e725fdec17843c69279b76ace67048804",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T17:32:09.155Z",
+      "note": "verified locally 2026-12-20; see PR #1670 Tests"
+    },
+    "AC2": {
+      "at": "2026-12-20T17:32:09.510Z",
+      "note": "verified locally 2026-12-20; see PR #1670 Tests"
+    },
+    "AC3": {
+      "at": "2026-12-20T17:32:09.864Z",
+      "note": "verified locally 2026-12-20; see PR #1670 Tests"
+    }
+  },
+  "pr": {
+    "url": "1670"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T17:22:35.649Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T17:22:51.056Z",
+      "event": "frozen",
+      "detail": "3 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T17:22:51.407Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T17:32:07.797Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T17:32:08.126Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T17:32:08.465Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T17:32:08.811Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T17:32:09.155Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: verified locally 2026-12-20; see PR #1670 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:32:09.510Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: verified locally 2026-12-20; see PR #1670 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:32:09.865Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: verified locally 2026-12-20; see PR #1670 Tests (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T17:32:12.633Z",
+      "event": "implemented",
+      "detail": "draft PR: 1670 (warning: PR is not a draft)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/harness/tool/builtin/spawn-subagent-linked.test.ts src/harness/tool/builtin/spawn-subagent-audit.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-shell-audit.test.ts"
+    },
+    "AC3": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T17:32:09.155Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:e192934c157995a16d092aa49d89f88e725fdec17843c69279b76ace67048804"
+    },
+    {
+      "at": "2026-12-20T17:32:09.510Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:e192934c157995a16d092aa49d89f88e725fdec17843c69279b76ace67048804"
+    },
+    {
+      "at": "2026-12-20T17:32:09.864Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:e192934c157995a16d092aa49d89f88e725fdec17843c69279b76ace67048804"
+    }
+  ]
+}

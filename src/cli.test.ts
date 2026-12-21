@@ -288,10 +288,17 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     "  keryx assistant start|stop|status [--json]|pending [--session <id>] [--json]\n",
     "                                               The operator assistant: a per-machine background process that\n",
     "                                               hands the requests of opted-in sessions to you in its own Telegram topic\n",
+    "  keryx assistant autostart on|off|status [--json]\n",
+    "                                               Start the assistant at login and again after a failure (launchd, systemd)\n",
     "  keryx assistant answer <request-id> allow|deny|answer|option <id|label|n> [--json]\n",
     "                                               Answer a pending request as you (a terminal or Keryx Desktop only)\n",
     '  keryx assistant revoke <request-id> --reason "<why>"\n',
     "                                               Mark a recorded operator answer as revoked in the assistant's journal\n",
+    // Assistant v2 P4 (ADR-0003): the chat's shell audit journal; slice 2 adds its subagents' commands and --from.
+    "  keryx assistant audit [--since <iso|duration>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]\n",
+    "                                               Shell commands of the assistant chat and its subagents: who, mode, result\n",
+    // Assistant v2 P4 (ADR-0004): the capability inventory.
+    "  keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never\n",
     // Flow 541: set-users and set-topic join the telegram line; config set/show and rights are new lines; the
     // chat's own provider and model (review r1 F-064) are written as a pair by config set-chat-model (flow 542).
     "  keryx assistant telegram set-token|set-chat <chatId> <userId,...>|set-users <userId,...>|set-topic <name>\n",

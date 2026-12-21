@@ -426,7 +426,8 @@ describe("flow 263 AC2: a command that exits within the yield returns the synchr
     const registry = createJobRegistry({ spawn, initialBufferMs: 0 });
     const tool = shellExecTool("/proj", unusedRun, registry, { yieldMs: 5_000 });
     const result = await tool.invoke({ command: "true" });
-    expect(result).toEqual({ output: "(no output; exit 0)", isError: false });
+    // The audit journal's facts (ADR-0003) ride along; the model sees `output` only.
+    expect(result).toEqual({ output: "(no output; exit 0)", isError: false, shellRun: expect.objectContaining({ status: "exited", exitCode: 0, taskId: expect.any(String) }) });
   });
 
   test("a non-zero exit is isError true, with the exit code when there is no output", async () => {
@@ -466,7 +467,7 @@ describe("flow 263 AC5: the cap counts background-phase tasks only (through shel
 
     expect((await tool.invoke({ command: "npm run dev", background: true })).isError).toBe(false);
     const fast = await tool.invoke({ command: "fast git status" });
-    expect(fast).toEqual({ output: "fast done", isError: false });
+    expect(fast).toEqual({ output: "fast done", isError: false, shellRun: expect.objectContaining({ status: "exited", exitCode: 0 }) });
     await registry.sweepAll();
   });
 

@@ -11,6 +11,8 @@
 //   config set <key> <value> [--expected <value>] | config set-chat-model <provider> <model> [--expected-provider <p> --expected-model <m>]
 //   config show [--json]
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
+//   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
+//         (the assistant chat's shell_exec and its subagents', ADR-0003)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -30,15 +32,30 @@ import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
+import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
 import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
-import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
-import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
+import { runAssistant, startAssistant, stopAssistant, waitForAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+import { autostartState, startThroughAutostart, turnAutostartOff, turnAutostartOn } from "../assistant/autostart";
+import { assistantLogPath, trimAssistantLog } from "../assistant/log-file";
+import type { ScheduleHost } from "../trigger/install";
+import { assistantServiceEnabled, serviceSocketPath } from "../assistant/service-state";
+import { SWITCH_ENV, switchesFromEnv } from "../assistant/switches";
+import { existsSync } from "node:fs";
+import { createConnection } from "node:net";
+import { spawnChatChild, startAssistantService } from "../acp/assistant-service";
+import { keryxConfigDir } from "../lib/config-dir";
+import { assistantWorkspaceDir } from "../lib/keryx-home";
+import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
+import { selfEntryArgs } from "../lib/self-invocation";
+import path from "node:path";
 import { saveAssistantBotToken } from "../assistant/telegram-config";
+import { addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
 
 const HIDDEN_DIR_FLAG = "--dir";
 const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
@@ -64,6 +81,8 @@ export interface AssistantCommandDeps {
   isTerminal?: boolean;
   /** The environment `answer` reads its caller from. Default: `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The launchd or systemd `autostart` talks to. Default: this machine's. */
+  scheduleHost?: ScheduleHost;
 }
 
 /**
@@ -104,10 +123,46 @@ function dirOf(args: string[]): string | undefined {
   return value === undefined || value.length === 0 ? undefined : value;
 }
 
+/** The plain-text address book: one line per project, then what was left out and the warnings. */
+export function renderAddressBookText(book: AddressBook, file: string, flagOn: boolean): string {
+  const lines = [`Address book: ${book.projects.length} project${book.projects.length === 1 ? "" : "s"}, refreshed ${book.refreshedAt} (${file})`];
+  const width = Math.max(0, ...book.projects.map((entry) => entry.handle.length + 1));
+  for (const entry of book.projects) {
+    const marks = [entry.sources.join(","), ...(entry.alias === true ? ["alias"] : []), ...(entry.worktree === true ? ["worktree"] : []), ...(entry.stale === true ? ["stale"] : [])];
+    lines.push(`  ${`@${entry.handle}`.padEnd(width)}  ${entry.path}  [${marks.join(", ")}]`);
+  }
+  if (book.projects.length === 0) lines.push("  (no keryx projects found)");
+  if (book.skipped > 0) lines.push(`Left out: ${book.skipped} folder${book.skipped === 1 ? "" : "s"} without .metaproject/index.md, or that did not answer.`);
+  for (const warning of book.warnings) lines.push(`Warning: ${warning}`);
+  if (!flagOn) lines.push(`The assistant keeps this book up to date only with switches.addressBook on; run with --refresh to rebuild it by hand.`);
+  return `${lines.join("\n")}\n`;
+}
+
+async function runProjects(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, [...JSON_FLAGS, "--refresh"], "assistant projects", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const dir = dirOf(args);
+  let stored = readAddressBook(dir);
+  // No book yet, or one asked for afresh: discover it here and write it, without the daemon.
+  if (args.includes("--refresh") || (!stored.ok && stored.reason === "absent")) {
+    await refreshAddressBook(dir === undefined ? {} : { dir });
+    stored = readAddressBook(dir);
+  }
+  if (!stored.ok) {
+    fail(`The address book cannot be used: ${stored.detail}. Run keryx assistant projects --refresh to rebuild it.`);
+    return;
+  }
+  if (args.includes("--json")) {
+    console.log(JSON.stringify(stored.book, null, 2));
+    return;
+  }
+  console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled(process.env, dir)).trimEnd());
+}
+
 async function runStart(args: string[]): Promise<void> {
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant start", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
-  const result = await startAssistant({ ...(dir === undefined ? {} : { dir }), readyTimeoutMs: START_READY_MS });
+  // With autostart on, launchd or systemd starts it, and so also restarts it after a failure.
+  const result = await startAssistant({ ...(dir === undefined ? { startElsewhere: () => startThroughAutostart() } : { dir }), readyTimeoutMs: START_READY_MS });
   if (result.ok) {
     console.log(`Assistant started (pid ${result.pid}).`);
     return;
@@ -121,6 +176,58 @@ async function runStart(args: string[]): Promise<void> {
     return;
   }
   fail(`Assistant could not be started${result.detail === undefined ? "" : `: ${result.detail}`}.`);
+}
+
+/**
+ * `keryx assistant autostart on|off|status`: whether the system starts the assistant at login. `on` replaces an
+ * assistant started by hand, so there is one, and it is the one the system watches.
+ */
+async function runAutostart(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  rejectUnknownFlags(args, ["--json"], "assistant autostart");
+  const [verb, ...extra] = positionals(args, []);
+  if ((verb !== "on" && verb !== "off" && verb !== "status") || extra.length > 0) {
+    fail("Usage: keryx assistant autostart on|off|status [--json]");
+    return;
+  }
+  const options = { ...(deps.scheduleHost === undefined ? {} : { host: deps.scheduleHost }), ...(deps.env === undefined ? {} : { env: deps.env }) };
+  const json = args.includes("--json");
+  try {
+    if (verb === "status") {
+      const state = await autostartState(options);
+      if (json) return console.log(JSON.stringify(state, null, 2));
+      if (!state.installed) return console.log("Autostart is off: the assistant starts when you start it.");
+      console.log(`Autostart is on (${state.backend}): ${state.file}`);
+      if (!state.loaded) console.log("The system has not loaded it. Turn it on again: keryx assistant autostart on");
+      if (!state.programFound) console.log("The keryx it runs is gone. Turn it on again from the keryx you use now: keryx assistant autostart on");
+      return;
+    }
+    if (verb === "off") {
+      const removed = await turnAutostartOff(options);
+      if (json) return console.log(JSON.stringify(await autostartState(options), null, 2));
+      return console.log(removed ? "Autostart is off, and the assistant it ran is stopped. Start it by hand with keryx assistant start." : "Autostart is already off.");
+    }
+    const config = loadAssistantConfig();
+    if (!config.ok) return fail(`The assistant config is invalid, so autostart stays as it was: ${config.reason}`);
+    const byHand = await stopAssistant();
+    if (!byHand.ok) return fail(`The running assistant (pid ${byHand.pid}) did not stop, so autostart stays as it was.`);
+    let on;
+    try {
+      on = await turnAutostartOn(options);
+    } catch (error) {
+      const again = byHand.stopped ? await startAssistant({ readyTimeoutMs: START_READY_MS }) : undefined;
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${again === undefined ? "" : again.ok ? " The assistant runs again, started by hand." : " The assistant is stopped now; start it with keryx assistant start."}`, { cause: error });
+    }
+    const pid = await waitForAssistant(undefined, START_READY_MS);
+    if (json) return console.log(JSON.stringify({ ...on.state, pid, switches: on.switches, leftOutKeys: on.leftOutKeys, ...(on.linger === undefined ? {} : { linger: on.linger }) }, null, 2));
+    console.log(`Autostart is on (${on.state.backend}): ${on.state.file}`);
+    console.log(`Switches kept: ${on.switches.length === 0 ? "none" : on.switches.join(" ")}`);
+    if (on.leftOutKeys.length > 0) console.log(`Not kept, because the file holds no keys: ${on.leftOutKeys.join(", ")}. If the assistant uses one of them, save it in keryx.`);
+    if (on.linger === "no") console.log("It runs while you are logged in. To keep it after logout: loginctl enable-linger");
+    if (pid === null) return fail(`The assistant has not come up yet. See ${assistantLogPath()}`);
+    console.log(`Assistant running (pid ${pid}). Log: ${assistantLogPath()}`);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function runStop(args: string[]): Promise<void> {
@@ -161,6 +268,59 @@ function runHistory(args: string[]): void {
   rejectUnknownFlags(args, JSON_FLAGS, "assistant history", { valueFlags: [HIDDEN_DIR_FLAG] });
   const view = buildHistoryView(dirOf(args));
   console.log(args.includes("--json") ? JSON.stringify(view) : renderHistoryText(view).trimEnd());
+}
+
+/** `audit`: the `shell_exec` commands of the assistant chat and its subagents, from the shell audit journal, newest first (ADR-0003). */
+function runAudit(args: string[]): void {
+  rejectUnknownFlags(args, ["--json", "--since", "--project", "--from", HIDDEN_DIR_FLAG], "assistant audit", { valueFlags: ["--since", "--project", "--from", HIDDEN_DIR_FLAG] });
+  const sinceText = optionValue(args, "--since");
+  const since = sinceText === undefined ? undefined : parseSince(sinceText);
+  if (sinceText !== undefined && since === undefined) {
+    fail(`--since takes an ISO date or time (2026-12-20, 2026-12-20T10:00:00Z) or a duration (30m, 24h, 7d, 2w), not "${sinceText}".`);
+    return;
+  }
+  const project = optionValue(args, "--project");
+  if (project !== undefined && project.length === 0) {
+    fail("--project takes a folder or a project name.");
+    return;
+  }
+  const from = optionValue(args, "--from");
+  if (from !== undefined && from.trim().length === 0) {
+    fail("--from takes chat, subagent, or a subagent's label or id (sub:<n>).");
+    return;
+  }
+  const { records, problems } = readShellAudit(fileShellAuditStore(dirOf(args)));
+  const listed = listShellAudit(records, {
+    ...(since === undefined ? {} : { since }),
+    ...(project === undefined ? {} : { project }),
+    ...(from === undefined ? {} : { from: from.trim() }),
+  });
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ records: listed, problems }));
+    return;
+  }
+  console.log(renderShellAuditText(listed, problems).trimEnd());
+}
+
+/**
+ * `capabilities`: what each action of the assistant is (`read`, `change-with-card`, `never`): the chat's tools, its
+ * operator cards, the keryx verbs `keryx_query` runs and the project-session requests it may answer (ADR-0004).
+ */
+async function runCapabilities(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, ["--json"], "assistant capabilities");
+  const [{ capabilityApprovalEnabled, capabilityInventory, renderCapabilityInventory }, { operatorConfirmSpecs }, { assistantKeryxCardSpecs }] = await Promise.all([
+    import("../assistant/capabilities"),
+    import("./operator-confirm-tools"),
+    import("../acp/assistant-keryx"),
+  ]);
+  const cards = [...operatorConfirmSpecs(), ...assistantKeryxCardSpecs()].map((spec) => spec.name);
+  const rows = capabilityInventory(cards);
+  const enabled = capabilityApprovalEnabled();
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ approvalByCapability: enabled, capabilities: rows }));
+    return;
+  }
+  console.log(renderCapabilityInventory(rows, enabled).trimEnd());
 }
 
 const REVOKE_REFUSALS: Record<string, string> = {
@@ -267,8 +427,10 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     }
     const dir = dirOf(rest);
     const saved = saveAssistantBotToken(token, dir);
-    if (saved.ok) console.log("Bot token saved (owner-only file). It is not shown again.");
-    else fail(saved.reason);
+    if (saved.ok) {
+      console.log("Bot token saved (owner-only file). It is not shown again.");
+      if (saved.warning !== undefined) console.log(saved.warning);
+    } else fail(saved.reason);
     return;
   }
   if (sub === "set-chat") {
@@ -468,6 +630,9 @@ export type ConfigShowView =
       config: {
         deadlineSeconds: number;
         relayDesktopSessions: boolean;
+        switches: AssistantConfig["switches"];
+        /** The switches an environment variable decides here, whatever `switches` says. */
+        switchesFromEnv: Partial<AssistantConfig["switches"]>;
         tiers: AssistantConfig["tiers"];
         breaker: AssistantConfig["breaker"];
         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
@@ -493,6 +658,8 @@ function configShowView(dir: string | undefined): ConfigShowView {
     config: {
       deadlineSeconds: config.deadlineSeconds,
       relayDesktopSessions: config.relayDesktopSessions,
+      switches: { ...config.switches },
+      switchesFromEnv: switchesFromEnv(),
       tiers: { ...config.tiers },
       breaker: { ...config.breaker },
       telegram: {
@@ -512,6 +679,10 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
     view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
     `deadlineSeconds: ${config.deadlineSeconds}${config.deadlineSeconds === 0 ? " (no deadline)" : ""}`,
     `relayDesktopSessions: ${config.relayDesktopSessions}`,
+    ...ASSISTANT_SWITCHES.map((name) => {
+      const env = config.switchesFromEnv[name];
+      return `switches.${name}: ${config.switches[name]}${env === undefined ? "" : ` (${SWITCH_ENV[name]} sets it to ${env} here)`}`;
+    }),
     `tiers.triage: ${config.tiers.triage}`,
     `tiers.judgement: ${config.tiers.judgement}`,
     `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
@@ -700,17 +871,107 @@ async function runRights(args: string[], deps: AssistantCommandDeps): Promise<vo
   fail(`Unknown assistant rights subcommand: ${sub ?? "(none)"}. Use show or set.`);
 }
 
+/**
+ * The assistant service's chat (ADR-0002), when the `service` switch is on: `keryx acp --profile assistant` run by this
+ * process as a supervised child, with this process as its only client. Undefined with the flag off, and for a `--dir`
+ * the child cannot be pointed at (the child reads the default config directory, or the one `XDG_DATA_HOME` names).
+ */
+export function assistantServiceHost(
+  dir: string | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+  logError: (line: string) => void = (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
+): RunAssistantOptions["chatHost"] {
+  if (!assistantServiceEnabled(env, dir)) return undefined;
+  const childEnv: Record<string, string | undefined> = { ...env };
+  if (dir !== undefined && path.resolve(dir) !== path.resolve(keryxConfigDir())) {
+    if (path.basename(dir) !== "keryx") {
+      logError(`keryx assistant: the assistant service needs a --dir named "keryx" (its parent becomes XDG_DATA_HOME for the chat process); ${dir} is not, so the chat stays Keryx Desktop's.`);
+      return undefined;
+    }
+    childEnv["XDG_DATA_HOME"] = path.dirname(dir);
+  }
+  const argv = [process.execPath, ...selfEntryArgs(process.argv[1], SAFE_BUN_SPAWN_ARGS), "acp", "--profile", "assistant"];
+  return () =>
+    startAssistantService({
+      ...(dir === undefined ? {} : { dir }),
+      cwd: assistantWorkspaceDir(),
+      // Slice 2: apps attach here (`keryx assistant attach`).
+      socketPath: serviceSocketPath(dir),
+      spawn: () => spawnChatChild({ argv, env: childEnv, onStderr: (line) => logError(`chat: ${line}`) }),
+      logError,
+      onEvent: (kind, detail) => logError(`keryx assistant service: ${kind}${detail === "" ? "" : ` ${detail}`}`),
+    });
+}
+
+/** What `keryx assistant attach` reads and writes: stdin and stdout, or a test's streams. */
+export interface AttachStreams {
+  readonly input: NodeJS.ReadableStream;
+  readonly output: { write(chunk: string | Uint8Array): unknown };
+  readonly logError: (line: string) => void;
+}
+
+/**
+ * `keryx assistant attach` (ADR-0002, slice 2): an ACP client's stdio piped to the assistant service's socket, byte for
+ * byte, so Keryx Desktop attaches with the client it uses for `keryx acp --profile assistant`. Resolves with the exit
+ * code: 0 when either side ends, 1 when no service takes the connection. Ending it ends nothing in the service.
+ */
+export function attachToService(socketPath: string, streams: AttachStreams): Promise<number> {
+  if (!existsSync(socketPath)) {
+    streams.logError(`keryx assistant attach: the assistant service is not running (no socket at ${socketPath}). Turn it on with keryx assistant config set switches.service on, then keryx assistant stop and keryx assistant start.`);
+    return Promise.resolve(1);
+  }
+  return new Promise((resolve) => {
+    const socket = createConnection(socketPath);
+    let connected = false;
+    const onInput = (chunk: string | Uint8Array): void => {
+      socket.write(chunk);
+    };
+    const onInputEnd = (): void => {
+      socket.end();
+    };
+    socket.on("connect", () => {
+      connected = true;
+      streams.input.on("data", onInput);
+      streams.input.on("end", onInputEnd);
+    });
+    socket.on("data", (chunk) => streams.output.write(chunk));
+    socket.on("error", (error) => {
+      if (!connected) streams.logError(`keryx assistant attach: the assistant service did not take the connection (${error.message}).`);
+    });
+    socket.on("close", () => {
+      streams.input.off("data", onInput);
+      streams.input.off("end", onInputEnd);
+      resolve(connected ? 0 : 1);
+    });
+  });
+}
+
+async function runAttach(args: string[]): Promise<void> {
+  rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant attach", { valueFlags: [HIDDEN_DIR_FLAG] });
+  const code = await attachToService(serviceSocketPath(dirOf(args)), {
+    input: process.stdin,
+    output: process.stdout,
+    logError: (line) => process.stderr.write(`${line}\n`),
+  });
+  // stdin may still hold the process open after the service went away.
+  process.stdin.pause();
+  process.stdin.destroy();
+  process.exitCode = code;
+}
+
 /** The hidden foreground loop. SIGTERM and SIGINT abort it, which is what `keryx assistant stop` sends. */
 async function runForeground(args: string[], deps: AssistantCommandDeps): Promise<void> {
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
+  trimAssistantLog(dir);
+  const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
   const abort = (): void => controller.abort();
   target.once("SIGTERM", abort);
   target.once("SIGINT", abort);
   try {
-    const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal });
+    const result = await (deps.run ?? runAssistant)({ ...(dir === undefined ? {} : { dir }), signal: controller.signal, ...(chatHost === undefined ? {} : { chatHost }) });
     if (result.ok) return;
     if (result.reason === "already-running") fail(`Assistant is already running (pid ${result.pid}).`);
     else if (result.reason === "invalid-config") fail(`The assistant config is invalid: ${result.detail}`);
@@ -731,14 +992,19 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "start") return runStart(rest);
   if (command === "stop") return runStop(rest);
   if (command === "status") return runStatus(rest);
+  if (command === "autostart") return runAutostart(rest, deps);
   if (command === "pending") return runPending(rest);
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
+  if (command === "audit") return runAudit(rest);
+  if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
   if (command === "config") return runConfig(rest);
   if (command === "rights") return runRights(rest, deps);
   if (command === "run") return runForeground(rest, deps);
+  if (command === "attach") return runAttach(rest);
+  if (command === "projects") return runProjects(rest);
   console.error(`Unknown assistant subcommand: ${command}`);
   printHelp();
   process.exitCode = 1;
@@ -756,9 +1022,12 @@ Usage:
   keryx assistant start
   keryx assistant stop
   keryx assistant status [--json]
+  keryx assistant autostart on|off|status [--json]
   keryx assistant pending [--json]
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
+  keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+  keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
   keryx assistant telegram set-chat <chatId> <allowedUserId,allowedUserId,...> [--expected-chat <id> --expected-users <list>]
@@ -769,6 +1038,8 @@ Usage:
   keryx assistant config show [--json]
   keryx assistant rights show [--json]
   keryx assistant rights set [--expected-revision <n>] < rights.json
+  keryx assistant attach
+  keryx assistant projects [--refresh] [--json]
 
 The assistant watches the requests that opted-in sessions hand it (desktop app sessions do by
 default, see relayDesktopSessions; set KERYX_ASSISTANT=1 for
@@ -784,6 +1055,11 @@ set to, which session sources it covers, the sessions it sees and what is pendin
 waiting for an answer. --json prints exactly what the Shell /assistant command and the
 Desktop panel read.
 
+autostart on makes the system (launchd on macOS, systemd on Linux) start the assistant at login and
+again after a failure, starting now; an assistant started by hand is replaced. It keeps the assistant's
+KERYX_* switches and the PATH of this shell, never a key or a token. stop still stops it, until the next
+login or start. autostart off stops it and removes the service. Its log is <config dir>/assistant/assistant.log.
+
 history lists the last requests the assistant relayed, newest first: project, what was asked,
 how it ended and where it was answered.
 
@@ -795,6 +1071,16 @@ from Keryx Desktop (which sets KERYX_ASSISTANT_ANSWER_FROM=desktop); an agent's 
 
 revoke marks a recorded operator answer as revoked in the assistant's own journal. It does
 not undo what the session already did with that answer.
+
+audit lists the shell commands the assistant chat ran (its own shell_exec and its subagents',
+never a project session's), newest first: when, the command (secrets redacted), the folder, the
+permission mode, how it was let run (by the mode, or a card and where it was answered, with its
+request id), how it ended (exit code, killed or timed out, left running as a task) and, for a
+subagent's, which subagent ran it and the chat turn that spawned it. --since keeps the commands
+started since an ISO date or time or a duration back from now; --project keeps those run in a
+folder (a path) or a project of that name; --from keeps the chat's own (chat), every subagent's
+(subagent) or one subagent's (its label or id). --json prints the records with the output's byte
+count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves
@@ -820,5 +1106,16 @@ document on standard input, refuses one that sets a floor class or the default t
 it), and writes the file read-only with its revision one above the previous file. With
 --expected-revision <n> (the revision you read; 0 for no file) it refuses with "(stale)" and writes
 nothing when the file is at another revision. The running assistant reads it on its next request.
+
+attach connects standard input and output to the assistant chat the assistant service runs
+(switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
+while the service is on. Ending it leaves the chat running. It fails when no service runs.
+
+projects prints the assistant's address book: the keryx projects on this machine (folders holding
+.metaproject/index.md) found in the project registry, Keryx Desktop's project list, the remote session
+registry and the roots in <config dir>/assistant/projects.json, each with the @handle the chat knows it
+by. Two projects with the same name get handles with their parent folder (goodea/keryx); an alias in
+projects.json pins one. --refresh rebuilds the book here and now, without the assistant; with
+switches.addressBook on (the default) the running assistant keeps it up to date. --json prints the stored book.
 `);
 }

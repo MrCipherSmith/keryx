@@ -53,6 +53,10 @@ export interface AssistantProject {
   readonly stale?: true;
   /** The folder no longer exists. The tools do not offer such a project. */
   readonly gone?: true;
+  /** What the owner types after `@` for it (ADR-0005): set from the address book when `KERYX_ASSISTANT_ADDRESS_BOOK=1`. */
+  readonly handle?: string;
+  /** Only the address book holds it (found through the session registry or a configured root). */
+  readonly addressBook?: true;
 }
 
 export interface ProjectRefreshSeams {

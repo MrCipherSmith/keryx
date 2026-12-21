@@ -73,6 +73,8 @@ const UNNAMED_SESSION_TITLES = new Set(["New session", "Untitled session", "Unti
 import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
+import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
 import {
   ACP_SHELL_SLASH_COMMANDS,
@@ -142,8 +144,10 @@ import {
   KERYX_HUB_SHARE_TURN_UPDATE,
   KERYX_HUB_SHARE_UPDATE,
   KERYX_SESSION_SYNC_UPDATE,
+  KERYX_REQUESTS_METHOD,
+  type AcpRequestsResult,
 } from "./protocol";
-import { requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
+import { REQUEST_QUERY_MAX_IDS, requestRegistryEnabled, startClientRequestBridge } from "./request-registry";
 import { acceptIssueTurn, issuePreparationIncomplete, issuePreparationPrompt, issueTurnWorking, startIssueSessionActivity, answerIssueQuestion, issueContextForSession, issueQuestionsToRestore, finishIssueQuestionRecovery, rememberIssueQuestion, settleIssueTurn } from "../session/issues/runtime";
 import { renderAcpPrompt } from "./prompt-content";
 import { AcpSessionRegistry, AcpSessionTranscriptUnreadableError, syncAcpArchive, type AcpSessionState } from "./session";
@@ -206,7 +210,10 @@ import {
   type ProjectFollowUp,
 } from "./assistant-project-replies";
 import { assistantWorkspaceDir } from "../lib/keryx-home";
-import { lastKnownAssistantProjects, listAssistantProjects, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
+import { ADDRESS_BOOK_CHAT_WAIT_MS, type AddressBook, addressBookDue, addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects } from "../assistant/address-book";
+import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionResolution } from "../assistant/mentions";
+import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
 import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
@@ -408,6 +415,8 @@ export interface AcpServerOptions {
   readonly shellConfigDir?: string;
   /** Test seam: the poll interval of a session's Hub share. The transport's own interval otherwise. */
   readonly hubSharePollMsTestOnly?: number;
+  /** Assistant profile test seam: the shell audit journal's store (ADR-0003). The file under `assistant.dir` otherwise. */
+  readonly shellAuditStoreTestOnly?: ShellAuditStore;
   /** Shell profile test seam for `/delegate`: the external-run port. `createLazyRunExternal` otherwise. */
   /** Test seam: the environment the external-agent gate reads for `/delegate` in a terminal (transport, CI markers). */
   readonly externalGateEnv?: Readonly<Record<string, string | undefined>>;
@@ -446,6 +455,8 @@ const SHUTDOWN_TURN_GRACE_MS = 2_000;
 
 /** Registry on: how a vetted question's Desktop answer the projected decision could not use is recorded. */
 const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
+/** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
+const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
 
 /**
  * Shell profile: the most sessions one connection holds before an idle one is
@@ -517,11 +528,34 @@ function finishReasonToStopReason(finishReason: AgentFinishReason | undefined): 
   }
 }
 
+/**
+ * The turn slots of a connection, with a hook on every slot taken and released: the assistant service's turn capture
+ * (ADR-0002, slice 2) follows them without touching the places that take a slot.
+ */
+class TurnSlots<V> extends Map<string, V> {
+  onTake: ((sessionId: string) => void) | undefined;
+  onRelease: ((sessionId: string) => void) | undefined;
+  override set(sessionId: string, slot: V): this {
+    this.onTake?.(sessionId);
+    return super.set(sessionId, slot);
+  }
+  override delete(sessionId: string): boolean {
+    this.onRelease?.(sessionId);
+    return super.delete(sessionId);
+  }
+}
+
+/** The most updates of one running turn kept for a client that attaches to the assistant service during it. */
+const TURN_CAPTURE_MAX_UPDATES = 5_000;
+
 function refuse(error: JsonRpcErrorObject): never {
   throw new AcpError(error.code, error.message, error.data);
 }
 
 /** Runs one ACP agent-server connection to completion (until `input` ends). */
+/** The least time between two rebuilds of the address book for an unknown @handle (ADR-0005 decision 2). */
+const MENTION_REFRESH_MS = 30_000;
+
 export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   let initialized = false;
   let clientCapabilities: AcpClientCapabilities | undefined;
@@ -690,8 +724,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** Closes started by an unbind, awaited at connection close with the rest. */
   const retiring: Promise<void>[] = [];
 
+  /**
+   * Assistant service (ADR-0002, slice 2): the client is the service, which hands this one connection to every app that
+   * attaches to it. Only then is a running turn captured, a held session's reload allowed while it runs, and a replay
+   * marked; any other client sees none of it.
+   */
+  const servesAssistantService = (): boolean =>
+    profile === "assistant" && (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true;
+  /** The running turn of a session, as an app attaching mid-turn is shown it: where history stood, and what it streamed. */
+  const turnCaptures = new Map<string, { historyLength: number; updates: AcpSessionUpdate[]; dropped: number }>();
+  /** Set while a reload replays: the updates sent are marked `_meta.keryx.replay` for the service to route. */
+  let replaying = false;
+  const markedReplay = (update: AcpSessionUpdate): AcpSessionUpdate => {
+    const meta = (update as { _meta?: Record<string, unknown> })._meta;
+    const keryx = meta?.["keryx"] as Record<string, unknown> | undefined;
+    return { ...update, _meta: { ...meta, keryx: { ...keryx, replay: true } } } as AcpSessionUpdate;
+  };
   const sendUpdate = (sessionId: string, update: AcpSessionUpdate): void => {
-    const notification: AcpSessionNotification = { sessionId, update };
+    const capture = replaying ? undefined : turnCaptures.get(sessionId);
+    if (capture !== undefined) {
+      if (capture.updates.length < TURN_CAPTURE_MAX_UPDATES) capture.updates.push(update);
+      else capture.dropped += 1;
+    }
+    const notification: AcpSessionNotification = { sessionId, update: replaying ? markedReplay(update) : update };
     writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, notification));
   };
 
@@ -705,9 +760,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   });
 
   /**
-   * Assistant v2 P2 (`request-registry.ts`): with `KERYX_REQUEST_REGISTRY=1` every `_keryx/ask_user` and
+   * Assistant v2 P2 (`request-registry.ts`): unless `KERYX_REQUEST_REGISTRY=0`, every `_keryx/ask_user` and
    * `session/request_permission` this connection raises opens, settles and closes through the request registry: the
-   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined otherwise: every path is unchanged.
+   * assistant chat's own (slice 1) and a project session's (slice 2). Undefined with `0`: the v1 paths, unchanged.
    */
   const requestBridge = requestRegistryEnabled(options.assistant?.env ?? process.env)
     ? startClientRequestBridge({
@@ -719,6 +774,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           options.logError(`acp: session ${sessionId}: ${message}`);
         },
         logError: (message) => options.logError(`acp: ${message}`),
+      })
+    : undefined;
+
+  /**
+   * Assistant v2 P4 (AV-4.3, ADR-0003): the assistant chat's own `shell_exec` is written to the shell audit journal.
+   * Only the assistant profile; a project session's commands are not. A failed write is logged, never the command's.
+   */
+  const shellAudit = profile === "assistant"
+    ? new ShellAuditJournal({
+        store: options.shellAuditStoreTestOnly ?? fileShellAuditStore(options.assistant?.dir),
+        onError: (message) => options.logError(`acp: ${message}`),
       })
     : undefined;
 
@@ -778,7 +844,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     permissionWait?: { readonly ms: number; readonly timedOut: (subject: string, kind?: "permission" | "question") => void };
   }
   const sideQuestions = new SideQuestions();
-  const activeTurns = new Map<string, AcpActiveTurn>();
+  const activeTurns = new TurnSlots<AcpActiveTurn>();
+  activeTurns.onTake = (sessionId) => {
+    if (servesAssistantService()) turnCaptures.set(sessionId, { historyLength: registry.get(sessionId)?.history.length ?? 0, updates: [], dropped: 0 });
+  };
+  activeTurns.onRelease = (sessionId) => turnCaptures.delete(sessionId);
 
   /** Who started a turn, when it was not the client's own `session/prompt`. */
   type PromptOrigin =
@@ -1169,7 +1239,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * shows a dialog for the request understands) and the `closed` decision update the session view keys its card on.
    * Returns false, and tells nobody, when the request is no longer pending.
    */
-  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string }): boolean {
+  function closeClientRequest(sessionId: string, requestId: string, reason: string, settledAs?: { to: "answered" | "withdrawn" | "expired"; by: string; where: string; reason?: string; optionId?: string }): boolean {
     // A request the registry tracks: the registry's `settled` event is the one word to the client (after ACP's cancel).
     if (requestBridge?.tracks(requestId) === true) {
       if (!clientRequests.withdraw(requestId, reason, requestBridge.lateAnswer(requestId))) return false;
@@ -1185,10 +1255,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * How a request closed by a projected decision is recorded (registry only): answered by the owner where they gave the
    * answer (Telegram, the Hub), or by the assistant; with no answer, withdrawn by keryx, naming whether the wait ran out.
    */
-  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor): Parameters<typeof closeClientRequest>[3] {
+  function registrySettledAs(source: string | undefined, kind: "answered" | "expired" | "cancelled", turnCancelled = false, viaBroker?: RegistryAnswerActor, optionId?: string): Parameters<typeof closeClientRequest>[3] {
+    // The option a remote permission answer picked: the record names the decision it made (slice 5).
+    const picked = optionId === undefined ? {} : { optionId };
     // An answer that came through the assistant's broker names where it was given (Telegram, Desktop, the chat).
-    if (source === "assistant") return { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) };
-    if (source !== undefined) return { to: "answered", by: "owner", where: source };
+    if (source === "assistant") return { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }), ...picked };
+    if (source !== undefined) return { to: "answered", by: "owner", where: source, ...picked };
     if (kind === "expired") return deadlineSettled("the decision wait timed out");
     return { to: "withdrawn", by: "keryx", where: "keryx", reason: turnCancelled ? "the turn was cancelled" : "the decision was cancelled" };
   }
@@ -1199,8 +1271,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** Registry only: one open record for the `session/request_permission` `requestId` raised for `toolCall`. */
-  function openPermissionRecord(sessionId: string, requestId: string, toolCall: AcpRequestPermissionRequest["toolCall"]): void {
-    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId));
+  function openPermissionRecord(sessionId: string, requestId: string, request: Pick<AcpRequestPermissionRequest, "toolCall" | "options">): void {
+    const { toolCall } = request;
+    requestBridge?.openedPermission(sessionId, requestId, toolCall.title ?? toolCall.name ?? "a tool call", registryProjectOf(sessionId), request.options);
   }
 
   /**
@@ -1211,7 +1284,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     let requestId: string | undefined;
     const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, request, (id) => {
       requestId = id;
-      openPermissionRecord(sessionId, id, request.toolCall);
+      openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
     if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
@@ -1552,18 +1625,144 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantDesktopProjects}: ${parsed.dropped} entries were not absolute local paths or over the limit, and were dropped`);
     }
     desktopProjects = parsed.projects;
+    // Kept for the address book (ADR-0005), so the daemon still knows Desktop's projects after Desktop closes.
+    if (addressBookEnabled()) {
+      try {
+        storeDesktopProjects(addressBookDir(), parsed.projects);
+      } catch (error) {
+        options.logError(`acp: Desktop's project list could not be kept for the address book: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+
+  /** The assistant's broker folder, where the daemon keeps the address book (ADR-0005); `shellConfigDir` without one. */
+  const addressBookDir = (): string | undefined => options.assistant?.dir ?? options.shellConfigDir;
+
+  /** The tools' projects with the stored address book folded in, when it is on (ADR-0005); unchanged otherwise. */
+  function withStoredBook(rows: readonly AssistantProject[]): readonly AssistantProject[] {
+    if (!addressBookEnabled()) return rows;
+    const read = readAddressBook(addressBookDir());
+    return withAddressBook(rows, read.ok ? read.book : undefined);
+  }
+
+  /** When this chat last rebuilt the address book for an unknown @handle (ADR-0005 decision 2): at most every 30 s. */
+  let mentionRefreshAt = 0;
+
+  /**
+   * keryx's note on the @handles in an operator's message (ADR-0005 decision 4), or undefined when it mentions none.
+   * Resolved in code against the stored book; an unknown handle rebuilds the book once (rate-limited) before it is
+   * called unknown. Live sessions come from the session feed, by id and source only (a session's name is not keryx's text).
+   */
+  async function projectMentionNote(sessionId: string, state: AcpSessionState, text: string): Promise<string | undefined> {
+    const handles = findMentions(text);
+    if (handles.length === 0) return undefined;
+    const dir = addressBookDir();
+    const read = readAddressBook(dir);
+    let book: AddressBook | undefined = read.ok ? read.book : undefined;
+    const resolveAll = (current: AddressBook | undefined): MentionResolution[] => handles.map((handle) => resolveMention(handle, current?.projects ?? []));
+    let resolutions = resolveAll(book);
+    if (resolutions.some((resolution) => resolution.kind === "unknown") && Date.now() - mentionRefreshAt >= MENTION_REFRESH_MS) {
+      mentionRefreshAt = Date.now();
+      try {
+        book = await refreshAddressBook(dir === undefined ? {} : { dir });
+        resolutions = resolveAll(book);
+      } catch (error) {
+        options.logError(`acp: the address book could not be rebuilt for an @mention: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    let live: readonly { sessionId: string; project: string; source: string }[] = [];
+    if (resolutions.some((resolution) => resolution.kind === "project")) {
+      try {
+        live = (await assistantToolsFor(sessionId, state).listSessions()).sessions;
+      } catch (error) {
+        options.logError(`acp: live sessions could not be read for an @mention: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    return mentionNote({
+      resolutions,
+      liveSessions: (entry) => live.filter((row) => resolvePath(row.project) === resolvePath(entry.path)).map((row) => ({ sessionId: row.sessionId, source: row.source })),
+      canSend: clientSendsToProject(state.clientCapabilities),
+    });
+  }
+
+  /** The live sessions of this machine, from the session feed. */
+  const liveSessionFeed = () => {
+    const bookDir = addressBookDir();
+    return listLiveSessions({
+      ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+      ...(bookDir !== undefined ? { bookDir } : {}),
+      ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
+      ...options.assistantSessionFeed,
+    });
+  };
+
+  /** The rebuild in flight for the `@` popup; opening it again joins that one. */
+  let bookRebuild: Promise<AddressBook | undefined> | undefined;
+
+  /**
+   * The book the `@` popup lists. The daemon keeps it fresh; without a running daemon this chat rebuilds it: with no
+   * readable book it waits for the rebuild, with one that is due it waits briefly and then shows what it has, so the
+   * next opening is current.
+   */
+  async function currentAddressBook(): Promise<AddressBook | undefined> {
+    const dir = addressBookDir();
+    const read = readAddressBook(dir);
+    const stored = read.ok ? read.book : undefined;
+    if (stored !== undefined && !(await addressBookDue(stored, dir))) return stored;
+    bookRebuild ??= refreshAddressBook(dir === undefined ? {} : { dir })
+      .catch((error: unknown) => {
+        options.logError(`acp: the address book could not be rebuilt: ${error instanceof Error ? error.message : String(error)}`);
+        return undefined;
+      })
+      .finally(() => {
+        bookRebuild = undefined;
+      });
+    if (stored === undefined) return bookRebuild;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), ADDRESS_BOOK_CHAT_WAIT_MS);
+    });
+    try {
+      return (await Promise.race([bookRebuild, waited])) ?? stored;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * `_keryx/assistant/address_book` (assistant profile, ADR-0005 slice 3): what Desktop's `@` popup lists. Projects come
+   * from the book ({@link currentAddressBook}); sessions from the session feed by id, project and source only (a session's name is other
+   * processes' text and is not sent). With the flag off the lists are empty.
+   */
+  async function handleAddressBook(): Promise<{
+    enabled: boolean;
+    projects: { handle: string; name: string; path: string; worktree?: true; stale?: true }[];
+    sessions: { sessionId: string; project: string; source: string }[];
+  }> {
+    if (!addressBookEnabled()) return { enabled: false, projects: [], sessions: [] };
+    const book = await currentAddressBook();
+    const projects = (book?.projects ?? []).map((entry) => ({
+      handle: entry.handle,
+      name: entry.name,
+      path: entry.path,
+      ...(entry.worktree ? { worktree: true as const } : {}),
+      ...(entry.stale ? { stale: true as const } : {}),
+    }));
+    let sessions: { sessionId: string; project: string; source: string }[] = [];
+    try {
+      sessions = (await liveSessionFeed()).sessions.map((row) => ({ sessionId: row.sessionId, project: row.project, source: row.source }));
+    } catch (error) {
+      options.logError(`acp: live sessions could not be read for the address book: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return { enabled: true, projects, sessions };
   }
 
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
-    listProjects: (onWarn) => lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn),
-    refreshProjects: (onWarn) => listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh),
-    listSessions: () =>
-      listLiveSessions({
-        ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
-        ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
-        ...options.assistantSessionFeed,
-      }),
+    listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
+    refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
+    ...(addressBookEnabled() ? { addressBook: true } : {}),
+    listSessions: liveSessionFeed,
     // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
@@ -2066,7 +2265,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
-  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn): AcpPermissionAsker => {
+  /** `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003). */
+  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn, cardRaised?: (tool: string, input: string, requestId: string) => void): AcpPermissionAsker => {
     /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
     const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
@@ -2119,8 +2319,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         try {
           return await raceProjectedApproval({
             desktop: async () => {
-              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, ask.toolCall); });
-              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+              const outcome = await clientRequests.request(ACP_CLIENT_METHODS.sessionRequestPermission, params, (id) => { requestId = id; own.requestId = id; turn.permissionRequestIds.add(id); openPermissionRecord(sessionId, id, params); });
+              // The record is written once the race has claimed (or refused) this outcome: `desktopSettled` below.
               // Shared with the Hub only: a client that cannot be asked latches as it does for an unshared ask.
               if (outcome.kind === "error" && telegramPrompt === undefined) {
                 clientAnswersPermissions = false;
@@ -2128,8 +2328,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               }
               return outcome;
             },
-            cancelDesktop: (settledBy, kind) => {
-              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker));
+            cancelDesktop: (settledBy, kind, optionId) => {
+              if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+            },
+            // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
+            desktopSettled: (outcome, used) => {
+              if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome, used ? undefined : RACED_ANSWER_UNUSED);
             },
             ...(generation !== undefined && telegramPrompt !== undefined
               ? { project: (signal, claim) => telegramBindings.projectApproval(sessionId, generation, telegramPrompt, 300_000, signal, claim), timeoutMs: 300_000 }
@@ -2154,7 +2358,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           requestId = id;
           own.requestId = id;
           turn.permissionRequestIds.add(id);
-          openPermissionRecord(sessionId, id, ask.toolCall);
+          openPermissionRecord(sessionId, id, params);
         },
       );
       if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
@@ -2199,13 +2403,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const hub = turn.cancelled || !clientAnswersPermissions || ask.approval === undefined
         ? undefined
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
+      let own: { requestId?: string } = {};
       try {
         const wait = turn.permissionWait;
-        if (wait === undefined) return await askClient(ask, hub);
+        if (wait === undefined) return await askClient(ask, hub, own);
         // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
         return await raceWithPermissionWait({
           ms: wait.ms,
-          ask: (own) => askClient(ask, hub, own),
+          ask: (waitOwn) => {
+            own = waitOwn;
+            return askClient(ask, hub, waitOwn);
+          },
           closeOwn: (id) => {
             closeClientRequest(sessionId, id, "the permission wait timed out", deadlineSettled("the permission wait timed out"));
           },
@@ -2213,6 +2421,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         });
       } finally {
         hub?.close();
+        if (cardRaised !== undefined && own.requestId !== undefined && ask.approval !== undefined) cardRaised(ask.approval.tool, ask.approval.input, own.requestId);
       }
     };
   };
@@ -2900,6 +3109,23 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // `liveSessions: true` tells a client that opening a session releases none.
       ...(shellProfile ? { _meta: { keryx: { ...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)), ...(requested !== undefined ? { referenceFolders: true } : {}), ...(telegramControlEnabled() ? { extensions: [...keryxAcpProfileMeta(profile, clientPreparesReview(clientCapabilities), clientManagesChildren(clientCapabilities)).extensions, ACP_TELEGRAM_SESSION_METHOD] } : {}) } } } : {}),
     };
+  }
+
+  /**
+   * `_keryx/requests` (any profile, registry on; slice 5): the registry state of this connection's requests named by
+   * client request id on one session, so a view that was not attached when they settled can drop their cards.
+   */
+  function handleRequestStates(params: unknown): AcpRequestsResult {
+    const method = KERYX_REQUESTS_METHOD;
+    requireInitialized(method);
+    const obj = typeof params === "object" && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : undefined;
+    const sessionId = obj?.["sessionId"];
+    const ids = obj?.["requestIds"];
+    if (typeof sessionId !== "string" || sessionId.length === 0) refuse(invalidParams(`${method}: sessionId must be a non-empty string`));
+    if (!Array.isArray(ids) || ids.length > REQUEST_QUERY_MAX_IDS || ids.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
+      refuse(invalidParams(`${method}: requestIds must be at most ${REQUEST_QUERY_MAX_IDS} non-empty strings`));
+    }
+    return { requests: requestBridge?.states(sessionId, ids as string[]) ?? [] };
   }
 
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
@@ -3775,6 +4001,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // client's prompt: `telegram` is keryx's own host-verified label.
     const fromAssistant = shellProfile && origin === undefined && wake === undefined && terminalResults === undefined &&
       (obj["_meta"] as { keryx?: { source?: unknown } } | undefined)?.keryx?.source === "assistant";
+    // Assistant service (ADR-0002): its only client marks the turns it starts as watched by nobody in an app, so a
+    // card in one waits the permission/question wait and is then declined, as in a turn a Telegram line started. Read
+    // only from a client that declared itself the service; any other client's mark is ignored.
+    const serviceTurn = profile === "assistant" && origin === undefined && wake === undefined &&
+      (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true &&
+      (obj["_meta"] as { keryx?: { unwatched?: unknown } } | undefined)?.keryx?.unwatched === true;
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -3989,6 +4221,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       hubTurnId,
     };
     activeTurns.set(sessionId, turn);
+    // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
+    // shown the line that began it with the rest of the turn.
+    if (telegram === undefined && hubText === undefined && projectReply === undefined) {
+      turnCaptures.get(sessionId)?.updates.push({ sessionUpdate: "user_message_chunk", content: textBlock(renderAcpPrompt(promptField).text) });
+    }
     let timedOut = false;
     const expire = () => {
       if (activeTurns.get(sessionId) !== turn || turn.cancelled) return;
@@ -4025,7 +4262,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
     // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
     // waits for its operator, who is there.
-    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : undefined;
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
     if (unwatchedBy !== undefined) {
       const ms = permissionWaitMsOf(options.assistant);
       turn.permissionWait = {
@@ -4107,22 +4344,39 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           finalText += update.content.text;
         }
       };
+      // The assistant chat's `shell_exec`, and its subagents', go to the shell audit journal (ADR-0003); nothing else is tapped.
+      const shellTap = shellAudit === undefined
+        ? undefined
+        : createShellAuditTap({
+            journal: shellAudit,
+            sessionId,
+            turnId: hubTurnId,
+            cwd: () => deps.tools.find((tool) => tool.definition.name === "shell_exec")?.workingDirectory ?? state.resolvedRoot,
+            cardRecord: (requestId) => requestBridge?.states(sessionId, [requestId])[0]?.request,
+          });
       const io = createAcpAgentIo(
         sessionId,
         turnUpdates,
-        askPermissionFor(sessionId, turn),
+        askPermissionFor(sessionId, turn, shellTap?.cardRaised),
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
         // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
         shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
       );
+      shellTap?.attach(io);
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).
         deps.tools = deps.tools.map((tool) =>
           tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool,
         );
+        // A subagent under the chat's gate reports its own calls to the turn's audit tap (ADR-0003, P4 slice 2).
+        if (shellTap !== undefined) {
+          deps.tools = deps.tools.map((tool) =>
+            tool.definition.name === "spawn_subagent" ? withSubagentToolObserver(tool, shellTap.subagents) : tool,
+          );
+        }
         // A turn starts with a fresh subagent budget, as the shell's turn driver does.
         subagentBudgetResets.get(sessionId)?.();
         // `/plan on`: read fresh by every gated call, as the readline shell's own flag is.
@@ -4231,6 +4485,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Only the new results are stored: a resumed turn's notes (R3-LG-005, R4-LG-003) are the stored ones
       // before them.
       if (freshResults !== undefined) appendTerminalResultNotes(sessionId, freshResults.fresh);
+      // ADR-0005 slice 2: the operator's @handles, resolved by keryx, as a note before their line. Their own words only:
+      // a wake, a project's reply and a Hub line are not resolved.
+      if (profile === "assistant" && addressBookEnabled() && wake === undefined && terminalResults === undefined && projectReply === undefined && hubText === undefined) {
+        const note = await projectMentionNote(sessionId, state, renderAcpPrompt(promptField).text);
+        if (note !== undefined && !turn.cancelled) appendInjectedNotes(sessionId, [note], ACP_AGENT_METHODS.sessionPrompt, "project mentions");
+      }
       if (typeof deadline === "number" && Date.now() >= deadline) expire();
       const result = await runAgentTurn(io, deps, state.history, userLine, {
         signal: turn.controller.signal,
@@ -4636,6 +4896,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    *                  `user_message_chunk` with exactly that text, whose header
    *                  says it is not the person's, and it starts no turn.
    */
+  /** Runs a replay; on the assistant service's connection its updates are marked `_meta.keryx.replay`. */
+  function replayMarked(replay: () => void): void {
+    replaying = servesAssistantService();
+    try {
+      replay();
+    } finally {
+      replaying = false;
+    }
+  }
+
   function replayHistory(sessionId: string, history: readonly NormalizedMessage[]): void {
     let parentTurn = 0;
     for (const message of history) {
@@ -4673,6 +4943,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Harness control messages are context for the model, not operator input.
         // Injected delegate and terminal notes retain their replay contracts below.
         if (message.provenance === "harness" && message.injected !== true) continue;
+        // keryx's note on the operator's @handles (ADR-0005): for the model only, as in the live turn.
+        if (message.provenance === "harness" && isMentionNote(message.content)) continue;
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;
         if (note !== undefined) {
@@ -4750,7 +5022,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // second prompt is (`refuseIfBusy`), and before `registry.load` does any
     // work. The shell profile keeps a held session's entry, but a replay beside
     // a running turn would still interleave with it.
-    refuseIfBusy(ACP_AGENT_METHODS.sessionLoad, sessionId);
+    // The assistant service's connection (ADR-0002, slice 2): an app attaching during a turn reloads the held session
+    // and is shown the turn so far (`loadHeldSession`); the running turn's history is not replaced.
+    const attachDuringTurn = shellProfile && turnCaptures.has(sessionId) && registry.get(sessionId) !== undefined;
+    if (!attachDuringTurn) refuseIfBusy(ACP_AGENT_METHODS.sessionLoad, sessionId);
     const method = ACP_AGENT_METHODS.sessionLoad;
     if (shellProfile) {
       refuseIfOpening(method, sessionId);
@@ -4805,7 +5080,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return withSessionWork(sessionId, async () => {
       try {
         // Replay BEFORE responding — the spec's own ordering requirement.
-        replayHistory(sessionId, loaded.history);
+        replayMarked(() => replayHistory(sessionId, loaded.history));
         // Flow 306 (W6, T15): the load REPLACES the registry entry, so it also
         // replaces (or creates, if this connection has never seen this session
         // id) this session's hook runtime — same hazard, same fix, as the MCP
@@ -4863,7 +5138,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     touch(sessionId);
     return withSessionWork(sessionId, async () => {
-      replayHistory(sessionId, state.history);
+      const capture = turnCaptures.get(sessionId);
+      replayMarked(() => {
+        // During a turn (the service's connection only): the history before it, then what the turn streamed so far;
+        // what it streams from here reaches the app live.
+        replayHistory(sessionId, capture === undefined ? state.history : state.history.slice(0, capture.historyLength));
+        for (const update of capture?.updates ?? []) sendUpdate(sessionId, update);
+        if (capture !== undefined && capture.dropped > 0) {
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`\n[${capture.dropped} earlier updates of this turn are not shown]\n`) });
+        }
+      });
       announceCommands(sessionId, requestId);
       bindShellSession(state, requestId, true);
       // A client that reloads a shared session shows the switch as it is.
@@ -4973,6 +5257,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         [ACP_AGENT_METHODS.sessionLoad]: (params, context) => handleSessionLoad(params, context.id),
         [ACP_AGENT_METHODS.sessionSetConfigOption]: (params) => handleSetConfigOption(params),
         [KERYX_ACP_EXTENSION_METHODS.info]: () => handleKeryxInfo(),
+        // Registry on only: with it off the method is unknown (-32601) and a client goes by the live updates alone.
+        ...(requestBridge !== undefined ? { [KERYX_REQUESTS_METHOD]: (params: unknown) => handleRequestStates(params) } : {}),
         // Shell profile only: the editor profile keeps refusing it with -32601.
         ...(shellProfile
           ? {
@@ -4981,6 +5267,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
               [KERYX_ACP_EXTENSION_METHODS.command]: (params: unknown) => handleKeryxCommand(params),
               [ACP_TELEGRAM_SESSION_METHOD]: (params: unknown) => handleTelegramSession(params),
               ["_keryx/telegram/project-question"]: (params: unknown) => handleProjectTelegramQuestion(params),
+              ...(profile === "assistant" ? { [KERYX_ACP_EXTENSION_METHODS.assistantAddressBook]: () => handleAddressBook() } : {}),
               ...(providers?.requests ?? {}),
               ...createRoutingHandlers({
                 requireInitialized,

@@ -55,6 +55,13 @@ export class DialogQueue {
     return { permissions, asks };
   }
 
+  /** The keryx request ids behind the session's open dialogs (as strings), for a catch-up after an attach or a load. */
+  requestIds(sessionId: string): string[] {
+    const ids: string[] = [];
+    for (const e of this.entries) if (e.sessionId === sessionId && e.requestId !== undefined) ids.push(String(e.requestId));
+    return ids;
+  }
+
   /** Sessions with at least one dialog waiting for the user. */
   waiting(): Map<string, WaitingFor> {
     const reasons = new Map<string, WaitingFor>();

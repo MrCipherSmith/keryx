@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { buildStatusView, renderStatusText, telegramViewOf, TELEGRAM_HOST, VIEW_TEXT_MAX, type AssistantStatusView } from "./display";
+import { buildStatusView, chatServiceViewOf, renderStatusText, telegramViewOf, TELEGRAM_HOST, VIEW_TEXT_MAX, type AssistantStatusView } from "./display";
+import { writeServiceState } from "./service-state";
 import type { TelegramStatus } from "./telegram-config";
 
 const AT = "2026-12-14T10:00:00.000Z";
@@ -16,6 +17,10 @@ describe("telegramViewOf", () => {
   test("a configured connection without a failure is plain configured", () => {
     const status: TelegramStatus = { state: "configured", tokenSet: true, chatId: -100123, topicName: "ops", allowedUsers: 1 };
     expect(telegramViewOf(status)).toBe("configured");
+  });
+
+  test("a bot the remote hub uses reads as same-bot", () => {
+    expect(telegramViewOf({ state: "same-bot", tokenSet: true })).toEqual({ lastError: { kind: "same-bot", host: TELEGRAM_HOST } });
   });
 
   test("an invalid configuration reads as config-invalid on the Telegram host", () => {
@@ -36,11 +41,16 @@ describe("telegramViewOf", () => {
 });
 
 describe("renderStatusText", () => {
-  const base: AssistantStatusView = { running: true, pid: 7, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], projects: [], pending: [] };
+  const base: AssistantStatusView = { running: true, pid: 7, chatService: null, telegram: "configured", tokenSet: true, chatId: -100123, sourcesCovered: [], sessions: [], projects: [], pending: [] };
 
   test("a configured status with a classified failure names the failure and the host", () => {
     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
     expect(text).toContain("Telegram: last delivery failed: tls-untrusted (api.telegram.org)");
+  });
+
+  test("a bot the remote hub uses reads as off, with what to do", () => {
+    const text = renderStatusText({ ...base, telegram: { lastError: { kind: "same-bot", host: TELEGRAM_HOST } } });
+    expect(text).toContain("Telegram: off. This bot is already used by the remote hub on this machine. Each needs its own bot");
   });
 
   test("an invalid configuration reads as a configuration problem", () => {
@@ -83,5 +93,27 @@ describe("buildStatusView projects", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+// Assistant v2 P3 (ADR-0002): the service and the apps attached to it.
+describe("the chat service in the status", () => {
+  test("a live service shows its state, restarts and attached apps; a dead one's leftover file shows none", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-display-service-"));
+    try {
+      expect(chatServiceViewOf(dir)).toBeNull();
+      writeServiceState(dir, { pid: process.pid, child: { pid: 1, state: "running", restarts: 2, lastExit: "SIGKILL" }, attached: 1 });
+      const view = await buildStatusView(dir, { feed: { projects: () => [], remote: () => [] } });
+      expect(view.chatService).toEqual({ state: "running", restarts: 2, lastExit: "SIGKILL", attached: 1 });
+      expect(renderStatusText(view)).toContain("Assistant chat: in the background process, running, apps attached: 1, restarts: 2 (last exit: SIGKILL)\n");
+      expect(chatServiceViewOf(dir, () => false)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("without a service the text says the chat is Keryx Desktop's", () => {
+    const text = renderStatusText({ running: false, pid: null, chatService: null, telegram: "not-configured", tokenSet: false, chatId: null, sourcesCovered: [], sessions: [], projects: [], pending: [] });
+    expect(text).toContain("Assistant chat: in Keryx Desktop, while its Assistant screen is open\n");
   });
 });

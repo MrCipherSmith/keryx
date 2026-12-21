@@ -312,6 +312,8 @@ export interface ApprovalMeta {
    * answer: no `onToolCall`/`onToolResult` of the parent ever reaches it.
    */
   subagent?: true;
+  /** With `subagent`: which child asked (its worker id, `SubagentIdentity.id`), so an audit pairs the ask with its calls. */
+  subagentId?: string;
   /**
    * Offer an exact-FQN, session-only grant, never a wildcard. Never sent while
    * `untrustedOrigin` is set.
@@ -541,7 +543,7 @@ export interface AgentIO {
   onAutoApproved?: (
     tool: string,
     input: string,
-    meta: { destructive: boolean; credentials: boolean; mcpTrusted?: boolean; subagent?: true },
+    meta: { destructive: boolean; credentials: boolean; mcpTrusted?: boolean; subagent?: true; subagentId?: string },
   ) => void;
   /**
    * The session's current permission mode (see `permission-mode.ts`).

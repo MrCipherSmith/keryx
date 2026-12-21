@@ -32,6 +32,10 @@
 //   - a shell command only when `shellAnswerable` (shell-answerable.ts) reads it as ordinary project work: fail-closed,
 //     anything it cannot read plainly, anything deleting, forcing, publishing, redirecting or reaching outside the
 //     project goes to the operator;
+//   - with `KERYX_ASSISTANT_CAPABILITIES=1` (assistant v2 P4, AV-4.2, ADR-0004; off by default) the request's
+//     capability decides instead of the command's text (capabilities.ts `requestCapability`): `never` and
+//     `change-with-card` go to the operator (a shell command and an edit are `change-with-card`; the chat relays the
+//     operator's answer on its card), `read` goes on to the checks below. `shellAnswerable` is not consulted;
 //   - a read only of paths inside the project, links followed (a link committed in the project that points out of it
 //     is outside; project-path.ts), and a shell command's words likewise;
 //   - an edit only of ordinary project files: never one of the files that decide what the next allowed command runs
@@ -55,6 +59,7 @@ import { readRequest } from "./store";
 import { editTargets, sensitiveEditPath } from "./edit-paths";
 import { staysInProject } from "./project-path";
 import { shellAnswerable, type ShellContext } from "./shell-answerable";
+import { capabilityApprovalEnabled, requestCapability } from "./capabilities";
 import { processIsAlive } from "./telegram-runtime";
 import { redactSensitiveText } from "../security/service";
 import {
@@ -191,8 +196,18 @@ function projectResolves(project: string): boolean {
   }
 }
 
-/** Whether the assistant may answer `request` itself (see the file header); `rights` is read when absent. */
-export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRightsResult, dir?: string, shell?: ShellContext): MayAnswer {
+/**
+ * Whether the assistant may answer `request` itself (see the file header); `rights` is read when absent. `byCapability`
+ * picks the rule: the request's capability (ADR-0004) or the command's text (`shellAnswerable`); absent, the
+ * `KERYX_ASSISTANT_CAPABILITIES` flag picks it.
+ */
+export function assistantMayAnswer(
+  request: AssistantRequest,
+  rights?: LoadRightsResult,
+  dir?: string,
+  shell?: ShellContext,
+  byCapability: boolean = capabilityApprovalEnabled(),
+): MayAnswer {
   if (isAssistantChatRequest(request)) return { ok: false, reason: "it is the assistant chat's own request; only the operator answers it" };
   if (request.operatorOnly === true) return { ok: false, reason: "the session refused the assistant's answer to it once; only the operator answers it now" };
   const cls = effectiveClass(request);
@@ -203,7 +218,13 @@ export function assistantMayAnswer(request: AssistantRequest, rights?: LoadRight
   if (placesPaths && !projectResolves(request.project)) {
     return { ok: false, reason: "keryx cannot resolve the project folder to place what this call reaches; the operator answers it" };
   }
-  if (request.tool === "shell_exec" || cls === "project-shell") {
+  if (byCapability) {
+    const capability = requestCapability(request);
+    if (capability === "never") return { ok: false, reason: `it is a ${cls} request, which the assistant never answers; the operator answers it` };
+    if (capability === "change-with-card") {
+      return { ok: false, reason: `it changes the project (${cls}: change-with-card); the operator confirms it on a card` };
+    }
+  } else if (request.tool === "shell_exec" || cls === "project-shell") {
     const command = commandOfRequest(request);
     if (command === undefined) return { ok: false, reason: "the command cannot be read; the operator answers it" };
     const verdict = shellAnswerable(command, shell ?? projectShellContext(request.project));

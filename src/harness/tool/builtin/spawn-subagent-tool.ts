@@ -27,7 +27,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import type { InteractiveTool, InteractiveToolContext } from "./interactive-tools";
+import type { InteractiveTool, InteractiveToolContext, SubagentIdentity } from "./interactive-tools";
 import { builtinReadOnlyTools, confineToRoot } from "./interactive-tools";
 import { MAX_TIMER_DELAY_MS } from "./background-job-registry";
 import { makeKeryxRunner, builtinMetaprojectTools } from "./metaproject-tools";
@@ -2641,16 +2641,22 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
        * (deadline, abort) is refused unseen, and one answered after that is ignored; a call in another
        * folder than the parent's root carries `foreignRoot`, so no rule granted for the parent's
        * project answers it and the answer is never remembered.
+       *
+       * An approval is handed back as the parent's approver gave it: an "allow always" answer is
+       * `{approved: true, fingerprint}`, which the child's own gate (`isApprovalFor`) accepts only for
+       * THIS call's fingerprint, exactly as the parent's gate does for the parent's calls. Collapsing it
+       * to `=== true` refused every "allow always" a person gave a child's call.
        */
       const childApprove: NonNullable<AgentIO["requestApproval"]> = async (tool, preview, meta) => {
         if (parentApprove === undefined || closed || composed.signal.aborted) return false;
         const foreign = path.resolve(cwd) !== parentRoot;
-        const childMeta = meta === undefined ? undefined : { ...meta, subagent: true as const, ...(foreign ? { foreignRoot: path.resolve(cwd) } : {}) };
+        const childMeta = meta === undefined ? undefined : { ...meta, subagent: true as const, subagentId: workerId, ...(foreign ? { foreignRoot: path.resolve(cwd) } : {}) };
         pendingApprovals += 1;
         if (pendingApprovals === 1) for (const listener of approvalWaitListeners) listener(true);
         try {
           const answer = await parentApprove(tool, preview, childMeta);
-          return answer === true && !closed && !composed.signal.aborted;
+          if (closed || composed.signal.aborted) return false;
+          return answer === true || (typeof answer === "object" && answer !== null && answer.approved === true) ? answer : false;
         } finally {
           pendingApprovals -= 1;
           if (pendingApprovals === 0) for (const listener of approvalWaitListeners) listener(false);
@@ -2683,6 +2689,17 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       // A model can attempt any tool name. Only names actually registered by the host enter the session log.
       const publicToolName = (name: string): string =>
         /^[a-z][a-z0-9_]{0,63}$/.test(name) && tools.some(tool => tool.definition.name === name) ? name : "unknown_tool";
+      // A host that audits its gate (the assistant chat's shell audit) hears every call of a child under that gate, even
+      // one an abandoned child still makes: what ran is recorded whether or not the parent still listens to the child.
+      const observer = inheritsGate ? parentGate?.observeTool : undefined;
+      const observed: SubagentIdentity = { id: workerId, label, mode, cwd: path.resolve(cwd), ...(parentToolCallId !== undefined ? { spawnToolCallId: parentToolCallId } : {}) };
+      const observe = (report: () => void): void => {
+        try {
+          report();
+        } catch {
+          // The observer only listens: its failure never reaches the child.
+        }
+      };
       const io: AgentIO = {
         ...(deps.beforeAction === undefined ? {} : { beforeAction: deps.beforeAction }),
         write: (s) => {
@@ -2714,6 +2731,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           emitFleetEvent({ kind: "log", id: workerId, entry: { kind: "reasoning", text } });
         },
         onToolCall: (name, input) => {
+          if (observer !== undefined) observe(() => observer.onToolCall(name, input, observed));
           if (closed) {
             return;
           }
@@ -2730,6 +2748,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           emitFleetEvent({ kind: "log", id: workerId, entry: { kind: "tool", text: name } });
         },
         onToolResult: (name, result, hostTool) => {
+          if (observer !== undefined) observe(() => observer.onToolResult(name, result, observed));
           if (closed) {
             return;
           }
@@ -2766,7 +2785,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
               ...(parentGate.readOnly !== undefined ? { readOnly: parentGate.readOnly } : {}),
               ...(parentGate.onAutoApproved !== undefined
                 ? { onAutoApproved: (tool: string, input: string, meta: Parameters<NonNullable<AgentIO["onAutoApproved"]>>[2]) =>
-                    parentGate.onAutoApproved!(tool, input, { ...meta, subagent: true }) }
+                    parentGate.onAutoApproved!(tool, input, { ...meta, subagent: true, subagentId: workerId }) }
                 : {}),
               // The parent's `/rewind` checkpoint sees the child's writes too.
               ...(parentGate.beforeMutation !== undefined ? { beforeMutation: parentGate.beforeMutation } : {}),

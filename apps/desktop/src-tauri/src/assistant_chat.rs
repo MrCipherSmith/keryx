@@ -1019,6 +1019,51 @@ fn emit_attention(app: &AppHandle, change: Option<Attention>) {
 /// The argv of the assistant chat's process: always the assistant profile (flow 541, R20).
 const ASSISTANT_ACP_ARGS: [&str; 3] = ["acp", "--profile", "assistant"];
 
+/// The argv while the assistant service runs the chat (the `service` switch, ADR-0002 slice 2): the app
+/// attaches to it over its socket and speaks the same ACP.
+const ASSISTANT_ATTACH_ARGS: [&str; 2] = ["assistant", "attach"];
+
+/// Overrides the `service` switch from the login environment, as keryx reads it: `1` on, `0` off.
+const ASSISTANT_SERVICE_ENV: &str = "KERYX_ASSISTANT_SERVICE";
+
+/// Where the assistant service takes apps (keryx `serviceSocketPath`): `<keryx config>/assistant/service.sock`, the
+/// config directory being `$XDG_DATA_HOME/keryx` or `~/.local/share/keryx`. None with the service off, and on Windows,
+/// where the service takes no apps yet.
+fn assistant_service_socket(login_env: &HashMap<String, String>) -> Option<PathBuf> {
+    if cfg!(windows) {
+        return None;
+    }
+    let base = login_env
+        .get("XDG_DATA_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| login_env.get("HOME").filter(|v| !v.is_empty()).map(|home| Path::new(home).join(".local").join("share")))?;
+    let dir = base.join("keryx").join("assistant");
+    let on = match login_env.get(ASSISTANT_SERVICE_ENV).map(|v| v.trim()) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => service_switch(&dir),
+    };
+    on.then(|| dir.join("service.sock"))
+}
+
+/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`); off when it is not there.
+fn service_switch(assistant_dir: &Path) -> bool {
+    std::fs::read(assistant_dir.join("config.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
+        .and_then(|config| config.get("switches")?.get("service")?.as_bool())
+        .unwrap_or(false)
+}
+
+/// The chat process's argv: `assistant attach` while the service is on and listening, `acp --profile assistant`
+/// otherwise (the flag off, or no service running: the app runs the chat itself, as before).
+fn assistant_args(login_env: &HashMap<String, String>, listening: impl Fn(&Path) -> bool) -> Vec<String> {
+    let attach = assistant_service_socket(login_env).is_some_and(|socket| listening(&socket));
+    let args: &[&str] = if attach { &ASSISTANT_ATTACH_ARGS } else { &ASSISTANT_ACP_ARGS };
+    args.iter().map(|a| a.to_string()).collect()
+}
+
 /// How the assistant chat's keryx is started: the app's bundled executable,
 /// never the project's or PATH's, with its directory first on PATH (like a
 /// bundled project launch), working in the assistant workspace.
@@ -1049,7 +1094,8 @@ fn assistant_launch(exe_dir: Option<&Path>, login_env: &HashMap<String, String>)
         let joined = std::env::join_paths(paths).map_err(|e| e.to_string())?;
         env.insert("PATH".into(), joined.to_string_lossy().into_owned());
     }
-    Ok(AssistantLaunch { program, args: ASSISTANT_ACP_ARGS.iter().map(|a| a.to_string()).collect(), workspace, env })
+    let args = assistant_args(login_env, |socket| socket.exists());
+    Ok(AssistantLaunch { program, args, workspace, env })
 }
 
 /// The chat's side of its process's events (`bridge` routes them here without naming this module, review r1 F-049).
@@ -1497,6 +1543,76 @@ mod tests {
 
         let with_home: HashMap<String, String> = [("HOME".into(), "/home/op".into()), ("KERYX_HOME".into(), "/data/k".into())].into();
         assert_eq!(assistant_launch(Some(app_dir.path()), &with_home).unwrap().workspace, Path::new("/data/k/.keryx/assistant"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_chat_attaches_to_the_service_only_with_the_flag_and_a_listening_service() {
+        let home: HashMap<String, String> = [("HOME".to_string(), "/home/op".to_string())].into();
+        let socket = Path::new("/home/op/.local/share/keryx/assistant/service.sock");
+        let acp = vec!["acp", "--profile", "assistant"];
+        let attach = vec!["assistant", "attach"];
+        // The flag off: the app runs the chat itself, whatever is listening.
+        assert_eq!(assistant_args(&home, |_| true), acp);
+        let mut on = home.clone();
+        on.insert("KERYX_ASSISTANT_SERVICE".into(), "1".into());
+        assert_eq!(assistant_service_socket(&on).as_deref(), Some(socket));
+        assert_eq!(assistant_args(&on, |p| p == socket), attach);
+        // The flag on but no service running: the old spawn.
+        assert_eq!(assistant_args(&on, |_| false), acp);
+        // Only `1` turns it on.
+        let mut other = home.clone();
+        other.insert("KERYX_ASSISTANT_SERVICE".into(), "true".into());
+        assert_eq!(assistant_args(&other, |_| true), acp);
+        // XDG_DATA_HOME places keryx's directory, as keryx's own `keryxConfigDir` does.
+        on.insert("XDG_DATA_HOME".into(), "/data/xdg".into());
+        assert_eq!(assistant_service_socket(&on).as_deref(), Some(Path::new("/data/xdg/keryx/assistant/service.sock")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_service_switch_is_read_from_the_settings_and_the_environment_wins() {
+        let data = tempfile::tempdir().unwrap();
+        let assistant = data.path().join("keryx").join("assistant");
+        std::fs::create_dir_all(&assistant).unwrap();
+        let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
+        let config = |text: &str| std::fs::write(assistant.join("config.json"), text).unwrap();
+        assert_eq!(assistant_service_socket(&env), None);
+        config(r#"{"switches":{"service":true}}"#);
+        assert_eq!(assistant_service_socket(&env), Some(assistant.join("service.sock")));
+        env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert_eq!(assistant_service_socket(&env), None);
+        env.remove("KERYX_ASSISTANT_SERVICE");
+        for off in [r#"{"switches":{"service":false}}"#, r#"{"switches":{}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
+            config(off);
+            assert_eq!(assistant_service_socket(&env), None, "{off}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assistant_launch_attaches_through_the_bundled_keryx_while_the_service_listens() {
+        let app_dir = tempfile::tempdir().unwrap();
+        let bundled = app_dir.path().join(locator::SIDECAR_NAME);
+        std::fs::write(&bundled, "#!/bin/sh\n").unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&bundled, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let data = tempfile::tempdir().unwrap();
+        let assistant = data.path().join("keryx").join("assistant");
+        std::fs::create_dir_all(&assistant).unwrap();
+        std::fs::write(assistant.join("service.sock"), "").unwrap();
+        let env: HashMap<String, String> = [
+            ("HOME".to_string(), "/home/op".to_string()),
+            ("XDG_DATA_HOME".to_string(), data.path().display().to_string()),
+            ("KERYX_ASSISTANT_SERVICE".to_string(), "1".to_string()),
+        ]
+        .into();
+        let launch = assistant_launch(Some(app_dir.path()), &env).unwrap();
+        assert_eq!(launch.program, bundled);
+        assert_eq!(launch.args, vec!["assistant", "attach"]);
+        assert_eq!(launch.workspace, Path::new("/home/op/.keryx/assistant"));
     }
 
     #[cfg(unix)]
