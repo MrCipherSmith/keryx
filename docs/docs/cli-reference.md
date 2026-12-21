@@ -1929,6 +1929,12 @@ keryx auth status <provider> [--json]
 
 The Add provider tab of `/connect` in `keryx shell` offers the same SuperGrok vs API-key choice for xAI.
 
+A saved login is renewed before a request when its access token is about to
+expire, so a long session, Keryx Desktop, the assistant and subagents go on
+without a restart. When the login cannot be renewed, the error names the command
+that signs in again, `keryx auth login <provider>`. An API key is never
+renewed.
+
 ### OpenAI API and ChatGPT subscriptions
 
 The Add provider tab of `/connect` offers two independent entries:
@@ -2386,6 +2392,39 @@ field the probe can measure is `unknown`. It measures:
 - **Responses API**: whether the model answers on `/v1/responses`, and
   whether a repeated request with `prompt_cache_key` reads from the cache
   there. Reported only: the probe never stores `api`.
+
+### Reasoning replay, session key and quirks
+
+The profile also decides what keryx sends back to a model and how.
+
+- **Earlier reasoning.** Kimi K3, GLM-5.4 and later, the Cerebras models whose
+  docs ask for it and every OpenRouter model that returns `reasoning_details`
+  get their own reasoning back between tool calls. It goes only to the model
+  that wrote it, and it adds input tokens to each request. Turn it off for one
+  model with `keryx routing profile set <provider>/<model> --capability
+  reasoning.replay='"none"'`.
+- **Session key.** Kimi K3, Cerebras `inkling-2-small` and OpenRouter requests
+  carry a key of the session, so the provider can route them to the cache that
+  holds the history.
+- **Claude's thinking blocks.** Claude 5.5, Fable 5.1 and later refuse an
+  earlier thinking block when anything before it changed. After keryx prunes or
+  compacts the history, rebuilds the instructions or changes the tools, it
+  leaves such blocks out, also for Claude behind OpenRouter. The text and the
+  tool calls stay.
+
+`--quirk <name>=<value>` of `keryx routing profile set` sets how one model's
+requests differ:
+
+| Quirk | Values | What it means |
+|---|---|---|
+| `max-tokens-field` | `max_tokens`, `max_completion_tokens` | The request field that takes the output limit. |
+| `temperature` | `true`, `false` | Whether the model takes a temperature. With `false`, none is sent. |
+| `rejects-unknown-fields` | `true`, `false` | The gateway refuses a request with a field it does not know. |
+| `requires-tool-replay` | `true`, `false` | The model refuses a request with tools when an earlier tool call comes without its reasoning. A restored session sends such calls as plain text. |
+| `thinking-bound-to-prefix` | `true`, `false` | The model refuses an earlier thinking block when anything before it changed. |
+
+`keryx model show <provider>/<model>` prints the values in force and where each
+came from.
 
 A measured value never replaces an `operator` value; the probe says when one
 was kept. The probe refuses a provider with its own adapter (Anthropic,

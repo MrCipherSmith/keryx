@@ -428,9 +428,9 @@ signing and notarization switch on once the `APPLE_*` secrets exist.
 Create release tags with the helper, not by hand:
 
 ```sh
-bun run release:tag 0.6.11                   # CLI tag v0.6.11
-bun run release:tag 0.6.11 --desktop 0.4.10  # plus desktop-v0.4.10
-bun run release:tag 0.6.11 --push            # also push the tag(s)
+bun run release:tag 0.7.0                  # CLI tag v0.7.0
+bun run release:tag 0.7.0 --desktop 0.5.0  # plus desktop-v0.5.0
+bun run release:tag 0.7.0 --push           # also push the tag(s)
 ```
 
 It tags only the head of `origin/main` (or `--sha <commit>` when that commit is
@@ -660,7 +660,7 @@ Since Desktop 0.4.9 a card settled while the app was closed or detached is
 dropped when the app comes back (it asks keryx which of its open cards are
 already settled).
 
-Since Desktop 0.4.10, Settings → Assistant → **Features** has three switches:
+Since Desktop 0.5.0, Settings → Assistant → **Features** has three switches:
 
 - **Project address book** (on): type `@` in the chat to name a project or a
   running session.
@@ -672,6 +672,9 @@ Since Desktop 0.4.10, Settings → Assistant → **Features** has three switches
   sessions the assistant drives always come to you.
 
 A change applies after the assistant and the app restart.
+
+Settings → Assistant → **Launch** has **Start the assistant when Keryx Desktop
+opens** (off by default).
 
 ### From Hub
 

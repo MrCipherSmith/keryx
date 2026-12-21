@@ -339,6 +339,21 @@ The result of a run is a review-only code revision with the machine's own check
 reports, marked as self-reported. A person reviews it in the Hub. The agent
 cannot accept its own work, and Git selection and delivery stay blocked for it.
 
+**The queue.** A message sent while the session is busy can wait in the queue. A
+model or routing change waits there too, when it is sent as a settings change;
+the `model`, `reasoning` and routing commands cannot wait and are refused while
+the session is busy.
+
+- When the machine refuses to start a queued item, the item is sent again once
+  the cause passes, ends with its cause, or waits for you and says so.
+- Remove a waiting item, a suspended settings change included, with **Remove**
+  in the queue panel or `/queue remove`. Editing a refused message sends it
+  again. Suspended items count towards the queue limit.
+
+**When the Hub cannot record something.** The session page then says that part of
+its history or state may be missing. The machine stays online and its other
+sessions go on. If the session itself is blocked, close it and start a new one.
+
 ## 4. Approvals
 
 With `remote-restricted`, every write, shell command and delegation asks first.
