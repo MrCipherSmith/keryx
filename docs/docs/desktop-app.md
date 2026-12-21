@@ -683,13 +683,41 @@ buttons appear once `kesha` is found, also in `~/.bun/bin` when the login
 shell's PATH does not name it. Voices can be chosen for any of the nine
 languages Kesha speaks.
 
+When npm has a newer `kesha-cli` than the one installed, the Kesha command row
+offers **Update to x.y.z**. The update runs `bun add -g kesha-cli@latest`, then
+one `kesha install` with every part installed before (the voices' languages,
+pause detection, GigaAM, Cohere), so the engine and the models match the new
+command. A Russian voice from before Kesha 2.11 (Vosk) is replaced by GigaEdge
+this way. What `kesha status` says needs doing, such as an engine that no longer
+matches the command, is shown above the rows. Kesha 2.11 and later install on
+macOS 15 or later only; on an older macOS the buttons are off and what is
+installed keeps working.
+
+Once the engine is installed, two optional speech models can be added:
+
+- **GigaAM** (`kesha install --gigaam`, about 790 MB with pause detection)
+  recognises Russian with about 3% word errors instead of about 5%, and adds
+  Belarusian, Kazakh, Uzbek and eight more languages. Kesha routes speech in
+  those languages to it on its own. It reads voice notes sent to the assistant;
+  live dictation stays on Kesha's default model (Kesha does not run GigaAM live).
+- **Cohere Transcribe** (`kesha install --cohere`, about 530 MB, Apple Silicon
+  only) recognises Arabic, Chinese, Japanese, Korean and Vietnamese.
+
+Under **Reading aloud and dictation** you choose the voice for Russian text
+(GigaEdge male or female) and the voice for everything else, among the voices
+installed; **Automatic** lets Kesha choose by the text's language. A chunk of a
+reply that is mostly Cyrillic gets the Russian voice. The speed (0.8× to 1.5×)
+and the pause that ends a dictated phrase (0.6 s to 2.5 s; it needs pause
+detection) are set there too.
+
 On a network that inspects secure connections, Kesha's own downloader can
 refuse the certificate. The download then runs again through a mirror Keryx
 starts on 127.0.0.1 for that download only: it fetches the same files from
 huggingface.co with macOS's `curl`, which trusts the system certificates, and
-Kesha still checks each file against its pinned hash. The pause-detection model
-is placed in Kesha's cache the same way. This installer is not yet tried in the
-running application.
+Kesha still checks each file against its pinned hash. Since Kesha 2.10 every
+model it pins, pause detection included, comes from huggingface.co, so the
+mirror carries all of them. This installer is not yet tried in the running
+application.
 
 The assistant chat uses the same controls: dictation into its composer, reading
 its replies aloud, and the speaker button under each reply. In the assistant's

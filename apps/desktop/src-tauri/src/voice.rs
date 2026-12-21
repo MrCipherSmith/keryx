@@ -1,7 +1,8 @@
 //! Voice in and out through a `kesha` the user installed themselves
 //! (github.com/drakulavich/kesha-voice-kit): dictation into the composer and
-//! reading a reply aloud. Nothing is bundled and nothing is downloaded; without
-//! `kesha` on the login-shell `PATH` the feature reports itself unavailable.
+//! reading a reply aloud. Nothing is bundled; Settings runs Kesha's own installer
+//! (and updater) when the user asks for it. Without `kesha` on the login-shell
+//! `PATH` the feature reports itself unavailable.
 //!
 //! Dictation is `kesha record --live`: it captures the default microphone and
 //! prints the transcript once, when the recording ends; it never prints text
@@ -14,7 +15,9 @@
 //! listening for N seconds, end of phrase) goes to the view as it happens: it
 //! is the only sign of life a recording gives. Reading aloud is `kesha say --out <wav>` per chunk of text,
 //! played with the system `afplay`; the next chunk is synthesized while the
-//! current one plays.
+//! current one plays. The voice (one for Russian, one for everything else) and
+//! the speaking rate come from the user's settings; a chunk that is mostly
+//! Cyrillic gets the Russian one, as Kesha's own routing does.
 
 use crate::bridge::AppState;
 use crate::voice_mirror;
@@ -200,13 +203,11 @@ fn record_once(
     kesha: &Path,
     env: &HashMap<String, String>,
     auto_stop: bool,
+    silence_ms: Option<u32>,
     emit: &(dyn Fn(DictationEvent) + Sync),
 ) -> Result<Utterance, RecordError> {
     let mut command = kesha_command(kesha, env);
-    command.args(["record", "--live"]);
-    if auto_stop {
-        command.arg("--auto-stop");
-    }
+    command.args(record_args(auto_stop, silence_ms));
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -246,9 +247,31 @@ fn record_once(
     }
 }
 
+/// How long a pause ends a phrase, within what Kesha's VAD endpointing is sensible for.
+const SILENCE_MS: std::ops::RangeInclusive<u32> = 300..=5000;
+
+/// The arguments of one live recording. The pause length only means something with `--auto-stop`.
+fn record_args(auto_stop: bool, silence_ms: Option<u32>) -> Vec<String> {
+    let mut args = vec!["record".to_string(), "--live".to_string()];
+    if auto_stop {
+        args.push("--auto-stop".to_string());
+        if let Some(ms) = silence_ms {
+            args.push("--auto-stop-silence-ms".to_string());
+            args.push(ms.clamp(*SILENCE_MS.start(), *SILENCE_MS.end()).to_string());
+        }
+    }
+    args
+}
+
 /// Records phrase after phrase until the user stops, or a recording ends without a pause having
 /// ended it (kesha's own time limit, or no VAD model). Each transcript goes out as it is ready.
-fn dictate(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, emit: &(dyn Fn(DictationEvent) + Sync)) -> Result<(), String> {
+fn dictate(
+    inner: &Inner,
+    kesha: &Path,
+    env: &HashMap<String, String>,
+    silence_ms: Option<u32>,
+    emit: &(dyn Fn(DictationEvent) + Sync),
+) -> Result<(), String> {
     {
         let mut slot = inner.dictation.lock().unwrap();
         if slot.is_some() {
@@ -262,7 +285,7 @@ fn dictate(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, emit: &(d
         if stopped {
             break Ok(());
         }
-        match record_once(inner, kesha, env, auto_stop, emit) {
+        match record_once(inner, kesha, env, auto_stop, silence_ms, emit) {
             Ok(utterance) => {
                 if !utterance.text.is_empty() {
                     emit(DictationEvent::Text { text: utterance.text });
@@ -308,12 +331,65 @@ fn wait_or_cancel(mut child: Child, cancel: &AtomicBool) -> Option<std::io::Resu
     }
 }
 
+/// How a reply is read aloud: the user's voice for Russian and for everything else (none: Kesha picks by the
+/// text's language), and the speaking rate (1.0 is Kesha's own).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpeechOptions {
+    voice_ru: Option<String>,
+    voice_other: Option<String>,
+    rate: Option<f64>,
+}
+
+/// Kesha's speaking-rate range (`kesha say --rate`).
+const RATE: std::ops::RangeInclusive<f64> = 0.5..=2.0;
+
+/// A voice id as Kesha names it (`ru-giga-m01`, `en-am_michael`, `macos-com.apple.voice…`). Anything else is
+/// dropped, so nothing the view sends can become an option of its own.
+fn voice_id(raw: Option<String>) -> Option<String> {
+    let id = raw?.trim().to_string();
+    let well_formed = id.len() <= 120
+        && id.chars().next().is_some_and(|c| c.is_ascii_lowercase())
+        && id.contains('-')
+        && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    well_formed.then_some(id)
+}
+
+impl SpeechOptions {
+    fn new(voice_ru: Option<String>, voice_other: Option<String>, rate: Option<f64>) -> Self {
+        let rate = rate.filter(|r| r.is_finite()).map(|r| r.clamp(*RATE.start(), *RATE.end())).filter(|r| (r - 1.0).abs() > 0.001);
+        SpeechOptions { voice_ru: voice_id(voice_ru), voice_other: voice_id(voice_other), rate }
+    }
+
+    /// The arguments for one chunk: the Russian voice for mostly Cyrillic text, the other one for the rest.
+    fn args_for(&self, text: &str) -> Vec<String> {
+        let mut args = Vec::new();
+        let voice = if mostly_cyrillic(text) { &self.voice_ru } else { &self.voice_other };
+        if let Some(voice) = voice {
+            args.push("--voice".to_string());
+            args.push(voice.clone());
+        }
+        if let Some(rate) = self.rate {
+            args.push("--rate".to_string());
+            args.push(format!("{rate:.2}"));
+        }
+        args
+    }
+}
+
+/// More Cyrillic letters than Latin ones: Kesha's own rule for giving text the Russian voice.
+fn mostly_cyrillic(text: &str) -> bool {
+    let cyrillic = text.chars().filter(|c| ('\u{0400}'..='\u{04FF}').contains(c)).count();
+    let latin = text.chars().filter(char::is_ascii_alphabetic).count();
+    cyrillic > latin
+}
+
 /// Synthesize `text` into `out`. `Ok(false)` when cancelled. The text travels on stdin, never as an argument.
-fn synthesize(kesha: &Path, env: &HashMap<String, String>, text: &str, out: &Path, cancel: &AtomicBool) -> Result<bool, String> {
+fn synthesize(kesha: &Path, env: &HashMap<String, String>, text: &str, out: &Path, options: &SpeechOptions, cancel: &AtomicBool) -> Result<bool, String> {
     let mut child = kesha_command(kesha, env)
         .arg("say")
         .arg("--out")
         .arg(out)
+        .args(options.args_for(text))
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -357,12 +433,12 @@ fn play(path: &Path, cancel: &AtomicBool) -> Result<bool, String> {
 }
 
 /// Read `chunks` aloud in order. `Ok(false)` when it was stopped, by the user or by a newer reply.
-fn speak(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, chunks: Vec<String>) -> Result<bool, String> {
+fn speak(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, chunks: Vec<String>, options: SpeechOptions) -> Result<bool, String> {
     let cancel = Arc::new(AtomicBool::new(false));
     if let Some(previous) = inner.speech.lock().unwrap().replace(cancel.clone()) {
         previous.store(true, Ordering::Relaxed);
     }
-    let result = speak_chunks(kesha, env, chunks, &cancel);
+    let result = speak_chunks(kesha, env, chunks, options, &cancel);
     let mut slot = inner.speech.lock().unwrap();
     if slot.as_ref().is_some_and(|current| Arc::ptr_eq(current, &cancel)) {
         *slot = None;
@@ -370,7 +446,7 @@ fn speak(inner: &Inner, kesha: &Path, env: &HashMap<String, String>, chunks: Vec
     result
 }
 
-fn speak_chunks(kesha: &Path, env: &HashMap<String, String>, chunks: Vec<String>, cancel: &Arc<AtomicBool>) -> Result<bool, String> {
+fn speak_chunks(kesha: &Path, env: &HashMap<String, String>, chunks: Vec<String>, options: SpeechOptions, cancel: &Arc<AtomicBool>) -> Result<bool, String> {
     let dir = tempfile::tempdir().map_err(|e| format!("Could not create a folder for the audio: {e}"))?;
     let (tx, rx) = mpsc::channel::<Result<PathBuf, String>>();
     let synth = {
@@ -381,7 +457,7 @@ fn speak_chunks(kesha: &Path, env: &HashMap<String, String>, chunks: Vec<String>
                     break;
                 }
                 let out = dir.join(format!("{i}.wav"));
-                let item = match synthesize(&kesha, &env, text, &out, &cancel) {
+                let item = match synthesize(&kesha, &env, text, &out, &options, &cancel) {
                     Ok(true) => Ok(out),
                     Ok(false) => break,
                     Err(e) => Err(e),
@@ -428,20 +504,22 @@ fn bounded(chunks: Vec<String>) -> Vec<String> {
         .collect()
 }
 
-// ---- installing Kesha from Settings ----
+// ---- installing and updating Kesha from Settings ----
 
 /// Sent to the view that started an installation step: one line of the installer's output.
 const INSTALL_EVENT: &str = "voice://install";
 /// The languages `kesha install --tts` accepts (docs/languages.md of Kesha Voice Kit).
 const TTS_LANGUAGES: [&str; 9] = ["en", "ru", "es", "fr", "it", "pt", "hi", "ja", "zh"];
 const INSTALL_TAIL_LINES: usize = 60;
-
-/// Silero VAD, as Kesha pins it (rust/src/models/manifest.rs `VAD_FILES` of Kesha Voice Kit). Kesha fetches
-/// it from github.com, which `KESHA_MODEL_MIRROR` does not rewrite; Kesha reuses a file already in its cache
-/// whose SHA-256 matches. Should Kesha move the pin, `kesha install --vad` downloads its own again.
+/// The npm package Bun installs the `kesha` command from, and where npm says which release is the newest.
+const KESHA_PACKAGE: &str = "kesha-cli";
+const KESHA_LATEST_URL: &str = "https://registry.npmjs.org/kesha-cli/latest";
+/// Kesha 2.11 and later install on macOS 15 or newer only; on 14 `kesha install` fails with `E_UNSUPPORTED_PLATFORM`.
+const MIN_MACOS: u32 = 15;
+/// Cohere Transcribe (Arabic, Chinese, Japanese, Korean, Vietnamese) runs on the Core ML engine only.
+const COHERE: bool = LIVE_DICTATION;
+/// Silero VAD's place in Kesha's cache (rust/src/models/manifest.rs `VAD_FILES` of Kesha Voice Kit).
 const VAD_FILE: &str = "models/silero-vad/silero_vad.onnx";
-const VAD_URL: &str = "https://github.com/snakers4/silero-vad/raw/7e30209a3e901f9842f81b225f3e93d8199902b1/src/silero_vad/data/silero_vad.onnx";
-const VAD_SHA256: &str = "1a153a22f4509e292a94e67d6f9b85e8deb25b4988682b7e174c65279d8788e3";
 
 /// What the installer said when a download was refused over the network's certificate.
 const CERTIFICATE_MARKS: [&str; 5] = [
@@ -456,6 +534,7 @@ const RETRYING_THROUGH_MIRROR: &str = "This network inspects secure connections 
      Downloading again through a mirror on this Mac that uses the system's certificates…";
 const MIRROR_REFUSED: &str = "The download was refused even through the local mirror: a part Kesha downloads by itself does not trust this \
      network's certificate. Try another network, or see docs/model-mirror.md of Kesha Voice Kit.";
+const REFRESHING: &str = "The kesha command is updated. Updating the engine and the models already installed…";
 
 /// What of Kesha is on this machine, for the Integrations settings.
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -469,8 +548,19 @@ pub struct KeshaInstall {
     engine: bool,
     /// Languages a voice is installed for.
     tts_languages: Vec<String>,
+    /// The installed voices Kesha downloaded (`ru-giga-m01`, `en-am_michael`…), not the system's own.
+    voices: Vec<String>,
     /// The pause-detection model (`kesha install --vad`).
     vad: bool,
+    /// GigaAM, the better model for Russian and eleven more languages (`kesha install --gigaam`): `installed`,
+    /// `missing` or `unsupported`; none when the engine is too old to say.
+    gigaam: Option<String>,
+    /// Cohere Transcribe for Arabic, Chinese, Japanese, Korean and Vietnamese (`kesha install --cohere`), as above.
+    cohere: Option<String>,
+    /// What `kesha status` says needs doing, such as an engine that no longer matches the command.
+    hint: Option<String>,
+    /// This Mac runs a macOS older than Kesha's installer accepts.
+    macos_too_old: bool,
     /// This machine can transcribe the microphone (Apple Silicon).
     dictation_supported: bool,
     /// This machine can play a reply (macOS).
@@ -479,17 +569,30 @@ pub struct KeshaInstall {
     through_mirror: bool,
 }
 
+/// The install state of one optional speech model, as the engine reports it.
+fn asr_model_state(json: &serde_json::Value, name: &str) -> Option<String> {
+    json["engine"]["capabilities"]["asr"]["models"]
+        .as_array()?
+        .iter()
+        .find(|model| model["name"].as_str() == Some(name))
+        .and_then(|model| model["state"].as_str())
+        .map(str::to_string)
+}
+
 /// What `kesha status --json` says is installed. Voices are named `<lang>-<voice>`; the system's own
 /// `macos-*` voices need no download and are not a language the user installed.
 fn install_from_status(json: &serde_json::Value) -> KeshaInstall {
-    let mut languages: Vec<String> = json["voices"]
+    let mut voices: Vec<String> = json["voices"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|v| v.as_str()?.split('-').next().map(str::to_string))
-        .filter(|lang| TTS_LANGUAGES.contains(&lang.as_str()))
+        .filter_map(|v| v.as_str())
+        .filter(|id| id.split('-').next().is_some_and(|lang| TTS_LANGUAGES.contains(&lang)))
+        .map(str::to_string)
         .collect();
-    languages.sort();
+    voices.sort();
+    voices.dedup();
+    let mut languages: Vec<String> = voices.iter().filter_map(|id| id.split('-').next().map(str::to_string)).collect();
     languages.dedup();
     let cache = cache_of(json);
     KeshaInstall {
@@ -497,7 +600,12 @@ fn install_from_status(json: &serde_json::Value) -> KeshaInstall {
         cli_version: json["cliVersion"].as_str().map(str::to_string),
         engine: json["engine"]["installed"].as_bool().unwrap_or(false),
         tts_languages: languages,
+        voices,
         vad: cache.is_some_and(|dir| dir.join(VAD_FILE).is_file()),
+        gigaam: asr_model_state(json, "gigaam"),
+        cohere: asr_model_state(json, "cohere"),
+        hint: json["hint"].as_str().map(str::trim).filter(|h| !h.is_empty()).map(str::to_string),
+        macos_too_old: false,
         dictation_supported: LIVE_DICTATION,
         speech_supported: PLAYBACK,
         through_mirror: false,
@@ -515,45 +623,113 @@ fn status_json(env: &HashMap<String, String>) -> Option<serde_json::Value> {
     serde_json::from_slice(&output.stdout).ok()
 }
 
+/// The major version of macOS, from `sw_vers`; none elsewhere, or when it does not answer.
+fn macos_major() -> Option<u32> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let output = Command::new("/usr/bin/sw_vers").arg("-productVersion").stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    String::from_utf8_lossy(&output.stdout).trim().split('.').next()?.parse().ok()
+}
+
 fn install_status(env: &HashMap<String, String>) -> KeshaInstall {
-    let bare = KeshaInstall { bun: find_tool(env, "bun").is_some(), dictation_supported: LIVE_DICTATION, speech_supported: PLAYBACK, ..KeshaInstall::default() };
+    let macos_too_old = macos_major().is_some_and(|major| major < MIN_MACOS);
+    let bare = KeshaInstall {
+        bun: find_tool(env, "bun").is_some(),
+        macos_too_old,
+        dictation_supported: LIVE_DICTATION,
+        speech_supported: PLAYBACK,
+        ..KeshaInstall::default()
+    };
     if find_kesha(env).is_none() {
         return bare;
     }
     match status_json(env) {
-        Some(json) => install_from_status(&json),
+        Some(json) => KeshaInstall { macos_too_old, ..install_from_status(&json) },
         // The command is there and did not answer: it is installed, and nothing more is known.
         None => KeshaInstall { cli_version: Some(String::new()), ..bare },
     }
 }
 
-/// The command of one installation step. Every argument is fixed or checked against a list: nothing
-/// the view sends reaches a shell.
+/// The newest release of the kesha command on npm, through the system's `curl` (it trusts the system's
+/// certificates). None when the registry cannot be reached; nothing about the user is sent.
+fn latest_version(env: &HashMap<String, String>) -> Option<String> {
+    let output = Command::new(voice_mirror::system_curl())
+        .env_clear()
+        .envs(env)
+        .args(["-fsS", "--max-time", "8", "--", KESHA_LATEST_URL])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let manifest: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    version_of(&manifest)
+}
+
+/// The `version` of an npm manifest, when it looks like one.
+fn version_of(manifest: &serde_json::Value) -> Option<String> {
+    let version = manifest["version"].as_str()?;
+    let plausible = version.len() <= 40
+        && version.starts_with(|c: char| c.is_ascii_digit())
+        && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+'));
+    plausible.then(|| version.to_string())
+}
+
+/// The parts one `kesha install` brings in or brings up to date.
+#[derive(Default, Debug, PartialEq)]
+struct Parts {
+    tts: Vec<String>,
+    vad: bool,
+    gigaam: bool,
+    cohere: bool,
+}
+
+/// After the command was updated: the engine, and everything that was installed before, again. A Russian
+/// voice from before Kesha 2.11 (Vosk) is replaced by GigaEdge this way.
+fn refresh_parts(before: &KeshaInstall) -> Parts {
+    let installed = |state: &Option<String>| state.as_deref() == Some("installed");
+    Parts { tts: before.tts_languages.clone(), vad: before.vad, gigaam: installed(&before.gigaam), cohere: installed(&before.cohere) && COHERE }
+}
+
+/// `kesha install` for these parts. Every argument is fixed or checked against a list.
+fn kesha_install(env: &HashMap<String, String>, parts: &Parts) -> Result<Command, String> {
+    let kesha = find_kesha(env).ok_or_else(|| "Install the kesha command first.".to_string())?;
+    if let Some(bad) = parts.tts.iter().find(|lang| !TTS_LANGUAGES.contains(&lang.as_str())) {
+        return Err(format!("Kesha has no voice for \"{bad}\"."));
+    }
+    if parts.cohere && !COHERE {
+        return Err("Cohere Transcribe needs a Mac with Apple Silicon.".to_string());
+    }
+    let mut command = kesha_command(&kesha, env);
+    command.arg("install");
+    if !parts.tts.is_empty() {
+        command.arg("--tts").args(&parts.tts);
+    }
+    for (wanted, flag) in [(parts.vad, "--vad"), (parts.gigaam, "--gigaam"), (parts.cohere, "--cohere")] {
+        if wanted {
+            command.arg(flag);
+        }
+    }
+    Ok(command)
+}
+
+/// The command of one installation step. Nothing the view sends reaches a shell.
 fn install_command(step: &str, languages: &[String], env: &HashMap<String, String>) -> Result<Command, String> {
-    let kesha = || find_kesha(env).ok_or_else(|| "Install the kesha command first.".to_string());
     match step {
-        "cli" => {
+        "cli" | "update" => {
             let bun = find_tool(env, "bun").ok_or("Bun is not installed. Install it from https://bun.sh, then try again.")?;
             let mut command = tool_command(&bun, env);
-            command.args(["add", "-g", "kesha-cli"]);
+            let package = if step == "update" { format!("{KESHA_PACKAGE}@latest") } else { KESHA_PACKAGE.to_string() };
+            command.args(["add", "-g", package.as_str()]);
             Ok(command)
         }
-        "models" => {
-            if let Some(bad) = languages.iter().find(|lang| !TTS_LANGUAGES.contains(&lang.as_str())) {
-                return Err(format!("Kesha has no voice for \"{bad}\"."));
-            }
-            let mut command = kesha_command(&kesha()?, env);
-            command.arg("install");
-            if !languages.is_empty() {
-                command.arg("--tts").args(languages);
-            }
-            Ok(command)
-        }
-        "vad" => {
-            let mut command = kesha_command(&kesha()?, env);
-            command.args(["install", "--vad"]);
-            Ok(command)
-        }
+        "models" => kesha_install(env, &Parts { tts: languages.to_vec(), ..Parts::default() }),
+        "vad" => kesha_install(env, &Parts { vad: true, ..Parts::default() }),
+        "gigaam" => kesha_install(env, &Parts { gigaam: true, ..Parts::default() }),
+        "cohere" => kesha_install(env, &Parts { cohere: true, ..Parts::default() }),
         other => Err(format!("Unknown installation step \"{other}\".")),
     }
 }
@@ -669,72 +845,57 @@ fn install(inner: &Inner, command: Command, sink: &(dyn Fn(String) + Sync)) -> R
     exclusively(inner, |cancel| run_install(command, cancel, sink))
 }
 
-/// Runs one step. When this network refuses a download over its certificate, the step runs again through
-/// the local mirror, and so do the later ones. The kesha command itself comes from npm through Bun and is
-/// not retried.
+/// Runs one step. The kesha command itself comes from npm through Bun and is not retried. `update` brings
+/// the command to its newest release and then the engine and every part installed before. A step that
+/// downloads models runs again through the local mirror when this network refuses a download over its
+/// certificate, and so do the later ones.
 fn install_step(inner: &Inner, step: &str, languages: &[String], env: &HashMap<String, String>, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
     let command = install_command(step, languages, env)?;
-    let mirrorable = step != "cli";
-    exclusively(inner, |cancel| {
-        if !(mirrorable && inner.through_mirror.load(Ordering::Relaxed)) {
-            match run_install(command, cancel, sink) {
-                Err(e) if mirrorable && e == CERTIFICATE_REFUSED => {
-                    inner.through_mirror.store(true, Ordering::Relaxed);
-                    sink(RETRYING_THROUGH_MIRROR.to_string());
-                }
-                result => return result,
-            }
+    match step {
+        "cli" | "update" => {
+            let before = (step == "update").then(|| install_status(env)).filter(|before| before.engine);
+            exclusively(inner, |cancel| {
+                run_install(command, cancel, sink)?;
+                let Some(before) = before else { return Ok(()) };
+                sink(REFRESHING.to_string());
+                let parts = refresh_parts(&before);
+                mirrored(inner, &|| kesha_install(env, &parts), env, cancel, sink)
+            })
         }
-        match through_mirror(step, languages, env, cancel, sink) {
-            Err(e) if e == CERTIFICATE_REFUSED => Err(MIRROR_REFUSED.to_string()),
-            result => result,
-        }
-    })
+        _ => exclusively(inner, |cancel| mirrored(inner, &|| install_command(step, languages, env), env, cancel, sink)),
+    }
 }
 
-fn through_mirror(step: &str, languages: &[String], env: &HashMap<String, String>, cancel: &AtomicBool, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let mut command = install_command(step, languages, env)?;
+/// Runs a `kesha install`, and once more through the local mirror of huggingface.co (where Kesha keeps every
+/// model it pins since 2.10) when this network refused Kesha's own downloads.
+fn mirrored(
+    inner: &Inner,
+    build: &dyn Fn() -> Result<Command, String>,
+    env: &HashMap<String, String>,
+    cancel: &AtomicBool,
+    sink: &(dyn Fn(String) + Sync),
+) -> Result<(), String> {
+    if !inner.through_mirror.load(Ordering::Relaxed) {
+        match run_install(build()?, cancel, sink) {
+            Err(e) if e == CERTIFICATE_REFUSED => {
+                inner.through_mirror.store(true, Ordering::Relaxed);
+                sink(RETRYING_THROUGH_MIRROR.to_string());
+            }
+            result => return result,
+        }
+    }
+    let mut command = build()?;
     // Bun fetches the engine binary itself; this makes it trust the system's certificates as curl does.
     command.env("NODE_USE_SYSTEM_CA", "1");
-    match step {
-        "models" => {
-            let mirror = voice_mirror::Mirror::start(voice_mirror::HUGGING_FACE, voice_mirror::system_curl(), env.clone())
-                .map_err(|e| format!("Could not start the local mirror: {e}"))?;
-            command.env("KESHA_MODEL_MIRROR", mirror.url());
-            let result = run_install(command, cancel, sink);
-            drop(mirror);
-            result
-        }
-        "vad" => {
-            let cache = status_json(env).as_ref().and_then(cache_of).ok_or("Kesha did not say where its models are kept.")?;
-            stage(&cache.join(VAD_FILE), VAD_URL, VAD_SHA256, env, cancel, sink)?;
-            run_install(command, cancel, sink)
-        }
-        other => Err(format!("The step \"{other}\" cannot go through the mirror.")),
+    let mirror = voice_mirror::Mirror::start(voice_mirror::HUGGING_FACE, voice_mirror::system_curl(), env.clone())
+        .map_err(|e| format!("Could not start the local mirror: {e}"))?;
+    command.env("KESHA_MODEL_MIRROR", mirror.url());
+    let result = run_install(command, cancel, sink);
+    drop(mirror);
+    match result {
+        Err(e) if e == CERTIFICATE_REFUSED => Err(MIRROR_REFUSED.to_string()),
+        result => result,
     }
-}
-
-/// Puts a file Kesha downloads from outside huggingface.co where Kesha looks for it, fetched with the
-/// system's `curl` and checked against the hash Kesha pins. A file that does not match is not kept.
-fn stage(target: &Path, url: &str, sha256: &str, env: &HashMap<String, String>, cancel: &AtomicBool, sink: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let dir = target.parent().ok_or("The model has no folder.")?;
-    std::fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
-    let part = target.with_extension("keryx-part");
-    let mut curl = Command::new(voice_mirror::system_curl());
-    curl.env_clear().envs(env).args(["-fSL", "--progress-bar", "--connect-timeout", "30", "-o"]).arg(&part).arg("--").arg(url);
-    sink(format!("GET {url}"));
-    let fetched = run_install(curl, cancel, sink).and_then(|()| {
-        let output = Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&part).output().map_err(|e| format!("Could not check the download: {e}"))?;
-        let got = String::from_utf8_lossy(&output.stdout).split_whitespace().next().unwrap_or("").to_string();
-        if got != sha256 {
-            return Err(format!("The downloaded {} does not match the hash Kesha expects.", target.display()));
-        }
-        std::fs::rename(&part, target).map_err(|e| format!("Could not put the model in place: {e}"))
-    });
-    if fetched.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    fetched
 }
 
 fn cancel_install(inner: &Inner) {
@@ -762,7 +923,7 @@ pub async fn voice_status(app: AppHandle) -> Result<VoiceStatus, String> {
 /// recording's progress reach the calling view as `voice://dictation` events; this resolves when
 /// the dictation is over.
 #[tauri::command]
-pub async fn voice_dictate(app: AppHandle, webview: Webview, voice: State<'_, Voice>) -> Result<(), String> {
+pub async fn voice_dictate(app: AppHandle, webview: Webview, voice: State<'_, Voice>, silence_ms: Option<u32>) -> Result<(), String> {
     if !LIVE_DICTATION {
         return Err("Dictation needs a Mac with Apple Silicon.".to_string());
     }
@@ -773,7 +934,7 @@ pub async fn voice_dictate(app: AppHandle, webview: Webview, voice: State<'_, Vo
         let emit = |event: DictationEvent| {
             let _ = app.emit_to(label.as_str(), DICTATION_EVENT, event);
         };
-        dictate(&inner, &kesha, &env, &emit)
+        dictate(&inner, &kesha, &env, silence_ms, &emit)
     })
     .await
 }
@@ -783,9 +944,16 @@ pub fn voice_dictate_stop(voice: State<'_, Voice>) {
     stop_dictation(&voice.0);
 }
 
-/// Reads the chunks aloud; resolves to false when it was stopped before the end.
+/// Reads the chunks aloud with the user's voices and rate; resolves to false when it was stopped before the end.
 #[tauri::command]
-pub async fn voice_speak(app: AppHandle, voice: State<'_, Voice>, chunks: Vec<String>) -> Result<bool, String> {
+pub async fn voice_speak(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    chunks: Vec<String>,
+    voice_ru: Option<String>,
+    voice_other: Option<String>,
+    rate: Option<f64>,
+) -> Result<bool, String> {
     if !PLAYBACK {
         return Err("Reading replies aloud needs macOS.".to_string());
     }
@@ -794,9 +962,10 @@ pub async fn voice_speak(app: AppHandle, voice: State<'_, Voice>, chunks: Vec<St
         return Ok(true);
     }
     let inner = voice.0.clone();
+    let options = SpeechOptions::new(voice_ru, voice_other, rate);
     blocking(move || {
         let (kesha, env) = located(&app)?;
-        speak(&inner, &kesha, &env, chunks)
+        speak(&inner, &kesha, &env, chunks, options)
     })
     .await
 }
@@ -836,6 +1005,12 @@ pub async fn voice_install(app: AppHandle, webview: Webview, voice: State<'_, Vo
 #[tauri::command]
 pub fn voice_install_cancel(voice: State<'_, Voice>) {
     cancel_install(&voice.0);
+}
+
+/// The newest release of the kesha command, so Settings can offer an update; none when npm cannot be reached.
+#[tauri::command]
+pub async fn voice_latest_version(app: AppHandle) -> Result<Option<String>, String> {
+    blocking(move || Ok(latest_version(app.state::<AppState>().environment()))).await
 }
 
 #[cfg(test)]
@@ -906,6 +1081,76 @@ mod tests {
     }
 
     #[test]
+    fn kesha_2_12_reports_its_optional_speech_models_and_what_needs_doing() {
+        let json = serde_json::json!({
+            "cliVersion": "2.12.0",
+            "engine": { "installed": true, "capabilities": { "asr": { "models": [
+                { "name": "parakeet", "languages": ["en", "ru"] },
+                { "name": "cohere", "languages": ["ja"], "state": "missing" },
+                { "name": "gigaam", "languages": ["ru", "kk"], "state": "installed" }
+            ] } } },
+            "voices": ["ru-giga-f01", "ru-giga-m01", "en-am_michael", "macos-com.apple.voice.compact.ru-RU.Milena"],
+            "hint": "Run `kesha install` to download the engine and models."
+        });
+        let got = install_from_status(&json);
+        assert_eq!(got.gigaam.as_deref(), Some("installed"));
+        assert_eq!(got.cohere.as_deref(), Some("missing"));
+        assert_eq!(got.voices, ["en-am_michael", "ru-giga-f01", "ru-giga-m01"]);
+        assert_eq!(got.tts_languages, ["en", "ru"]);
+        assert!(got.hint.as_deref().is_some_and(|h| h.contains("kesha install")));
+        // An engine from before GigaAM says nothing about it.
+        let old = install_from_status(&serde_json::json!({ "cliVersion": "2.8.0", "engine": { "installed": true }, "voices": [] }));
+        assert_eq!((old.gigaam, old.cohere, old.hint), (None, None, None));
+        let value = serde_json::to_value(&got).unwrap();
+        assert_eq!(value["gigaam"], "installed");
+        assert_eq!(value["macosTooOld"], false);
+    }
+
+    #[test]
+    fn an_update_brings_back_every_part_installed_before() {
+        let before = KeshaInstall {
+            engine: true,
+            tts_languages: vec!["en".into(), "ru".into()],
+            vad: true,
+            gigaam: Some("installed".into()),
+            cohere: Some("missing".into()),
+            ..KeshaInstall::default()
+        };
+        assert_eq!(refresh_parts(&before), Parts { tts: vec!["en".into(), "ru".into()], vad: true, gigaam: true, cohere: false });
+        assert_eq!(refresh_parts(&KeshaInstall { engine: true, ..KeshaInstall::default() }), Parts::default());
+    }
+
+    #[test]
+    fn only_a_plausible_npm_version_is_believed() {
+        assert_eq!(version_of(&serde_json::json!({ "version": "2.12.0" })).as_deref(), Some("2.12.0"));
+        assert_eq!(version_of(&serde_json::json!({ "version": "2.13.0-beta.1" })).as_deref(), Some("2.13.0-beta.1"));
+        assert_eq!(version_of(&serde_json::json!({ "version": "--global" })), None);
+        assert_eq!(version_of(&serde_json::json!({ "version": "2.0; rm -rf ~" })), None);
+        assert_eq!(version_of(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn a_reply_is_read_with_the_users_voice_for_its_language_and_rate() {
+        let options = SpeechOptions::new(Some("ru-giga-f01".into()), Some("en-am_michael".into()), Some(1.25));
+        assert_eq!(options.args_for("Привет, как дела?"), ["--voice", "ru-giga-f01", "--rate", "1.25"]);
+        assert_eq!(options.args_for("Hello there, ok"), ["--voice", "en-am_michael", "--rate", "1.25"]);
+        // Automatic voices and Kesha's own rate add nothing.
+        assert!(SpeechOptions::new(None, Some(" ".into()), Some(1.0)).args_for("Hello").is_empty());
+        // A rate out of range is brought into it; an id that is not a voice is dropped.
+        assert_eq!(SpeechOptions::new(None, None, Some(9.0)).args_for("x"), ["--rate", "2.00"]);
+        let hostile = SpeechOptions::new(Some("--out=/etc/passwd".into()), Some("en voice; rm".into()), Some(f64::NAN));
+        assert!(hostile.args_for("Привет").is_empty() && hostile.args_for("Hi").is_empty());
+    }
+
+    #[test]
+    fn a_dictation_pause_is_passed_only_with_auto_stop_and_within_range() {
+        assert_eq!(record_args(true, None), ["record", "--live", "--auto-stop"]);
+        assert_eq!(record_args(true, Some(1500)), ["record", "--live", "--auto-stop", "--auto-stop-silence-ms", "1500"]);
+        assert_eq!(record_args(true, Some(50)), ["record", "--live", "--auto-stop", "--auto-stop-silence-ms", "300"]);
+        assert_eq!(record_args(false, Some(1500)), ["record", "--live"]);
+    }
+
+    #[test]
     fn the_status_json_says_what_is_installed() {
         let json = serde_json::json!({
             "cliVersion": "2.8.0",
@@ -936,11 +1181,20 @@ mod tests {
         assert_eq!(args(&models), ["install", "--tts", "en", "ru"]);
         assert_eq!(args(&install_command("models", &[], &env).unwrap()), ["install"]);
         assert_eq!(args(&install_command("vad", &[], &env).unwrap()), ["install", "--vad"]);
+        assert_eq!(args(&install_command("gigaam", &[], &env).unwrap()), ["install", "--gigaam"]);
+        if COHERE {
+            assert_eq!(args(&install_command("cohere", &[], &env).unwrap()), ["install", "--cohere"]);
+        } else {
+            assert!(install_command("cohere", &[], &env).is_err());
+        }
+        let refresh = Parts { tts: vec!["ru".into()], vad: true, gigaam: true, cohere: false };
+        assert_eq!(args(&kesha_install(&env, &refresh).unwrap()), ["install", "--tts", "ru", "--vad", "--gigaam"]);
         assert!(install_command("models", &["en; rm -rf ~".to_string()], &env).is_err());
         assert!(install_command("models", &["--no-cache".to_string()], &env).is_err());
         assert!(install_command("format-disk", &[], &env).is_err());
         // Without Bun the command itself cannot be installed, and the refusal says what to do.
         assert!(install_command("cli", &[], &env).unwrap_err().contains("bun.sh"));
+        assert!(install_command("update", &[], &env).unwrap_err().contains("bun.sh"));
         env.insert("PATH".to_string(), "/usr/bin:/bin".to_string());
         assert!(install_command("vad", &[], &env).unwrap_err().contains("kesha command first"));
     }
@@ -993,28 +1247,6 @@ mod tests {
         // A part the mirror cannot carry is still refused, and the message says the mirror was tried.
         let (_, env) = fake_kesha(dir.path(), "echo 'invalid peer certificate: UnknownIssuer' >&2\nexit 1\n");
         assert_eq!(install_step(&Inner::default(), "models", &[], &env, &sink), Err(MIRROR_REFUSED.to_string()));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_staged_model_is_kept_only_when_its_hash_matches() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("source.onnx");
-        std::fs::write(&source, b"vad").unwrap();
-        let hash = "0".repeat(64);
-        let real = String::from_utf8(Command::new("/usr/bin/shasum").args(["-a", "256"]).arg(&source).output().unwrap().stdout).unwrap();
-        let real = real.split_whitespace().next().unwrap().to_string();
-        assert_ne!(real, hash, "the made-up hash must not match");
-        let url = format!("file://{}", source.display());
-        let env: HashMap<String, String> = [("PATH".to_string(), "/usr/bin:/bin".to_string())].into();
-        let cancel = AtomicBool::new(false);
-        let target = dir.path().join("cache").join(VAD_FILE);
-
-        assert!(stage(&target, &url, &hash, &env, &cancel, &|_: String| {}).unwrap_err().contains("does not match"));
-        assert!(!target.exists() && !target.with_extension("keryx-part").exists());
-
-        assert_eq!(stage(&target, &url, &real, &env, &cancel, &|_: String| {}), Ok(()));
-        assert_eq!(std::fs::read(&target).unwrap(), b"vad");
     }
 
     #[cfg(unix)]
@@ -1095,7 +1327,7 @@ mod tests {
         let (events, emit) = collector();
         let worker = {
             let (inner, kesha, env) = (voice.0.clone(), kesha.clone(), env.clone());
-            std::thread::spawn(move || dictate(&inner, &kesha, &env, &emit))
+            std::thread::spawn(move || dictate(&inner, &kesha, &env, None, &emit))
         };
         // The second recording is up and holds the pipe a stop is written to.
         while !dir.path().join("second-started").exists() || !holds_stdin(&voice) {
@@ -1103,7 +1335,7 @@ mod tests {
         }
         // A second dictation is refused while the first one holds the microphone.
         let (_, other) = collector();
-        assert!(dictate(&voice.0, &kesha, &env, &other).is_err());
+        assert!(dictate(&voice.0, &kesha, &env, None, &other).is_err());
         stop_dictation(&voice.0);
         assert_eq!(worker.join().unwrap(), Ok(()));
         assert_eq!(texts(&events), ["first phrase", "second phrase"]);
@@ -1126,7 +1358,7 @@ mod tests {
         let (events, emit) = collector();
         let worker = {
             let (inner, kesha, env) = (voice.0.clone(), kesha, env);
-            std::thread::spawn(move || dictate(&inner, &kesha, &env, &emit))
+            std::thread::spawn(move || dictate(&inner, &kesha, &env, None, &emit))
         };
         // The plain recording is the second process: wait for it to hold the stop pipe.
         while !started.exists() || !holds_stdin(&voice) {
@@ -1144,7 +1376,7 @@ mod tests {
         let (kesha, env) = fake_kesha(dir.path(), "echo 'error [E_MIC_UNAVAILABLE]: microphone access was denied' >&2\nexit 1\n");
         let voice = Voice::default();
         let (_, emit) = collector();
-        assert_eq!(dictate(&voice.0, &kesha, &env, &emit), Err("error [E_MIC_UNAVAILABLE]: microphone access was denied".to_string()));
+        assert_eq!(dictate(&voice.0, &kesha, &env, None, &emit), Err("error [E_MIC_UNAVAILABLE]: microphone access was denied".to_string()));
         assert!(voice.0.dictation.lock().unwrap().is_none());
     }
 
@@ -1155,12 +1387,12 @@ mod tests {
         let (kesha, env) = fake_kesha(dir.path(), "[ \"$1 $2\" = \"say --out\" ] || exit 2\ncat > \"$3\"\n");
         let out = dir.path().join("0.wav");
         let cancel = AtomicBool::new(false);
-        assert_eq!(synthesize(&kesha, &env, "Hello there.", &out, &cancel), Ok(true));
+        assert_eq!(synthesize(&kesha, &env, "Hello there.", &out, &SpeechOptions::default(), &cancel), Ok(true));
         assert_eq!(std::fs::read_to_string(&out).unwrap(), "Hello there.");
 
         let (broken, env) = fake_kesha(dir.path(), "cat > /dev/null\necho 'error [E_TTS_MODEL_MISSING]: run kesha install --tts' >&2\nexit 1\n");
         let missing = dir.path().join("1.wav");
-        assert_eq!(synthesize(&broken, &env, "Hello.", &missing, &cancel), Err("error [E_TTS_MODEL_MISSING]: run kesha install --tts".to_string()));
+        assert_eq!(synthesize(&broken, &env, "Hello.", &missing, &SpeechOptions::default(), &cancel), Err("error [E_TTS_MODEL_MISSING]: run kesha install --tts".to_string()));
     }
 
     #[cfg(unix)]
@@ -1170,7 +1402,7 @@ mod tests {
         let (kesha, env) = fake_kesha(dir.path(), "exec /bin/sleep 30\n");
         let cancel = AtomicBool::new(true);
         let started = std::time::Instant::now();
-        assert_eq!(synthesize(&kesha, &env, "Hello.", &dir.path().join("0.wav"), &cancel), Ok(false));
+        assert_eq!(synthesize(&kesha, &env, "Hello.", &dir.path().join("0.wav"), &SpeechOptions::default(), &cancel), Ok(false));
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 }

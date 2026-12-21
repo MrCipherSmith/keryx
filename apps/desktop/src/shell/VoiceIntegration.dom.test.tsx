@@ -27,10 +27,13 @@ afterAll(async () => {
   await unregisterDom();
 });
 
-const NOTHING: KeshaInstall = { bun: true, cliVersion: null, engine: false, ttsLanguages: [], vad: false, dictationSupported: true, speechSupported: true, throughMirror: false };
+const NOTHING: KeshaInstall = {
+  bun: true, cliVersion: null, engine: false, ttsLanguages: [], voices: [], vad: false, gigaam: null, cohere: null, hint: null,
+  macosTooOld: false, dictationSupported: true, speechSupported: true, throughMirror: false,
+};
 
 /** A host whose installer changes what `status` answers, and whose steps end when the test says so. */
-function fakeHost(initial: KeshaInstall) {
+function fakeHost(initial: KeshaInstall, latest: string | null = null) {
   let state = initial;
   const calls: [string, string[]][] = [];
   let output: (line: string) => void = () => {};
@@ -46,6 +49,7 @@ function fakeHost(initial: KeshaInstall) {
     },
     cancel: async () => { cancelled += 1; },
     onOutput: async (handler) => { output = handler; return () => {}; },
+    latest: async () => latest,
   };
   return { api, calls, set: (next: KeshaInstall) => { state = next; }, say: (line: string) => output(line), finish: (error?: string) => finish(error), cancelled: () => cancelled };
 }
@@ -92,7 +96,9 @@ test("a step shows the installer's output, can be cancelled, and the status is r
 
     h.set({ ...NOTHING, cliVersion: "2.8.0", engine: true, ttsLanguages: ["en", "ru"] });
     await act(async () => { h.finish(); });
-    expect(badges()).toEqual(["Installed", "Installed", "Not installed"]);
+    // The engine is there now, so its optional models are offered too; this one is too old to say about GigaAM.
+    expect(badges()).toEqual(["Installed", "Installed", "Not installed", "Not installed", "Not installed"]);
+    expect(host.textContent).toContain("Needs Kesha 2.11 or later");
     expect(host.querySelector('[aria-label="Installer output"]')).toBeNull();
     // The composer's voice buttons are told to look again.
     expect(changed).toEqual(["changed"]);
@@ -143,8 +149,9 @@ test("with every ticked voice installed there is nothing to download", async () 
 });
 
 test("everything installed: no install buttons, and what works here is said", async () => {
-  await mount(fakeHost({ bun: true, cliVersion: "2.8.0", engine: true, ttsLanguages: ["en", "ru"], vad: true, dictationSupported: false, speechSupported: true, throughMirror: false }).api);
-  expect(badges()).toEqual(["Installed", "Installed", "Installed"]);
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.8.0", engine: true, ttsLanguages: ["en", "ru"], vad: true, gigaam: "installed", dictationSupported: false }).api);
+  // Cohere runs on Apple Silicon only, so it is not offered here.
+  expect(badges()).toEqual(["Installed", "Installed", "Installed", "Installed"]);
   expect(button("Install")).toEqual([]);
   expect(host.textContent).toContain("Dictation needs a Mac with Apple Silicon");
   expect(host.textContent).toContain("kesha 2.8.0");
@@ -162,4 +169,66 @@ test("a host without the installer says where voice is set up", async () => {
   await mount(api);
   expect(host.textContent).toContain("Voice is set up from the Keryx app");
   expect(host.querySelectorAll("button")).toHaveLength(0);
+});
+
+test("a newer kesha on npm is offered as one update of the command, the engine and the models", async () => {
+  const h = fakeHost({ ...NOTHING, cliVersion: "2.8.0", engine: true, ttsLanguages: ["en", "ru"] }, "2.12.0");
+  await mount(h.api);
+  expect(host.textContent).toContain("kesha 2.12.0 is available");
+  await act(async () => { button("Update to 2.12.0")[0]!.click(); });
+  expect(h.calls).toEqual([["update", []]]);
+  expect(host.textContent).toContain("Updating Kesha, then the engine");
+  h.set({ ...NOTHING, cliVersion: "2.12.0", engine: true, ttsLanguages: ["en", "ru"], gigaam: "missing" });
+  await act(async () => { h.finish(); });
+  expect(button("Update to 2.12.0")).toEqual([]);
+  expect(host.textContent).toContain("the newest release");
+});
+
+test("the same or an older release on npm offers no update", async () => {
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.12.0" }, "2.12.0").api);
+  expect(host.textContent).not.toContain("is available");
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.13.0-beta.1" }, "2.12.0").api);
+  expect(host.textContent).not.toContain("is available");
+});
+
+test("GigaAM is installed on its own once the engine can say about it", async () => {
+  const h = fakeHost({ ...NOTHING, cliVersion: "2.12.0", engine: true, ttsLanguages: ["en"], vad: true, gigaam: "missing", cohere: "missing" });
+  await mount(h.api);
+  expect(host.textContent).toContain("Better Russian recognition (GigaAM)");
+  // Pause detection is installed: the two Install buttons are GigaAM's and Cohere's.
+  await act(async () => { button("Install")[0]!.click(); });
+  expect(h.calls).toEqual([["gigaam", []]]);
+  await act(async () => { h.finish(); });
+  await act(async () => { button("Install")[1]!.click(); });
+  expect(h.calls[1]).toEqual(["cohere", []]);
+  await act(async () => { h.finish(); });
+});
+
+test("what kesha status says needs doing is shown, and an old macOS blocks every download", async () => {
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.12.0", hint: "Run `kesha install` to download the engine and models." }).api);
+  expect(host.textContent).toContain("Kesha says: Run `kesha install`");
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.12.0", macosTooOld: true }).api);
+  expect(host.textContent).toContain("needs macOS 15");
+  expect(button("Download")[0]!.disabled).toBe(true);
+});
+
+test("the voices installed can be chosen for Russian and for other text, with the speed and the dictation pause", async () => {
+  await mount(fakeHost({ ...NOTHING, cliVersion: "2.12.0", engine: true, ttsLanguages: ["en", "ru"], voices: ["en-am_michael", "ru-giga-f01", "ru-giga-m01"], vad: true, gigaam: "installed" }).api);
+  const select = (label: string) => host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  expect(Array.from(select("Russian voice").options).map((o) => o.textContent)).toEqual(["Automatic", "GigaEdge, female", "GigaEdge, male"]);
+  expect(Array.from(select("Voice for other languages").options).map((o) => o.value)).toEqual(["", "en-am_michael"]);
+  const choose = async (label: string, value: string) => {
+    const el = select(label);
+    await act(async () => {
+      el.value = value;
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+  };
+  await choose("Russian voice", "ru-giga-f01");
+  await choose("Speaking rate", "1.25");
+  await choose("Dictation pause", "1500");
+  const { getPrefs } = await import("../lib/prefs");
+  expect(getPrefs().speechVoiceRu).toBe("ru-giga-f01");
+  expect(getPrefs().speechRate).toBe(1.25);
+  expect(getPrefs().dictationPauseMs).toBe(1500);
 });

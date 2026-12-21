@@ -120,3 +120,11 @@ describe("side panel group pref", () => {
     expect(parsePrefs(JSON.stringify({ githubCollapsedSections: "pulls:others" })).githubCollapsedSections).toEqual(["pulls:others", "issues:others"]);
   });
 });
+
+test("voice settings keep a Kesha voice id, a rate and a pause within range, and drop anything else", () => {
+  expect(parsePrefs(null)).toMatchObject({ speechVoiceRu: "", speechVoiceOther: "", speechRate: 1, dictationPauseMs: 1000 });
+  expect(parsePrefs(JSON.stringify({ speechVoiceRu: "ru-giga-f01", speechVoiceOther: "en-am_michael", speechRate: 1.25, dictationPauseMs: 1500 })))
+    .toMatchObject({ speechVoiceRu: "ru-giga-f01", speechVoiceOther: "en-am_michael", speechRate: 1.25, dictationPauseMs: 1500 });
+  expect(parsePrefs(JSON.stringify({ speechVoiceRu: "--out=/tmp/x", speechVoiceOther: 7, speechRate: 9, dictationPauseMs: 10 })))
+    .toMatchObject({ speechVoiceRu: "", speechVoiceOther: "", speechRate: 2, dictationPauseMs: 300 });
+});
