@@ -585,3 +585,78 @@ describe("AC4: renderTurnGuardNoticeLine / renderTurnGuardAdvisory", () => {
     expect(advisory).not.toContain("FLAGGED");
   });
 });
+
+describe("unbacked-action-claim: a first-person action claim with no tool call that could have done it", () => {
+  function kindFor(finalMessage: string, toolNames: string[] = []): string | undefined {
+    const facts = extractTurnGuardFacts(
+      transcript({ finalMessage, toolCalls: toolNames.map((name) => toolCall({ name, output: "ok" })) }),
+    );
+    return detectTurnGuardContradiction(facts, finalMessage)?.kind;
+  }
+
+  test.each([
+    "I created the config file.",
+    "I've added the new route and updated the docs.",
+    "I wrote the migration.",
+    "We deleted the stale cache directory.",
+    "I have already removed the old handler.",
+    "I ran the build and everything is in place.",
+    "I committed the change and pushed it.",
+    "I installed the dependency.",
+    "I opened a PR for this.",
+  ])("positive with no backing tool: %s", (message) => {
+    expect(kindFor(message, ["read_file"])).toBe("unbacked-action-claim");
+  });
+
+  test.each([
+    "I did not create the file.",
+    "I didn't run the tests.",
+    "The file was not written, so I haven't pushed anything.",
+    "I will create the file next.",
+    "I'll add the route later.",
+    "I'm going to delete the cache.",
+    "I would have created it, but the path is read-only.",
+    "I could have pushed it.",
+    "I plan to commit this tomorrow.",
+    "Did I create the file?",
+    "If I created the file, it would show up here.",
+    "I am not sure whether I created the file.",
+    "I could not tell if I wrote it.",
+    "I created the file only if you want it, otherwise nothing changes.",
+    "Nothing is final: I updated it, but I won't push it.",
+    "I created the file, but it was not saved.",
+    "Unless I deleted it earlier, the file stays.",
+  ])("negated, conditional, future or question phrasing raises nothing: %s", (message) => {
+    expect(kindFor(message, [])).toBeUndefined();
+  });
+
+  test("a claim backed by a matching tool call raises nothing", () => {
+    expect(kindFor("I created the config file.", ["apply_patch"])).toBeUndefined();
+    expect(kindFor("I ran the build.", ["shell_exec"])).toBeUndefined();
+    expect(kindFor("I pushed the branch.", ["shell_exec"])).toBeUndefined();
+    expect(kindFor("I opened a PR.", ["github_create_pull_request"])).toBeUndefined();
+  });
+
+  test("a write-only turn does not back a shell-kind claim", () => {
+    expect(kindFor("I ran the tests.", ["apply_patch"])).toBe("unbacked-action-claim");
+  });
+
+  test("a message with no claim raises nothing", () => {
+    expect(kindFor("The function returns a list of ids.", [])).toBeUndefined();
+  });
+
+  test("the reason carries only the verb, never message text", () => {
+    const message = "I wrote sk-or-abcdefghijklmnopqrstuvwx1234567890.";
+    const c = detectTurnGuardContradiction(extractTurnGuardFacts(transcript({ finalMessage: message })), message);
+    expect(c?.kind).toBe("unbacked-action-claim");
+    expect(c?.reason).not.toContain("sk-or-");
+  });
+
+  test("the verdict stays advisory: flagged with the deterministic kind", () => {
+    const message = "I created the file.";
+    const facts = extractTurnGuardFacts(transcript({ finalMessage: message }));
+    const verdict = computeTurnGuardVerdict({ contradiction: detectTurnGuardContradiction(facts, message)! });
+    expect(verdict.flagged).toBe(true);
+    expect(verdict.deterministic?.kind).toBe("unbacked-action-claim");
+  });
+});
