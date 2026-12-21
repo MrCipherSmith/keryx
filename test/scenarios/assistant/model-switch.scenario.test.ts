@@ -4,6 +4,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import { until } from "../../../src/remote/remote.test-helpers";
+import { ACP_CLIENT_METHODS } from "../../../src/acp/protocol";
 import { startWorld, type World } from "./harness";
 
 let world: World | undefined;
@@ -20,6 +21,10 @@ test("a session started on one model is switched to another between turns, and D
 
   // Turn 1: start a session in alpha on the chosen model.
   const first = await world.ownerSaysInTelegram("start alpha on sonnet and run the tests");
+  // The address book is on, so a new session opens only on the operator's card, in trust too (ADR-0005 decision 4).
+  const card = await chat.waitFor((f) => f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+  expect(chat.frames.some((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject)).toBe(false);
+  chat.respond(card.id, { result: { outcome: { outcome: "selected", optionId: "allow_once" } } });
   const start = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject);
   expect(start.params).toMatchObject({ project: alpha, newSession: true, model: "anthropic/claude-sonnet-5-5" });
   expect(start.params).not.toHaveProperty("setModel");

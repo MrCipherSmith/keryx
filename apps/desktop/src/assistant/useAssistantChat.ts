@@ -51,7 +51,8 @@ import {
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
-import { settledRegistryRequest } from "../acp/requestRegistry";
+import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
+import { ADDRESS_BOOK_METHOD, parseAddressBook, type AddressBookView } from "./addressBook";
 
 /** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
 export interface DesktopProjectSource {
@@ -106,6 +107,8 @@ export interface AssistantChatOptions {
 const BUSY_RETRY_MS = 2000;
 const INITIALIZE_TIMEOUT_MS = 30_000;
 const UNKNOWN_SESSION = -32002;
+/** New chat, while the assistant service runs the chat. */
+const SAME_CHAT = "While the assistant runs in the background it has one chat, shared with Telegram, so this is still the same chat.";
 /** A message written in the assistant's Telegram topic (`KERYX_ACP_EXTENSION_METHODS.assistantIncoming`). */
 const INCOMING_METHOD = "_keryx/assistant/incoming";
 /** A Telegram message this view took and then could not send: keryx tells its topic to send it again. */
@@ -248,6 +251,18 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     }
   }, [dispatch, applyDefaultMode]);
 
+  /**
+   * Slice 5: the cards this view holds for the chat's session may stand for requests keryx settled while no view was
+   * attached (a request replayed from the start answer's snapshot after its close, or one this view held across a
+   * reload). keryx is asked what became of them; a settled one's card goes, exactly as on a live `_keryx/request`.
+   */
+  const catchUpRequests = useCallback(async (client: AcpClient, gen: number, sessionId: string) => {
+    const settled = await settledRequestsAfterAttach(client, sessionId, dialogs.requestIds(sessionId));
+    const l = live.current;
+    if (l.gen !== gen || l.client !== client) return;
+    for (const requestId of settled) dialogs.dropRequest(sessionId, requestId);
+  }, [dialogs]);
+
   const scheduleReload = useCallback((client: AcpClient, gen: number, sessionId: string) => {
     const l = live.current;
     window.clearTimeout(l.retry);
@@ -256,13 +271,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (l.gen !== gen || l.client !== client) return;
       void loadSession(client, gen, sessionId).then((outcome) => {
         if (l.gen !== gen || l.client !== client) return;
+        if (outcome === "loaded") void catchUpRequests(client, gen, sessionId);
         if (outcome === "busy") scheduleReload(client, gen, sessionId);
         // keryx no longer has the session the turn ran in: open the chat again, which starts a new session.
         else if (outcome === "gone") void connectRef.current?.();
         else if (outcome === "failed") dispatch({ t: "banner", level: "error", text: `The assistant chat could not be reloaded (${loadError.current}). Restart to try again.` });
       });
     }, busyRetryMs);
-  }, [busyRetryMs, loadSession, dispatch]);
+  }, [busyRetryMs, loadSession, dispatch, catchUpRequests]);
 
   /** `banner` is a warning the caller wants shown on the fresh connection (connecting clears the old ones first). */
   /**
@@ -322,7 +338,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
           // A question or permission keryx settled elsewhere (Telegram, the assistant, its wait running out): its card goes.
           if (p.update.sessionUpdate === "_keryx/telegram/decision" && p.update.phase === "closed" &&
             typeof p.update.requestId === "string") dialogs.dropRequest(p.sessionId, p.update.requestId);
-          // Behind KERYX_REQUEST_REGISTRY=1: the request registry settled one of the chat's requests; its card goes.
+          // With the request registry on (the default): the request registry settled one of the chat's requests; its card goes.
           const settled = settledRegistryRequest(p.update);
           if (settled !== null) dialogs.dropRequest(p.sessionId, settled);
           enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
@@ -447,8 +463,14 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
         if (!current()) return;
         if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
         sessionId = r.sessionId;
-        dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
-        void applyDefaultMode(client, sessionId, r.modes);
+        if (r._meta?.keryx?.hostedChat === true) {
+          const outcome = await loadSession(client, gen, sessionId);
+          if (!current()) return;
+          if (outcome !== "loaded") throw new Error(`The assistant chat could not be opened (${loadError.current || outcome}). Restart to try again.`);
+        } else {
+          dispatch({ t: "created", sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
+          void applyDefaultMode(client, sessionId, r.modes);
+        }
       }
       l.sessionId = sessionId;
       host.sessions.write(sessionId);
@@ -460,6 +482,9 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       for (const line of start.pendingRequests) client.handleLine(line);
       dedupe = false;
       seenRequests.clear();
+      // The cards just raised (and any that arrived live during the attach) may be for requests keryx settled while no
+      // view listened: ask, and drop the settled ones (slice 5).
+      void catchUpRequests(client, gen, sessionId);
       dispatch({ t: "phase", phase: "ready" });
       setStatus({ kind: "ready" });
     } catch (e) {
@@ -467,7 +492,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       drop(client);
       setStatus({ kind: "exited", code: null, detail: errMessage(e) || "The assistant chat could not start." });
     }
-  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects]);
+  }, [host, initializeTimeoutMs, dialogs, dispatch, drop, enqueue, loadSession, scheduleReload, tellProjects, catchUpRequests]);
   connectRef.current = connect;
 
   useEffect(() => {
@@ -546,6 +571,11 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       const r = await client.request<NewSessionResult>("session/new", { cwd: ASSISTANT_CWD, mcpServers: [] });
       if (l.client !== client) return false;
       if (typeof r?.sessionId !== "string") throw new Error("keryx returned no session id for the assistant chat");
+      if (r._meta?.keryx?.hostedChat === true && r.sessionId === previous) {
+        // The chat on screen is the service's only one: leave it as it is, and say why nothing new opened.
+        dispatch({ t: "banner", level: "warn", text: SAME_CHAT });
+        return true;
+      }
       dispatch({ t: "created", sessionId: r.sessionId, modes: r.modes, configOptions: r.configOptions, show: true });
       void applyDefaultMode(client, r.sessionId, r.modes);
       // What Stop left in the queue goes with the operator into the new chat, paused: they send it or delete it.
@@ -763,6 +793,21 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     if (!client) return Promise.reject(new Error("the assistant chat is not running"));
     return client.request<{ recap: string }>(VOICE_RECAP, { sessionId, text }, 60_000).then((r) => r.recap);
   }, []);
+  /**
+   * keryx's address book for the `@` popup: null when it is off, not reachable now (the chat is not ready here) or too
+   * old to know the method. Never throws.
+   */
+  const loadAddressBook = useCallback(async (): Promise<AddressBookView | null> => {
+    const l = live.current;
+    const client = l.client;
+    if (!client || !l.initialized) return null;
+    try {
+      const book = parseAddressBook(await client.request<unknown>(ADDRESS_BOOK_METHOD, {}));
+      return book?.enabled ? book : null;
+    } catch {
+      return null;
+    }
+  }, []);
   incoming.current = { submit, ready: status.kind === "ready" };
 
   const state = useMemo(() => shownView(win), [win]);
@@ -781,6 +826,7 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
     asks: shownDialogs.asks,
     restarting: restartBusy,
     recapReply,
+    loadAddressBook,
     sendPrompt,
     submit,
     cancel,

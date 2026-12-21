@@ -14,6 +14,7 @@ import { useChatAttachments, type LocalAttachment, type SaveChatFile, type SaveC
 import { adoptNoSessionDraft, draftOf, withDraft } from "./drafts";
 import { decodeDraftText, useDraftStorage } from "./draftStorage";
 import { appendDictation } from "./speech";
+import { buildMentionGroups, type MentionData, type MentionItem } from "../assistant/addressBook";
 
 export interface ComposerHandle {
   focus(): void;
@@ -57,6 +58,12 @@ interface Props {
   pickAttachmentFolder?: () => Promise<string | null>;
   /** Ranked project-relative paths for an `@` mention query (the caller caps the list; a bare `@` is a query too). Without it `@` does nothing. */
   searchFiles?: (query: string) => Promise<string[]>;
+  /**
+   * The assistant chat's `@` popup (ADR-0005): projects, requests waiting for the operator and live sessions. `load`
+   * reads them when the popup opens (null: nothing to offer, e.g. keryx has the address book off) and may hand over what
+   * it already has through `onFirst`; a picked request is handed to `onOpenRequest` and its `@query` leaves the text.
+   */
+  mentionSource?: { load: (onFirst: (data: MentionData) => void) => Promise<MentionData | null>; onOpenRequest: (requestId: string) => void };
   onStop: () => void;
   onMode: (id: string) => void;
   onModel: (configId: string, value: string) => void;
@@ -168,7 +175,7 @@ export function isFreeChoice(o: ConfigSelectOption): boolean {
 }
 
 export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
-  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
+  { sessionId, projectIdentity, busy, disabledReason, replyPlaceholder, replyDraftKey, commands, modes, model, sendKey, onSend, onSide, saveImage, saveFile, discardFile, onAttachmentsSent, loadImage, pickAttachmentFolder, searchFiles, mentionSource, onStop, onMode, onModel, onProviders, attachments = [], onRemoveAttachment, usage, onCompact, onDetails, onDraftsChange, voice },
   ref,
 ) {
   const [drafts, setDrafts, draftSaveFailed] = useDraftStorage(projectIdentity, "text", decodeDraftText);
@@ -253,10 +260,10 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   });
   const slashMode = text.startsWith("/") && !/\s/.test(text);
   const mention = useMemo(() => {
-    if (!searchFiles || disabled || menu === "add" || showAllCommands || slashMode || dismissed) return null;
+    if ((!searchFiles && !mentionSource) || disabled || menu === "add" || showAllCommands || slashMode || dismissed) return null;
     const m = /(^|\s)@(\S*)$/.exec(text.slice(0, Math.min(caret, text.length)));
     return m ? { start: m.index + (m[1] ?? "").length, query: m[2] ?? "" } : null;
-  }, [text, caret, searchFiles, disabled, menu, showAllCommands, slashMode, dismissed]);
+  }, [text, caret, searchFiles, mentionSource, disabled, menu, showAllCommands, slashMode, dismissed]);
   const mentionQuery = mention ? mention.query : null;
   useEffect(() => {
     if (mentionQuery === null) {
@@ -277,11 +284,42 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       clearTimeout(timer);
     };
   }, [mentionQuery]);
+  // The address book's data is read once each time the popup opens; typing filters it here.
+  const [bookData, setBookData] = useState<MentionData | null>(null);
+  const bookOpen = mentionSource !== undefined && mention !== null;
+  const sourceRef = useRef(mentionSource);
+  useEffect(() => {
+    sourceRef.current = mentionSource;
+  });
+  useEffect(() => {
+    if (!bookOpen) {
+      setBookData(null);
+      return;
+    }
+    let stale = false;
+    sourceRef.current?.load((data) => { if (!stale) setBookData(data); }).then(
+      (data) => { if (!stale) setBookData(data); },
+      () => { if (!stale) setBookData(null); },
+    );
+    return () => { stale = true; };
+  }, [bookOpen]);
+  const bookGroups = useMemo(() => (bookData && mention ? buildMentionGroups(bookData, mention.query) : []), [bookData, mention?.query]);
+  const bookItems = useMemo(() => bookGroups.flatMap((g) => g.items), [bookGroups]);
   const mentionFiles = mention && commandMatches.length === 0 && found?.query === mention.query ? found.files : [];
-  const matches: ReadonlyArray<AvailableCommand | string> = mentionFiles.length > 0 ? mentionFiles : commandMatches;
+  const matches: ReadonlyArray<AvailableCommand | string | MentionItem> =
+    mentionFiles.length > 0 ? mentionFiles : commandMatches.length > 0 ? commandMatches : bookItems;
   const active = Math.min(sel, matches.length - 1);
 
   useEffect(() => setSel(0), [text]);
+  // Rows that arrive while the popup is open (the waiting requests) must not move the highlight to another row.
+  const activeBookKey = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = bookItems.findIndex((item) => item.key === activeBookKey.current);
+    if (at >= 0) setSel(at);
+  }, [bookData]);
+  useLayoutEffect(() => {
+    activeBookKey.current = matches === bookItems ? bookItems[active]?.key : undefined;
+  });
   useEffect(() => {
     document.getElementById(`${listId}-opt-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, matches, listId]);
@@ -321,6 +359,21 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
     setText(`${before}${insert}${after}`);
     setCaret(before.length + insert.length);
     area.current?.focus();
+  };
+
+  /** A project or a session inserts its project's handle; a request opens its card and the `@query` leaves the text. */
+  const pickBookItem = (item: MentionItem) => {
+    if (item.mentionKind !== "request") {
+      completeMention(item.handle);
+      return;
+    }
+    if (!mention) return;
+    const before = text.slice(0, mention.start);
+    const after = text.slice(Math.min(caret, text.length));
+    pendingCaret.current = before.length;
+    setText(`${before}${after}`);
+    setCaret(before.length);
+    sourceRef.current?.onOpenRequest(item.requestId);
   };
 
   const complete = (c: AvailableCommand) => {
@@ -374,10 +427,11 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       }
       const chosen = matches[active];
       const exact = commandMatches.some((c) => `/${c.name}` === text);
-      const isFile = typeof chosen === "string";
+      const isFile = typeof chosen === "string" || (chosen !== undefined && "mentionKind" in chosen);
       if (chosen && (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && (isFile || showAllCommands || !exact)))) {
         e.preventDefault();
         if (typeof chosen === "string") completeMention(chosen);
+        else if ("mentionKind" in chosen) pickBookItem(chosen);
         else complete(chosen);
         return;
       }
@@ -524,6 +578,36 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                       <span className="slash-name">/{c.name}</span>
                       {c.input?.hint ? <span className="slash-hint">{c.input.hint}</span> : null}
                       <span className="slash-desc truncate">{c.description}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </li>
+          ))}
+        </ul>
+      ) : bookItems.length > 0 ? (
+        <ul id={listId} className="slash-pop" role="listbox" aria-label="Project mentions">
+          {bookGroups.map((g) => (
+            <li key={g.title} role="presentation" className="slash-group-wrap">
+              <div className="slash-group">{g.title}</div>
+              <ul role="presentation">
+                {g.items.map((item) => {
+                  const i = bookItems.indexOf(item);
+                  return (
+                    <li
+                      key={item.key}
+                      id={`${listId}-opt-${i}`}
+                      role="option"
+                      aria-selected={i === active}
+                      className={i === active ? "is-sel" : ""}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        pickBookItem(item);
+                      }}
+                      onMouseMove={() => i !== active && setSel(i)}
+                    >
+                      <span className="slash-name slash-name-fit truncate" title={item.label}>{item.label}</span>
+                      <span className="slash-desc truncate" title={item.detail}>{item.detail}</span>
                     </li>
                   );
                 })}

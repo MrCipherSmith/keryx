@@ -45,6 +45,11 @@ type OperandKind = { readonly kind: "text" } | { readonly kind: "path" } | { rea
 interface VerbSpec {
   /** The command words, e.g. `["flow", "status"]`. */
   readonly words: readonly string[];
+  /**
+   * What running it is (capabilities.ts, ADR-0004): only `read` is admitted, so a verb that writes, spends or reaches
+   * the network cannot be listed here without changing this type. The verbs left out are `KERYX_QUERY_LEFT_OUT`.
+   */
+  readonly capability: "read";
   /** Operands in order; `min` of them are required. */
   readonly operands: readonly OperandKind[];
   readonly min: number;
@@ -62,22 +67,23 @@ const ID: OperandKind = { kind: "id" };
 const JSON_FLAG: Record<string, OptionSpec> = { "--json": {} };
 
 const SPECS: readonly VerbSpec[] = [
-  { words: ["--version"], operands: [], min: 0, options: {} },
-  { words: ["commands"], operands: [], min: 0, options: { "--json": {}, "--intents": {}, "--module": { valued: true, pattern: NAME }, "--intent": { valued: true } } },
-  { words: ["flow", "list"], operands: [], min: 0, options: JSON_FLAG },
-  { words: ["flow", "status"], operands: [ID], min: 0, options: {} },
-  { words: ["flow", "next"], operands: [ID], min: 1, options: {} },
-  { words: ["review", "status"], operands: [PATH], min: 1, options: {} },
-  { words: ["gdgraph", "affected"], operands: [PATH], min: 1, options: { "--json": {}, "--ranked": {}, "--depth": { valued: true, pattern: NUMBER } } },
-  { words: ["gdgraph", "context"], operands: [], min: 0, options: {} },
-  { words: ["gdgraph", "find"], operands: [TEXT], min: 1, options: {} },
-  { words: ["gdgraph", "symbol"], operands: [TEXT], min: 1, options: JSON_FLAG },
-  { words: ["gdgraph", "path"], operands: [TEXT, TEXT], min: 2, options: {} },
+  { capability: "read", words: ["--version"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["commands"], operands: [], min: 0, options: { "--json": {}, "--intents": {}, "--module": { valued: true, pattern: NAME }, "--intent": { valued: true } } },
+  { capability: "read", words: ["flow", "list"], operands: [], min: 0, options: JSON_FLAG },
+  { capability: "read", words: ["flow", "status"], operands: [ID], min: 0, options: {} },
+  { capability: "read", words: ["flow", "next"], operands: [ID], min: 1, options: {} },
+  { capability: "read", words: ["review", "status"], operands: [PATH], min: 1, options: {} },
+  { capability: "read", words: ["gdgraph", "affected"], operands: [PATH], min: 1, options: { "--json": {}, "--ranked": {}, "--depth": { valued: true, pattern: NUMBER } } },
+  { capability: "read", words: ["gdgraph", "context"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["gdgraph", "find"], operands: [TEXT], min: 1, options: {} },
+  { capability: "read", words: ["gdgraph", "symbol"], operands: [TEXT], min: 1, options: JSON_FLAG },
+  { capability: "read", words: ["gdgraph", "path"], operands: [TEXT, TEXT], min: 2, options: {} },
   // Without --json the query is handed to the project's own copy of the graph CLI, which is project code.
-  { words: ["gdgraph", "query"], operands: [{ kind: "enum", values: ["cycles", "orphans"] }], min: 1, options: JSON_FLAG, required: ["--json"] },
-  { words: ["wiki", "ask"], operands: [TEXT], min: 1, options: { "--json": {}, "--k": { valued: true, pattern: NUMBER }, "--as-of": { valued: true, pattern: DATE } } },
-  { words: ["wiki", "status"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["gdgraph", "query"], operands: [{ kind: "enum", values: ["cycles", "orphans"] }], min: 1, options: JSON_FLAG, required: ["--json"] },
+  { capability: "read", words: ["wiki", "ask"], operands: [TEXT], min: 1, options: { "--json": {}, "--k": { valued: true, pattern: NUMBER }, "--as-of": { valued: true, pattern: DATE } } },
+  { capability: "read", words: ["wiki", "status"], operands: [], min: 0, options: {} },
   {
+    capability: "read",
     words: ["memory", "search"],
     operands: [TEXT],
     min: 1,
@@ -91,16 +97,17 @@ const SPECS: readonly VerbSpec[] = [
       "--as-of": { valued: true, pattern: DATE },
     },
   },
-  { words: ["test", "related"], operands: [PATH], min: 1, options: JSON_FLAG },
-  { words: ["health", "status"], operands: [], min: 0, options: {} },
-  { words: ["health", "gate"], operands: [], min: 0, options: { "--strict-warn": {} } },
-  { words: ["health", "sources"], operands: [], min: 0, options: {} },
-  { words: ["health", "trend"], operands: [], min: 0, options: { "--scope": { valued: true, pattern: NAME }, "--limit": { valued: true, pattern: NUMBER } } },
-  { words: ["governance", "show"], operands: [], min: 0, options: JSON_FLAG },
-  { words: ["schedule", "list"], operands: [], min: 0, options: {} },
-  { words: ["schedule", "show"], operands: [ID], min: 1, options: {} },
-  { words: ["assistant", "pending"], operands: [], min: 0, options: { "--json": {}, "--session": { valued: true, pattern: NAME } } },
+  { capability: "read", words: ["test", "related"], operands: [PATH], min: 1, options: JSON_FLAG },
+  { capability: "read", words: ["health", "status"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["health", "gate"], operands: [], min: 0, options: { "--strict-warn": {} } },
+  { capability: "read", words: ["health", "sources"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["health", "trend"], operands: [], min: 0, options: { "--scope": { valued: true, pattern: NAME }, "--limit": { valued: true, pattern: NUMBER } } },
+  { capability: "read", words: ["governance", "show"], operands: [], min: 0, options: JSON_FLAG },
+  { capability: "read", words: ["schedule", "list"], operands: [], min: 0, options: {} },
+  { capability: "read", words: ["schedule", "show"], operands: [ID], min: 1, options: {} },
+  { capability: "read", words: ["assistant", "pending"], operands: [], min: 0, options: { "--json": {}, "--session": { valued: true, pattern: NAME } } },
   {
+    capability: "read",
     words: ["openspec", "list"],
     operands: [],
     min: 0,
@@ -108,12 +115,14 @@ const SPECS: readonly VerbSpec[] = [
     required: ["--kind"],
   },
   {
+    capability: "read",
     words: ["openspec", "show"],
     operands: [PATH],
     min: 1,
     options: { "--json": {}, "--artifact": { valued: true, pattern: /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/ }, "--section": { valued: true, pattern: NAME }, "--expected-digest": { valued: true, pattern: /^(sha256:)?[a-f0-9]{64}$/ } },
   },
   {
+    capability: "read",
     words: ["openspec", "search"],
     operands: [TEXT],
     min: 1,
@@ -121,8 +130,55 @@ const SPECS: readonly VerbSpec[] = [
   },
 ];
 
+/** Each verb `keryx_query` runs, with its usage line and its capability (all `read`). */
+export const KERYX_QUERY_VERBS: readonly { readonly words: readonly string[]; readonly usage: string; readonly capability: "read" }[] = SPECS.map((spec) => ({
+  words: spec.words,
+  usage: usageOf(spec),
+  capability: spec.capability,
+}));
+
+/**
+ * The keryx verbs `keryx_query` leaves out on purpose (the file header: each writes, spends or reaches the network),
+ * with what each is for the assistant (capabilities.ts, ADR-0004): `change-with-card` when the chat has an operator card
+ * that runs it (`card`, the card tool's name), otherwise `never`. Listed so the inventory names them; `checkKeryxQuery`
+ * refuses every verb not in `SPECS` whether listed here or not.
+ */
+export const KERYX_QUERY_LEFT_OUT: readonly {
+  readonly words: readonly string[];
+  readonly capability: "change-with-card" | "never";
+  readonly why: string;
+  readonly card?: string;
+}[] = [
+  { words: ["update"], capability: "never", why: "rewrites the project's Keryx files" },
+  { words: ["governance", "report"], capability: "never", why: "writes its artifacts, even with --json" },
+  { words: ["gdgraph", "build"], capability: "change-with-card", why: "writes the graph into the project", card: "project_gdgraph_build" },
+  { words: ["gdgraph", "repomap"], capability: "never", why: "writes into the project" },
+  { words: ["wiki", "index"], capability: "never", why: "writes the wiki index" },
+  { words: ["wiki", "refresh"], capability: "never", why: "writes wiki pages" },
+  { words: ["wiki", "freshness"], capability: "never", why: "writes the freshness queue" },
+  { words: ["health", "run"], capability: "never", why: "runs the project's checks and writes the report" },
+  { words: ["test", "analyze"], capability: "never", why: "writes the testing context" },
+  { words: ["test", "run"], capability: "never", why: "runs the project's code" },
+  { words: ["test", "suggest"], capability: "never", why: "writes into the project" },
+  { words: ["flow", "init"], capability: "change-with-card", why: "creates a flow package in the project", card: "project_flow_start" },
+  { words: ["flow", "block"], capability: "change-with-card", why: "changes a flow's state", card: "project_flow_block" },
+  { words: ["flow", "plan"], capability: "never", why: "calls a model" },
+  { words: ["flow", "check-complete"], capability: "never", why: "calls GitHub" },
+  { words: ["review", "reviews"], capability: "never", why: "calls GitHub" },
+  { words: ["version", "check"], capability: "never", why: "calls the npm registry" },
+  { words: ["doctor"], capability: "never", why: "calls the npm registry" },
+  { words: ["ctx"], capability: "never", why: "every ctx verb writes raw logs into the project" },
+  { words: ["schedule", "add"], capability: "change-with-card", why: "changes the schedule", card: "schedule_create" },
+  { words: ["schedule", "pause"], capability: "change-with-card", why: "changes the schedule", card: "schedule_pause" },
+  { words: ["schedule", "resume"], capability: "change-with-card", why: "changes the schedule", card: "schedule_resume" },
+  { words: ["schedule", "run"], capability: "change-with-card", why: "starts an agent turn", card: "schedule_run" },
+  { words: ["schedule", "remove"], capability: "change-with-card", why: "changes the schedule", card: "schedule_remove" },
+];
+
 /** The allowed command lines, one usage line each: what a refusal and the tool's description list. */
-export const KERYX_QUERY_USAGE: readonly string[] = SPECS.map((spec) => {
+export const KERYX_QUERY_USAGE: readonly string[] = SPECS.map((spec) => usageOf(spec));
+
+function usageOf(spec: VerbSpec): string {
   const operands = spec.operands.map((operand, index) => {
     const name = operand.kind === "enum" ? operand.values.join("|") : `<${operand.kind}>`;
     return index < spec.min ? name : `[${name}]`;
@@ -132,7 +188,7 @@ export const KERYX_QUERY_USAGE: readonly string[] = SPECS.map((spec) => {
     return spec.required?.includes(name) ? shown : `[${shown}]`;
   });
   return [...spec.words, ...operands, ...options].join(" ");
-});
+}
 
 const MAX_ARGS = 24;
 const MAX_ARG_LENGTH = 500;

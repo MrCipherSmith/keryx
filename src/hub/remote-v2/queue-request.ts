@@ -1,5 +1,6 @@
 import { LIMITS, validateControl, type Control } from "../../remote-control/protocol";
 import { fail } from "../domain";
+import { commandEnded } from "./command-status";
 import type { QueueRow, StoredCommand } from "./model";
 import type { RemoteRepository } from "./storage";
 
@@ -44,5 +45,5 @@ export function requireQueueRoom(backlog: readonly QueueRow[]): void {
 export function claimedQueueRow(repo: RemoteRepository, row: Pick<QueueRow, "admissionCommandId">): boolean {
   if (row.admissionCommandId === undefined) return false;
   const status = repo.get<StoredCommand>("remote_command", row.admissionCommandId)?.status;
-  return status === undefined || !["applied", "not-applied", "rejected", "expired-unconfirmed"].includes(status);
+  return status === undefined || !commandEnded(status);
 }

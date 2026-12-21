@@ -13,7 +13,7 @@
 // command runs OS-contained (macOS seatbelt / Linux bwrap). Extra writable roots
 // (e.g. `~/.bun`) via `KERYX_SANDBOX_ALLOW_WRITE`.
 
-import type { InteractiveTool, InteractiveToolResult } from "./interactive-tools";
+import type { InteractiveTool, InteractiveToolResult, ShellRunFacts } from "./interactive-tools";
 import type { JobRegistry, StartTaskOptions } from "./background-job-registry";
 // Value import, one-way: the registry imports only `../../process/shell-spawn`,
 // never this module (see its `ENV_SHELL_TIMEOUT_MS_FALLBACK` comment), so this
@@ -136,6 +136,16 @@ function transcriptFromRecorders(out: TranscriptRecorder, err: TranscriptRecorde
     stderrLines: e.stderrLines,
     stderrTail: e.stderrTail,
   };
+}
+
+/** `result` with how its command ended (ADR-0003): the audit reads these facts, never the output's words. */
+function withRun(result: InteractiveToolResult, shellRun: ShellRunFacts): InteractiveToolResult {
+  return { ...result, shellRun };
+}
+
+/** Bytes the command wrote to both streams, as the transcript counted them. */
+function transcriptBytes(transcript: ShellTranscript): number {
+  return transcript.stdoutBytes + transcript.stderrBytes;
 }
 
 /** Apply the shared 20KB output cap, marking a truncated transcript as such. */
@@ -398,17 +408,18 @@ export function makeCommandRunner(
       }
       const transcript = transcriptFromRecorders(out, err);
       if (aborted) {
-        return transcriptResult(transcript, true, "aborted: run time limit", "");
+        return withRun(transcriptResult(transcript, true, "aborted: run time limit", ""), { status: "aborted", outputBytes: transcriptBytes(transcript) });
       }
       if (timedOut) {
         const notice = `shell_exec: timed out after ${timeoutMs}ms and was killed (raise or disable with ${ENV_SHELL_TIMEOUT_MS})`;
-        return transcriptResult(transcript, true, notice, "");
+        return withRun(transcriptResult(transcript, true, notice, ""), { status: "timed-out", outputBytes: transcriptBytes(transcript) });
       }
-      return transcriptResult(transcript, exit !== 0, undefined, `(no output; exit ${exit})`);
+      return withRun(transcriptResult(transcript, exit !== 0, undefined, `(no output; exit ${exit})`), { status: "exited", exitCode: exit, outputBytes: transcriptBytes(transcript) });
     } catch (cause) {
       return {
         output: `command failed to start: ${cause instanceof Error ? cause.message : String(cause)}`,
         isError: true,
+        shellRun: { status: "not-started" },
       };
     } finally {
       await netClose();
@@ -484,13 +495,13 @@ export function shellExecTool(
     invoke: async (input, ctx) => {
       const command = typeof input.command === "string" ? input.command : "";
       if (command.length === 0) {
-        return { output: "shell_exec requires a non-empty 'command'", isError: true };
+        return { output: "shell_exec requires a non-empty 'command'", isError: true, shellRun: { status: "not-started" } };
       }
       const background = input.background === true;
 
       if (jobRegistry === undefined) {
         if (background) {
-          return { output: "shell_exec: background jobs are not available in this session", isError: true };
+          return { output: "shell_exec: background jobs are not available in this session", isError: true, shellRun: { status: "not-started" } };
         }
         // Flow 301 (F5b): no registry means no promote-to-background escape hatch —
         // this IS the synchronous call, so the run's own abort (an unattended
@@ -526,19 +537,19 @@ export function shellExecTool(
       if (!started.ok) {
         // The cap refusal, which names the running commands, reaches the model
         // as an ordinary tool error rather than a hang.
-        return { output: started.error, isError: true };
+        return { output: started.error, isError: true, shellRun: { status: "not-started" } };
       }
       const taskId = started.jobId;
 
       if (background) {
-        return taskHandleResult({
+        return withRun(taskHandleResult({
           taskId,
           pid: started.pid,
           output: started.output,
           notice: withClamp(
             `running as a background task; read new output with shell_job_output("${taskId}") and stop it with shell_job_kill("${taskId}")`,
           ),
-        });
+        }), { status: "running", taskId });
       }
 
       const yieldMs = options?.yieldMs ?? resolveShellYieldMs();
@@ -587,19 +598,20 @@ export function shellExecTool(
           return {
             output: `${refusal}; shell_exec stopped this command, so nothing is left running — wait for one of those tasks to finish or kill it with shell_job_kill, then run the command again`,
             isError: true,
+            shellRun: { status: "killed", killReason: "over-cap", taskId },
           };
         }
         const notice =
           outcome === "aborted"
             ? `interrupted: the wait was stopped, so this is now a background task and it is STILL RUNNING — it was not killed; read new output with shell_job_output("${taskId}") and stop it with shell_job_kill("${taskId}")`
             : `still running after ${yieldMs}ms, so it is now a background task; read new output with shell_job_output("${taskId}") and stop it with shell_job_kill("${taskId}")`;
-        return taskHandleResult({
+        return withRun(taskHandleResult({
           taskId,
           pid: started.pid,
           output: collected,
           notice: withClamp(notice),
           ...(promoted.overCap !== undefined ? { overCap: promoted.overCap } : {}),
-        });
+        }), { status: "running", taskId });
       }
 
       const info = jobRegistry.get(taskId);
@@ -607,7 +619,7 @@ export function shellExecTool(
         // Only reachable if the entry was evicted between start and wait.
         const so_far = boundOutput(collected.trim());
         const lost = `shell_exec: task ${taskId} is no longer tracked, so its exit status is unknown`;
-        return { output: so_far.length > 0 ? `${so_far}\n${lost}` : lost, isError: true };
+        return { output: so_far.length > 0 ? `${so_far}\n${lost}` : lost, isError: true, shellRun: { status: "unknown", taskId } };
       }
 
       // Exited within the yield: the ordinary synchronous result, with no
@@ -627,14 +639,17 @@ export function shellExecTool(
       const resultNotice = clampNote === undefined ? idleNotice : idleNotice === undefined ? `shell_exec: ${clampNote}` : `${idleNotice}; ${clampNote}`;
       // Flow 393 AC11: the registry hands over the whole transcript of a foreground task with its
       // stdout/stderr tallies, so an output over the inline cap is saved rather than cut.
+      const ended: ShellRunFacts = info.status === "killed"
+        ? { status: "killed", ...(info.killReason !== undefined ? { killReason: info.killReason } : {}), ...(info.exitCode !== undefined ? { exitCode: info.exitCode } : {}), taskId }
+        : { status: "exited", exitCode, taskId };
       const transcript = jobRegistry.takeTranscript?.(taskId);
       if (transcript !== undefined) {
-        return transcriptResult(transcript, info.status !== "completed", resultNotice, `(no output; exit ${exitCode})`);
+        return withRun(transcriptResult(transcript, info.status !== "completed", resultNotice, `(no output; exit ${exitCode})`), { ...ended, outputBytes: transcriptBytes(transcript) });
       }
       const bounded = boundOutput((info.outputHead ?? collected).trim());
       const body = bounded.length > 0 ? bounded : `(no output; exit ${exitCode})`;
       const output = resultNotice !== undefined ? `${body}\n${resultNotice}` : body;
-      return { output, isError: info.status !== "completed" };
+      return { output, isError: info.status !== "completed", shellRun: ended };
     },
   };
 }

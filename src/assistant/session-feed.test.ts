@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ADDRESS_BOOK_ENV, addressBookPath, writeAddressBook, type AddressBookEntry } from "./address-book";
 import { submitRequest } from "./broker";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { registerProject } from "../lib/project-registry";
+import { listProjects, registerProject } from "../lib/project-registry";
 import { ensureRemoteDir } from "../remote/paths";
 import { listLiveSessions, type FeedCandidate } from "./session-feed";
 import type { AssistantRequest } from "./types";
@@ -43,6 +44,62 @@ function pendingRequest(id: string, sessionId: string): AssistantRequest {
 }
 
 const noProjects = (): readonly { path: string }[] => [{ path: "/work/demo" }];
+
+describe("the projects the feed walks (ADR-0005)", () => {
+  const flagBefore = process.env[ADDRESS_BOOK_ENV];
+  afterEach(() => {
+    if (flagBefore === undefined) delete process.env[ADDRESS_BOOK_ENV];
+    else process.env[ADDRESS_BOOK_ENV] = flagBefore;
+  });
+
+  const entry = (handle: string, folder: string, extra: Partial<AddressBookEntry> = {}): AddressBookEntry => ({ handle, name: handle, path: folder, sources: ["desktop"], ...extra });
+
+  async function walked(): Promise<{ walked: string[]; sessions: string[] }> {
+    const seen: string[] = [];
+    const feed = await listLiveSessions({
+      dir,
+      remote: () => [],
+      presence: () => [],
+      leases: (project) => {
+        seen.push(path.basename(project));
+        return [candidate(`lease-${path.basename(project)}`, "x", project)];
+      },
+    });
+    return { walked: seen, sessions: feed.sessions.map((row) => row.sessionId) };
+  }
+
+  /** `registered` is in the registry and the book; `from-desktop` and `hung` (stale) are in the book only. */
+  function machine(): void {
+    const registered = path.join(dir, "registered");
+    mkdirSync(path.join(registered, ".metaproject"), { recursive: true });
+    expect(registerProject(registered, { dir, displayName: "registered" }).ok).toBe(true);
+    const known = listProjects(dir)[0]?.path ?? registered;
+    writeAddressBook(dir, {
+      schemaVersion: 1,
+      refreshedAt: "2026-12-21T09:00:00.000Z",
+      projects: [entry("registered", `${known}/`), entry("from-desktop", "/work/from-desktop"), entry("hung", "/mnt/hung", { stale: true })],
+      skipped: 0,
+      warnings: [],
+    });
+  }
+
+  test("flag on: a project only the address book holds is walked too, a registered one once, a stale one never", async () => {
+    machine();
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const result = await walked();
+    expect(result.walked).toEqual(["registered", "from-desktop"]);
+    expect([...result.sessions].sort()).toEqual(["lease-from-desktop", "lease-registered"]);
+  });
+
+  test("flag off, or a book that cannot be read: the registry alone", async () => {
+    machine();
+    process.env[ADDRESS_BOOK_ENV] = "0";
+    expect((await walked()).walked).toEqual(["registered"]);
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    writeOwnerOnlyFileAtomic(addressBookPath(dir), "not json");
+    expect((await walked()).walked).toEqual(["registered"]);
+  });
+});
 
 describe("listLiveSessions", () => {
   test("merges the three sources, dedups by session id and keeps the first source in priority order", async () => {

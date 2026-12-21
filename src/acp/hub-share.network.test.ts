@@ -202,8 +202,8 @@ describe("AC1 — a shared desktop session is driven through the Hub's human rou
 
     const receipt = await s.act(shell.id, "answer-approval", { clientId, approvalId: approval?.id, decision: "allow" });
 
-    const closed = await s.h.waitFor((f) => isUpdate("_keryx/telegram/decision")(f) && updateOf(f)["requestId"] === ask.id);
-    expect(updateOf(closed)["phase"]).toBe("closed");
+    const closed = await s.h.waitFor((f) => isUpdate("_keryx/request")(f) && updateOf(f)["requestId"] === ask.id);
+    expect(updateOf(closed)["request"]).toMatchObject({ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "hub" } });
     // The desktop never answers its own request: the turn ends on the Hub's decision alone.
     expect((await s.h.waitFor(replyTo(promptId))).result).toEqual({ stopReason: "end_turn" });
     expect(readFileSync(runLog, "utf8")).toBe("ran\n");

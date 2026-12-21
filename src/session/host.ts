@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalDigest, LIMITS, validateArguments, validateControl, type Control } from "../remote-control/protocol";
-import { ensureKeryxSubdir, isDefiniteAbsence, keryxConfigDir, readTranscriptFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { isDefiniteAbsence, keryxConfigDir, readTranscriptFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { redactSensitiveText } from "../security/service";
 import { openLeasedSession, releaseSessionLease, type SessionLeaseOwner } from "./lease";
 import { persistHistory, forkSession, loadArchive, loadContext } from "./store";
@@ -23,7 +23,9 @@ import { createTurnObservationLog, utf8Bounded } from "./host-turn-log";
 import { fetchBoundedAnalysis } from "./native-analysis-transport";
 import { OWNED_CONTROL_COMMANDS, type OwnedControlCommand } from "../remote-control/owned-controls";
 import { entryAdmitsBusyPolicy } from "../remote-control/busy-policy";
+import { queueItemRemovable } from "../remote-control/queue-item";
 import { lifecycleCommands, lifecycleMutationCommands, type SessionLifecycleInput } from "./host-lifecycle";
+import { ensureHostStateDir, hostStatePath } from "./host-state";
 import { createSessionUserQuestions } from "./user-questions";
 import { createNativeQuestionJournal } from "./question-journal";
 import { hiddenInCard } from "../lib/card-safe";
@@ -68,6 +70,8 @@ const SETTLE_BOUND_MS = 2000;
 const SERVICE_CLOSE_BOUND_MS = 6000;
 /** The frozen native decision window: an approval or confirmation card stays answerable for 120 s. */
 const DECISION_TTL_MS = 120_000;
+/** How long a card whose end could not be written waits before the next attempt. */
+const CARD_END_RETRY_MS = 1000;
 /** Shown when the decision journal could not record a question; the question itself went on, exactly as without the journal. */
 const DECISION_JOURNAL_NOTE = "The decision journal could not record this question; it was asked without a journal record.";
 /** The human step after a turn stopped for a changed pinned Flow (frozen spec: drift is visible and the original pins stay). */
@@ -85,8 +89,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   if (!Number.isSafeInteger(decisionTtlMs) || decisionTtlMs <= 0 || decisionTtlMs > DECISION_TTL_MS) throw new SessionHostError("invalid-decision-ttl");
   // The private record sits below the shared config root (or the per-Hub control dir), owner-only at every level, written atomically and
   // read through the bounded content reader: it carries the session's public history, so it is content, not a few-hundred-byte config.
-  const dir = ensureKeryxSubdir(["remote-sessions"], options.controlDir ?? options.dataDir);
-  const statePath = join(dir, `${options.record.sessionId}.json`);
+  ensureHostStateDir(options.controlDir ?? options.dataDir);
+  const statePath = hostStatePath(options.controlDir ?? options.dataDir, options.record.sessionId);
   let record = checked("SessionRecord", options.record);
   let nativeId: string | undefined = options.nativeSessionId;
   let historySeedDigest: string | undefined;
@@ -322,13 +326,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     archiveCursor = history.length;
     handle = persistHistory(handle, history, { archive }); persist();
   });
-  const emit = (body: object) => {
+  const logEvent = (body: object): Control["SessionEvent"] => {
     const event = checked("SessionEvent", { sessionId: record.sessionId, projectId: record.projectId, checkoutId: record.checkoutId,
       sessionEventSeq: ++record.sessionEventCursor, observedAt: new Date(now()).toISOString(), ...body });
     eventLog.push(event); if (eventLog.length > 2000) eventLog.splice(0, eventLog.length - 2000);
-    persist();
-    for (const sink of listeners) { try { sink(structuredClone(event)); } catch { listeners.delete(sink); } }
+    return event;
   };
+  const sendEvent = (event: Control["SessionEvent"]) => { for (const sink of listeners) { try { sink(structuredClone(event)); } catch { listeners.delete(sink); } } };
+  const emit = (body: object) => { const event = logEvent(body); persist(); sendEvent(event); };
   const state = () => { record.version++; emit({ kind: "session-state", session: structuredClone(record) }); };
   const publishMessage = (role: Control["SessionMessage"]["role"], text: string, runId: string | null, turnId: string | null) => {
     const message = checked("SessionMessage", { messageId: randomUUID(), sessionId: record.sessionId, historyCursor: ++record.historyCursor,
@@ -336,6 +341,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     nativeBoundaries.set(message.historyCursor, archive.length + history.length - archiveCursor);
     record.historyVersion++; publicHistory.push(message); emit({ kind: "message", message });
   };
+  const configRefusal = (reason: Control["SessionOperationReceipt"]["reason"]) => ["busy", "stale-version", "policy-changed"].includes(reason) ? reason : "policy-changed";
   const opReceipt = (operation: SessionHostOperation, status: "applied" | "rejected" | "recovery-required", reason: Control["SessionOperationReceipt"]["reason"] = "none"): SessionHostReceipt => {
     if (operation.kind === "message" || operation.kind === "submit-message") return checked("TurnReceipt", { operationId: operation.operationId,
       messageId: operation.kind === "message" ? operation.request.messageId : operation.operationId, sessionId: record.sessionId, sessionVersion: record.version,
@@ -346,7 +352,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       errorCode: status === "applied" ? null : refusalErrorCode(reason), confirmation: null, runId: null, turnId: null });
     if (operation.kind === "config") return checked("ConfigReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       sessionVersion: record.version, status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null,
-      reason: ["busy", "stale-version", "policy-changed"].includes(reason) ? reason : "policy-changed", confirmation: null });
+      reason: configRefusal(reason), confirmation: null });
     return checked("SessionOperationReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       kind: operation.kind, status, observedSessionVersion: record.version, session: structuredClone(record), reason });
   };
@@ -363,9 +369,15 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
    * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close does not use it: its refusal can
    * follow a stop, and Hub settles it by its own receipt (closure.ts). Hub settles a resume only by a refusal that names its cause, so a
    * resume uses it up to the moment it reopens the native session; a failure after that keeps Hub's fence.
+   *
+   * Review r8: Hub took the answer of a card once and takes no other, so the refusal of an answer ends the card it answers (answeredCard)
+   * and the card's own refused receipt is the answer's, as for a Deny.
    */
-  const refuse = (operation: SessionHostOperation, reason: Control["SessionOperationReceipt"]["reason"], code: RefusalCode = guardRefusalCode(reason)): SessionHostReceipt =>
-    remember(operation, refusedBeforeEffect(opReceipt(operation, "rejected", reason), code));
+  const refuse = (operation: SessionHostOperation, reason: Control["SessionOperationReceipt"]["reason"], code: RefusalCode = guardRefusalCode(reason)): SessionHostReceipt => {
+    const card = operation.kind === "confirm-command" ? answeredCard(operation) : undefined;
+    const receipt = card === undefined ? opReceipt(operation, "rejected", reason) : endCardFirst(card.confirmationId, Date.parse(card.expiresAt) <= now() ? "expired" : { reason, code });
+    return remember(operation, refusedBeforeEffect(receipt, code));
+  };
   const authorized = (operation: { actorId: string; expiresAt?: string; request: { controller: Control["ControllerBinding"]; expectedSessionVersion: number } }) => {
     const controller = record.controller; const binding = operation.request.controller;
     return !disposed && connected && controller !== null && controller.state === "held" && controller.actorId === operation.actorId
@@ -836,41 +848,86 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /** Cards of queued or run-reserving work: one nobody answers would hold its queue item, or its run, for good, so its deadline ends it. */
   const cardTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const cardOf = (confirmationId: string) => pendingConfigurations.get(confirmationId) ?? pendingExecutions.get(confirmationId) ?? pendingPlans.get(confirmationId);
+  type CardAnswer = Extract<SessionHostOperation, { kind: "confirm-command" }>;
+  /** Whether the answer names exactly this card: its operation, policy, holder and actor. */
+  const answersCard = (card: Control["CommandConfirmationRequest"], { actorId, request }: CardAnswer) => card.operationDigest === request.operationDigest && card.policyDigest === request.policyDigest
+    && card.actorId === actorId && canonicalDigest(card.controller) === canonicalDigest(request.controller);
+  /** The card an answer names, while this host still holds it and it is not a queue item's: that one's deadline ends the card with its item. */
+  const answeredCard = (operation: CardAnswer): Control["CommandConfirmationRequest"] | undefined => {
+    const card = cardOf(operation.request.confirmationId); if (card === undefined || !answersCard(card.confirmation, operation)) return undefined;
+    return queueItems.some((item) => item.operationId === card.operation.operationId) ? undefined : card.confirmation;
+  };
   const dropCard = (confirmationId: string) => {
     clearTimeout(cardTimers.get(confirmationId)); cardTimers.delete(confirmationId);
     pendingConfigurations.delete(confirmationId); pendingExecutions.delete(confirmationId); pendingPlans.delete(confirmationId);
   };
   /** A workspace command still waiting on its card has a run reserved in Hub. When its card goes for another reason than an answer, the run ends too. */
   const withdrawExecutions = () => { for (const confirmationId of [...pendingExecutions.keys()]) endCard(confirmationId, "withdrawn"); };
-  const clearCards = () => { withdrawExecutions(); for (const timer of cardTimers.values()) clearTimeout(timer); cardTimers.clear(); pendingConfigurations.clear(); pendingPlans.clear(); };
-  const armCard = (confirmation: Control["CommandConfirmationRequest"]) => {
+  /** Every open card goes with the holder or the configuration it was bound to, and each one's operation is reported refused. */
+  const withdrawCards = () => { withdrawExecutions(); for (const confirmationId of [...pendingConfigurations.keys(), ...pendingPlans.keys()]) endCard(confirmationId, "withdrawn"); };
+  /**
+   * Review r8: an end that could not be written (a full disk, an unwritable directory) left the card as it was (endCard), so it is tried
+   * again until the write works. A when-idle close that fails fences the session instead (settlePendingClose), because what it stopped is
+   * then unproven; here nothing was started and nothing is in doubt, and a fence would stop the session for an answer nobody gave.
+   */
+  const armCard = (confirmation: Control["CommandConfirmationRequest"], delay = Date.parse(confirmation.expiresAt) - now()) => {
     const { confirmationId } = confirmation;
     const timer = setTimeout(() => { void serialized(async () => {
       if (disposed || cardTimers.get(confirmationId) !== timer) return;
       if (Date.parse(confirmation.expiresAt) > now()) armCard(confirmation);
       else if (record.state === "closed" || record.state === "recovery-required") dropCard(confirmationId);
       else endCard(confirmationId, "expired");
-    }).catch(() => undefined); }, Math.max(1, Date.parse(confirmation.expiresAt) - now()));
+    }).catch(() => { if (!disposed && cardTimers.get(confirmationId) === timer) armCard(confirmation, CARD_END_RETRY_MS); }); }, Math.max(1, delay));
     timer.unref(); cardTimers.set(confirmationId, timer);
   };
   /**
-   * Ends a card that will not be allowed: denied, expired without an answer, or withdrawn with its queue item. The original operation is
-   * refused with that cause, a run it reserved ends with it (the outcome names the run), and unless the item is being removed anyway its
+   * Ends a card that will not be allowed: denied, expired without an answer, withdrawn, or its answer refused for `reason`. The original
+   * operation is refused with that cause, a run it reserved ends with it (the outcome names the run), and unless the card is withdrawn its
    * queue item ends `rejected`. Nothing the card asked about was ever applied.
+   *
+   * One step: one write carries every change and event, and only then the card goes and the events are sent. A write that fails is thrown
+   * and leaves the card, its queue item, its deadline and the event log as they were.
    */
-  const endCard = (confirmationId: string, cause: "denied" | "expired" | "withdrawn"): SessionHostReceipt => {
-    const original = (pendingConfigurations.get(confirmationId) ?? pendingExecutions.get(confirmationId) ?? pendingPlans.get(confirmationId))!.operation; dropCard(confirmationId);
-    const item = cause === "withdrawn" ? undefined : rejectQueued(original.operationId);
-    const commandName = original.kind === "command" ? original.request.commandName : configCommandNames.get(original.operationId);
-    const receipt: SessionHostReceipt = commandName !== undefined
-      ? checked("CommandOutcome", { operationId: original.operationId, sessionId: record.sessionId, commandName, status: "rejected", sessionVersion: record.version,
-        result: null, confirmationId: null, errorCode: cause === "expired" ? "confirmation-expired" : "forbidden", confirmation: null, runId: original.kind === "command" ? original.runId ?? null : null, turnId: original.kind === "command" ? original.turnId ?? null : null })
-      : checked("ConfigReceipt", { receiptId: randomUUID(), operationId: original.operationId, sessionId: record.sessionId, sessionVersion: record.version,
-        status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null, reason: "confirmation-required", confirmation: null });
-    const refused = remember(original, refusedBeforeEffect(receipt, commandName === undefined ? "confirmation-required" : "scope-denied"));
-    emit("commandName" in receipt ? { kind: "command-outcome", outcome: receipt } : { kind: "config-receipt", receipt });
-    if (cause !== "withdrawn") emitRejected(item);
-    return refused;
+  const endCard = (confirmationId: string, cause: "denied" | "expired" | "withdrawn" | { reason: Control["SessionOperationReceipt"]["reason"]; code: RefusalCode }): SessionHostReceipt => {
+    const original = cardOf(confirmationId)!.operation; const { operationId } = original;
+    const { version, queueVersion, sessionEventCursor } = record; const log = [...eventLog]; const known = receipts.get(operationId);
+    const queued = cause === "withdrawn" ? undefined : queueItems.find((entry) => entry.operationId === operationId && entry.state === "queued"); const queuedAs = { ...queued };
+    try {
+      const item = queued === undefined ? undefined : rejectQueued(operationId);
+      const refused = typeof cause === "string" ? undefined : cause; const commandName = original.kind === "command" ? original.request.commandName : configCommandNames.get(operationId);
+      const receipt: SessionHostReceipt = commandName !== undefined
+        ? checked("CommandOutcome", { operationId, sessionId: record.sessionId, commandName, status: "rejected", sessionVersion: record.version, result: null, confirmationId: null,
+          errorCode: cause === "expired" ? "confirmation-expired" : refused === undefined ? "forbidden" : refusalErrorCode(refused.reason), confirmation: null,
+          runId: original.kind === "command" ? original.runId ?? null : null, turnId: original.kind === "command" ? original.turnId ?? null : null })
+        : checked("ConfigReceipt", { receiptId: randomUUID(), operationId, sessionId: record.sessionId, sessionVersion: record.version,
+          status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null, reason: refused === undefined ? "confirmation-required" : configRefusal(refused.reason), confirmation: null });
+      receipts.set(operationId, { digest: original.payloadDigest, receipt, refusal: refused?.code ?? (commandName === undefined ? "confirmation-required" : "scope-denied") });
+      const events = [logEvent("commandName" in receipt ? { kind: "command-outcome", outcome: receipt } : { kind: "config-receipt", receipt })];
+      if (item !== undefined) events.push(logEvent({ kind: "queue-changed", queueVersion: record.queueVersion, item: structuredClone(item) }));
+      if (cause !== "withdrawn") events.push(logEvent({ kind: "session-state", session: structuredClone(record) }));
+      persist(); dropCard(confirmationId); if (item !== undefined) forgetQueued(item);
+      for (const event of events) sendEvent(event);
+      return replayed(operationId);
+    } catch (failure) {
+      Object.assign(record, { version, queueVersion, sessionEventCursor }); eventLog.splice(0, eventLog.length, ...log);
+      if (known === undefined) receipts.delete(operationId); else receipts.set(operationId, known);
+      if (queued !== undefined) Object.assign(queued, queuedAs);
+      throw failure;
+    }
+  };
+  /**
+   * The end of a card as the first effect of an answer or a Remove. When it cannot be written nothing has changed, so `apply` refuses the
+   * operation as busy instead of leaving Hub with an unknown outcome that would hold the session's slot. The card keeps its deadline; one
+   * that had none (a direct configuration or plan card) gets it now, because Hub takes no second answer to it.
+   */
+  class CardNotEnded extends Error {}
+  const endCardFirst = (confirmationId: string, cause: Parameters<typeof endCard>[1]): SessionHostReceipt => {
+    try { return endCard(confirmationId, cause); }
+    catch (failure) {
+      if (!cardTimers.has(confirmationId)) armCard(cardOf(confirmationId)!.confirmation);
+      throw new CardNotEnded("card-not-ended", { cause: failure });
+    }
   };
   const addQueue = (operation: SessionHostOperation, kind: Control["QueueItem"]["kind"], text: string | null, commandName: string | null) => {
     if (pendingQueueCount() >= LIMITS.pendingSessionItems) throw new SessionHostError("queue-full");
@@ -1060,7 +1117,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.config = { ...record.config, configVersion: record.config.configVersion + 1 }; record.version++;
       restrictions.set(record.config.configVersion, { enabled: applied.enabled, configVersion: record.config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal,
         ...(approvalMode === undefined ? {} : { approvalMode }), restrictionDigest: sessionRestrictionDigest({ enabled: applied.enabled, approvalMode }, record.config.policyDigest) });
-      clearCards();
+      withdrawCards();
     }
     const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: "plan.set", status, sessionVersion: record.version,
       result: status === "applied" ? restriction() : null, confirmationId: card?.confirmationId ?? null, errorCode: status === "rejected" ? "busy" : null, confirmation: card, runId: null, turnId: null });
@@ -1077,7 +1134,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.config = { ...record.config, configVersion: record.config.configVersion + 1 }; record.version++;
       restrictions.set(record.config.configVersion, { enabled, configVersion: record.config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal, approvalMode: "ask",
         restrictionDigest: sessionRestrictionDigest({ enabled, approvalMode: "ask" }, record.config.policyDigest) });
-      clearCards();
+      withdrawCards();
     }
     const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: "mode.ask", status: busy ? "rejected" : "applied", sessionVersion: record.version,
       result: busy ? null : restriction(), confirmationId: null, errorCode: busy ? "busy" : null, confirmation: null, runId: null, turnId: null });
@@ -1208,16 +1265,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const request = checked("CommandConfirmation", operation.request);
       const execution = pendingExecutions.get(request.confirmationId);
       const plan = pendingPlans.get(request.confirmationId);
-      const pending = pendingConfigurations.get(request.confirmationId) ?? execution ?? plan;
-      if (pending === undefined || pending.confirmation.operationDigest !== request.operationDigest
-        || pending.confirmation.policyDigest !== request.policyDigest || pending.confirmation.policyDigest !== record.config.policyDigest
-        || pending.confirmation.actorId !== operation.actorId || pending.confirmation.expectedConfigVersion !== record.config.configVersion
-        || canonicalDigest(pending.confirmation.controller) !== canonicalDigest(request.controller) || Date.parse(pending.confirmation.expiresAt) <= now()) {
+      const pending = cardOf(request.confirmationId);
+      if (pending === undefined || !answersCard(pending.confirmation, operation) || pending.confirmation.policyDigest !== record.config.policyDigest
+        || pending.confirmation.expectedConfigVersion !== record.config.configVersion || Date.parse(pending.confirmation.expiresAt) <= now()) {
         // Its deadline passed before the answer arrived: the card's own work ends now, not when the deadline's timer gets its turn.
-        if (pending !== undefined && cardTimers.has(request.confirmationId) && Date.parse(pending.confirmation.expiresAt) <= now()) endCard(request.confirmationId, "expired");
+        if (pending !== undefined && cardTimers.has(request.confirmationId) && Date.parse(pending.confirmation.expiresAt) <= now() && answeredCard(operation) === undefined) endCardFirst(request.confirmationId, "expired");
         return refuse(operation, "policy-changed");
       }
-      if (request.decision === "deny") return remember(operation, endCard(request.confirmationId, "denied"));
+      if (request.decision === "deny") return remember(operation, endCardFirst(request.confirmationId, "denied"));
       if (plan !== undefined) { dropCard(request.confirmationId); return remember(operation, applyPlan(plan.operation, plan.enabled, true)); }
       if (execution !== undefined) { dropCard(request.confirmationId); confirmedExecutionDigests.set(execution.operation.operationId, execution.operation.payloadDigest); return remember(operation, await admitCommand(execution.operation)); }
       if (pending.operation.kind !== "config") return refuse(operation, "forbidden");
@@ -1239,12 +1294,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         item.text = operation.request.text; item.version++;
       } else if (operation.kind === "remove-queue") {
         checked("QueueRemove", request);
-        // Review r6 root F, r7: a suspended configuration change is removable, misfiled or not: a change is re-issued from the panel, and one
-        // that cannot be reauthorized would fence the queue for good. A suspended message or command holds the operator's work: reauthorize it.
-        if (item.state === "suspended" && item.kind !== "config") return refuse(operation, "forbidden", "stale-version");
+        // Review r6 root F, r7: a suspended configuration change goes too, misfiled or not: one that cannot be reauthorized would fence the
+        // queue for good.
+        if (!queueItemRemovable(item)) return refuse(operation, "forbidden", "stale-version");
         // An item waiting on its card takes the card with it, and the run a workspace command reserved.
         const card = [...pendingConfigurations.values(), ...pendingExecutions.values()].find((entry) => entry.operation.operationId === item.operationId);
-        if (card !== undefined) endCard(card.confirmation.confirmationId, "withdrawn");
+        if (card !== undefined) endCardFirst(card.confirmation.confirmationId, "withdrawn");
         item.state = "removed"; item.version++; forgetQueued(item);
       } else {
         checked("QueueReauthorize", request);
@@ -1518,7 +1573,15 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     async queue(query) { const result = page(queueItems, query); return { items: structuredClone(result.values), queueVersion: record.queueVersion, cursor: result.cursor, hasMore: result.hasMore }; },
     async pendingQueue() { return { items: structuredClone(pendingItems()), queueVersion: record.queueVersion }; },
     apply(operation) { const result = serialized(async (releaseMutation) => {
-      const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor; const receipt = await apply(operation, releaseMutation);
+      const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor;
+      let receipt: SessionHostReceipt;
+      try { receipt = await apply(operation, releaseMutation); }
+      catch (failure) {
+        if (!(failure instanceof CardNotEnded)) throw failure;
+        // Kept in memory only, and no event: neither could be written now. The next write saves it.
+        receipts.set(operation.operationId, { digest: operation.payloadDigest, receipt: opReceipt(operation, "rejected", "busy"), refusal: "session-busy" });
+        return replayed(operation.operationId);
+      }
       if (!prior) {
         const recent = eventLog.filter((event) => event.sessionEventSeq > cursor);
         let projected = false;
@@ -1553,11 +1616,13 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         const servicesClosed = stopped.status === "stopped" && settled && await closeSessionServices();
         if (!servicesClosed || disposed || active !== undefined || opened.lease.checkLost()) { record.state = "recovery-required"; state(); fenceLease(); return refused("recovery-required"); }
         syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease);
+        // Before the closed state: Hub refuses it while a run a card reserved is unresolved.
+        withdrawCards();
         // The closed snapshot keeps the lapsed lease unchanged; the release follows as the very next event, with no human operation or run.
         record.state = "closed"; state(); const closed = structuredClone(record);
         const receipt = checked("ControllerReceipt", { receiptId: randomUUID(), sessionVersion: record.version + 1, lease: { ...controller, version: controller.version + 1, state: "released" } });
         record.controller = structuredClone(receipt.lease); record.version = receipt.sessionVersion;
-        emit({ kind: "controller-changed", receipt }); clearCards();
+        emit({ kind: "controller-changed", receipt });
         return { ok: true as const, value: { stopped: true as const, session: closed, controller: structuredClone(receipt) } };
       } catch {
         // Anything that fails after the stop began proves nothing about cessation: keep the session fenced.
@@ -1594,7 +1659,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if (suspended.length > 0) { record.queueVersion++; for (const item of suspended) { item.state = "suspended"; item.version++; } }
       controllerClaims.set(authority.commandId, { commandDigest: authority.commandDigest, receipt: parsed.value });
       emit({ kind: "controller-changed", receipt: parsed.value });
-      if (generationChanged) clearCards();
+      if (generationChanged) withdrawCards();
       for (const item of suspended) emit({ kind: "queue-changed", queueVersion: record.queueVersion, item });
       emit({ kind: "session-state", session: structuredClone(record) });
       for (const resume of [...reconnectWaiters]) resume();

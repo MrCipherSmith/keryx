@@ -7,6 +7,7 @@ function stateOf(status: AssistantStatusView): { label: string; tone: "ok" | "wa
   const { telegram } = status;
   if (telegram === "not-configured") return { label: "not configured", tone: "neutral" };
   if (typeof telegram !== "string" && telegram.lastError) {
+    if (telegram.lastError.kind === "same-bot") return { label: "off: the remote hub uses this bot", tone: "warn" };
     return { label: telegram.lastError.kind === "config-invalid" ? "configuration invalid" : "delivery failing", tone: "warn" };
   }
   return { label: "configured", tone: "ok" };

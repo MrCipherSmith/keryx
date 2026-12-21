@@ -16,10 +16,10 @@ import { ANSWERED_IN_DESKTOP_REASON, SETTLED_BY_SESSION_REASON } from "./types";
 
 const AT = () => new Date("2026-12-14T10:01:00.000Z");
 
-function settled(to: "answered" | "withdrawn" | "expired", by: string, where: string, reason?: string): RequestRecord {
+function settled(to: "answered" | "withdrawn" | "expired", by: string, where: string, reason?: string, decision?: "allow" | "deny"): RequestRecord {
   const { registry } = RequestRegistry.load(memoryRequestStore(), { now: AT });
   const record = registry.open({ source: { kind: "project-session", sessionId: "s1" }, kind: "permission", permission: { title: "echo" } });
-  const result = registry.settle(record.id, to, { by, where, ...(reason === undefined ? {} : { reason }) });
+  const result = registry.settle(record.id, to, { by, where, ...(reason === undefined ? {} : { reason }), ...(decision === undefined ? {} : { decision }) });
   if (!result.ok) throw new Error("test setup");
   return result.record;
 }
@@ -33,6 +33,35 @@ describe("registryClosure and lateAnswerNotice", () => {
     const vague = sessionClosure("dropped", { status: "dropped", reason: SETTLED_BY_SESSION_REASON });
     expect(registryClosure(settled("answered", "owner", "desktop"), vague)).toMatchObject({ label: "Answered in Keryx Desktop", closing: "answered by you in Keryx Desktop" });
     expect(registryClosure(settled("answered", "assistant", "assistant-chat"))).toMatchObject({ label: "Answered in the assistant chat", closing: "answered by the assistant in the assistant chat" });
+  });
+
+  test("slice 5: an answered permission names its decision (live test 2026-12-20: Desktop allow read Answered)", () => {
+    const legacy = sessionClosure("answered", { status: "answered", answer: { decision: "allow" }, decidedBy: "operator", reason: ANSWERED_IN_DESKTOP_REASON });
+    expect(registryClosure(settled("answered", "owner", "desktop", undefined, "allow"), legacy)).toEqual({
+      label: "Allowed in Keryx Desktop",
+      closing: "allowed by you in Keryx Desktop",
+      notice: "Already allowed in Keryx Desktop.",
+    });
+    expect(registryClosure(settled("answered", "owner", "desktop", undefined, "deny"))).toEqual({
+      label: "Denied in Keryx Desktop",
+      closing: "denied by you in Keryx Desktop",
+      notice: "Already denied in Keryx Desktop.",
+    });
+    expect(registryClosure(settled("answered", "owner", "telegram", undefined, "deny"))).toMatchObject({ label: "Denied in Telegram" });
+    expect(registryClosure(settled("answered", "owner", "hub", undefined, "allow"))).toMatchObject({ label: "Allowed in the Hub" });
+    // A row that said "allowed" never labels a record that denied: the record's own words stand.
+    expect(registryClosure(settled("answered", "owner", "desktop", undefined, "deny"), legacy)).toMatchObject({ label: "Denied in Keryx Desktop", closing: "denied by you in Keryx Desktop" });
+    expect(lateAnswerNotice(settled("answered", "owner", "desktop", undefined, "deny"))).toBe("Already denied in Keryx Desktop (10:01 UTC). Your answer was not delivered.");
+    // A record from before slice 5 (no decision) keeps the slice-3 words.
+    expect(registryClosure(settled("answered", "owner", "desktop"))).toMatchObject({ label: "Answered in Keryx Desktop" });
+  });
+
+  test("a question never takes a decision word, even if one was recorded", () => {
+    const { registry } = RequestRegistry.load(memoryRequestStore(), { now: AT });
+    const record = registry.open({ source: { kind: "project-session", sessionId: "s1" }, kind: "question", question: { text: "Which?", options: [] } });
+    const result = registry.settle(record.id, "answered", { by: "owner", where: "telegram", decision: "allow" });
+    if (!result.ok) throw new Error("test setup");
+    expect(registryClosure(result.record)).toMatchObject({ label: "Answered in Telegram" });
   });
 
   test("closed without an answer, expired, and an open record (no closing yet)", () => {
@@ -119,5 +148,59 @@ describe("a press on a pending row whose record was settled elsewhere", () => {
     await handler.handle([press(api, "allow", "r1", { messageId })]);
     expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
     expect(api.answeredCallbacks.at(-1)?.text).toBe("Allowed.");
+  });
+});
+
+describe("slice 5: a press that wins the row while its record is still open", () => {
+  let dir: string;
+  let api: FakeBotApi;
+  beforeEach(() => {
+    dir = makeDir("registry-late-press");
+    api = new FakeBotApi();
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function pressedWhileOpen() {
+    const { registry } = RequestRegistry.load(fileRequestStore(dir), { now: AT });
+    const record = registry.open({ source: { kind: "project-session", sessionId: "s1" }, kind: "permission", permission: { title: "read" } });
+    const { messageId } = await post(api, dir, "r1", { registryId: record.id });
+    const events: string[] = [];
+    const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, now: () => T0 + 31_000, onEvent: (kind: string) => events.push(kind) } as Parameters<typeof createCallbackHandler>[0]);
+    await handler.handle([press(api, "allow", "r1", { messageId })]);
+    // The press won the broker row: the card reads Allowed for now.
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered" });
+    expect(api.answeredCallbacks.at(-1)?.text).toBe("Allowed.");
+    expect(api.message(messageId)?.text).toContain("Allowed");
+    return { registry, record, messageId, handler, events };
+  }
+
+  test("the session settled the record with a Desktop deny it heard first: the next sweep puts the deny on the card", async () => {
+    const { registry, record, messageId, handler } = await pressedWhileOpen();
+    registry.settle(record.id, "answered", { by: "owner", where: "desktop", decision: "deny" });
+    await handler.sweep();
+    const text = api.message(messageId)?.text ?? "";
+    expect(text).toContain("❌ <b>Denied in Keryx Desktop</b>");
+    expect(text).not.toContain("✅");
+    // Judged once: a later sweep does not edit it again.
+    const edits = api.calls.filter((call) => call.method === "editMessageText").length;
+    await handler.sweep();
+    expect(api.calls.filter((call) => call.method === "editMessageText").length).toBe(edits);
+  });
+
+  test("the session's turn was cancelled first: the card says the request closed without an answer", async () => {
+    const { registry, record, messageId, handler } = await pressedWhileOpen();
+    registry.settle(record.id, "withdrawn", { by: "keryx", where: "keryx", reason: "the turn was cancelled" });
+    await handler.sweep();
+    expect(api.message(messageId)?.text).toContain("Closed without an answer");
+  });
+
+  test("the record took the press: the card keeps Allowed and is not edited again", async () => {
+    const { registry, record, messageId, handler } = await pressedWhileOpen();
+    const before = api.message(messageId)?.text;
+    registry.settle(record.id, "answered", { by: "owner", where: "telegram", decision: "allow" });
+    await handler.sweep();
+    expect(api.message(messageId)?.text).toBe(before);
   });
 });

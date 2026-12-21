@@ -34,6 +34,28 @@ export interface InteractiveToolResult {
     full: string;
     render: (savedTo: string | undefined) => string;
   };
+  /** `shell_exec` only: how the command ended, as facts rather than the words in `output` (ADR-0003). */
+  shellRun?: ShellRunFacts;
+}
+
+/**
+ * How one `shell_exec` command ended. The assistant chat's shell audit journal reads it; the model sees `output` only.
+ *
+ *   `exited`       ran to its end; `exitCode` says how
+ *   `killed`       stopped by keryx (`killReason`: idle, over-cap, …)
+ *   `timed-out`    the per-command deadline killed it
+ *   `aborted`      the run's own stop killed it
+ *   `running`      still running as a background task (`taskId`)
+ *   `not-started`  refused or failed before it ran
+ *   `unknown`      its exit status was lost
+ */
+export interface ShellRunFacts {
+  readonly status: "exited" | "killed" | "timed-out" | "aborted" | "running" | "not-started" | "unknown";
+  readonly exitCode?: number;
+  readonly killReason?: string;
+  readonly taskId?: string;
+  /** Bytes the command wrote to stdout and stderr together, when they were counted. */
+  readonly outputBytes?: number;
 }
 
 /**
@@ -89,7 +111,32 @@ export interface InteractiveToolContext {
   parentGate?: Pick<AgentIO, "requestApproval" | "permissionMode" | "readOnly" | "onAutoApproved" | "beforeMutation"> & {
     /** The parent's publish-lease view, so a child's `git push` meets the same floor as the parent's. */
     busLeases?: AgentDeps["busLeases"];
+    /**
+     * A host that audits what runs under its gate (the assistant chat's shell audit, ADR-0003): a child under this
+     * gate reports every tool call and result here, with who it is. It only listens; nothing it does reaches the child.
+     */
+    observeTool?: SubagentToolObserver;
   };
+}
+
+/** A subagent running under its parent's gate, as `spawn_subagent` names it to {@link SubagentToolObserver}. */
+export interface SubagentIdentity {
+  /** The child's worker id in this process (`sub:<n>`), also on its fleet events and its approval asks (`subagentId`). */
+  readonly id: string;
+  /** The label the parent gave it, or `sub-<n>`. */
+  readonly label: string;
+  /** The child's mode (`general`). */
+  readonly mode: string;
+  /** The folder the child works in. */
+  readonly cwd: string;
+  /** The host's id for the `spawn_subagent` call that started it ({@link InteractiveToolContext.toolCallId}). */
+  readonly spawnToolCallId?: string;
+}
+
+/** What a child under the parent's gate reports of its own tool calls. Never throws into the child. */
+export interface SubagentToolObserver {
+  onToolCall(name: string, input: string, who: SubagentIdentity): void;
+  onToolResult(name: string, result: InteractiveToolResult, who: SubagentIdentity): void;
 }
 
 /** A tool the interactive agent can offer to the model and execute for content. */

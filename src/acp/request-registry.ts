@@ -1,7 +1,7 @@
 // Owner-facing client requests through the request registry (assistant v2 P2;
 // docs/decisions/assistant-v2/ADR-0001-request-registry.md).
 //
-// Behind `KERYX_REQUEST_REGISTRY=1`. Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
+// On by default (`KERYX_REQUEST_REGISTRY=0` turns it off). Slice 1 wired the assistant chat's own `ask_user`; slice 2 wires every profile's
 // `_keryx/ask_user` and `session/request_permission`: the assistant chat's records are `assistant-chat`, every other
 // profile's (a project session in Keryx Desktop) are `project-session`. The server tells this bridge when it mints a
 // request id (`opened`, `openedPermission`), how the client request ended (`settleFromOutcome`), and when it closes the
@@ -13,14 +13,25 @@
 import { ASK_USER_CANCEL, type AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
 import { askUserAnswerFromResult } from "./ask-user";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
-import { KERYX_REQUEST_UPDATE, type AcpSessionUpdate } from "./protocol";
-import { fileRequestStore, RequestRegistry, type RequestStore, type SettleActor, type SettledState } from "../assistant/request-registry";
+import { KERYX_REQUEST_UPDATE, type AcpPermissionOption, type AcpRequestRegistryState, type AcpSessionUpdate } from "./protocol";
+import {
+  fileRequestStore,
+  RequestRegistry,
+  type RequestDecision,
+  type RequestRecord,
+  type RequestStore,
+  type SettleActor,
+  type SettledState,
+} from "../assistant/request-registry";
 
-/** The flag that turns the registry on (ADR-0001, migration). Only the exact value `1` counts. */
+/**
+ * The registry's switch (ADR-0001, migration). On by default; only the exact value `0` turns it off, the way back to
+ * the v1 close paths while they still exist.
+ */
 export const REQUEST_REGISTRY_ENV = "KERYX_REQUEST_REGISTRY";
 
 export function requestRegistryEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env[REQUEST_REGISTRY_ENV]?.trim() === "1";
+  return env[REQUEST_REGISTRY_ENV]?.trim() !== "0";
 }
 
 /** Whether the process named by an owner `<pid>/<instance>` is still running. */
@@ -52,7 +63,32 @@ export interface ClientRequestBridgeOptions {
 
 type Tracked =
   | { readonly kind: "question"; readonly recordId: string; readonly sessionId: string; readonly request: AskUserRequest }
-  | { readonly kind: "permission"; readonly recordId: string; readonly sessionId: string };
+  | {
+      readonly kind: "permission";
+      readonly recordId: string;
+      readonly sessionId: string;
+      /** Each offered option's id → what picking it decides (slice 5). */
+      readonly decisions: ReadonlyMap<string, RequestDecision>;
+    };
+
+/** How a transition is recorded; a permission answer may name the option picked, which the bridge turns into a decision. */
+export type BridgeSettleActor = SettleActor & { readonly optionId?: string };
+
+/** What picking an ACP permission option of `kind` decides: `allow_*` allows, `reject_*` denies, anything else says nothing. */
+export function permissionDecision(kind: string | undefined): RequestDecision | undefined {
+  if (kind?.startsWith("allow") === true) return "allow";
+  if (kind?.startsWith("reject") === true) return "deny";
+  return undefined;
+}
+
+/** The record's state as the `_keryx/request` update and the `_keryx/requests` answer carry it. */
+export function registryState(record: RequestRecord): AcpRequestRegistryState {
+  const settled = record.state === "open" ? undefined : record.history.at(-1);
+  return { id: record.id, kind: record.kind, state: record.state, ...(settled !== undefined ? { settled } : {}) };
+}
+
+/** The most client request ids one `_keryx/requests` call may name (a view holds a handful of cards). */
+export const REQUEST_QUERY_MAX_IDS = 200;
 
 /** A permission answer that picked an option: an answer, whichever option it was (a reject is an answer too). */
 function selectedOption(result: unknown): string | undefined {
@@ -76,12 +112,7 @@ export class ClientRequestBridge {
       const { record } = event;
       const clientRequestId = record.source.clientRequestId;
       if (event.type !== "settled" || record.source.kind !== sourceKind || record.owner !== registry.owner || clientRequestId === undefined) return;
-      const settled = record.history.at(-1);
-      options.sendUpdate(record.source.sessionId, {
-        sessionUpdate: KERYX_REQUEST_UPDATE,
-        requestId: clientRequestId,
-        request: { id: record.id, kind: record.kind, state: record.state, ...(settled !== undefined ? { settled } : {}) },
-      });
+      options.sendUpdate(record.source.sessionId, { sessionUpdate: KERYX_REQUEST_UPDATE, requestId: clientRequestId, request: registryState(record) });
     });
   }
 
@@ -104,15 +135,23 @@ export class ClientRequestBridge {
     this.tracked.set(clientRequestId, { kind: "question", recordId: record.id, sessionId, request });
   }
 
-  /** The session raised `session/request_permission` `clientRequestId` for the call titled `title`: one open record. */
-  openedPermission(sessionId: string, clientRequestId: string, title: string, project?: string): void {
+  /**
+   * The session raised `session/request_permission` `clientRequestId` for the call titled `title`, offering `options`:
+   * one open record. The options are kept in memory so an answer is recorded with what it decided.
+   */
+  openedPermission(sessionId: string, clientRequestId: string, title: string, project?: string, options: readonly Pick<AcpPermissionOption, "optionId" | "kind">[] = []): void {
     const record = this.options.registry.open({
       source: { kind: this.sourceKind, sessionId, clientRequestId, ...(project ? { project } : {}) },
       kind: "permission",
       permission: { title },
       ...this.openedBy,
     });
-    this.tracked.set(clientRequestId, { kind: "permission", recordId: record.id, sessionId });
+    const decisions = new Map<string, RequestDecision>();
+    for (const option of options) {
+      const decision = permissionDecision(option.kind);
+      if (decision !== undefined) decisions.set(option.optionId, decision);
+    }
+    this.tracked.set(clientRequestId, { kind: "permission", recordId: record.id, sessionId, decisions });
   }
 
   /** The registry id of the open record raised as `clientRequestId`: a broker row the session posts for it links to it. */
@@ -125,12 +164,38 @@ export class ClientRequestBridge {
     return this.tracked.has(clientRequestId);
   }
 
-  /** The one transition of the record behind `clientRequestId`. False when nothing open is tracked under it. */
-  settle(clientRequestId: string, to: SettledState, actor: SettleActor): boolean {
+  /**
+   * The one transition of the record behind `clientRequestId`. False when nothing open is tracked under it. A
+   * permission answered with `actor.optionId` is recorded with what that option decides (allow / deny).
+   */
+  settle(clientRequestId: string, to: SettledState, actor: BridgeSettleActor): boolean {
     const tracked = this.tracked.get(clientRequestId);
     if (tracked === undefined) return false;
     this.tracked.delete(clientRequestId);
-    return this.options.registry.settle(tracked.recordId, to, actor).ok;
+    return this.options.registry.settle(tracked.recordId, to, this.recorded(tracked, to, actor)).ok;
+  }
+
+  /** `actor` as the registry records it: the option id becomes a decision, on an answered permission only. */
+  private recorded(tracked: Tracked, to: SettledState, actor: BridgeSettleActor): SettleActor {
+    const { optionId, ...rest } = actor;
+    const decision = to === "answered" && tracked.kind === "permission" && optionId !== undefined ? tracked.decisions.get(optionId) : undefined;
+    return decision === undefined ? rest : { ...rest, decision };
+  }
+
+  /**
+   * `_keryx/requests` (slice 5): the registry state of this connection's requests `clientRequestIds` raised on
+   * `sessionId`, for a view that was not attached when they settled. Only records this process opened answer: a client
+   * request id is per process, so the same id from an earlier process is another request. Ids nothing is known of are
+   * left out; open ones are answered too, so the view can tell "still open" from "not known".
+   */
+  states(sessionId: string, clientRequestIds: readonly string[]): { readonly requestId: string; readonly request: AcpRequestRegistryState }[] {
+    const wanted = new Set(clientRequestIds);
+    const { registry } = this.options;
+    return registry
+      .list()
+      .filter((record) => record.owner === registry.owner && record.source.kind === this.sourceKind && record.source.sessionId === sessionId)
+      .filter((record) => record.source.clientRequestId !== undefined && wanted.has(record.source.clientRequestId))
+      .map((record) => ({ requestId: record.source.clientRequestId as string, request: registryState(record) }));
   }
 
   /** Whether a client result for `tracked` is a real answer (not a decline or a dismissal). */
@@ -147,7 +212,10 @@ export class ClientRequestBridge {
     const tracked = this.tracked.get(clientRequestId);
     if (tracked === undefined) return;
     if (outcome.kind === "result") {
-      if (this.isAnswer(tracked, outcome.result)) this.settle(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop" });
+      if (this.isAnswer(tracked, outcome.result)) {
+        const optionId = tracked.kind === "permission" ? selectedOption(outcome.result) : undefined;
+        this.settle(clientRequestId, unused === undefined ? "answered" : "withdrawn", unused ?? { by: "owner", where: "desktop", ...(optionId !== undefined ? { optionId } : {}) });
+      }
       // Desktop answers a declined card and one its own view dropped alike (ADR-0001, open question 1).
       else this.settle(clientRequestId, "withdrawn", { by: "owner", where: "desktop", reason: "declined or dismissed in Desktop" });
     } else if (outcome.kind === "error") {

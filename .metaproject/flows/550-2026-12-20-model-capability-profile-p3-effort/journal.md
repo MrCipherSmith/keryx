@@ -262,3 +262,62 @@ Round-7 fixes accepted by the coordinator:
 - T24 (hub-web, 8a389fbc0): hub-web vitest 845 pass. review-highload-w2:F-002 left unchanged, because holding Save on a queued change would hold it for the whole wait of an Apply at idle change.
 - T25 (host, bridge, Hub): 499 pass, 0 fail, 1 todo; check:static, native coverage and bundle freshness exit 0. Deny of a card was a further root G trigger and is fixed. The level is now validated before commitManualModel, so host.ts:727 settles too.
 - Not verified by T25: a refused queued configuration admission end to end, reconnect and Hub restart after a settled refusal, mutant HUB-8 (survives).
+
+## Review round 7
+
+Delta 8e80b9b8e..90d9873db, package reviews/2026-12-21-branch-origin-main, 11 reviewers, 19 replies. No blocker. 65 findings at minor or above, 19 separate defects, 7 of them major. Every major defect was confirmed by execution (raw/review-verifier-r7a.txt, raw/review-verifier-r7b.txt). Premise judge: 65 upheld, none held. Mutants: 71 run, 56 killed, 15 survived.
+
+Major defects:
+- The queue panel offers no Remove for a suspended misfiled item, so the round-6 owner decision was reachable only by a direct API call. Gap of the T24 and T25 briefs: neither named work.tsx.
+- An older machine refuses that DELETE and the Hub keeps the session's slot. New in round 7.
+- Refusals without an errorCode (queue edit, remove, reauthorize, messages) keep the slot. Already on main.
+- A queued configuration change refused, denied or expired at admission stays claimed at the queue head and blocks the queue. Before T25 it held the whole slot.
+- A refusal lost in transit is rejected on every retry once the session version moved (events.ts:332). Already on main.
+- The panel treats a lost answer response as a refusal.
+- The panel leaves Save enabled while its own operation holds the slot.
+Rated major by two reviewers and minor by eight: the `busy` copy blames a running turn on an idle session (wrong since T24).
+
+Operator decisions (verbatim answers):
+- Scope: «Всё здесь (Recommended)». Every major and minor and tests for the surviving mutants, including the two defects already on main.
+- Round 8: «Последний, с правилом (Recommended)». Round 8 checks only the new fixes. Errors in them are fixed; defects that were on main before this branch become separate tasks. Then the PR.
+
+Coordinator decision, to report to the operator: DELETE is accepted for any suspended configuration item, not only a misfiled one. The panel cannot tell them apart, and a suspended configuration change has applied nothing.
+- 2026-12-21T06:53:32.548Z - task-added: T26: Round-8 fix lane L: Hub panel removes suspended config items, keeps an answer of unknown outcome, holds Save while its own operation holds the slot, busy copy
+- 2026-12-21T06:53:32.891Z - task-added: T27: Round-8 fix lane M: every host refusal without effect frees the slot and the queue, older machines, refusal lost in transit
+- 2026-12-21T06:53:33.221Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25, T26, T27 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25) — Round 7 fixes land before the PR
+- 2026-12-21T06:53:33.557Z - task-attempt: T26: started (attempt 1) — lane L dispatched
+- 2026-12-21T06:53:33.896Z - task-attempt: T27: started (attempt 1) — lane M dispatched
+- 2026-12-21T07:25:40.991Z - task-done: T26: Round-8 fix lane L: Hub panel removes suspended config items, keeps an answer of unknown outcome, holds Save while its own operation holds the slot, busy copy
+- 2026-12-21T08:30:41.793Z - task-done: T27: Round-8 fix lane M: every host refusal without effect frees the slot and the queue, older machines, refusal lost in transit
+- 2026-12-21T09:19:57.812Z - task-added: T28: Round-9 fix lane N: the Hub says who holds a session's slot and the panel holds its controls by that
+- 2026-12-21T09:19:58.165Z - task-added: T29: Round-9 fix lane O: the fate of a queue item after a refused admission, refusal cause of messages, tests for surviving mutants
+- 2026-12-21T09:19:58.520Z - task-attempt: T28: started (attempt 1) — lane N dispatched
+- 2026-12-21T09:19:58.878Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25, T26, T27, T28, T29 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25, T26, T27) — Round 8 fixes land before the PR
+- 2026-12-21T09:39:26.867Z - task-done: T28: Round-9 fix lane N: the Hub says who holds a session's slot and the panel holds its controls by that
+- 2026-12-21T10:14:00.740Z - task-added: T30: Round-9 fix lane P: every confirmation card ends visibly, refusal causes and the removable-item rule have one definition
+- 2026-12-21T10:14:01.076Z - task-attempt: T29: started (attempt 1) — lane O dispatched
+- 2026-12-21T10:14:01.424Z - task-attempt: T30: started (attempt 1) — lane P dispatched
+- 2026-12-21T10:14:01.779Z - task-depends-set: T4: dependsOn T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25, T26, T27, T28, T29, T30 (was T9, T11, T12, T13, T14, T15, T16, T17, T18, T19, T20, T21, T22, T23, T24, T25, T26, T27, T28, T29) — Round 8 fixes land before the PR
+
+## Review round 8
+
+Delta 90d9873db..8f90f025c, package reviews/2026-12-21-branch-origin-main-r02, 11 reviewers, 28 replies in three waves. No blocker. 32 findings at minor or above: 9 major, 23 minor. 19 were executed and all 19 confirmed. Premise judge: 31 upheld, 1 downgraded, none held. Mutants: 123 run, 90 killed, 33 survived.
+
+This was the last round, by the owner's rule of round 7.
+
+In the new fixes:
+- An edited queued message whose admission had ended read applied and was never sent (T29).
+- A queued configuration change or command stuck at the queue head when the bridge refused its admission (T29).
+- The panel guessed the Hub's slot and held its controls too long (minor after the premise judge; T28).
+
+Coordinator decision, reported to the owner: the Hub reports the slot (GET .../slot) and the panel follows it. Rounds 5 to 8 each refined the panel's guess and each found another case where it was wrong.
+
+Already on main, six defects, in two separate sessions the owner started:
+- One event the Hub refuses stops the event stream and the whole machine: branch feat-/hub-event-wedge-2c9f47, from main.
+- A lost answer, a refused resume, a run left unknown, the 100-item queue page: branch feat-/hub-slot-release-658739, from 64fdb0285. Its pull request waits for this one.
+
+Owner's instruction (2026-12-21): «После приёмки вливай main и открывай PR».
+
+Owner's instruction (2026-12-21, after the previous one): «Когда CI будет зелёным, вливай PR». It covers the flow 550 pull request only, not the pull requests of the two separate sessions, and no release.
+- 2026-12-21T11:19:21.205Z - task-done: T30: Round-9 fix lane P: every confirmation card ends visibly, refusal causes and the removable-item rule have one definition
+- 2026-12-21T11:19:21.554Z - task-done: T29: Round-9 fix lane O: the fate of a queue item after a refused admission, refusal cause of messages, tests for surviving mutants

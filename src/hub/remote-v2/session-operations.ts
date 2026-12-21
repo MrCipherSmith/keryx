@@ -1,5 +1,6 @@
 import {isOwnedControlCommand} from '../../remote-control/owned-controls';
 import { entryAdmitsBusyPolicy } from "../../remote-control/busy-policy";
+import { queueItemRemovable } from "../../remote-control/queue-item";
 import { claimedQueueRow, misfiledQueueRow, queueBacklog, requireQueueRoom } from "./queue-request";
 import { createLifecycleOperations } from "./lifecycle";
 import { validateOwnedControl } from "./owned-control";
@@ -26,11 +27,12 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
       if (misfiledQueueRow(q)) fail(409, "invalid-arguments", "A misfiled queue item cannot be reauthorized; remove it");
       version(row.record.config.configVersion, request.expectedConfigVersion);
     } else {
-      // Review r6 root F, r7: a suspended configuration change is removable, as on the machine, and so is a misfiled item of any kind (its
-      // kind does not match its stored request): neither may be left as a fence nobody can lift. Misfiled is read from this row, never from
-      // a flag the machine sent. A queued item is removable or editable unless its admission is still in flight.
-      const removableSuspended = method === "DELETE" && q.item.state === "suspended" && (q.item.kind === "config" || misfiledQueueRow(q));
-      if (!removableSuspended && (q.item.state !== "queued" || claimedQueueRow(store.remote, q))) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
+      // What is removable is the machine's own rule (queueItemRemovable), with two conditions of the Hub's. A suspended misfiled item of any
+      // kind (its kind does not match its stored request, review r6 root F) is removable too: it cannot be reauthorized, so it would be a
+      // fence nobody can lift. Misfiled is read from this row, never from a flag the machine sent. And a queued item, to remove or to
+      // edit, must not have its admission still in flight.
+      const allowed = method === "DELETE" ? queueItemRemovable(q.item) || (q.item.state === "suspended" && misfiledQueueRow(q)) : q.item.state === "queued";
+      if (!allowed || (q.item.state === "queued" && claimedQueueRow(store.remote, q))) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
       // A misfiled item (review r5 root B) holds no literal message to edit: it can only be removed.
       if (method === "PATCH" && (q.item.kind !== "message" || misfiledQueueRow(q))) fail(409, "invalid-arguments", "Only literal queued messages may be edited");
     }

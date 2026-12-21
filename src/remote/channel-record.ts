@@ -3,6 +3,7 @@ import path from "node:path";
 import { statSync } from "node:fs";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/fs";
+import { releaseBotIdentity } from "./bot-identity";
 import { isBotTokenShape, loadBotToken, loadRemoteConfig, parseRemoteConfig, type Loaded, type RemoteConfig } from "./config";
 import { botTokenPath, ensureRemoteDir, remoteConfigPath, remoteDirPath } from "./paths";
 
@@ -96,6 +97,7 @@ export async function disconnectChannelRecord(expectedRevision: number | null, d
     if (revision === Number.MAX_SAFE_INTEGER) return { ok: false, reason: "channel revision exhausted" };
     const record: ChannelRecord = { schemaVersion: 1, revision: (revision ?? 0) + 1, state: "disconnected" };
     write(record, dir);
+    releaseBotIdentity("hub", dir);
     return { ok: true, value: record };
   });
 }

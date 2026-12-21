@@ -447,23 +447,42 @@ pub(crate) fn run_cli(program: &Path, call: &CliCall, env: &HashMap<String, Stri
     Ok(CliOutput { ok: status.success(), exit_code: status.code(), stdout: redact(&stdout, secret), stderr: redact(&stderr, secret) })
 }
 
+/// Run `action` on the bundled keryx, in the login environment. Blocking.
+fn run_action(app: &AppHandle, action: &SettingsAction) -> Result<CliOutput, String> {
+    let call = settings_call(action)?;
+    let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
+    let program = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
+    let mut env = app.state::<crate::bridge::AppState>().environment().clone();
+    if matches!(action, SettingsAction::Answer { .. }) {
+        // `keryx assistant answer` runs only at a terminal or with this marker (src/commands/assistant.ts).
+        env.insert(ANSWER_FROM_ENV.into(), "desktop".into());
+    }
+    run_cli(&program, &call, &env)
+}
+
 /// Run one Settings → Assistant action on the bundled keryx, in the login environment.
 #[tauri::command]
 pub async fn assistant_settings(app: AppHandle, action: SettingsAction) -> Result<CliOutput, String> {
-    let call = settings_call(&action)?;
-    let answers = matches!(action, SettingsAction::Answer { .. });
-    tauri::async_runtime::spawn_blocking(move || {
-        let exe = std::env::current_exe().map_err(|_| "Cannot locate the bundled Keryx executable.")?;
-        let program = crate::locator::bundled(exe.parent()).ok_or("The bundled Keryx executable is unavailable.")?;
-        let mut env = app.state::<crate::bridge::AppState>().environment().clone();
-        if answers {
-            // `keryx assistant answer` runs only at a terminal or with this marker (src/commands/assistant.ts).
-            env.insert(ANSWER_FROM_ENV.into(), "desktop".into());
-        }
-        run_cli(&program, &call, &env)
-    })
-    .await
-    .map_err(|_| "The assistant settings command failed.".to_string())?
+    tauri::async_runtime::spawn_blocking(move || run_action(&app, &action))
+        .await
+        .map_err(|_| "The assistant settings command failed.".to_string())?
+}
+
+/// What the launch runs: `assistant start` when the setting is on, nothing otherwise.
+fn autostart_action(settings: &crate::settings::Settings) -> Option<SettingsAction> {
+    settings.assistant_autostart.then_some(SettingsAction::Start)
+}
+
+/// At launch, with "Start the assistant when Keryx Desktop opens" on, run the same `assistant start` the Start button
+/// runs (keryx does nothing when the assistant already runs). Off the main thread, so it never delays or fails the
+/// app's start-up; a failure is logged to stderr only. Called once, from the app's setup.
+pub fn autostart(app: AppHandle) {
+    let Some(action) = autostart_action(&crate::settings::load_settings(&app)) else { return };
+    thread::spawn(move || match run_action(&app, &action) {
+        Ok(out) if out.ok => {}
+        Ok(out) => eprintln!("keryx: assistant autostart exited with {:?}: {}", out.exit_code, out.stderr.trim()),
+        Err(reason) => eprintln!("keryx: assistant autostart failed: {reason}"),
+    });
 }
 
 #[cfg(all(test, unix))]
@@ -474,6 +493,15 @@ mod tests {
 
     fn action(json: serde_json::Value) -> SettingsAction {
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn autostart_runs_start_only_when_the_setting_is_on() {
+        let mut settings = crate::settings::Settings::default();
+        assert!(autostart_action(&settings).is_none(), "off by default");
+        settings.assistant_autostart = true;
+        assert_eq!(autostart_action(&settings), Some(SettingsAction::Start));
+        assert_eq!(settings_call(&autostart_action(&settings).unwrap()).unwrap().args, ["assistant", "start"]);
     }
 
     #[test]

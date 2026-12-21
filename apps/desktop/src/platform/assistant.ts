@@ -29,9 +29,18 @@ export interface AssistantSessionView {
   pendingCount: number;
 }
 export type AssistantTelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
+/** The assistant chat the background process hosts (the `service` switch). */
+export interface ChatServiceView {
+  state: "starting" | "running" | "restarting" | "waiting-for-desktop-chat" | "stopped";
+  restarts: number;
+  lastExit?: string;
+  attached: number;
+}
 export interface AssistantStatusView {
   running: boolean;
   pid: number | null;
+  /** Null when Desktop runs the chat itself; absent from a keryx that does not report it. */
+  chatService?: ChatServiceView | null;
   telegram: AssistantTelegramView;
   /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
   chatId?: number | null;
@@ -397,6 +406,10 @@ export type AssistantConfigView =
         deadlineSeconds: number;
         /** Whether app sessions relay requests to Telegram. Absent from a keryx older than the setting. */
         relayDesktopSessions?: boolean;
+        /** Parts of the assistant turned on and off, read by keryx at start. Absent from a keryx older than them. */
+        switches?: { addressBook: boolean; service: boolean; capabilities: boolean };
+        /** The switches an environment variable decides, whatever `switches` says. */
+        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities", boolean>>;
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };

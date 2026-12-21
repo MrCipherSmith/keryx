@@ -23,7 +23,7 @@ import { loadRemoteConfig, type RemoteConfig } from "./config";
 import { isNotModified } from "./format-html";
 import { InboundQueues, type InboundEntry, inboundEntryId, MAX_INBOUND_PER_TOPIC, PollerState } from "./inbound";
 import { RejectedJournal } from "./journal";
-import { checkName, defaultNameCandidates, nameKey } from "./naming";
+import { checkName, checkServiceTopicName, defaultNameCandidates, nameKey } from "./naming";
 import { OutboundQueue, type SentMessageInfo } from "./outbound-queue";
 import { editRendered, type RenderFallback, RenderingState, type RenderingSnapshot, sendRendered } from "./rendering";
 import { DEFAULT_RENDER_MODE, type RenderMode } from "./rendering-mode";
@@ -828,7 +828,7 @@ export class RemoteHub {
     text: string,
     options: { keyboard?: InlineKeyboard; onSent?: (info: SentMessageInfo) => void } = {},
   ): Promise<ServiceSendResult> {
-    const checked = checkName(name);
+    const checked = checkServiceTopicName(name);
     if (!checked.ok) {
       return { ok: false, reason: `invalid topic name: ${checked.reason}` };
     }

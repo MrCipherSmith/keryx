@@ -6,6 +6,7 @@ import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
 import type { OperationRecord, QueueRow, SessionRow } from "./model";
 import { control, held, machine } from "./guards";
+import { queueBacklog } from "./queue-request";
 import { admitCommand, admitMessage, checkAssociation, completeProjection, type SessionDependencies } from "./sessions";
 import { sessionCommand } from "./commands";
 
@@ -14,9 +15,9 @@ export function drainSessionQueue(state: HubState, repo: RemoteRepository, deps:
   const row = repo.get<SessionRow>("remote_session", sessionId);
   if (!row || row.closing || row.pending || row.record.state !== "idle" || row.record.activeRunId || !deps.online(row.record.machineId)) return;
   // FIFO includes suspended work: a suspended item ahead fences every later one until it is reauthorized or removed, exactly as the native queue does.
-  const head = repo.all<QueueRow>("remote_queue", { sessionId }).filter((q) => q.item.state === "queued" || q.item.state === "suspended").sort((a, b) => a.item.position - b.item.position)[0];
+  const head = queueBacklog(repo, sessionId).sort((a, b) => a.item.position - b.item.position)[0];
   if (!head || head.item.state !== "queued" || head.admissionCommandId) return;
-  if(head.retryAfter!==undefined&&(Date.now()<head.retryAfter||row.record.sessionEventCursor<=(head.retryAfterSessionCursor??0)))return;
+  if (head.retryAfter !== undefined && Date.now() < head.retryAfter) return;
   const operation = repo.get<OperationRecord>("remote_operation", head.item.operationId);
   // Native application emits its receipt/state before the matching queue event.
   // Keep FIFO fenced until that event arrives: this is neither a new admission

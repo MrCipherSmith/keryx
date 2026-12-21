@@ -104,6 +104,13 @@ export interface OpenAiCompatCapabilityGrant {
    */
   readonly apiKey?: string;
   /**
+   * The credential to send now, asked before every request; wins over `apiKey`. For a provider built from a saved
+   * login, whose access token expires while the provider lives. A refusal ends the request before any fetch.
+   */
+  readonly currentApiKey?: (signal?: AbortSignal) => Promise<
+    { readonly ok: true; readonly access: string } | { readonly ok: false; readonly loginRefused: boolean; readonly message: string }
+  >;
+  /**
    * Chat path appended to `baseUrl`; defaults to `/v1/chat/completions`. Overridden
    * for versioned OpenAI-compat endpoints (e.g. Z.AI GLM `…/paas/v4` answers at
    * `/chat/completions`, no `/v1`).
@@ -854,8 +861,22 @@ export class OpenAiCompatEngine implements ProviderPort {
     // Base headers are unchanged for local ollama; an authenticated gateway
     // (OpenRouter) adds a bearer credential + any caller-supplied extra headers.
     const headers: Record<string, string> = { "content-type": "application/json" };
-    if (grant.apiKey !== undefined && grant.apiKey.length > 0) {
-      headers.authorization = `Bearer ${grant.apiKey}`;
+    let apiKey = grant.apiKey;
+    if (grant.currentApiKey !== undefined) {
+      const current = await grant.currentApiKey(signal);
+      if (signal?.aborted === true) {
+        yield errorEvent({ kind: "cancelled", retryable: retryableFor("cancelled", false), message: "attempt cancelled" });
+        return;
+      }
+      if (!current.ok) {
+        const kind = current.loginRefused ? "authentication" : "unavailable";
+        yield errorEvent({ kind, retryable: retryableFor(kind, !current.loginRefused), message: `${this.label}: ${current.message}` });
+        return;
+      }
+      apiKey = current.access;
+    }
+    if (apiKey !== undefined && apiKey.length > 0) {
+      headers.authorization = `Bearer ${apiKey}`;
     }
     if (grant.headers !== undefined) {
       Object.assign(headers, grant.headers);

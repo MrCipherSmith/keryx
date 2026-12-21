@@ -28,6 +28,7 @@ import { resolveBusRoot } from "../bus/paths";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { listProjects } from "../lib/project-registry";
 import { REGISTRY_FILE, remoteDirPath } from "../remote/paths";
+import { addressBookEnabled, readAddressBook } from "./address-book";
 import { listSessions } from "../session/store";
 import { sessionLeaseState } from "../session/lease";
 import { pendingCountsBySession } from "./broker";
@@ -41,6 +42,8 @@ const REPORT_ORDER: readonly FeedSource[] = ["remote-registry", "session-lease",
 
 /** Newest sessions per project whose lease is inspected; older ones cannot be live in practice. */
 const LEASE_SESSIONS_PER_PROJECT = 200;
+/** Projects a per-project source reads at the same time. */
+const PROJECTS_AT_ONCE = 8;
 const NAME_MAX = 80;
 
 export interface FeedCandidate {
@@ -78,10 +81,12 @@ type Maybe<T> = T | Promise<T>;
 export interface SessionFeedDeps {
   /** The user-global keryx directory seam. */
   dir?: string;
+  /** The directory that holds the address book, when it is not `dir` (the chat server's broker folder). */
+  bookDir?: string;
   /** The session data directory seam (sessions, bus data-dir fallback). */
   dataDir?: string;
   now?: () => number;
-  /** Projects the per-project sources walk. Default: the active entries of the project registry. */
+  /** Projects the per-project sources walk. Default: {@link feedProjects}. */
   projects?: () => readonly { path: string }[];
   remote?: () => Maybe<readonly FeedCandidate[]>;
   leases?: (projectPath: string) => Maybe<readonly FeedCandidate[]>;
@@ -137,6 +142,21 @@ async function defaultPresence(deps: SessionFeedDeps, projectPath: string): Prom
   return live.map((record) => ({ sessionId: record.sessionId, name: clip(record.name), project: projectPath }));
 }
 
+/**
+ * The active projects of the registry and, with the address book on (ADR-0005), the stored book's projects: a project
+ * Desktop or a configured root put in the book need not be registered. A stale entry's folder did not answer the last
+ * refresh and is left out, so a hung mount is not touched. No book, or one that cannot be read: the registry alone.
+ */
+function feedProjects(dir: string | undefined, bookDir: string | undefined): readonly { path: string }[] {
+  const registered = listProjects(dir).filter((entry) => entry.state === "active");
+  if (!addressBookEnabled()) return registered;
+  const book = readAddressBook(bookDir);
+  if (!book.ok) return registered;
+  const seen = new Set(registered.map((entry) => path.resolve(entry.path)));
+  const added = book.book.projects.filter((entry) => entry.stale !== true && !seen.has(path.resolve(entry.path)));
+  return [...registered, ...added];
+}
+
 interface SourceRun {
   report: FeedSourceReport;
   candidates: readonly FeedCandidate[];
@@ -161,12 +181,14 @@ async function runPerProject(
   }
   const candidates: FeedCandidate[] = [];
   const failures: string[] = [];
-  for (const project of projects) {
-    try {
-      candidates.push(...(await read(project.path)));
-    } catch (error) {
-      failures.push(`${project.path}: ${message(error)}`);
-    }
+  // A few at a time, results in project order: an address book with a configured root can hold many projects.
+  for (let at = 0; at < projects.length; at += PROJECTS_AT_ONCE) {
+    const batch = projects.slice(at, at + PROJECTS_AT_ONCE);
+    const settled = await Promise.allSettled(batch.map(async (project) => read(project.path)));
+    settled.forEach((result, i) => {
+      if (result.status === "fulfilled") candidates.push(...result.value);
+      else failures.push(`${batch[i]?.path}: ${message(result.reason)}`);
+    });
   }
   if (failures.length === 0) return { report: { source, status: "ok", count: candidates.length }, candidates };
   const status = failures.length === projects.length ? "unavailable" : "partial";
@@ -177,7 +199,7 @@ async function runPerProject(
 export async function listLiveSessions(deps: SessionFeedDeps = {}): Promise<SessionFeed> {
   let projects: readonly { path: string }[] | Error;
   try {
-    projects = deps.projects?.() ?? listProjects(deps.dir).filter((entry) => entry.state === "active");
+    projects = deps.projects?.() ?? feedProjects(deps.dir, deps.bookDir ?? deps.dir);
   } catch (error) {
     projects = error instanceof Error ? error : new Error(String(error));
   }

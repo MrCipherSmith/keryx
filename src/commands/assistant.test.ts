@@ -15,6 +15,8 @@ import { assistantBotTokenPath, assistantConfigPath, ensureAssistantDir } from "
 import type { RunAssistantOptions, RunAssistantResult } from "../assistant/process";
 import type { AssistantRequest } from "../assistant/types";
 import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
+import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from "../assistant/shell-audit";
+import { addressBookPath, storeDesktopProjects } from "../assistant/address-book";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -65,7 +67,7 @@ function printed(): string {
   return out.join("\n");
 }
 
-const STATUS_KEYS = ["chatId", "pending", "pid", "projects", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
+const STATUS_KEYS = ["chatId", "chatService", "pending", "pid", "projects", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
 // The request itself travels too (owner decision 2026-12-18): Desktop's Status panel shows and answers it.
 const PENDING_KEYS = ["class", "detail", "id", "kind", "project", "raisedAt", "requestKind", "sessionId", "status", "summary", "tool", "verbs"];
 
@@ -79,6 +81,9 @@ describe("help and usage errors", () => {
       "status",
       "pending",
       "revoke",
+      "audit",
+      "autostart",
+      "capabilities",
       "telegram set-token",
       "telegram set-chat",
       "telegram set-users",
@@ -112,6 +117,29 @@ describe("help and usage errors", () => {
   test("reset-breaker is not a verb in this flow", async () => {
     await assistantCommand(["reset-breaker"]);
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("capabilities", () => {
+  test("prints every capability, the chat's tools, its cards, the keryx verbs and the request classes", async () => {
+    await assistantCommand(["capabilities"]);
+    const text = printed();
+    for (const part of ["read", "change-with-card", "never", "project_request_answer", "review_publish", "project_gdgraph_build", "keryx wiki ask", "project-shell", "switches.capabilities"]) {
+      expect(text).toContain(part);
+    }
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("--json prints the rows and whether approval by capability is on", async () => {
+    await assistantCommand(["capabilities", "--json"]);
+    const parsed = JSON.parse(printed()) as { approvalByCapability: boolean; capabilities: { kind: string; name: string; capability: string }[] };
+    expect(typeof parsed.approvalByCapability).toBe("boolean");
+    expect(new Set(parsed.capabilities.map((row) => row.kind))).toEqual(new Set(["chat-tool", "operator-card", "keryx-verb", "request-class"]));
+    expect(parsed.capabilities.find((row) => row.name === "project-shell")?.capability).toBe("change-with-card");
+  });
+
+  test("an unknown flag is refused", async () => {
+    await expect(assistantCommand(["capabilities", "--bogus"])).rejects.toThrow("--bogus");
   });
 });
 
@@ -907,6 +935,8 @@ describe("config show", () => {
     config: {
       deadlineSeconds: number;
       relayDesktopSessions: boolean;
+      switches: { addressBook: boolean; service: boolean; capabilities: boolean };
+      switchesFromEnv: Record<string, boolean>;
       tiers: { triage: string; judgement: string };
       breaker: { consecutive: number; flood: number };
       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
@@ -925,6 +955,8 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
+        switches: { addressBook: true, service: false, capabilities: false },
+        switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -947,6 +979,8 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
+      switches: { addressBook: true, service: false, capabilities: false },
+      switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
@@ -964,6 +998,8 @@ describe("config show", () => {
     expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
     expect(text).toContain("deadlineSeconds: 0 (no deadline)");
     expect(text).toContain("relayDesktopSessions: true");
+    expect(text).toContain("switches.addressBook: true");
+    expect(text).toContain("switches.service: false");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");
@@ -1035,5 +1071,144 @@ describe("run (hidden)", () => {
     await assistantCommand(["run"], { run, signalTarget: target });
     expect(err.join("\n")).toContain("already running (pid 99)");
     expect(process.exitCode).toBe(1);
+  });
+});
+
+describe("audit (assistant v2 P4, ADR-0003)", () => {
+  function recordCommands(): void {
+    let t = Date.parse("2026-12-20T10:00:00.000Z");
+    const journal = new ShellAuditJournal({ store: fileShellAuditStore(dir), onError: (m) => { throw new Error(m); }, now: () => new Date((t += 60_000)) });
+    const run = (command: string, approval: ShellAuditApproval = { via: "mode" }): void =>
+      journal.end(journal.start({ sessionId: "chat-1", command, cwd: "/home/me/.keryx/assistant", mode: "trust", approval }), { status: "exited", exitCode: 0, isError: false, output: "ok" });
+    run("cd /work/alpha && git status");
+    run("cd /work/beta && bun test", { via: "card", requestId: "acp-agent-2", recordId: "rec-9", by: "owner", where: "desktop", decision: "allow" });
+  }
+
+  test("lists the chat's commands newest first, with the approval and the folder", async () => {
+    recordCommands();
+    await assistantCommand(["audit", "--dir", dir]);
+    const text = printed();
+    expect(text.indexOf("cd /work/beta && bun test")).toBeLessThan(text.indexOf("cd /work/alpha && git status"));
+    expect(text).toContain("exit 0  card: allowed in desktop [request rec-9] (trust)");
+    expect(text).toContain("exit 0  auto (trust)");
+    expect(text).toContain("  in /work/alpha (cwd /home/me/.keryx/assistant)");
+    expect(process.exitCode ?? 0).toBe(0);
+  });
+
+  test("--json, --project and --since filter and print the records", async () => {
+    recordCommands();
+    await assistantCommand(["audit", "--json", "--project", "alpha", "--dir", dir]);
+    const view = JSON.parse(printed()) as { records: { command: string; end: { outputBytes: number; outputTail: string } }[]; problems: string[] };
+    expect(view.records.map((r) => r.command)).toEqual(["cd /work/alpha && git status"]);
+    expect(view.records[0]?.end).toMatchObject({ outputBytes: 2, outputTail: "ok" });
+    expect(view.problems).toEqual([]);
+    out.length = 0;
+    await assistantCommand(["audit", "--json", "--since", "2026-12-20T10:01:30Z", "--dir", dir]);
+    expect((JSON.parse(printed()) as { records: { command: string }[] }).records.map((r) => r.command)).toEqual(["cd /work/beta && bun test"]);
+  });
+
+  test("--from keeps the chat's own or a subagent's commands, and the text names the subagent", async () => {
+    recordCommands();
+    const journal = new ShellAuditJournal({ store: fileShellAuditStore(dir), onError: (m) => { throw new Error(m); }, now: () => new Date("2026-12-20T10:05:00.000Z") });
+    journal.end(journal.start({ sessionId: "chat-1", turnId: "turn-3", subagent: { id: "sub:2", label: "fixer", mode: "general", spawnToolCallId: "call-5" },
+      command: "bun run lint", cwd: "/work/alpha", mode: "trust", approval: { via: "mode" } }), { status: "exited", exitCode: 0, isError: false, output: "" });
+    await assistantCommand(["audit", "--from", "fixer", "--dir", dir]);
+    const text = printed();
+    expect(text).toContain("  $ bun run lint");
+    expect(text).toContain("  by subagent fixer (sub:2, general) from spawn_subagent call call-5 in turn turn-3");
+    expect(text).not.toContain("git status");
+    out.length = 0;
+    await assistantCommand(["audit", "--json", "--from", "chat", "--dir", dir]);
+    expect((JSON.parse(printed()) as { records: { command: string }[] }).records.map((r) => r.command))
+      .toEqual(["cd /work/beta && bun test", "cd /work/alpha && git status"]);
+    await assistantCommand(["audit", "--from", " ", "--dir", dir]);
+    expect(err.join("\n")).toContain("--from takes chat, subagent, or a subagent's label or id");
+    expect(process.exitCode).toBe(1);
+  });
+
+  test("an empty journal says so; a --since it cannot read is refused", async () => {
+    await assistantCommand(["audit", "--dir", dir]);
+    expect(printed()).toBe("No shell commands of the assistant chat are recorded.");
+    await assistantCommand(["audit", "--since", "yesterday", "--dir", dir]);
+    expect(err.join("\n")).toContain("--since takes an ISO date or time");
+    expect(process.exitCode).toBe(1);
+    await expect(assistantCommand(["audit", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant audit`: --bogus");
+  });
+});
+
+describe("projects (the address book, ADR-0005)", () => {
+  function keryxProject(name: string): string {
+    const folder = path.join(dir, "work", name);
+    mkdirSync(path.join(folder, ".metaproject"), { recursive: true });
+    writeFileSync(path.join(folder, ".metaproject", "index.md"), "# index\n");
+    return folder;
+  }
+
+  test("with no book yet, it builds one, writes it and prints each project's @handle", async () => {
+    const alpha = keryxProject("alpha");
+    storeDesktopProjects(dir, [{ path: alpha, name: "Alpha" }, { path: path.join(dir, "work", "missing") }]);
+    await assistantCommand(["projects", "--dir", dir]);
+    expect(process.exitCode ?? 0).toBe(0);
+    expect(existsSync(addressBookPath(dir))).toBe(true);
+    const text = printed();
+    expect(text).toContain("Address book: 1 project,");
+    expect(text).toContain(`@alpha  ${alpha}  [desktop]`);
+    expect(text).toContain("Left out: 1 folder");
+  });
+
+  test("--json prints the stored book; --refresh picks up a new project", async () => {
+    const alpha = keryxProject("alpha");
+    storeDesktopProjects(dir, [{ path: alpha }]);
+    await assistantCommand(["projects", "--dir", dir, "--json"]);
+    const first = JSON.parse(printed()) as { schemaVersion: number; projects: { handle: string; name: string; path: string; sources: string[] }[] };
+    expect(first.schemaVersion).toBe(1);
+    expect(first.projects).toEqual([{ handle: "alpha", name: "alpha", path: alpha, sources: ["desktop"] }]);
+
+    const beta = keryxProject("beta");
+    storeDesktopProjects(dir, [{ path: alpha }, { path: beta }]);
+    out = [];
+    await assistantCommand(["projects", "--dir", dir, "--json"]);
+    expect((JSON.parse(printed()) as { projects: unknown[] }).projects).toHaveLength(1);
+    out = [];
+    await assistantCommand(["projects", "--dir", dir, "--json", "--refresh"]);
+    expect((JSON.parse(printed()) as { projects: { handle: string }[] }).projects.map((entry) => entry.handle)).toEqual(["alpha", "beta"]);
+  });
+
+  test("a stored book it cannot use is refused with the way out", async () => {
+    ensureAssistantDir(dir);
+    writeFileSync(addressBookPath(dir), "{");
+    await assistantCommand(["projects", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
+    expect(err.join("\n")).toContain("--refresh");
+  });
+
+  test("an unknown flag is refused", async () => {
+    await expect(assistantCommand(["projects", "--dir", dir, "--all"])).rejects.toThrow();
+  });
+});
+
+describe("autostart", () => {
+  const host = (dir: string, code = 0) => ({
+    platform: "darwin",
+    uid: 501,
+    launchAgentsDir: path.join(dir, "agents"),
+    invocation: { execPath: process.execPath },
+    run: async () => ({ code, stdout: "", stderr: "" }),
+  });
+
+  test("status says off without a unit, and a wrong verb changes nothing", async () => {
+    const base = mkdtempSync(path.join(tmpdir(), "keryx-autostart-cmd-"));
+    try {
+      await assistantCommand(["autostart", "status"], { scheduleHost: host(base) });
+      expect(printed()).toContain("Autostart is off");
+      await assistantCommand(["autostart", "off"], { scheduleHost: host(base) });
+      expect(printed()).toContain("Autostart is already off.");
+      await assistantCommand(["autostart", "yes"], { scheduleHost: host(base) });
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(path.join(base, "agents"))).toBe(false);
+    } finally {
+      process.exitCode = 0;
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

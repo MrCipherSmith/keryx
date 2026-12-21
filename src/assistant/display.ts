@@ -16,7 +16,10 @@ import { listPending } from "./broker";
 import { requestDetailView, type RequestDetailView } from "./request-answer";
 import { loadAssistantConfig } from "./config";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
+import { readServiceState, type ServiceChildState } from "./service-state";
 import type { TelegramStatus } from "./telegram-config";
+import { sameBotReason } from "../remote/bot-identity";
+import { processIsAlive } from "./telegram-runtime";
 import type { AssistantRequest } from "./types";
 
 /** Longest free text a view carries per field. */
@@ -54,9 +57,22 @@ export interface SessionView {
 
 export type TelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
 
+/** The assistant chat the background process hosts (ADR-0002, `KERYX_ASSISTANT_SERVICE=1`). */
+export interface ChatServiceView {
+  state: ServiceChildState;
+  /** How many times the chat process was started again since the service started. */
+  restarts: number;
+  /** How the last chat process ended (an exit code or a signal); absent when none has. */
+  lastExit?: string;
+  /** The apps showing this chat now (Keryx Desktop windows). */
+  attached: number;
+}
+
 export interface AssistantStatusView {
   running: boolean;
   pid: number | null;
+  /** The chat the background process hosts, or null when none is hosted: the chat then lives in Keryx Desktop. */
+  chatService: ChatServiceView | null;
   telegram: TelegramView;
   /**
    * Whether the bot token file holds a usable token (owner-only, token-shaped). Yes or no only: the token
@@ -110,6 +126,7 @@ export function buildPendingView(dir?: string): PendingView[] {
 /** A configured connection that last failed keeps its classified failure (proxy-blocked, tls-untrusted, ...); no remedy text or secret travels. */
 export function telegramViewOf(telegram: TelegramStatus): TelegramView {
   if (telegram.state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
+  if (telegram.state === "same-bot") return { lastError: { kind: "same-bot", host: TELEGRAM_HOST } };
   if (telegram.state === "configured" && telegram.lastError !== undefined) {
     return { lastError: { kind: clean(telegram.lastError.kind), host: clean(telegram.lastError.host) } };
   }
@@ -120,6 +137,14 @@ export function telegramViewOf(telegram: TelegramStatus): TelegramView {
 function savedChatId(dir: string | undefined): number | null {
   const config = loadAssistantConfig(dir);
   return config.ok ? (config.config.telegram.chatId ?? null) : null;
+}
+
+/** The chat service `service.json` describes, or null when the file is absent or left by a process that is gone. */
+export function chatServiceViewOf(dir?: string, isAlive: (pid: number) => boolean = processIsAlive): ChatServiceView | null {
+  const service = readServiceState(dir);
+  if (service?.child === undefined || !isAlive(service.pid)) return null;
+  const { state, restarts, lastExit } = service.child;
+  return { state, restarts, ...(lastExit === undefined ? {} : { lastExit: clean(lastExit) }), attached: service.attached ?? 0 };
 }
 
 /** Every registered project's path and every live session's project, raw; null when the registry could not be read. */
@@ -138,6 +163,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
   return {
     running: status.running,
     pid: status.pid,
+    chatService: chatServiceViewOf(dir),
     telegram: telegramViewOf(status.telegram),
     tokenSet: status.telegram.tokenSet,
     chatId: savedChatId(dir),
@@ -154,15 +180,38 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
   };
 }
 
+const CHAT_SERVICE_STATES: Record<ServiceChildState, string> = {
+  starting: "starting",
+  running: "running",
+  restarting: "restarting",
+  "waiting-for-desktop-chat": "waiting for Keryx Desktop to close its own assistant chat",
+  stopped: "stopped",
+};
+
+function chatServiceLine(service: ChatServiceView | null): string {
+  if (service === null) return "Assistant chat: in Keryx Desktop, while its Assistant screen is open";
+  const parts = [CHAT_SERVICE_STATES[service.state], `apps attached: ${service.attached}`];
+  if (service.restarts > 0) parts.push(`restarts: ${service.restarts}${service.lastExit === undefined ? "" : ` (last exit: ${service.lastExit})`}`);
+  return `Assistant chat: in the background process, ${parts.join(", ")}`;
+}
+
+function telegramErrorLine(error: { kind: string; host: string } | undefined): string {
+  if (error === undefined) return "configured";
+  if (error.kind === "same-bot") return `off. ${sameBotReason("assistant")}`;
+  if (error.kind === "config-invalid") return `configuration invalid (${error.host})`;
+  return `last delivery failed: ${error.kind} (${error.host})`;
+}
+
 /** Plain text of a status view, one line per fact. No emojis. */
 export function renderStatusText(view: AssistantStatusView): string {
   const lines: string[] = [];
   lines.push(`Assistant: ${view.running ? `running (pid ${view.pid ?? "unknown"})` : "not running"}`);
+  lines.push(chatServiceLine(view.chatService));
   if (typeof view.telegram === "string") {
     lines.push(`Telegram: ${view.telegram}`);
   } else {
     const error = view.telegram.lastError;
-    lines.push(`Telegram: ${error === undefined ? "configured" : error.kind === "config-invalid" ? `configuration invalid (${error.host})` : `last delivery failed: ${error.kind} (${error.host})`}`);
+    lines.push(`Telegram: ${telegramErrorLine(error)}`);
   }
   lines.push(`Telegram chat: ${view.chatId ?? "(not set)"}`);
   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);

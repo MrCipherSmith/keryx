@@ -213,6 +213,8 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "bash -c 'keryx assistant answer r1 allow'",
       "keryx assistant ans''wer r1 allow",
       "keryx assistant $VERB r1 allow",
+      "keryx assistant config set switches.capabilities off",
+      "keryx assistant config set swit''ches.service on",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -220,7 +222,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "echo keryx assistant answer"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

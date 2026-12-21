@@ -196,6 +196,13 @@ test("an invalid configuration reads Configuration invalid, not a delivery failu
   expect(text).not.toContain("Last delivery failed");
 });
 
+test("a bot the remote hub uses reads as off, not as a failed delivery", async () => {
+  await mount(async () => ({ ...status, telegram: { lastError: { kind: "same-bot", host: "api.telegram.org" } } }));
+  const text = host.textContent ?? "";
+  expect(text).toContain("Off: the remote hub uses this bot");
+  expect(text).not.toContain("Last delivery failed");
+});
+
 test("a running assistant whose pid is unknown shows Running without a pid", async () => {
   await mount(async () => ({ ...status, pid: null }));
   const text = host.textContent ?? "";
@@ -482,4 +489,12 @@ test("AV-0.3: the panel reads again when the chat beside it hears something, and
   expect(calls).toBe(first + 1);
   await mount(load, LONG, false, { refreshSignal: "3:false" });
   expect(calls).toBe(first + 1);
+});
+
+test("P3: a chat the background process hosts shows its state and attached apps; without one there is no row", async () => {
+  await mount(async () => ({ ...status, chatService: { state: "running", restarts: 1, lastExit: "SIGKILL", attached: 2 } }));
+  expect(host.textContent).toContain("Runs in the background, also with Keryx closed. Open in 2 apps. Restarted 1 time, last exit: SIGKILL.");
+  await React.act(() => root.render(null));
+  await mount(async () => ({ ...status, chatService: null }));
+  expect(host.textContent).not.toContain("Assistant chat");
 });

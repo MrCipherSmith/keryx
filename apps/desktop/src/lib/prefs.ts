@@ -66,7 +66,22 @@ export interface Prefs {
   subagentTree: Record<string, boolean>;
   /** Read each finished reply aloud (needs Kesha Voice Kit; the composer's speaker button). */
   speakReplies: boolean;
+  /** The Kesha voice for Russian text (`ru-giga-m01`…); empty: Kesha's default. */
+  speechVoiceRu: string;
+  /** The Kesha voice for any other text (`en-am_michael`…); empty: Kesha picks by the text's language. */
+  speechVoiceOther: string;
+  /** Speaking rate for replies read aloud, 0.5–2.0 (1 is Kesha's own). */
+  speechRate: number;
+  /** How long a pause ends a dictated phrase, in milliseconds (1000 is Kesha's own). */
+  dictationPauseMs: number;
 }
+
+/** Kesha's speaking-rate range, and the pause lengths a dictation accepts. */
+export const SPEECH_RATE_MIN = 0.5;
+export const SPEECH_RATE_MAX = 2;
+export const DICTATION_PAUSE_MIN = 300;
+export const DICTATION_PAUSE_MAX = 5000;
+const VOICE_ID = /^[a-z][a-z0-9_.-]*-[a-z0-9_.-]+$/i;
 
 /** A top-level side panel group on the vertical strip (GitHub lands in Stage 4). */
 export type SideGroup = "session" | "code" | "terminal" | "browser" | "github";
@@ -142,6 +157,10 @@ const DEFAULTS: Prefs = {
   githubCollapsedSections: [...DEFAULT_GITHUB_COLLAPSED],
   subagentTree: {},
   speakReplies: false,
+  speechVoiceRu: "",
+  speechVoiceOther: "",
+  speechRate: 1,
+  dictationPauseMs: 1000,
 };
 
 /** Map a pre-Stage-3 `sidePanel` tab (or legacy `infoPanel`) onto a group and optional sub-tab. */
@@ -251,6 +270,16 @@ export function parsePrefs(raw: string | null): Prefs {
           ? Object.fromEntries(Object.entries(merged.subagentTree).filter(([, v]) => typeof v === "boolean"))
           : {},
       speakReplies: merged.speakReplies === true,
+      speechVoiceRu: typeof merged.speechVoiceRu === "string" && VOICE_ID.test(merged.speechVoiceRu) ? merged.speechVoiceRu : "",
+      speechVoiceOther: typeof merged.speechVoiceOther === "string" && VOICE_ID.test(merged.speechVoiceOther) ? merged.speechVoiceOther : "",
+      speechRate:
+        typeof merged.speechRate === "number" && Number.isFinite(merged.speechRate)
+          ? Math.min(SPEECH_RATE_MAX, Math.max(SPEECH_RATE_MIN, merged.speechRate))
+          : DEFAULTS.speechRate,
+      dictationPauseMs:
+        typeof merged.dictationPauseMs === "number" && Number.isFinite(merged.dictationPauseMs)
+          ? Math.round(Math.min(DICTATION_PAUSE_MAX, Math.max(DICTATION_PAUSE_MIN, merged.dictationPauseMs)))
+          : DEFAULTS.dictationPauseMs,
     };
   } catch {
     return DEFAULTS;

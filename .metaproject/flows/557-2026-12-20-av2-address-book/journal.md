@@ -1,0 +1,27 @@
+# Flow Journal
+
+- 2026-12-20T19:49:36.103Z - flow created
+- 2026-12-20T20:08:51.271Z - origin-set: unknown -> human-request; quote: "the assistant finds the available projects where keryx is initialized; it only fills its address book"; source: parent session brief 2026-12-20 (owner request paraphrased from Russian) (owner asked for the address book on 2026-12-20)
+- 2026-12-20T20:08:51.627Z - frozen: 6 criteria; checksum recorded
+- 2026-12-20T20:08:51.970Z - started
+- 2026-12-20T20:08:56.021Z - task-added: T5: ADR-0005 with the design proposals
+- 2026-12-20T20:08:56.366Z - task-added: T6: address-book module and unit tests
+- 2026-12-20T20:08:56.734Z - task-added: T7: Daemon, server and projects_list hooks
+- 2026-12-20T20:08:57.082Z - task-added: T8: keryx assistant projects, help, docs, CHANGELOG
+- 2026-12-20T20:08:57.435Z - task-added: T9: address-book assistant scenario
+- 2026-12-20T20:08:57.783Z - task-done: T1: Collect remaining context
+- 2026-12-20T20:08:58.129Z - task-done: T2: Implement per plan
+- 2026-12-20T20:08:58.482Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-20T20:08:58.865Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-20T20:08:59.219Z - task-done: T5: ADR-0005 with the design proposals
+- 2026-12-20T20:09:05.866Z - task-done: T6: address-book module and unit tests
+- 2026-12-20T20:09:06.210Z - task-done: T7: Daemon, server and projects_list hooks
+- 2026-12-20T20:09:06.557Z - task-done: T8: keryx assistant projects, help, docs, CHANGELOG
+- 2026-12-20T20:09:06.902Z - task-done: T9: address-book assistant scenario
+- 2026-12-20T20:09:18.854Z - ac-confirmed: AC1: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:09:19.216Z - ac-confirmed: AC2: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:09:19.576Z - ac-confirmed: AC3: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:09:19.937Z - ac-confirmed: AC4: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:09:20.291Z - ac-confirmed: AC5: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:09:20.645Z - ac-confirmed: AC6: tsc clean; bun run scenarios:assistant 30/0; src/acp src/assistant + command tests 2075/0; ADR-0005, cli-reference, CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])
+- 2026-12-20T20:10:40.211Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1673 (warning: PR is not a draft)

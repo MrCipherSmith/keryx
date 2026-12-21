@@ -218,7 +218,7 @@ measurement and may be dropped.
 | P1 | Merged: [#1653](https://github.com/MrCipherSmith/keryx/pull/1653) (`d15ca33d3`) |
 | P2 | Merged: [#1660](https://github.com/MrCipherSmith/keryx/pull/1660) (`95cc005d6`) |
 | P2b (OpenAI model facts) | Merged: [#1661](https://github.com/MrCipherSmith/keryx/pull/1661) (`444f39543`) |
-| P3 | This flow (550); PR pending |
+| P3 | Flow 550: [#1685](https://github.com/MrCipherSmith/keryx/pull/1685) |
 | P4 | Not started |
 | P5 | Merged: [#1662](https://github.com/MrCipherSmith/keryx/pull/1662) (`792e97a96`) |
 | P6 | Not started |

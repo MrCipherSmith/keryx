@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ADDRESS_BOOK_ENV, readAddressBook } from "./address-book";
 import { submitRequest } from "./broker";
 import { loadAssistantConfig } from "./config";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
@@ -337,5 +338,55 @@ describe("loadAssistantConfig", () => {
       const loaded = loadAssistantConfig(dir);
       expect(loaded.ok).toBe(false);
     }
+  });
+});
+
+describe("the address book (ADR-0005)", () => {
+  const flagBefore = process.env[ADDRESS_BOOK_ENV];
+  afterEach(() => {
+    if (flagBefore === undefined) delete process.env[ADDRESS_BOOK_ENV];
+    else process.env[ADDRESS_BOOK_ENV] = flagBefore;
+  });
+
+  test("an injected book is started with the loop and stopped on the way out", async () => {
+    const events: string[] = [];
+    const controller = new AbortController();
+    const running = runAssistant({
+      dir,
+      pid: 5151,
+      isAlive: () => true,
+      pollMs: 5,
+      signal: controller.signal,
+      onTick: () => controller.abort(),
+      addressBook: () => {
+        events.push("started");
+        return { stop: async () => void events.push("stopped") };
+      },
+    });
+    expect((await running).ok).toBe(true);
+    expect(events).toEqual(["started", "stopped"]);
+  });
+
+  test("with the flag on the daemon writes the book; with it off it writes none", async () => {
+    process.env[ADDRESS_BOOK_ENV] = "0";
+    let controller = new AbortController();
+    await runAssistant({ dir, pid: 5252, isAlive: () => true, pollMs: 5, signal: controller.signal, onTick: () => controller.abort() });
+    expect(readAddressBook(dir)).toMatchObject({ ok: false, reason: "absent" });
+
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    controller = new AbortController();
+    const deadline = Date.now() + 5_000;
+    await runAssistant({
+      dir,
+      pid: 5252,
+      isAlive: () => true,
+      pollMs: 5,
+      signal: controller.signal,
+      onTick: () => {
+        if (readAddressBook(dir).ok || Date.now() > deadline) controller.abort();
+      },
+    });
+    const book = readAddressBook(dir);
+    expect(book.ok && book.book.schemaVersion).toBe(1);
   });
 });

@@ -1,0 +1,261 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "559",
+  "slug": "av2-desktop-autostart",
+  "title": "Desktop starts the assistant at launch (ADR-0005 decision 7)",
+  "status": "implemented",
+  "createdAt": "2026-12-20T20:18:54.309Z",
+  "updatedAt": "2026-12-20T20:20:16.050Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T20:19:31.814Z",
+      "note": "cargo test --lib: 556+ passed, 0 failed (settings::tests::assistant_autostart_is_off_by_default_and_the_form_never_reverts_it)"
+    },
+    "AC2": {
+      "at": "2026-12-20T20:19:32.156Z",
+      "note": "cargo test --lib assistant::tests::autostart_runs_start_only_when_the_setting_is_on passed; autostart called once from lib.rs setup"
+    },
+    "AC3": {
+      "at": "2026-12-20T20:19:32.509Z",
+      "note": "bun test src/assistant: 250 pass, 0 fail (3 new AutostartSection tests)"
+    },
+    "AC4": {
+      "at": "2026-12-20T20:19:32.842Z",
+      "note": "bunx tsc --noEmit in apps/desktop: no errors; cargo clippy --lib: no warnings"
+    },
+    "AC5": {
+      "at": "2026-12-20T20:19:33.170Z",
+      "note": "judged: autostart() spawns a std thread from setup, logs failures with eprintln only; real app not launched"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1674"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T20:18:54.309Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T20:19:20.470Z",
+      "event": "frozen",
+      "detail": "5 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T20:19:20.817Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T20:19:25.132Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T20:19:25.469Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T20:19:25.803Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T20:19:26.128Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T20:19:31.814Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: cargo test --lib: 556+ passed, 0 failed (settings::tests::assistant_autostart_is_off_by_default_and_the_form_never_reverts_it) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:19:32.156Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: cargo test --lib assistant::tests::autostart_runs_start_only_when_the_setting_is_on passed; autostart called once from lib.rs setup (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:19:32.509Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: bun test src/assistant: 250 pass, 0 fail (3 new AutostartSection tests) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:19:32.842Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: bunx tsc --noEmit in apps/desktop: no errors; cargo clippy --lib: no warnings (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:19:33.170Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: judged: autostart() spawns a std thread from setup, logs failures with eprintln only; real app not launched (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:20:16.050Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1674 (warning: PR is not a draft)"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "cd apps/desktop/src-tauri && cargo test --lib settings::tests::assistant_autostart"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "cd apps/desktop/src-tauri && cargo test --lib assistant::tests::autostart"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bun test src/assistant/settings"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "cd apps/desktop && bunx tsc --noEmit"
+    },
+    "AC5": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T20:19:31.814Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e"
+    },
+    {
+      "at": "2026-12-20T20:19:32.156Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e"
+    },
+    {
+      "at": "2026-12-20T20:19:32.509Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e"
+    },
+    {
+      "at": "2026-12-20T20:19:32.842Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e"
+    },
+    {
+      "at": "2026-12-20T20:19:33.170Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:01c3acbb2a830f137a92bae7ef989cd5c1d2417a98010e2b7bb96bfab781987e"
+    }
+  ]
+}

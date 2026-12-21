@@ -1,6 +1,7 @@
 // Dictation and reading aloud for one project view; the microphone and the speakers themselves are app-wide.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { onDictation, VOICE_CHANGED, voiceDictate, voiceDictateStop, voiceSpeak, voiceSpeakStop, voiceStatus, type DictationEvent, type VoiceStatus } from "../platform/voice";
+import { getPrefs } from "../lib/prefs";
 import { speakableChunks, wantsRecap } from "./speech";
 
 /**
@@ -117,7 +118,7 @@ export function useVoice({ onText, onNotice }: Options): Voice {
     heard.current = 0;
     setSeconds(0);
     setDictating("preparing");
-    voiceDictate().then(
+    voiceDictate(getPrefs().dictationPauseMs).then(
       () => { if (heard.current === 0) callbacks.current.onNotice("info", "No speech was heard"); },
       (e) => callbacks.current.onNotice("error", "Dictation failed", message(e)),
     ).finally(() => setDictating("idle"));
@@ -138,7 +139,8 @@ export function useVoice({ onText, onNotice }: Options): Voice {
         done();
         return;
       }
-      voiceSpeak(chunks).catch((e) => {
+      const { speechVoiceRu, speechVoiceOther, speechRate } = getPrefs();
+      voiceSpeak(chunks, { voiceRu: speechVoiceRu, voiceOther: speechVoiceOther, rate: speechRate }).catch((e) => {
         if (current()) callbacks.current.onNotice("error", "Could not read the reply aloud", message(e));
       }).finally(() => {
         if (current()) done();

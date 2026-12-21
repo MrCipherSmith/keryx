@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { canonicalDigest, validateControl, type Control } from "../../remote-control/protocol";
+import { queueItemRemovable } from "../../remote-control/queue-item";
 import type { SessionHostPort } from "../host-types";
 import { isReasoningEffortLevel } from "../../commands/agent";
 import { parseDemoteCommand } from "../../commands/agent-commands";
@@ -297,10 +298,8 @@ export function createTerminalSessionAdapter(host: TerminalHost, authority: Term
   /** The named qN item of this session's pending queue, edited or removed through the frozen queue operation under its exact versions. */
   const applyQueue = async (action: TerminalQueueAction) => {
     const current = await host.inspect(); const page = await host.pendingQueue();
-    // One numbering for both actions: the queued items and, since it can be removed (host.ts remove-queue), a suspended configuration change.
-    // Any other suspended item is reauthorized, so it has no number here; an edit that names a configuration change is refused by the host.
-    const reachable = (entry: Control["QueueItem"]) => entry.state === "queued" || (entry.state === "suspended" && entry.kind === "config");
-    const item = page.items.filter(reachable).sort((left, right) => left.position - right.position)[action.position - 1];
+    // One numbering for both actions: the items that can be removed. An edit that names a configuration change is refused by the host.
+    const item = page.items.filter(queueItemRemovable).sort((left, right) => left.position - right.position)[action.position - 1];
     if (item === undefined) return (await refused("queue", { reason: `No queued item q${action.position} is pending in this session.`, errorCode: "forbidden" }))!;
     const base = { expectedSessionVersion: current.version, controller: { controllerLeaseId: authority.controllerLeaseId, expectedControllerVersion: authority.controllerVersion },
       queueItemId: item.queueItemId, expectedQueueVersion: page.queueVersion, expectedItemVersion: item.version };

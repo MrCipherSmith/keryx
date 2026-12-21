@@ -12,7 +12,8 @@ afterEach(async () => {
 });
 
 test("a question answered in Desktop turns its Telegram card into 'Answered in the app', without buttons", async () => {
-  world = await startWorld({ scenario: "own-question", askUser: true });
+  // The v1 close paths (`KERYX_REQUEST_REGISTRY=0`); request-registry.scenario.test.ts covers the same case with the registry on.
+  world = await startWorld({ scenario: "own-question", askUser: true, requestRegistry: false });
   const { chat } = world;
 
   const { promptId } = await world.ownerSaysInTelegram("make me a report");

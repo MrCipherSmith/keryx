@@ -27,7 +27,7 @@ Install Python 3 on the remote SSH PATH and Keryx on the remote login shell’s 
 
 Voice runs through [Kesha Voice Kit](https://github.com/drakulavich/kesha-voice-kit), on this Mac, with nothing sent anywhere. Keryx does not bundle or download it: the two buttons appear in the composer only when `kesha` is on your login shell's PATH.
 
-The easiest way to set it up is **Settings → Integrations → Voice**: it shows what is installed and installs each missing part with one button. The commands below do the same from a terminal.
+The easiest way to set it up is **Settings → Integrations → Voice**: it shows what is installed, installs each missing part with one button, updates Kesha when npm has a newer release, and sets the voices, the speed and the dictation pause. The commands below do the same from a terminal.
 
 ```bash
 bun add -g kesha-cli
@@ -38,7 +38,7 @@ kesha install --tts en ru
 kesha install --vad
 ```
 
-`kesha install` downloads the speech models; leave out `--tts …` if you only want dictation. `--vad` adds the small model that hears a pause: with it a dictation writes each phrase down as you go. Restart Keryx afterwards.
+`kesha install` downloads the speech models; leave out `--tts …` if you only want dictation. `--vad` adds the small model that hears a pause: with it a dictation writes each phrase down as you go. `kesha install --gigaam` adds GigaAM, the better model for Russian voice notes (Kesha 2.11 or later, macOS 15 or later). Restart Keryx afterwards.
 
 - **Microphone button** (Apple Silicon only): press it and speak. A line under the text says what the recording is doing: preparing, listening (with a clock), or writing down what you said. Kesha gives no text while you speak, so each phrase is added to the end of the draft at the pause that ends it; while a phrase is being written down nothing is heard, so wait for "Listening" before the next one. Press the button again to finish; you send the message yourself. Without the VAD model the whole dictation is one recording and its text appears when you finish. The first recording after an install takes about 20 seconds to start while the models are prepared. macOS asks for microphone access the first time.
 - **Speaker button** (macOS): turning it on reads the last reply at once, and from then on the closing message of each finished turn. A reply with at least 200 characters of prose is not read word for word: the session's own model first retells it in two to eight spoken sentences, without code, paths or links, and that recap is what you hear. This is one extra model request per spoken reply, on the model and account the session uses; its tokens are added to the session's total. A shorter reply, or one that is mostly code, is read as written, without its code blocks, tables and link addresses, and so is any reply whose recap could not be made. While a reply is being read or its recap prepared, the button stops it. Starting a dictation stops it too. With the button off, each finished turn has its own button under it that reads that turn's recap.

@@ -1,0 +1,420 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "557",
+  "slug": "av2-address-book",
+  "title": "Assistant project address book in the daemon (slice 1)",
+  "status": "implemented",
+  "createdAt": "2026-12-20T19:49:36.103Z",
+  "updatedAt": "2026-12-20T20:10:40.211Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653",
+  "acConfirmed": {
+    "AC1": {
+      "at": "2026-12-20T20:09:18.854Z",
+      "note": "ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp)"
+    },
+    "AC2": {
+      "at": "2026-12-20T20:09:19.216Z",
+      "note": "ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp)"
+    },
+    "AC3": {
+      "at": "2026-12-20T20:09:19.576Z",
+      "note": "ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp)"
+    },
+    "AC4": {
+      "at": "2026-12-20T20:09:19.937Z",
+      "note": "ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp)"
+    },
+    "AC5": {
+      "at": "2026-12-20T20:09:20.291Z",
+      "note": "ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp)"
+    },
+    "AC6": {
+      "at": "2026-12-20T20:09:20.645Z",
+      "note": "tsc clean; bun run scenarios:assistant 30/0; src/acp src/assistant + command tests 2075/0; ADR-0005, cli-reference, CHANGELOG [Unreleased] updated"
+    }
+  },
+  "pr": {
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1673"
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T5",
+      "title": "ADR-0005 with the design proposals",
+      "kind": "docs",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T6",
+      "title": "address-book module and unit tests",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T7",
+      "title": "Daemon, server and projects_list hooks",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T8",
+      "title": "keryx assistant projects, help, docs, CHANGELOG",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T9",
+      "title": "address-book assistant scenario",
+      "kind": "test",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-20T19:49:36.103Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-20T20:08:51.271Z",
+      "event": "origin-set",
+      "detail": "unknown -> human-request; quote: \"the assistant finds the available projects where keryx is initialized; it only fills its address book\"; source: parent session brief 2026-12-20 (owner request paraphrased from Russian) (owner asked for the address book on 2026-12-20)"
+    },
+    {
+      "at": "2026-12-20T20:08:51.627Z",
+      "event": "frozen",
+      "detail": "6 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-20T20:08:51.970Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-20T20:08:56.021Z",
+      "event": "task-added",
+      "detail": "T5: ADR-0005 with the design proposals"
+    },
+    {
+      "at": "2026-12-20T20:08:56.366Z",
+      "event": "task-added",
+      "detail": "T6: address-book module and unit tests"
+    },
+    {
+      "at": "2026-12-20T20:08:56.734Z",
+      "event": "task-added",
+      "detail": "T7: Daemon, server and projects_list hooks"
+    },
+    {
+      "at": "2026-12-20T20:08:57.082Z",
+      "event": "task-added",
+      "detail": "T8: keryx assistant projects, help, docs, CHANGELOG"
+    },
+    {
+      "at": "2026-12-20T20:08:57.435Z",
+      "event": "task-added",
+      "detail": "T9: address-book assistant scenario"
+    },
+    {
+      "at": "2026-12-20T20:08:57.783Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-20T20:08:58.129Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-20T20:08:58.482Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-20T20:08:58.865Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-20T20:08:59.219Z",
+      "event": "task-done",
+      "detail": "T5: ADR-0005 with the design proposals"
+    },
+    {
+      "at": "2026-12-20T20:09:05.866Z",
+      "event": "task-done",
+      "detail": "T6: address-book module and unit tests"
+    },
+    {
+      "at": "2026-12-20T20:09:06.210Z",
+      "event": "task-done",
+      "detail": "T7: Daemon, server and projects_list hooks"
+    },
+    {
+      "at": "2026-12-20T20:09:06.557Z",
+      "event": "task-done",
+      "detail": "T8: keryx assistant projects, help, docs, CHANGELOG"
+    },
+    {
+      "at": "2026-12-20T20:09:06.902Z",
+      "event": "task-done",
+      "detail": "T9: address-book assistant scenario"
+    },
+    {
+      "at": "2026-12-20T20:09:18.854Z",
+      "event": "ac-confirmed",
+      "detail": "AC1: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:09:19.216Z",
+      "event": "ac-confirmed",
+      "detail": "AC2: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:09:19.576Z",
+      "event": "ac-confirmed",
+      "detail": "AC3: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:09:19.937Z",
+      "event": "ac-confirmed",
+      "detail": "AC4: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:09:20.291Z",
+      "event": "ac-confirmed",
+      "detail": "AC5: ran locally 2026-12-20: green (bun test, GIT_TEMPLATE_DIR temp) (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:09:20.645Z",
+      "event": "ac-confirmed",
+      "detail": "AC6: tsc clean; bun run scenarios:assistant 30/0; src/acp src/assistant + command tests 2075/0; ADR-0005, cli-reference, CHANGELOG [Unreleased] updated (signed: 200531777+MrCipherSmith@users.noreply.github.com [derived])"
+    },
+    {
+      "at": "2026-12-20T20:10:40.211Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1673 (warning: PR is not a draft)"
+    }
+  ],
+  "origin": {
+    "kind": "human-request",
+    "quote": "the assistant finds the available projects where keryx is initialized; it only fills its address book",
+    "source": "parent session brief 2026-12-20 (owner request paraphrased from Russian)"
+  },
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/address-book.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/assistant/process.test.ts src/assistant/address-book.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/commands/assistant.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/acp/assistant-tools.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test test/scenarios/assistant/address-book.scenario.test.ts"
+    },
+    "AC6": {
+      "kind": "judged"
+    }
+  },
+  "signatures": [
+    {
+      "at": "2026-12-20T20:09:18.854Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC1",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    },
+    {
+      "at": "2026-12-20T20:09:19.216Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC2",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    },
+    {
+      "at": "2026-12-20T20:09:19.576Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC3",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    },
+    {
+      "at": "2026-12-20T20:09:19.937Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC4",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    },
+    {
+      "at": "2026-12-20T20:09:20.291Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC5",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    },
+    {
+      "at": "2026-12-20T20:09:20.645Z",
+      "kind": "ac-confirm",
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "criterion": "AC6",
+      "acChecksum": "sha256:6f933c38dee0ed820808a3f3bb9f89dea5b2171fcb124d2b7ee9845f95cf2653"
+    }
+  ]
+}

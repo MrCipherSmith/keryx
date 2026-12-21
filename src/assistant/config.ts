@@ -15,7 +15,7 @@
 
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantConfigPath } from "./paths";
-import { ASSISTANT_TIERS, type AssistantConfig, type AssistantTier } from "./types";
+import { ASSISTANT_SWITCHES, ASSISTANT_TIERS, type AssistantConfig, type AssistantTier } from "./types";
 
 /** 0 is no deadline: a relayed request stays answerable until it is answered or its session settles it. */
 export const DEFAULT_DEADLINE_SECONDS = 0;
@@ -26,6 +26,7 @@ export function defaultAssistantConfig(): AssistantConfig {
   return {
     telegram: { topicName: null },
     relayDesktopSessions: true,
+    switches: { addressBook: true, service: false, capabilities: false },
     deadlineSeconds: DEFAULT_DEADLINE_SECONDS,
     breaker: { consecutive: 3, flood: 20 },
     tiers: { triage: "light", judgement: "standard" },
@@ -103,7 +104,7 @@ function invalid(reason: string): { ok: false; kind: "invalid"; reason: string }
 export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (!isRecord(raw)) return { ok: false, kind: "invalid", reason: "config.json must be a JSON object" };
   const config = defaultAssistantConfig();
-  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat", "relayDesktopSessions"], "config.json");
+  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat", "relayDesktopSessions", "switches"], "config.json");
   if (top !== undefined) return invalid(top);
 
   if (raw.deadlineSeconds !== undefined) {
@@ -117,6 +118,18 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (raw.relayDesktopSessions !== undefined) {
     if (typeof raw.relayDesktopSessions !== "boolean") return invalid("relayDesktopSessions must be true or false");
     config.relayDesktopSessions = raw.relayDesktopSessions;
+  }
+
+  if (raw.switches !== undefined) {
+    if (!isRecord(raw.switches)) return invalid("switches must be an object");
+    const extra = unknownKeys(raw.switches, ASSISTANT_SWITCHES, "switches");
+    if (extra !== undefined) return invalid(extra);
+    for (const key of ASSISTANT_SWITCHES) {
+      const value = raw.switches[key];
+      if (value === undefined) continue;
+      if (typeof value !== "boolean") return invalid(`switches.${key} must be true or false`);
+      config.switches[key] = value;
+    }
   }
 
   if (raw.telegram !== undefined) {
