@@ -72,7 +72,7 @@ test("review r7: an older machine's refused removal frees the slot only on the m
   expect((await removing(q)).sent.commandId).not.toBe(sent.commandId);
 });
 
-test("review r7: a settled refusal observed at an earlier session version frees the slot; one ahead of the projection is refused, and is accepted once its events arrived", async () => {
+test("review r7: a settled answer observed at an earlier session version frees the slot; a refusal ahead of the projection is refused, and is accepted once its events arrived", async () => {
   const q = await queuedBehindTurn("message"); const first = await removing(q);
   await q.state({ version: q.record.version + 1 }); expect(q.pending()).toBe(true);
   q.receipt(first.sent, "not-applied", "stale-version", q.record.version - 1);
@@ -81,10 +81,12 @@ test("review r7: a settled refusal observed at an earlier session version frees 
   expect((await q.s.peer.next("error")).payload).toMatchObject({ code: "stale-reference" }); expect(q.pending()).toBe(true);
   await q.state({ version: q.record.version + 1 }); q.receipt(second.sent, "not-applied", "stale-version");
   await q.until("the freed slot", () => q.pending() === false);
-  // An applied receipt keeps the strict check: at an earlier version it proves nothing about the projection the Hub holds.
-  const third = await removing(q); await q.state({ version: q.record.version + 1 });
-  q.receipt(third.sent, "applied", null, q.record.version - 1, "native-removal"); await q.until("the receipt", () => q.row<StoredCommand>("remote_command", third.sent.commandId).receipt !== undefined);
-  expect(q.pending()).toBe(true);
+  // The same holds for an applied receipt. The machine names the version it read after the change, and Hub takes its events in order: a session
+  // at or past that version has the change. One ahead of the projection keeps the slot until its events arrived.
+  const third = await removing(q); q.receipt(third.sent, "applied", null, q.record.version + 1, "native-removal"); await q.until("the receipt", () => q.row<StoredCommand>("remote_command", third.sent.commandId).receipt !== undefined);
+  expect(q.pending()).toBe(true); await q.state({ version: q.record.version + 1 }); await q.until("the freed slot", () => q.pending() === false);
+  const fourth = await removing(q); await q.state({ version: q.record.version + 1 }); expect(q.pending()).toBe(true);
+  q.receipt(fourth.sent, "applied", null, q.record.version - 1, "late-removal"); await q.until("the freed slot", () => q.pending() === false);
 });
 
 test("review r7: a refusal that arrives after the delivered command expired ends the doubt: the slot is free, the operation names the cause and the session takes work", async () => {

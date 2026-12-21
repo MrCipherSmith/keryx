@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {bridgeHarness,gated,wait,type Machine,type Session} from './bridge.test-support';
 import {okReply} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
+import {settledUnknownReceiptId} from '../../remote-control/settled-receipt';
 import {openHubStore} from '../../hub/store';
 import {expirePendingCommands} from '../../hub/remote-v2/delivery';
 import type {QueueRow} from '../../hub/remote-v2/model';
@@ -21,8 +22,9 @@ type Frame={type:string;payload:{kind?:string;commandId?:string;status?:string}}
 type Internals={send(f:Frame):void;receive(f:Frame):Promise<void>;command(f:Frame):Promise<void>;scheduleReconnect():void;ready:boolean;connection:{socket:{close():void}}};
 /** What the network loses: the command itself, the machine's refusal, its receipt, or its receipt and every event. */
 type Lost='command'|'refusal'|'receipt'|'everything';
-const h=bridgeHarness();
+const h=bridgeHarness(),base=process.platform==='darwin'?'/private/tmp':tmpdir();
 const inner=(m:Pick<Machine,'bridge'>)=>m.bridge as unknown as Internals;
+const hostOf=(m:Machine,s:Session)=>(m.bridge as unknown as {hosted:Map<string,{host:SessionHostPort}>}).hosted.get(s.sessionId)!.host;
 const row=(s:Session)=>h.hubState(db=>JSON.parse(db.query<{body:string},[string]>('SELECT body FROM remote_session WHERE id=?').get(s.sessionId)!.body) as {pending?:unknown;pendingClosure?:unknown;closing?:boolean;baselineVerified:boolean});
 const held=async(s:Session)=>{const r=await row(s);return r.pending!==undefined||r.pendingClosure!==undefined;};
 const free=(s:Session)=>wait(()=>held(s),v=>!v);
@@ -117,8 +119,8 @@ const uncertain:Record<'threw'|'answered'|'crashed',(m:Machine,s:Session,id:()=>
 };
 for(const how of ['threw','answered','crashed'] as const)
  test(`AC5 ${how}: an effect nobody can establish keeps the slot until the operator settles the command, and the machine stays online`,async()=>{
-  const m=await h.machine({scripts:[okReply,okReply],base:process.platform==='darwin'?'/private/tmp':tmpdir()});const s=m.session;const lease=(await s.claim()).lease;await free(s);
-  const before=await known(),host=(m.bridge as unknown as {hosted:Map<string,{host:SessionHostPort}>}).hosted.get(s.sessionId)!.host,apply=host.apply.bind(host);let attempts=0;
+  const m=await h.machine({scripts:[okReply,okReply,okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+  const before=await known(),host=hostOf(m,s),apply=host.apply.bind(host);let attempts=0;
   host.apply=async operation=>{if(operation.kind!=='command'||operation.request.commandName!=='reasoning'||attempts++>0)return apply(operation);if(how==='answered')return {v:1,status:'recovery-required',commandName:'reasoning',operationId:operation.operationId,errorCode:'execution-failed',output:'',outputTruncated:false,runId:null} as unknown as SessionHostReceipt;throw new Error('the host stopped part way');};
   const {operationId}=await success<{operationId:string}>(await settled(()=>post.reasoning!(s,lease)));
   const sent=async()=>(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='invoke-command'&&!before.has(c.envelope.commandId))!;
@@ -130,6 +132,7 @@ for(const how of ['threw','answered','crashed'] as const)
   const answer=await ask('settle');expect(answer).toMatchObject({ok:true,value:{kind:'settled-crashed-command',commandId:id,outcome:'unknown',receipt:{status:'not-applied',errorCode:'recovery-required'},resubmit:'if-absent'}});expect(await ask('settle')).toEqual(answer);
   await free(s);const said=await h.hub().call(`${s.path}/operations/${operationId}`,{cookie:h.hub().cookie});expect(said.status).toBe(409);expect((await said.json() as {error:unknown}).error).toMatchObject({code:'recovery-required',message:expect.stringContaining('not known whether this operation was applied')});
   expect(await row(s)).toMatchObject({baselineVerified:true});expect(attempts).toBe(1);
+  if(how!=='crashed')await runs(s,lease,'Right after the settlement, on the same connection');
   // Nothing sends it again, and the session answers its next change: applied by the host that is there, refused at once where none is.
   away({bridge});await back({bridge});expect((await sent()).status).toBe('not-applied');
   if(how!=='crashed'){await takesChange(s,lease);await runs(s,lease,'After the settlement');}
@@ -166,3 +169,70 @@ test('AC6 a message that did start while every answer was lost keeps its own run
  await expire(m,await lost);expect(await runStates()).toEqual(['unknown']);await back(m);open();
  await s.waitRun(turn.runId!,v=>v.state==='succeeded');await free(s);expect(asked(m,'Started unseen')).toBe(1);await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await runs(s,lease,'After the unseen start');
 });
+
+test('AC6 once a person resolved the run of a start that a crash cut off as lost, nobody asks about it again and the machine stays online',async()=>{
+ const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+ hostOf(m,s).apply=async()=>{throw new Error('serve dies here');};const turn=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cut off')));const runId=turn.runId!;
+ const id=(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='start-turn')!.envelope.commandId;const phase=()=>h.sqlite(h.ledgerFile(m.state),db=>db.query<{phase:string},[string]>('SELECT phase FROM machine_commands WHERE id=?').get(id)?.phase);
+ await wait(phase,v=>v==='starting');const bridge=await uncertain.crashed(m,s,async()=>id);await online({bridge});await expire({bridge},id,false);
+ const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
+ const {reconciliationId,expectedRunVersion}=confirmed.value;await success(await h.post(`/hub/v2/machines/${m.state.machine.machineId}/resolve-run`,{runId,expectedRunVersion,localReconciliationId:reconciliationId,decision:'lost',reason:'The crashed daemon is gone'}));
+ expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId,reconciliationId}})).toMatchObject({ok:true});expect(await phase()).toBe('lost');
+ const i=inner({bridge}),receive=i.receive.bind(i),frames:string[]=[];i.receive=async f=>{if(f.payload.commandId!==undefined)frames.push(f.payload.commandId);return receive(f);};
+ for(let round=0;round<2;round++){away({bridge});await back({bridge});await Bun.sleep(200);expect(bridge.connected).toBe(true);}expect(frames).not.toContain(id);
+ // A Hub that asks all the same does not cost the machine its connection.
+ await receive({type:'command',payload:(await command(id)).envelope} as Frame);await Bun.sleep(200);expect(bridge.connected).toBe(true);
+},30_000);
+
+test('Hub asks about unanswered commands one at a time, each once per connection, and the machine keeps one copy of a command it was sent twice',async()=>{
+ const m=await h.machine({checkouts:3,scripts:[okReply]});const i=inner(m),receive=i.receive.bind(i),ids:string[]=[],leases:Lease[]=[];for(const s of m.sessions){leases.push((await s.claim()).lease);await free(s);}
+ i.receive=async f=>{if(f.type==='session-command'){ids.push(f.payload.commandId!);return;}return receive(f);};
+ for(const [n,s] of m.sessions.entries())await success(await settled(()=>post.reasoning!(s,leases[n]!)));await wait(async()=>ids.length,v=>v===3);
+ away(m);Reflect.deleteProperty(i,'receive');for(const id of ids)await expire(m,id);
+ const seen:string[]=[],inbound=i.receive.bind(i),send=i.send.bind(i);i.receive=async f=>{if(ids.includes(f.payload.commandId!))seen.push(`ask ${f.payload.commandId}`);return inbound(f);};i.send=f=>{if(ids.includes(f.payload.commandId!))seen.push(`answer ${f.payload.commandId}`);send(f);};
+ await back(m);for(const s of m.sessions)await free(s);await takesChange(m.sessions[0]!,leases[0]!);
+ expect(seen).toEqual(ids.flatMap(id=>[`ask ${id}`,`answer ${id}`]));
+ const queue=i as unknown as {pendingFrames:unknown[];pendingBytes:number};i.ready=false;const again={type:'session-command',payload:(await command(ids[0]!)).envelope} as Frame;await inbound(again);const bytes=queue.pendingBytes;await inbound(structuredClone(again));
+ expect(queue.pendingFrames).toHaveLength(1);expect(queue.pendingBytes).toBe(bytes);i.ready=true;
+},30_000);
+
+/** The host answers the next change of `kind` without knowing what it did. */
+async function unsure(kind:string,change:(s:Session,lease:Lease)=>Promise<Response>){
+ const m=await h.machine({scripts:[okReply,okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);const before=await known(),host=hostOf(m,s),apply=host.apply.bind(host);let attempts=0;
+ host.apply=async operation=>operation.kind===kind&&attempts++===0?{v:1,status:'recovery-required',commandName:'reasoning',operationId:operation.operationId,errorCode:'execution-failed',output:'',outputTruncated:false,runId:null} as unknown as SessionHostReceipt:apply(operation);
+ const {operationId}=await success<{operationId:string}>(await settled(()=>change(s,lease)));const sent=await wait(async()=>(await h.hubCommands() as unknown as Command[]).find(c=>!before.has(c.envelope.commandId)&&c.receipt),v=>v!==undefined);
+ const id=sent!.envelope.commandId,owner=await h.owner(m.state,m.bridge),settle=(requestId:string)=>owner.ask({v:1,requestId,hubId:m.state.hubId,operation:'settle-crashed-command',target:{commandId:id}});
+ return {m,s,lease,id,operationId,settle,listed:async()=>{const seen=await owner.ask({v:1,requestId:'look',hubId:m.state.hubId,operation:'inspect'});if(!seen.ok||seen.value.kind!=='inspection')throw new Error('inspection');return seen.value;}};
+}
+for(const how of ['the report was lost','an older Hub kept the report without freeing the session'] as const)
+ test(`AC5 ${how}: the next connection frees the session with no further step`,async()=>{
+  const {m,s,lease,id,operationId,settle}=await unsure('command',post.reasoning!);const i=inner(m),send=i.send.bind(i);let report:unknown;i.send=f=>{if(f.payload.commandId===id)report=f.payload;else send(f);};
+  expect(await settle('settle')).toMatchObject({ok:true,value:{outcome:'unknown'}});Reflect.deleteProperty(i,'send');expect(report).toMatchObject({receiptId:settledUnknownReceiptId(id)});expect(await held(s)).toBe(true);
+  if(how!=='the report was lost'){const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{repo.put('remote_command',id,{...repo.get<Command>('remote_command',id)!,receipt:report,status:'not-applied'});});}finally{store.close();}}
+  away(m);await back(m);await free(s);expect(await shown(s,operationId)).toMatchObject({http:409,code:'recovery-required'});await takesChange(s,lease);await runs(s,lease,'After the late report');
+ });
+
+test('AC5 a close nobody can establish opens the session again once the operator settled it',async()=>{
+ const {s,lease,settle}=await unsure('close-session',post['close-session']!);expect(await row(s)).toMatchObject({closing:true});expect(await held(s)).toBe(true);
+ expect(await settle('settle')).toMatchObject({ok:true,value:{command:'close-session',outcome:'unknown'}});await free(s);expect((await row(s)).closing??false).toBe(false);await takesChange(s,lease);await runs(s,lease,'After the settled close');
+});
+
+test('AC5 the settlement waits for records Hub has not acknowledged and for a run that is still going',async()=>{
+ const {m,s,settle,listed}=await unsure('command',post.reasoning!);const ledger=(m.bridge as unknown as {ledger:{pendingEvents(stream:string):unknown[]}}).ledger,pending=ledger.pendingEvents.bind(ledger);
+ ledger.pendingEvents=()=>[{}];expect(await settle('early')).toMatchObject({ok:false,error:{code:'replay-gap'}});ledger.pendingEvents=pending;expect(await held(s)).toBe(true);
+ const host=hostOf(m,s),inspect=host.inspect.bind(host);host.inspect=async()=>({...await inspect(),activeRunId:'run-going'});expect(await settle('running')).toMatchObject({ok:false,error:{code:'session-busy'}});host.inspect=inspect;expect(await held(s)).toBe(true);
+ expect(await listed()).toMatchObject({unresolved:[{}],truncated:false});
+ // Hub cannot say what it holds: the list says that it is not complete.
+ const connection=inner(m).connection as unknown as {request(path:string):Promise<unknown>},request=connection.request.bind(connection);connection.request=path=>path.endsWith('/hold')?Promise.reject(new Error('no answer')):request(path);
+ expect(await listed()).toMatchObject({unresolved:[],truncated:true});connection.request=request;
+ expect(await settle('early')).toMatchObject({ok:true});await free(s);
+});
+
+for(const what of ['remove-queue','edit-queue'] as const)
+ test(`AC4 ${what} applied, every answer lost, and the running turn ends meanwhile: the session goes on`,async()=>{
+  const {m,s,lease}=await start();const open=gated(m.provider);const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);
+  await success(await settled(()=>s.message(lease,'Waiting in line')));await wait(()=>s.queue(),v=>v.items.length===1);await free(s);
+  const lost=lose(m,what,'everything',await known());await success(await settled(async()=>{const c=await s.read(),p=await s.queue(),item=p.items[0]!;return s.post(`/queue/${item.queueItemId}`,{expectedSessionVersion:c.version,controller:s.binding(lease),expectedQueueVersion:p.queueVersion,expectedItemVersion:item.version,queueItemId:item.queueItemId,...(what==='edit-queue'?{text:'Edited in line'}:{})},undefined,what==='edit-queue'?'PATCH':'DELETE');}));
+  const id=await lost;await expire(m,id);open();await wait(()=>hostOf(m,s).inspect(),v=>v.activeRunId===null);await back(m);await free(s);expect((await command(id)).status).toBe('applied');
+  if(what==='edit-queue')await wait(async()=>asked(m,'Edited in line'),v=>v===1);await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await free(s);expect(asked(m,'Waiting in line')).toBe(0);await runs(s,lease,'After the queue change');
+ },30_000);

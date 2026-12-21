@@ -395,7 +395,8 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
   }
   if(p.status==='applied'&&frame.type==='session-command-receipt'){
     const row=repo.get<SessionRow>('remote_session',targetSession);
-    if(row?.pending?.commandId===p.commandId&&frame.payload.observedSessionVersion===row.record.version&&applicationObserved(repo,row,{...command,receipt:p},row.record)){delete row.pending;delete row.pendingController;saveSession(repo,row);}
+    // A lost answer comes after the machine's later events: a session that moved on since has the change too. One ahead of them waits.
+    if(row?.pending?.commandId===p.commandId&&frame.payload.observedSessionVersion<=row.record.version&&applicationObserved(repo,row,{...command,receipt:p},row.record)){delete row.pending;delete row.pendingController;saveSession(repo,row);}
   }
   endRefusedRun(repo, command, p);
   if (frame.type === "session-command-receipt" && settledUnknownReceipt(frame.payload)) settleUnknownOutcome(repo, command);

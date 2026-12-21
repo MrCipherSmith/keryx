@@ -4,15 +4,6 @@ import {endRefusedResume} from './closure';
 import {requeueUndelivered} from './queue-retry';
 import type {RemoteRepository} from "./storage";
 import type {OperationRecord,RunRow,SessionRow,StoredCommand} from "./model";
-/**
- * A delivered command that expired without a final answer. Hub asks the machine about it again, once per connection, by sending the same
- * immutable envelope. That can only bring an answer, never an effect: the machine's ledger answers a command it has decided with the
- * receipt it recorded, it refuses one past its deadline before any effect, and no effect starts without an authorization that Hub
- * refuses for an expired command. So neither the author's present authority nor the present inventory matters here.
- */
-export function unanswered(command:StoredCommand):boolean {
- return command.deliveredAt!==undefined&&!command.domainAccepted&&(command.status==='unknown'||command.status==='expired-unconfirmed');
-}
 /** Start expiry never asserts that an unobserved local process stopped. */
 export function expirePendingCommands(repo:RemoteRepository,now=Date.now()):{projectId:string;sessionId:string;runId?:string}[] {
  const changes:{projectId:string;sessionId:string;runId?:string}[]=[];

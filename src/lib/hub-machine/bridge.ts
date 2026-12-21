@@ -18,7 +18,7 @@ import { readAllRecovery, verifyReconciliationReceipt } from './recovery';
 import { applyStartingCommand } from './admission';
 import { MachineCommandScope, MachineSelectionScope } from './authority';
 import { MachineExecutionPool } from './pool';
-import { MachineLedger } from './ledger';
+import { MachineLedger, UNDECIDED_PAGE } from './ledger';
 import { MachineError, machineFailure, machineNoticeCode, type MachineResult } from './errors';
 import { resolveProductionMachineProfile, type MachineProfile } from './production';
 import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCommandTarget, type LocalOwnerRequest, type LocalOwnerResult, type LocalOwnerValue, type LocalRecoveryTarget } from './local-control';
@@ -34,11 +34,11 @@ const hasControlCharacter = (value: string): boolean => Array.from(value).some(c
 /** New work a full ledger refuses first: a turn, a run-scoped command, a queued message or a new/forked session. Controls of admitted work never are. */
 const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): boolean => frame.type === 'command' ? frame.payload.kind === 'start-turn'
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
-const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** What Hub is told of a machine error that refused a command before any effect; an error without a word of its own there gives none. */
 const refusalCode = (code: string): RefusalCode | undefined => code === 'command-expired' || code === 'payload-conflict' ? code : code === 'stale-reference' ? 'stale-version'
     : code === 'machine-busy' || code === 'quota-exceeded' ? 'session-busy' : code === 'checkout-dirty' || code === 'workspace-conflict' ? 'workspace-conflict'
     : code === 'scope-denied' || code === 'authorization-not-applied' || code === 'machine-http-403' ? 'scope-denied' : undefined;
+const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
 /** How often mapped checkouts are re-measured while connected (HEAD, cleanliness, Git operation; never file content). Publication follows only a change. */
@@ -503,6 +503,9 @@ export class MachineBridge {
             return;
         }
         if (frame.type === 'session-command' || frame.type === 'command') {
+            // A command still waiting here from an earlier connection is answered once.
+            if (this.pendingFrames.some(waiting => waiting.payload.commandId === frame.payload.commandId && waiting.payload.commandDigest === frame.payload.commandDigest))
+                return;
             const size = Buffer.byteLength(JSON.stringify(frame));
             if (this.pendingFrames.length >= 1000 || this.pendingBytes + size > 262144)
                 throw new MachineError('quota-exceeded');
@@ -544,7 +547,9 @@ export class MachineBridge {
         this.notice(error);
         const row = this.ledger!.unresolved().find(r => r.id === c.commandId && r.digest === c.commandDigest);
         if (!row) {
-            this.connection?.close();
+            // Hub only asks about a command that is over: having no answer to give does not cost the connection, and it asks again on the next one.
+            if (error.detail !== REPLAYED_START && Date.parse(c.expiresAt) > Date.now())
+                this.connection?.close();
             return;
         }
         const sessionId = frame.type === 'command' ? frame.payload.sessionId : frame.payload.target.sessionId;
@@ -1019,14 +1024,14 @@ export class MachineBridge {
         }
     }
     private async applyLifecycle(input: SessionLifecycleInput) {
+        // Set before the first step that can change something: until then a refusal of a resume changed nothing and says why.
+        let started = false;
         try {
             const context = this.lifecycleContext(input), receipt = context.receipt;
             if (!receipt || receipt.operationId !== input.operationId || !receipt.session)
                 throw new MachineError('invalid-frame');
             const expectedKind = input.command.commandName === 'sessions.fork' ? 'fork-session' : input.command.commandName === 'sessions.resume' ? 'resume-session' : 'create-session';
             if (receipt.kind !== expectedKind)
-        // Set before the first step that can change something: until then a refusal of a resume changed nothing and says why.
-        let started = false;
                 throw new MachineError('invalid-frame');
             const target = validateControl('SessionRecord', await this.connection!.request(`/hub/v2/projects/${input.source.projectId}/sessions/${receipt.sessionId}`));
             if (!target.ok)
@@ -1043,13 +1048,13 @@ export class MachineBridge {
                 if (!request.ok || !verifyBaseline(mapping.cwd, hosted.workspace.baseline()))
                     throw new MachineError('workspace-conflict');
                 const releasesSource = hosted.lease.released && source !== hosted && source.mapping.cwd === mapping.cwd && !source.lease.released;
+                started = true;
                 if (releasesSource) {
                     const closed = await input.releaseSource();
                     if (closed.state !== 'closed')
                         throw new MachineError('recovery-required');
                     source.lease.release(source.lease.nonce);
                 }
-                started = true;
                 this.lifecycleContext(input);
                 let actual: Control['SessionRecord'];
                 if (source === hosted)
@@ -1405,7 +1410,10 @@ export class MachineBridge {
                 break;
             value.unresolved.push(item);
         }
-        for (const item of await this.heldUndecided(sessionId)) {
+        const undecided = await this.heldUndecided(sessionId);
+        if (!undecided.complete)
+            value.truncated = true;
+        for (const item of undecided.items) {
             if (!fits(item, value.unresolved.length, 1000))
                 break;
             value.unresolved.push(item);
@@ -1446,11 +1454,11 @@ export class MachineBridge {
             return code === 'machine-http-405' ? 'hub-update-required' : code === 'machine-http-404' ? 'stale-reference' : code;
         }
     }
-    /** The commands answered without a known effect whose session Hub still holds for them: each needs settle-crashed-command. */
-    private async heldUndecided(sessionId?: string): Promise<Array<{ commandId: string; runId: null; checkoutId: string; phase: 'unknown' }>> {
-        const rows = this.connection?.connected ? this.ledger!.undecidedCommands(this.options.enrollment.hubId).filter(row => sessionId === undefined || row.sessionId === sessionId) : [];
-        const holds = await Promise.all([...new Set(rows.map(row => row.sessionId))].map(id => this.sessionHold(id).then(hold => hold.commandId, () => null)));
-        return rows.filter(row => holds.includes(row.id)).map(row => ({ commandId: row.id, runId: null, checkoutId: row.checkout, phase: 'unknown' as const }));
+    /** The commands answered without a known effect whose session Hub still holds for them: each needs settle-crashed-command. `complete`: whether Hub could be asked about all. */
+    private async heldUndecided(sessionId?: string): Promise<{ complete: boolean; items: Array<{ commandId: string; runId: null; checkoutId: string; phase: 'unknown' }> }> {
+        const rows = this.ledger!.undecidedCommands(this.options.enrollment.hubId, sessionId);
+        const holds = await Promise.all([...new Set(rows.map(row => row.sessionId))].map(id => this.connection?.connected ? this.sessionHold(id).then(hold => hold.commandId, () => undefined) : undefined));
+        return { complete: rows.length < UNDECIDED_PAGE && !holds.includes(undefined), items: rows.filter(row => holds.includes(row.id)).map(row => ({ commandId: row.id, runId: null, checkoutId: row.checkout, phase: 'unknown' as const })) };
     }
     /** Records a spawn intent before the process may exist (a throw refuses the spawn), then its identity, or drops an intent that created nothing. */
     private ownedProcess(event: NativeOwnedProcessEvent, checkoutId: string, sessionId: string): void {
@@ -1787,6 +1795,9 @@ export class MachineBridge {
             return settle(ownerRefusal('session-busy'));
         ledger.settleCommand(e.hubId, command.commandId, { phase: row.phase, daemon: claimedBy }, phase, receipt, requestId);
         this.send(this.envelope('session-command-receipt', receipt));
+        // The attempt that ended without an answer paused its host (commandFailure). That is settled now, so the session takes work again.
+        if (this.ready && !this.congested)
+            this.hosted.get(sessionId)?.host.setConnected(true);
         return settle(report(phase, receipt));
     }
     /** Durable request identity before any effect. A claim interrupted once the host began its stop stays unknown and is never re-executed. */

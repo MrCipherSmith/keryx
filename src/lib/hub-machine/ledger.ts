@@ -1,4 +1,4 @@
-import { undecidedReceipt } from '../../remote-control/settled-receipt';
+import { settledUnknownReceiptId } from '../../remote-control/settled-receipt';
 import { canonicalDigest, validateControl, LIMITS, type Control } from '../../remote-control/protocol';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -37,6 +37,8 @@ export const LEDGER_LOG_BYTE_LIMIT = 48 * MiB;
 export const LOG_RETENTION_MS = 7 * 86400000;
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 const OWNED_PROCESS_CAPACITY = 10000;
+/** How many undecided commands one look returns; a full page may hide more. */
+export const UNDECIDED_PAGE = 50;
 const LEGACY_LEDGER_VERSIONS = ['1', '2', '3', '4', '5', '6'];
 const RETENTION_LEDGER_VERSION = '7';
 // Old executors do not enforce the local-only result policy. Fence them only once a session needs it.
@@ -506,11 +508,13 @@ export class MachineLedger {
     }
     /**
      * The latest session commands whose recorded answer leaves their effect open: the host answered without knowing it, or an earlier
-     * settlement recorded them lost. Only those Hub still holds a session for need the operator.
+     * settlement recorded them lost. Only those Hub still holds a session for need the operator, and only kinds settle-crashed-command takes.
      */
-    undecidedCommands(hub:string):Array<{id:string;checkout:string;sessionId:string}>{
-        return this.db.query<{id:string;checkout:string;envelope:string;receipt:string},[string]>("SELECT id,checkout,envelope,receipt FROM machine_commands WHERE hub=? AND run IS NULL AND phase IN ('rejected','lost') AND envelope IS NOT NULL AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required' ORDER BY sequence DESC LIMIT 50").all(hub)
-            .filter(row=>undecidedReceipt(JSON.parse(row.receipt))).flatMap(row=>{const target=(JSON.parse(row.envelope) as {payload?:{target?:{sessionId?:unknown}}}).payload?.target?.sessionId;return typeof target==='string'?[{id:row.id,checkout:row.checkout,sessionId:target}]:[];});
+    undecidedCommands(hub:string,sessionId?:string):Array<{id:string;checkout:string;sessionId:string}>{
+        return this.db.query<{id:string;checkout:string;sessionId:string},(string|null)[]>(`SELECT id,checkout,json_extract(envelope,'$.payload.target.sessionId') AS sessionId FROM machine_commands
+            WHERE hub=?1 AND run IS NULL AND phase IN ('rejected','lost') AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required'
+            AND json_extract(receipt,'$.receiptId')<>?2||id AND json_extract(envelope,'$.payload.target.scope')='session' AND json_extract(envelope,'$.payload.kind')<>'create-session'
+            AND (?3 IS NULL OR json_extract(envelope,'$.payload.target.sessionId')=?3) ORDER BY sequence DESC LIMIT ${UNDECIDED_PAGE}`).all(hub,settledUnknownReceiptId(''),sessionId??null);
     }
     /** `detail`: the fixed reason token of the guard that refused (MachineError.detail), when the code alone does not name it. */
     recordDiagnostic(commandId: string, code: string, detail?: string): void { this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`fault:${commandId}`, JSON.stringify({ commandId, code, ...(detail === undefined ? {} : { detail }), observedAt: new Date().toISOString() })); }
