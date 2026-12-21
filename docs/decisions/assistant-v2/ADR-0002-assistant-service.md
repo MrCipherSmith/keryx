@@ -150,7 +150,7 @@ polling down with it.
   SIGKILL came back in 12 s on the same session. Keryx Desktop attached and showed the Telegram conversation. Three
   defects found and fixed: a crash lost the session (the lease, above), an attached Desktop showed an empty chat
   and "New chat" repeated its replies (decision 5), and the crash scenario had killed only an outer process, so it missed the first one.
-- Not verified: an installed daemon under launchd or systemd, voice messages through the service, and a 24-hour run.
+- Not verified: an installed daemon under systemd, voice messages through the service, and a 24-hour run.
 
 ## Slice 4: start at login
 
@@ -164,5 +164,9 @@ polling down with it.
 - An agent's `shell_exec` of `autostart on|off` asks the operator in every mode, like the other scheduler commands.
 - The assistant's standard error goes to `assistant/assistant.log`, also when it is started by hand; it was discarded
   before. The log is cut to its end when the assistant starts, not while it runs.
+- Live, 2026-12-21, on macOS: `on` started the service under launchd with the switches from the plist; after a SIGKILL of
+  the assistant launchd had it back in 8 s on the same chat session, with no chat process left behind; `stop` kept it
+  stopped, `start` brought it back through launchd, and `off` removed the job and the file. Not verified: a real login,
+  and systemd.
 - Desktop's "Start the assistant when Keryx Desktop opens" stays as it is: it runs `assistant start`, which finds the running
   assistant.

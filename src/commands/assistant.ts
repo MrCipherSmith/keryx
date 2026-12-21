@@ -220,7 +220,7 @@ async function runAutostart(args: string[], deps: AssistantCommandDeps): Promise
     if (json) return console.log(JSON.stringify({ ...on.state, pid, switches: on.switches, leftOutKeys: on.leftOutKeys, ...(on.linger === undefined ? {} : { linger: on.linger }) }, null, 2));
     console.log(`Autostart is on (${on.state.backend}): ${on.state.file}`);
     console.log(`Switches kept: ${on.switches.length === 0 ? "none" : on.switches.join(" ")}`);
-    if (on.leftOutKeys.length > 0) console.log(`Not kept, because the file holds no keys: ${on.leftOutKeys.join(", ")}. The assistant needs them saved in keryx to use them.`);
+    if (on.leftOutKeys.length > 0) console.log(`Not kept, because the file holds no keys: ${on.leftOutKeys.join(", ")}. If the assistant uses one of them, save it in keryx.`);
     if (on.linger === "no") console.log("It runs while you are logged in. To keep it after logout: loginctl enable-linger");
     if (pid === null) return fail(`The assistant has not come up yet. See ${assistantLogPath()}`);
     console.log(`Assistant running (pid ${pid}). Log: ${assistantLogPath()}`);
