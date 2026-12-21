@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { Control, FrameOf } from "../remote-control/protocol";
 import type { SessionHostReceipt } from "./host-types";
-import { knownRefusal, refusalErrorCode } from "./refusal";
+import { isRefusalCode, knownRefusal, provenRefusal, refusalErrorCode, refusedBeforeEffect, savedRefusal } from "./refusal";
 
 type SessionCommand = FrameOf<"session-command">["payload"];
 const invoke = (commandName: string) => ({ kind: "invoke-command", body: { commandName } }) as unknown as SessionCommand;
@@ -54,4 +54,20 @@ test("knownRefusal: a refusal whose effect is not known keeps the fence (recover
   expect(knownRefusal(invoke("reasoning"), outcome("recovery-required", "forbidden", "reasoning"))).toBe("recovery-required");
   expect(knownRefusal(invoke("reasoning"), outcome("rejected", null, "reasoning"))).toBe("recovery-required");
   expect(knownRefusal(invoke("reasoning"), { status: "rejected", queueItemId: null } as unknown as SessionHostReceipt)).toBe("recovery-required");
+});
+
+// Review r7: the place that refuses gives the code, beside the receipt. It wins over what a receipt alone could prove.
+test("a refusal proven where it was made keeps its code; the receipt itself is unchanged, and an unproven one still says recovery-required", () => {
+  const refused = () => ({ kind: "remove-queue", status: "rejected", reason: "stale-version" }) as unknown as SessionHostReceipt;
+  const remove = { kind: "remove-queue", body: {} } as unknown as SessionCommand;
+  const proven = refusedBeforeEffect(refused(), "stale-version");
+  expect(proven).toEqual(refused()); expect([provenRefusal(proven), knownRefusal(remove, proven)]).toEqual(["stale-version", "stale-version"]);
+  expect([provenRefusal(refused()), knownRefusal(remove, refused())]).toEqual([undefined, "recovery-required"]);
+});
+test("savedRefusal reads only a refusal saved for exactly this operation and payload, with a code that proves non-application", () => {
+  const entry = { id: "op", digest: "d", receipt: { status: "rejected" }, refusal: "session-busy" }; const saved = (over: object, id = "op", digest = "d") => savedRefusal({ receipts: [{ ...entry, ...over }] }, id, digest);
+  expect(saved({})).toBe("session-busy");
+  expect([saved({}, "other"), saved({}, "op", "other"), saved({ refusal: undefined }), saved({ refusal: "recovery-required" }), saved({ refusal: "made-up" }), saved({ receipt: { status: "applied" } }), saved({ receipt: null })]).toEqual(Array(7).fill(undefined));
+  for (const state of [undefined, null, "", {}, { receipts: {} }, { receipts: [null, 1] }]) expect(savedRefusal(state, "op", "d")).toBeUndefined();
+  expect([isRefusalCode("recovery-required"), isRefusalCode("toString"), isRefusalCode(null), isRefusalCode("scope-denied")]).toEqual([false, false, false, true]);
 });

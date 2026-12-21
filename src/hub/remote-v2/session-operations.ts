@@ -1,6 +1,6 @@
 import {isOwnedControlCommand} from '../../remote-control/owned-controls';
 import { entryAdmitsBusyPolicy } from "../../remote-control/busy-policy";
-import { misfiledQueueRow } from "./queue-request";
+import { claimedQueueRow, misfiledQueueRow, queueBacklog, requireQueueRoom } from "./queue-request";
 import { createLifecycleOperations } from "./lifecycle";
 import { validateOwnedControl } from "./owned-control";
 import { canonicalDigest, validateArguments, type Control } from "../../remote-control/protocol";
@@ -26,10 +26,11 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
       if (misfiledQueueRow(q)) fail(409, "invalid-arguments", "A misfiled queue item cannot be reauthorized; remove it");
       version(row.record.config.configVersion, request.expectedConfigVersion);
     } else {
-      // Review r6 root F: a suspended misfiled item is removable, the only way out of the fence it holds. The same definition the machine
-      // applies (the item's kind does not match its stored request), read from this row, never from a flag the machine sent.
-      const removableMisfiled = method === "DELETE" && q.item.state === "suspended" && misfiledQueueRow(q);
-      if (!removableMisfiled && (q.item.state !== "queued" || q.admissionCommandId)) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
+      // Review r6 root F, r7: a suspended configuration change is removable, as on the machine, and so is a misfiled item of any kind (its
+      // kind does not match its stored request): neither may be left as a fence nobody can lift. Misfiled is read from this row, never from
+      // a flag the machine sent. A queued item is removable or editable unless its admission is still in flight.
+      const removableSuspended = method === "DELETE" && q.item.state === "suspended" && (q.item.kind === "config" || misfiledQueueRow(q));
+      if (!removableSuspended && (q.item.state !== "queued" || claimedQueueRow(store.remote, q))) fail(409, "stale-version", "Claimed or suspended item cannot be edited");
       // A misfiled item (review r5 root B) holds no literal message to edit: it can only be removed.
       if (method === "PATCH" && (q.item.kind !== "message" || misfiledQueueRow(q))) fail(409, "invalid-arguments", "Only literal queued messages may be edited");
     }
@@ -71,7 +72,7 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
     // Review r5 root B: the host's rule, refused here for every command and every machine release. A machine before the RR-201
     // host fix queued a `reasoning`, `model` or routing command sent to wait as a config item that no delivery can admit.
     if (!entryAdmitsBusyPolicy(entry, b.busyPolicy)) fail(409, "session-busy", "Command catalogue entry does not let it wait for the idle boundary");
-    const backlog = store.remote.all<QueueRow>("remote_queue", {sessionId:row.record.sessionId}).filter((q) => q.item.state === "queued" || q.item.state === "suspended");
+    const backlog = queueBacklog(store.remote, row.record.sessionId);
     const queuedWorkspace = entry.mutationClass === "workspace" && (row.record.state === "busy" || !!row.record.activeRunId || backlog.length > 0) && b.busyPolicy === "queue-at-idle" && entry.states.includes("idle");
     if (!queuedWorkspace && !entry.states.includes(row.record.state === "opening" || row.record.state === "recovery-required" ? "paused" : row.record.state)) fail(409, "session-busy", "Command not applicable to session state");
     const derived = lifecycleOps.fromCommand(row, auth, b, operationId); if (derived) return derived;
@@ -79,7 +80,7 @@ export function createSessionOperations(store: HubStore, deps: SessionDependenci
     if (entry.mutationClass === "workspace" && !queuedWorkspace) return admitCommand(store.load(), store.remote, auth, row, b, operationId);
     if (queuedWorkspace) {
       if (!row.baselineVerified || !b.association || !deps.online(row.record.machineId)) fail(409, "recovery-required", "Online verified command queue with explicit association required");
-      if (backlog.length >= 100) fail(413, "quota-exceeded", "Session queue is full");
+      requireQueueRoom(backlog);
       // Validate Flow pins now and again on fresh idle admission.
       checkAssociation(store.load(), b.association, row.record.projectId);
     }

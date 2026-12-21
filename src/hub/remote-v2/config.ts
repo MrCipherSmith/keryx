@@ -6,12 +6,14 @@ import type { HumanAuthority, Projection, SessionRow } from "./model";
 import { held, id, machine, version } from "./guards";
 import { completeProjection } from "./sessions";
 import { sessionCommand } from "./commands";
+import { queueBacklog, requireQueueRoom } from "./queue-request";
 export type ConfirmationRow = { card: Control["CommandConfirmationRequest"]; original: Control["ConfigChange"]; authority: HumanAuthority; consumed: boolean; receipt: Control["ConfigReceipt"] };
 export type CommandConfirmationRow = { card: Control["CommandConfirmationRequest"]; originalOperationId: string; original: Control["CommandInvoke"]; authority: HumanAuthority; consumed: boolean; outcome: Control["CommandOutcome"] };
 export function configChange(repo: RemoteRepository, auth: HumanAuthority, row: SessionRow, body: Control["ConfigChange"], operationId: string): Control["ConfigReceipt"] {
   if(row.closing)fail(409,'session-closed','Session queue is sealed for close');
   version(row.record.version, body.expectedSessionVersion); held(row, auth, body.controller); version(row.record.config.configVersion, body.expectedConfigVersion);
   candidates(completeProjection(repo, row), body);
+  if (body.busyPolicy === "queue-at-idle") requireQueueRoom(queueBacklog(repo, row.record.sessionId));
   if (row.record.activeRunId && body.busyPolicy === "reject") fail(409, "session-busy", "Configuration changes require an idle boundary");
   sessionCommand(repo, machine(repo, row.record.machineId), row, auth, operationId, "change-config", body);
   // HTTP acceptance reserves delivery only. The actual SessionHost owns confirmations and idle-boundary application.

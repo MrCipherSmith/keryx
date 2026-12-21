@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { hostname } from 'node:os';
 import { MachineContextSync } from './context';
 import { canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control, type FrameOf, type MachineFrame, type MachineToHubFrame } from '../../remote-control/protocol';
@@ -25,7 +25,7 @@ import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCom
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
-import { knownRefusal } from '../../session/refusal';
+import { knownRefusal, savedRefusal, type ReceiptErrorCode } from '../../session/refusal';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
 const hasControlCharacter = (value: string): boolean => Array.from(value).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
@@ -806,9 +806,10 @@ export class MachineBridge {
                 if (!originalWork || originalWork.kind !== command.kind || !original || !original.ok || canonicalDigest({ ...original.value, expectedSessionVersion: current.version }) !== canonicalDigest(command.body))
                     throw new MachineError('payload-conflict');
             }
-            this.ledger!.markStarting(e.hubId, command.commandId, this.daemonId);
+            // Remembered before the start marker, so a started command's operation is always on record when a crash has to be settled.
             if (!queuedWork)
                 this.ledger!.rememberOperation(operationId, replacementOperation ?? { sessionId, digest: canonicalDigest(command.body), kind: command.kind, body: command.body });
+            this.ledger!.markStarting(e.hubId, command.commandId, this.daemonId);
             const runForSelection = command.kind === 'invoke-command' && command.target.scope === 'run' ? this.runs.get(command.target.runId) : command.kind === 'confirm-command' && outcome.ok ? [...this.runs.values()].find(run => run.hosted === hosted && run.operationId === outcome.value.operationId && !run.started) : undefined;
             const selectionOperation = runForSelection?.operationId ? this.ledger!.operation(runForSelection.operationId, sessionId) : null;
             const execute = async (grant: GrantApplication['grant']) => {
@@ -1564,30 +1565,50 @@ export class MachineBridge {
      * What this ledger durably recorded of a crashed session command's own effect: the session events that name its operation, or for
      * a controller change Hub's exact receipt. A queue item means the message or work was queued; a receipt or outcome tells applied,
      * pending (admitted), refused, or attempted without proof. No such event decides nothing: the host may have applied the command
-     * after its last recorded event, so the absence of a record is never read as non-application.
+     * after its last recorded event, so the absence of a record is never read as non-application. A refusal the host saved without an
+     * event (a refused message has none) is its own record. `errorCode` is the refusal's cause, `recovery-required` when it proves nothing.
      */
-    private crashedCommandEvidence(command: SessionCommand, operation: unknown): { found: false } | { found: true; seq: number; outcome: 'applied' | 'admitted' | 'refused' | 'unproven'; receiptId?: string } {
+    private crashedCommandEvidence(command: SessionCommand, operation: unknown): { found: false } | { found: true; seq: number; outcome: 'applied' | 'admitted' | 'refused' | 'unproven'; receiptId?: string; errorCode?: ReceiptErrorCode } {
         const controller = command.kind === 'claim-controller' || command.kind === 'release-controller' ? validateControl('ControllerReceipt', operation) : undefined;
         const typed = validateControl('ConfigReceipt', operation), outcome = validateControl('CommandOutcome', operation), ordinary = validateControl('SessionOperationReceipt', operation), turn = validateControl('TurnReceipt', operation);
         // The same operation identity the daemon applied the command under (see command()).
         const key = controller ? (controller.ok ? controller.value.receiptId : null) : command.kind === 'confirm-command' ? command.commandId : typed.ok ? typed.value.operationId : outcome.ok ? outcome.value.operationId : ordinary.ok ? ordinary.value.operationId : turn.ok ? turn.value.operationId : null;
-        if (key === null)
-            return { found: false };
+        if (key === null) {
+            // Hub fails an unconfirmed message and no longer answers for it. This ledger still knows which operation the command was, when no
+            // other one carried the same request; only a saved refusal is taken from it.
+            const own = this.ledger!.soleOperation(command.target.sessionId, command.kind, canonicalDigest(command.body)), errorCode = own === null ? undefined : this.savedRefusalOf(command, own);
+            return errorCode === undefined ? { found: false } : { found: true, seq: 0, outcome: 'refused', errorCode };
+        }
         const matched = this.ledger!.operationEvents(command.target.sessionId, key).filter(({ payload }) => controller ? payload.kind === 'controller-changed' && payload.receipt.receiptId === key
             : payload.kind === 'queue-changed' ? payload.item.operationId === key : payload.kind === 'config-receipt' || payload.kind === 'operation-receipt' ? payload.receipt.operationId === key : payload.kind === 'command-outcome' && payload.outcome.operationId === key);
         // A queue item of the operation is its enqueue applied; what happens to the item later is its own, visible fact.
-        const queued = matched.find(({ payload }) => payload.kind === 'queue-changed');
-        const last = queued ?? matched.at(-1);
-        if (!last)
-            return { found: false };
+        // An item that ended `rejected` is the exception: a command that crashed after that is the admission whose refusal ended it.
+        const refusedItem = matched.some(({ payload }) => payload.kind === 'queue-changed' && payload.item.state === 'rejected');
+        const queued = refusedItem ? undefined : matched.find(({ payload }) => payload.kind === 'queue-changed');
+        const last = queued ?? matched.filter(({ payload }) => payload.kind !== 'queue-changed').at(-1);
+        if (!last) {
+            const errorCode = this.savedRefusalOf(command, key);
+            return errorCode === undefined ? { found: false } : { found: true, seq: 0, outcome: 'refused', errorCode };
+        }
         const event = last.payload;
+        const refusedCode = (receipt: SessionHostReceipt) => this.savedRefusalOf(command, key) ?? knownRefusal(command, receipt);
         if (event.kind === 'config-receipt')
-            return { found: true, seq: last.seq, outcome: event.receipt.status === 'rejected' ? 'refused' : 'applied', receiptId: event.receipt.receiptId };
+            return { found: true, seq: last.seq, outcome: event.receipt.status === 'rejected' ? 'refused' : 'applied', receiptId: event.receipt.receiptId, ...(event.receipt.status === 'rejected' ? { errorCode: refusedCode(event.receipt) } : {}) };
         if (event.kind === 'operation-receipt')
-            return { found: true, seq: last.seq, outcome: event.receipt.status === 'rejected' ? 'refused' : event.receipt.status === 'recovery-required' ? 'unproven' : event.receipt.status === 'pending' ? 'admitted' : 'applied', receiptId: event.receipt.receiptId };
+            return { found: true, seq: last.seq, ...(event.receipt.status === 'rejected' ? { errorCode: refusedCode(event.receipt) } : {}), outcome: event.receipt.status === 'rejected' ? 'refused' : event.receipt.status === 'recovery-required' ? 'unproven' : event.receipt.status === 'pending' ? 'admitted' : 'applied', receiptId: event.receipt.receiptId };
         if (event.kind === 'command-outcome')
-            return { found: true, seq: last.seq, outcome: event.outcome.status === 'rejected' ? 'refused' : event.outcome.status === 'recovery-required' ? 'unproven' : 'applied' };
+            return { found: true, seq: last.seq, ...(event.outcome.status === 'rejected' ? { errorCode: refusedCode(event.outcome) } : {}), outcome: event.outcome.status === 'rejected' ? 'refused' : event.outcome.status === 'recovery-required' ? 'unproven' : 'applied' };
         return { found: true, seq: last.seq, outcome: 'applied', ...(event.kind === 'controller-changed' ? { receiptId: event.receipt.receiptId } : {}) };
+    }
+    /** The code of the refusal the crashed daemon's host saved for exactly this command's operation and payload. An unreadable state proves nothing. */
+    private savedRefusalOf(command: SessionCommand, operationId: string): ReturnType<typeof savedRefusal> {
+        const file = path.join(machineStateDir(this.options.configDir, this.options.enrollment.hubId), 'remote-sessions', `${command.target.sessionId}.json`);
+        try {
+            return savedRefusal(JSON.parse(readFileSync(file, 'utf8')), operationId, canonicalDigest(command.body));
+        }
+        catch {
+            return undefined;
+        }
     }
     /**
      * A session command a serve crash left unresolved (claimed, or past its start marker, its outcome never recorded) fences every
@@ -1617,7 +1638,7 @@ export class MachineBridge {
         const command = frame.value.payload, sessionId = command.target.sessionId;
         const report = (phase: 'applied' | 'rejected' | 'lost', receipt: FrameOf<'session-command-receipt'>['payload']): LocalOwnerResult => {
             const outcome: CrashedCommandOutcome = phase === 'applied' ? 'applied' : phase === 'rejected' ? 'not-applied' : 'unknown';
-            return { ok: true, value: { kind: 'settled-crashed-command', commandId: command.commandId, sessionId, command: command.kind, outcome, receipt: { status: receipt.status as 'applied' | 'admitted' | 'not-applied' | 'rejected', errorCode: receipt.errorCode === null ? null : 'recovery-required' }, resubmit: outcome === 'applied' ? 'no' : outcome === 'not-applied' ? 'yes' : 'if-absent' } };
+            return { ok: true, value: { kind: 'settled-crashed-command', commandId: command.commandId, sessionId, command: command.kind, outcome, receipt: { status: receipt.status as 'applied' | 'admitted' | 'not-applied' | 'rejected', errorCode: receipt.errorCode }, resubmit: outcome === 'applied' ? 'no' : outcome === 'not-applied' ? 'yes' : 'if-absent' } };
         };
         // This very request settled it before an interruption: Hub receives the recorded receipt again, nothing is decided twice.
         if (row.settledBy === requestId && (row.phase === 'applied' || row.phase === 'rejected' || row.phase === 'lost')) {
@@ -1651,7 +1672,7 @@ export class MachineBridge {
         const observedSessionVersion = ledger.lastSessionVersion(sessionId) ?? record.version;
         if (observedSessionVersion !== record.version)
             return settle(ownerRefusal('stale-reference'));
-        let phase: 'applied' | 'rejected' | 'lost', status: FrameOf<'session-command-receipt'>['payload']['status'], receiptId: string = randomUUID();
+        let phase: 'applied' | 'rejected' | 'lost', status: FrameOf<'session-command-receipt'>['payload']['status'], receiptId: string = randomUUID(), refusal: ReceiptErrorCode = 'recovery-required';
         if (row.phase === 'received') {
             // Every host effect follows the start marker, so a command claimed but never started applied nothing.
             phase = 'rejected';
@@ -1676,8 +1697,11 @@ export class MachineBridge {
             status = known ? (evidence.outcome === 'admitted' ? 'admitted' : 'applied') : 'not-applied';
             if (known && evidence.found && evidence.receiptId !== undefined)
                 receiptId = evidence.receiptId;
+            // A refusal the host recorded is known to have changed nothing when its cause says so: Hub then frees the session's slot too.
+            if (evidence.found && evidence.outcome === 'refused')
+                refusal = evidence.errorCode ?? 'recovery-required';
         }
-        const receipt: FrameOf<'session-command-receipt'>['payload'] = { commandId: command.commandId, hubSequence: command.hubSequence, sessionId, observedSessionVersion, status, receiptId, errorCode: status === 'applied' || status === 'admitted' ? null : 'recovery-required' };
+        const receipt: FrameOf<'session-command-receipt'>['payload'] = { commandId: command.commandId, hubSequence: command.hubSequence, sessionId, observedSessionVersion, status, receiptId, errorCode: status === 'applied' || status === 'admitted' ? null : refusal };
         // A fresh observation right before the decision is recorded: nothing may reappear or start applying it in between unnoticed.
         const now = absence();
         if (now !== undefined)

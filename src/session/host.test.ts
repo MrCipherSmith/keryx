@@ -12,7 +12,9 @@ import { sessionDir } from "./paths";
 import { sessionLeasePath } from "./lease";
 import type { NativeCommandContribution } from "./commands/handlers";
 import type { SessionProjectReadPort } from "./commands/effects";
-import type { SessionHostOptions, SessionWorkspacePort } from "./host-types";
+import type { SessionHostOperation, SessionHostOptions, SessionWorkspacePort } from "./host-types";
+import { provenRefusal } from "./refusal";
+import { executeReasoningCommand } from "./commands/reasoning";
 import { superviseSpawnedProcess } from "../harness/tool/builtin/background-job-registry";
 import { tasksIntegrationsCommands } from "./commands/tasks-integrations";
 import { readFileSync, readdirSync } from "node:fs";
@@ -924,10 +926,8 @@ test("flow 550 (review r4 root 5): a reauthorized switch that would need the for
       expect(replay).toMatchObject({ status: "rejected", reason: "candidate-unavailable", configVersion: null });
       expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:m", reasoningEffort: "xhigh", configVersion: 3 });
       expect(persistedReasoningChosen(root)).toBe(true);
-      // The operator drops the refused item and re-issues the switch from the panel: a fresh direct change still forces `low`.
-      const queue = await host.queue(); const item = queue.items.find((entry) => entry.operationId === "reauthorized-switch")!;
-      const remove: Control["QueueRemove"] = { expectedSessionVersion: (await host.inspect()).version, controller, expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version, queueItemId: item.queueItemId };
-      expect((await host.apply({ kind: "remove-queue", operationId: "remove-refused", payloadDigest: canonicalDigest(remove), actorId: "human", request: remove })).status).toBe("applied");
+      // The refused item ended (review r7): it holds nothing, and the operator re-issues the switch from the panel: a fresh direct change still forces `low`.
+      expect((await host.queue()).items.find((entry) => entry.operationId === "reauthorized-switch")?.state).toBe("rejected");
       expect((await steps.config("reissued", { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), reasoningEffort: "low" }, "confirm")).status).toBe("applied");
       expect((await host.inspect()).config).toMatchObject({ baselineCandidateId: "scripted:n", reasoningEffort: "low" });
       await message(host, "on-n", "Say ok"); await idle(host);
@@ -2470,3 +2470,140 @@ for (const routingDecision of ["classified", "classifier-fallback"] as const) {
     } finally { await host.dispose(); }
   });
 }
+
+// Review r7: a refusal carries the code of its cause from the place that refuses, where it is known that nothing happened. The bridge reports it,
+// and the Hub frees the session's slot on it (refusal.ts). A refusal without one keeps the Hub's fence.
+type Host = Awaited<ReturnType<typeof createSessionHost>>;
+/** Sends `request` as `kind`, pinned to the session as it is now unless `request` pins it itself. */
+async function sendsTo(host: Host, kind: SessionHostOperation["kind"], operationId: string, request: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  const body = { expectedSessionVersion: (await host.inspect()).version, controller, ...request };
+  return host.apply({ kind, operationId, payloadDigest: canonicalDigest(body), actorId: "human", request: body, ...extra } as unknown as SessionHostOperation);
+}
+const queuePins = async (host: Host, operationId: string) => { const queue = await host.queue(); const item = queue.items.find((entry) => entry.operationId === operationId)!; return { expectedQueueVersion: queue.queueVersion, expectedItemVersion: item.version, queueItemId: item.queueItemId }; };
+const literal = { expectedConfigVersion: 1, text: "queued text", interpretation: "literal-message", association: { mode: "ad-hoc", profileConsentVersion: 1 }, busyPolicy: "enqueue" };
+const stateFile = (root: string) => join(root, "state", "remote-sessions", "session-test.json");
+const savedState = (root: string) => JSON.parse(readFileSync(stateFile(root), "utf8")) as Record<string, unknown>;
+const routingOn: Control["SessionConfig"]["routing"] = { enabled: true, profileId: "local", candidateIds: ["scripted:m"], fallbackCandidateId: "scripted:m" };
+
+test("review r7: every guard that refuses before an effect names its cause; a refused close or resume does not", async () => {
+  const { host, provider } = await fixture([okReply]); const release = holdTurns(provider);
+  try {
+    const codeOf = async (...sent: Parameters<typeof sendsTo> extends [unknown, ...infer Rest] ? Rest : never) => { const receipt = await sendsTo(host, ...sent); expect(receipt.status).toBe("rejected"); return provenRefusal(receipt); };
+    const stale = { expectedSessionVersion: 99 };
+    await sendsTo(host, "submit-message", "waiting", literal); const waiting = await queuePins(host, "waiting");
+    for (const [kind, body] of [["submit-message", literal], ["edit-queue", { ...waiting, text: "x" }], ["remove-queue", waiting], ["message", { messageId: "m" }], ["config", {}], ["confirm-command", {}], ["command", { commandName: "status" }], ["cancel", {}]] as const)
+      expect([kind, await codeOf(kind, `stale-${kind}`, { ...body, ...stale })]).toEqual([kind, "stale-version"]);
+    expect(await codeOf("remove-queue", "other-holder", { ...waiting, controller: { ...controller, controllerLeaseId: "other" } })).toBe("controller-conflict");
+    expect(await codeOf("remove-queue", "too-late", waiting, { expiresAt: new Date(Date.now() - 1).toISOString() })).toBe("command-expired");
+    expect(await codeOf("remove-queue", "moved-item", { ...waiting, expectedItemVersion: 9 })).toBe("stale-version");
+    expect(await codeOf("reauthorize-queue", "not-suspended", { ...waiting, originalOperationId: "waiting", expectedConfigVersion: 1, association: literal.association })).toBeDefined();
+    expect(await codeOf("confirm-command", "no-such-card", { confirmationId: "gone", operationDigest: digest, policyDigest: digest, decision: "allow-once" })).toBe("stale-version");
+    expect(await codeOf("cancel", "nothing-runs", {})).toBe("session-busy");
+    // The same operation id with another payload: its own receipt stands.
+    expect(await codeOf("remove-queue", "moved-item", waiting)).toBe("payload-conflict");
+    host.setConnected(false); expect(await codeOf("remove-queue", "disconnected", waiting)).toBe("session-busy"); host.setConnected(true);
+    expect(await codeOf("close-session", "stale-close", { ...stale, mode: "when-idle" })).toBeUndefined();
+    expect(await codeOf("resume-session", "stale-resume", { expectedHistoryVersion: 99, expectedWorkspaceBaseline: digest })).toBeUndefined();
+    // Nothing above touched the queue.
+    expect((await host.queue()).items.map((item) => [item.state, item.version, item.text])).toEqual([["queued", 1, "queued text"]]);
+  } finally { release(); await host.dispose("test"); }
+});
+
+test("review r7: a refusal keeps its cause through a repeated delivery and a restart, and is applied never", async () => {
+  await withOwnProfileStore(async () => {
+    const two = twoCandidates(scriptedProvider([])); const { host, root, cwd } = await fixture([], true, false, undefined, async () => true, undefined, undefined, undefined, two); let current = host;
+    try {
+      const body = { ...literal, expectedSessionVersion: 99, controller }; const operation = { kind: "submit-message", operationId: "refused", payloadDigest: canonicalDigest(body), actorId: "human", request: body } as SessionHostOperation;
+      const first = await host.apply(operation); expect([first.status, provenRefusal(first)]).toEqual(["rejected", "stale-version"]);
+      const again = await host.apply(operation); expect(again).toEqual(first); expect(provenRefusal(again)).toBe("stale-version");
+      current = await restartHost(host, { root, cwd }, scriptedProvider([]), two);
+      const restarted = await current.apply(operation); expect(restarted).toEqual(first); expect(provenRefusal(restarted)).toBe("stale-version");
+      expect((await current.queue()).items).toEqual([]);
+      // A saved code this release does not know is no proof.
+      current = await restartHost(current, { root, cwd }, scriptedProvider([]), two, (state) => ({ ...state, receipts: (state.receipts as Array<Record<string, unknown>>).map((entry) => ({ ...entry, refusal: "recovery-required" })) }));
+      expect(provenRefusal(await current.apply(operation))).toBeUndefined();
+    } finally { await current.dispose("test"); }
+  });
+});
+
+test("review r7: a command refused before its handler, or by a handler that only reads, names its cause; a refusal of a handler that may act does not", async () => {
+  const entry = (commandName: string, mutationClass: "read" | "session"): NativeCommandContribution => ({ entry: { commandName, summary: "Refusing fixture", handlerId: `native.fixture.${commandName}`, inputSchema: { type: "object", additionalProperties: false, properties: {}, required: [] },
+    resultSchema: { type: "string", maxLength: 100 }, mutationClass, states: ["idle"], busyPolicy: "reject", confirmation: "none", availability: "available", reason: "explicit-test-fixture" }, async execute() { throw new Error("refused by the handler"); } });
+  const { host } = await fixture([], true, false, undefined, async () => true, [entry("reads", "read"), entry("acts", "session")]);
+  try {
+    const { catalogueDigest } = await host.catalogue(); const invoke = (commandName: string, over: Record<string, unknown> = {}) => sendsTo(host, "command", `run-${commandName}-${Object.keys(over).join()}`, { expectedConfigVersion: 1, catalogueDigest, commandName, arguments: {}, busyPolicy: "reject", ...over });
+    const codes: unknown[] = [];
+    for (const receipt of [await invoke("no-such-command"), await invoke("acts", { catalogueDigest: digest }), await invoke("acts", { arguments: { extra: 1 } }), await invoke("reads"), await invoke("acts")]) { expect(receipt.status).toBe("rejected"); codes.push(provenRefusal(receipt)); }
+    expect(codes).toEqual(["unknown-command", "stale-catalogue", "invalid-arguments", codes[3], undefined]); expect(codes[3]).toBeDefined();
+  } finally { await host.dispose("test"); }
+});
+
+test("review r7: a refused admission leaves a queued item as it was and names its cause, so the Hub knows whether to deliver it again", async () => {
+  const { host, provider } = await fixture([okReply, okReply]); const release = holdTurns(provider);
+  try {
+    const steps = flow550Steps(host); await message(host, "busy", "Say ok");
+    expect((await steps.config("waiting", { busyPolicy: "queue-at-idle" })).status).toBe("queued");
+    const admit = async (over: Record<string, unknown> = {}, digestOf = steps.digestOf("waiting")) => { const current = await host.inspect(); return host.admitQueued("waiting", digestOf, { actorId: "human", commandId: "deliver", commandDigest: digest, expectedSessionVersion: current.version, controller, expectedConfigVersion: 1, expiresAt: new Date(Date.now() + 5000).toISOString(), ...over }); };
+    const refused = async (...sent: Parameters<typeof admit>) => { const receipt = await admit(...sent); expect(receipt.status).toBe("rejected"); expect((await host.queue()).items[0]).toMatchObject({ state: "queued", version: 1 }); return provenRefusal(receipt); };
+    expect(await refused()).toBe("session-busy"); release(); await idle(host);
+    expect(await refused({ expectedSessionVersion: 99 })).toBe("stale-version"); expect(await refused({ expectedConfigVersion: 9 })).toBe("stale-version");
+    expect(await refused({ expiresAt: new Date(Date.now() - 1).toISOString() })).toBe("command-expired"); expect(await refused({ controller: { ...controller, controllerLeaseId: "other" } })).toBe("controller-conflict");
+    expect(await refused({}, digest)).toBe("payload-conflict");
+    // The refusals were not remembered under the operation: the same item still applies, once.
+    expect((await admit()).status).toBe("applied"); expect((await admit()).status).toBe("applied"); expect((await host.inspect()).config.configVersion).toBe(2);
+  } finally { release(); await host.dispose("test"); }
+});
+
+test("review r7: a suspended configuration change is removable and leaves nothing behind in the saved state; a rejected one leaves nothing either", async () => {
+  await withOwnProfileStore(async () => {
+    const two = twoCandidates(scriptedProvider([]), { m: upToXhigh, n: upToHigh });
+    const { host, root, cwd, provider } = await fixture([okReply], true, false, undefined, async () => true, undefined, undefined, undefined, two); const release = holdTurns(provider); let current = host;
+    try {
+      const steps = flow550Steps(host); expect((await steps.command("chose-xhigh", "reasoning", { effort: "xhigh" }, "confirm")).status).toBe("applied");
+      await message(host, "busy", "Say ok");
+      const toN = { baselineCandidateId: "scripted:n", routing: onlyCandidate("scripted:n"), busyPolicy: "queue-at-idle" } as const;
+      // Two switches an older host queued from `model n`, so both carry a persisted command name.
+      for (const id of ["removed-n", "refused-n"]) expect((await steps.config(id, { ...toN, reasoningEffort: "high" }, "confirm")).status).toBe("queued");
+      release(); await idle(host);
+      current = await restartHost(host, { root, cwd }, scriptedProvider([]), two, (state) => persistedAs("refused-n", "model")(persistedAs("removed-n", "model")(state)));
+      const saved = (operationId: string) => { const state = savedState(root); const item = (state.queue as Control["QueueItem"][]).find((entry) => entry.operationId === operationId)!;
+        return [JSON.stringify(state.queuedConfigurations).includes(item.queueItemId), JSON.stringify(state.configCommandNames).includes(operationId), JSON.stringify(state.reauthorizedCommandNames).includes(operationId)]; };
+      expect(saved("removed-n")).toEqual([true, true, false]);
+      expect((await sendsTo(current, "remove-queue", "remove-suspended", await queuePins(current, "removed-n"))).status).toBe("applied"); expect(saved("removed-n")).toEqual([false, false, false]);
+      const payload = await reauthorizeQueuedItem(current, "refused-n", "refused-again"); expect(saved("refused-again")).toEqual([true, false, true]);
+      expect((await admitQueuedItem(current, "refused-again", payload)).status).toBe("rejected"); expect(saved("refused-again")).toEqual([false, false, false]);
+      expect((await current.queue()).items.map((item) => [item.operationId, item.state])).toEqual([["removed-n", "removed"], ["refused-n", "removed"], ["refused-again", "rejected"]]);
+      // Nothing fences the queue: a message runs at once.
+      const next = await message(current, "after", "Say ok"); expect(next.status).toBe("admitted"); await idle(current);
+    } finally { release(); await current.dispose("test"); }
+  });
+});
+
+test("review r7: removing a queued change that waits on its card withdraws the card, and an answer after a card's deadline ends its queued change", async () => {
+  let clock = Date.now(); const { host, provider } = await fixture([okReply], true, false, () => clock); const release = holdTurns(provider);
+  try {
+    const steps = flow550Steps(host); await message(host, "busy", "Say ok");
+    for (const id of ["first", "second"]) expect((await steps.config(id, { routing: routingOn, busyPolicy: "queue-at-idle" }, "confirm")).status).toBe("queued");
+    release(); await idle(host);
+    const lease = (await host.inspect()).controller!;
+    // A renewal that names a new generation suspends both; each is reauthorized, and the first asks again.
+    expect((await host.applyController({ receiptId: "next", sessionVersion: (await host.inspect()).version + 1, lease: { ...lease, controllerLeaseId: "next", version: 2, expiresAt: new Date(clock + 3_600_000).toISOString() } }, { actorId: "human", commandId: "next", commandDigest: digest })).ok).toBe(true);
+    const held = { controllerLeaseId: "next", expectedControllerVersion: 2 };
+    const again = async (from: string, to: string) => { const current = await host.inspect(); const body = { expectedSessionVersion: current.version, controller: held, ...await queuePins(host, from), originalOperationId: from, expectedConfigVersion: 1, association: literal.association }; expect((await sendsTo(host, "reauthorize-queue", to, body)).status).toBe("applied"); return canonicalDigest(body); };
+    const admit = async (id: string, payload: string) => { const current = await host.inspect(); return host.admitQueued(id, payload, { actorId: "human", commandId: `deliver-${id}`, commandDigest: digest, expectedSessionVersion: current.version, controller: held, expectedConfigVersion: 1, expiresAt: new Date(clock + 5000).toISOString() }); };
+    const asks = async (from: string, to: string) => { const asked = await admit(to, await again(from, to)); expect(asked.status).toBe("confirmation-required"); if (!("confirmation" in asked) || asked.confirmation === null) throw new Error("missing card"); return asked.confirmation; };
+    const allow = async (operationId: string, card: Control["CommandConfirmationRequest"]) => sendsTo(host, "confirm-command", operationId, { controller: held, confirmationId: card.confirmationId, operationDigest: card.operationDigest, policyDigest: digest, decision: "allow-once" });
+    const asked = await asks("first", "first-again");
+    expect((await sendsTo(host, "remove-queue", "remove-asked", { controller: held, ...await queuePins(host, "first-again") })).status).toBe("applied");
+    const late = await allow("late-allow", asked);
+    expect([late.status, provenRefusal(late)]).toEqual(["rejected", "stale-version"]); expect((await host.inspect()).config.configVersion).toBe(1);
+    const events = (await host.events()).events; expect(events.some((event) => event.kind === "config-receipt" && event.receipt.operationId === "first-again" && event.receipt.status === "rejected")).toBe(true);
+    const second = await asks("second", "second-again"); clock = Date.parse(second.expiresAt);
+    const expired = await allow("expired-allow", second); expect([expired.status, provenRefusal(expired)]).toEqual(["rejected", "stale-version"]);
+    expect((await host.queue()).items.find((item) => item.operationId === "second-again")?.state).toBe("rejected"); expect((await host.inspect()).config.configVersion).toBe(1);
+  } finally { release(); await host.dispose("test"); }
+});
+
+test("review r7 (M7-HOST-18): every level a configuration can carry is one the reasoning command accepts, so applyConfig's own check of it never refuses", () => {
+  for (const level of ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const) expect([level, executeReasoningCommand(level === "none" ? "off" : level, { current: "low", commit: () => {} }).ok]).toEqual([level, true]);
+});
