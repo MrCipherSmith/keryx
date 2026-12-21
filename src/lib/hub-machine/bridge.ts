@@ -38,6 +38,8 @@ const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): b
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
 /** A refused answer to a card applied nothing, whatever the reason. One that ended its card comes back as the refusal of the card's own operation instead. */
 const refusedAnswer = (command: SessionCommand, receipt: SessionHostReceipt): boolean => command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation' && receipt.status !== 'applied';
+/** The run a stored session command is for, if it is one of a run. */
+const targetRun = (envelope: string | null): string | null => { const target = envelope === null ? undefined : (JSON.parse(envelope) as { payload?: { target?: { scope?: string; runId?: string } } }).payload?.target; return target?.scope === 'run' ? target.runId ?? null : null; };
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
@@ -1463,7 +1465,8 @@ export class MachineBridge {
         if (unresolved.length >= 1000 || claims.length >= 1000)
             value.truncated = true;
         for (const row of unresolved) {
-            const item = { commandId: row.id, runId: row.run, checkoutId: row.checkout, phase: row.phase === 'received' ? 'received' as const : 'unknown' as const };
+            // The row of a workspace command names no run; the envelope it came in does, and that says which recovery steps settle it.
+            const item = { commandId: row.id, runId: row.run ?? targetRun(row.envelope), checkoutId: row.checkout, phase: row.phase === 'received' ? 'received' as const : 'unknown' as const };
             if (!fits(item, value.unresolved.length, 1000))
                 break;
             value.unresolved.push(item);
@@ -1583,13 +1586,17 @@ export class MachineBridge {
     }
     /**
      * A run whose start marker another daemon of this installation recorded, held by no run of this daemon: nothing here can prove
-     * its ownership. A claim that never reached its start marker stays redeliverable and is not one of these.
+     * its ownership. A claim that never reached its start marker stays redeliverable and is not one of these, nor is a workspace command
+     * that was still asking its card when that daemon went: its question was applied, and the run reported nothing.
      */
     private inheritedLaunch(remote: RemoteRun): boolean {
         if (this.runs.has(remote.runId))
             return false;
-        const launch = this.ledger!.launchCommand(this.options.enrollment.hubId, remote.runId, remote.commandDigest);
-        return launch !== null && launch.daemon !== this.daemonId && (launch.phase === 'unknown' || launch.phase === 'applied');
+        const hubId = this.options.enrollment.hubId, ledger = this.ledger!, launch = ledger.launchCommand(hubId, remote.runId, remote.commandDigest);
+        if (launch === null || launch.daemon === this.daemonId || (launch.phase !== 'unknown' && launch.phase !== 'applied'))
+            return false;
+        const asking = launch.phase === 'applied' && ledger.commandRecord(hubId, launch.id)?.run === null && !ledger.cursors().some(cursor => cursor.stream === `run:${remote.runId}`);
+        return !asking;
     }
     /** Hub resolve-run needs the run unknown. The recovering daemon re-states only the native identity this ledger already published; it never invents one. */
     private async publishUnknown(remote: RemoteRun): Promise<void> {

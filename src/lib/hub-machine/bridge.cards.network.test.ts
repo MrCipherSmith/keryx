@@ -117,3 +117,9 @@ for(const cause of ['takeover','a changed configuration'] as const)for(const kin
  // The plan stays on where its card was: a turn runs all the same.
  await runsNext(m,s,holder);
 });
+
+test('a card that is open while serve restarts does not make its run unknown: nothing began',async()=>{
+ const {m,s,lease}=await session();const id=await operationId(await settled(()=>s.invoke(lease,'risk',{},{association})));await reads(s,id,'confirmation-required');await free(s);
+ await m.bridge.stop();const {bridge}=await m.restartBridge();await wait(async()=>bridge.connected,v=>v);await Bun.sleep(300);
+ expect(await runStates()).not.toContain('unknown');expect((await s.operation<Shown>(id)).status).not.toBe('unknown');
+});

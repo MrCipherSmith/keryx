@@ -1,12 +1,13 @@
 import { canonicalDigest, parseMachineFrame, runCommandDigest, sessionCommandDigest, validateControl, type Control } from "../../remote-control/protocol";
 import { fail } from "../domain";
+import { commandRunId } from "./guards";
 import type { SessionHold } from "../../remote-control/session-hold";
 import type { RemoteRepository } from "./storage";
 import type { MachineRecord, OperationRecord, RunRow, SessionRow, StoredCommand } from "./model";
 export type ReleasedControllerRow = { receipt: Control["ControllerReceipt"]; commandId: string; operationId: string; source?: "human-command" } | { source:"local-cessation"; receipt:Control["ControllerReceipt"]; eventSeq:number; closedEventSeq:number; epoch:number; ledgerId:string; receivedAt:string };
 /** D15: terminal history is retained; physical cessation never relabels a run lost. */
 function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
-  const launches=new Set<string>();
+  const launches=new Set<string>(),lost=new Set<string>();
   for(const run of repo.sessionValues<RunRow>("remote_run",row.record.sessionId)){
     if(!["succeeded","failed","cancelled","rejected","lost"].includes(run.state)||run.incident||!run.terminalAt||run.machineId!==row.record.machineId||run.projectId!==row.record.projectId||run.checkoutId!==row.record.checkoutId||run.sessionId!==row.record.sessionId)return false;
     const command=repo.get<StoredCommand>("remote_command",run.commandId);if(!command||command.projectId!==run.projectId||command.machineId!==run.machineId)return false;
@@ -25,11 +26,13 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
       if(!event){if(run.state!=="rejected"||!explicitNonadmission)return false;}
       else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!neverStarted)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
     }
-    launches.add(run.commandId);
+    launches.add(run.commandId);if(run.state==="lost")lost.add(run.runId);
   }
   for(const command of repo.sessionValues<StoredCommand>("remote_command",row.record.sessionId)){
     // A cancel or denial that expired before it left Hub reached nobody.
     if(["applied","not-applied","rejected"].includes(command.status)||command.status==="expired-unconfirmed"&&command.deliveredAt===undefined)continue;
+    // Every process of a lost run is confirmed gone, so none of its commands can still act, whatever became of it.
+    if(lost.has(commandRunId(command.envelope)??""))continue;
     if(command.status!=="admitted"||!launches.has(command.envelope.commandId))return false;
   }
   return true;

@@ -348,14 +348,18 @@ const sentOf=async(kind:string)=>(await h.hubCommands() as unknown as Command[])
 const phaseOf=(m:Machine,id:string)=>h.sqlite(h.ledgerFile(m.state),db=>db.query<{phase:string},[string]>('SELECT phase FROM machine_commands WHERE id=?').get(id)?.phase);
 
 /** The runbook's steps after a serve crash, for one run; they give back its capacity, its checkout and the session's slot. */
-async function recovers(m:Machine,s:Session,bridge:Machine['bridge'],runId:string){
- const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
+async function recovers(m:Machine,s:Session,bridge:Machine['bridge'],runId:string,open:readonly string[]){
+ const owner=await h.owner(m.state,bridge);const seen=await owner.ask({v:1,requestId:'look',hubId:m.state.hubId,operation:'inspect'});if(!seen.ok||seen.value.kind!=='inspection')throw new Error('inspection');expect(seen.value.unresolved.map(u=>({commandId:u.commandId,runId:u.runId}))).toEqual(open.map(commandId=>({commandId,runId})));
+ const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
  const {reconciliationId,expectedRunVersion}=confirmed.value;await success(await h.post(`/hub/v2/machines/${m.state.machine.machineId}/resolve-run`,{runId,expectedRunVersion,localReconciliationId:reconciliationId,decision:'lost',reason:'The crashed daemon is gone'}));
  expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId,reconciliationId}})).toMatchObject({ok:true,value:{capacityReleased:true}});
  expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);expect(await runStates()).toEqual(['lost']);
  // Nothing of the run is left open on the machine, and Hub has no question about it.
  const ledger=h.ledger(m.state);try{expect(ledger.unresolved()).toEqual([]);}finally{ledger.close();}
  const i=inner({bridge}),receive=i.receive.bind(i),asked:string[]=[];i.receive=async f=>{if(f.payload.commandId!==undefined)asked.push(f.payload.commandId);return receive(f);};away({bridge});await back({bridge});await Bun.sleep(200);expect(asked).toEqual([]);expect(bridge.connected).toBe(true);
+ // Once the control lease ran out, Hub would accept a local release: what the run left unanswered is over with it.
+ const db=new Database(`${h.hub().dataDir}/hub.sqlite`);try{db.query("UPDATE remote_session SET body=json_set(body,'$.record.controller.expiresAt',?) WHERE id=?").run(new Date(0).toISOString(),s.sessionId);}finally{db.close();}
+ const own=m.state.machine,hold=await fetch(`${h.hub().origin}/hub/v2/machines/${own.machineId}/sessions/${s.sessionId}/hold`,{headers:{Authorization:`Bearer ${own.secret}`}});expect(await hold.json()).toEqual({commandId:null,localRelease:'accepted'});
 }
 let begun=false,finish=()=>{};
 const slow:NativeCommandContribution={...risk,async execute(){begun=true;await new Promise<void>(resolve=>{finish=resolve;});return {actual:true};}};
@@ -369,7 +373,7 @@ for(const [what,when] of [['start-turn','before it began'],['risk','before it be
   expect(await phaseOf(m,id)).toBe(running?'applied':starting?'starting':'received');expect(await h.poolRows(m.state)).toBe(1);
   const bridge=await dies(m,id,()=>{hold?.end();stop();finish();});
   expect(await runStates()).toEqual(['unknown']);expect(await held(s)).toBe(!running);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
-  await recovers(m,s,bridge,runId);expect(m.provider.requests).toHaveLength(0);expect(executed).toBe(0);
+  await recovers(m,s,bridge,runId,running?[]:[id]);expect(m.provider.requests).toHaveLength(0);expect(executed).toBe(0);
  },30_000);
 
 for(const when of ['before it began','while it was applied'] as const)
@@ -382,7 +386,7 @@ for(const when of ['before it began','while it was applied'] as const)
   const bridge=await dies(m,id,()=>{hold?.end();stop();open();});
   // One that never began is refused, and that says nothing about the run it names.
   if(!applying)expect((await command(id)).status).toBe('rejected');expect(await h.poolRows(m.state)).toBe(1);expect(await runStates()).toEqual(['unknown']);
-  await recovers(m,s,bridge,runId!);expect(await phaseOf(m,id)).toBe(applying?'lost':'rejected');
+  await recovers(m,s,bridge,runId!,applying?[id]:[]);expect(await phaseOf(m,id)).toBe(applying?'lost':'rejected');
  },30_000);
 
 test('the refusal of a command that never arrived waits behind the events before it, so Hub accepts it on the same connection',async()=>{
