@@ -70,7 +70,9 @@ test("a late mutation does not close a newly opened form", async () => {
   await React.act(async () => root.render(<Panel key="pending" cwd="/project" card={detailCard} version={1} linked={[]} onWorkOn={() => {}} onChanged={() => {}} />));
   await React.act(async () => button("Actions")?.click());
   await React.act(async () => button("Freeze criteria…")?.click());
-  await React.act(async () => button("Freeze criteria")?.click());
+  // The primary step outside the menu carries the same words now: confirm inside the dialog, not on the first match.
+  const confirm = Array.from(host.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')).find((el) => el.textContent?.trim() === "Freeze criteria");
+  await React.act(async () => confirm?.click());
   expect(calls.some(c => c.command === "flows_action" && (c.args?.action as { type: string }).type === "freeze")).toBe(true);
   await React.act(async () => button("Cancel")?.click());
   await React.act(async () => button("Actions")?.click());
