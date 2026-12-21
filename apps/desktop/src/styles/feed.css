@@ -2,21 +2,7 @@
    Colours come from the theme's roles, so every palette and light/dark gets them. */
 
 /* ---- syntax highlighting (highlight.js classes) ----
-   A palette of its own: the theme roles are too close to the code text on the muted palettes. */
-:root {
-  --syn-keyword: #a626a4; --syn-string: #3f8f3d; --syn-number: #a25e00; --syn-title: #2f62d8;
-  --syn-type: #b07400; --syn-attr: #c4372d; --syn-comment: #8a8f98; --syn-meta: #5c6370;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --syn-keyword: #c792ea; --syn-string: #a5d38a; --syn-number: #f5a971; --syn-title: #82aaff;
-    --syn-type: #ffcb6b; --syn-attr: #f07f87; --syn-comment: #7f8896; --syn-meta: #a0a8b4;
-  }
-}
-:root[data-theme="dark"] {
-  --syn-keyword: #c792ea; --syn-string: #a5d38a; --syn-number: #f5a971; --syn-title: #82aaff;
-  --syn-type: #ffcb6b; --syn-attr: #f07f87; --syn-comment: #7f8896; --syn-meta: #a0a8b4;
-}
+   A palette of its own (the --syn-* tokens in tokens.css): the theme roles are too close to the code text on the muted palettes. */
 .hljs-comment, .hljs-quote { color: var(--syn-comment); font-style: italic; }
 .hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-literal { color: var(--syn-keyword); }
 .hljs-string, .hljs-regexp, .hljs-symbol, .hljs-template-tag, .hljs-addition { color: var(--syn-string); }

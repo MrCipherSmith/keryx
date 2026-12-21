@@ -42,7 +42,9 @@ describe("palette pref", () => {
     const css = readFileSync(new URL("../styles/themes.css", import.meta.url), "utf8");
     const tokens = readFileSync(new URL("../styles/tokens.css", import.meta.url), "utf8");
     const darkBlock = tokens.split(':root[data-theme="dark"] {')[1]!.split("}")[0]!;
-    const roles = [...darkBlock.matchAll(/(--[\w-]+):/g)].map((m) => m[1]!);
+    // Shared tokens (scrim, paper, terminal and syntax colours, blame width, the small shadows) are not themed per palette.
+    const SHARED = /^--(?:term-|syn-|bg-scrim$|bg-paper$|blame-w$|shadow-(?:sm|card|menu)$)/;
+    const roles = [...darkBlock.matchAll(/(--[\w-]+):/g)].map((m) => m[1]!).filter((r) => !SHARED.test(r));
     expect(roles.length).toBeGreaterThan(30);
     expect(PALETTES.filter((p) => p.group === "light").length).toBeGreaterThan(2);
     for (const p of PALETTES) {
