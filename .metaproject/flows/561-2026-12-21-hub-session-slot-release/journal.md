@@ -31,3 +31,4 @@
 - 2026-12-21T13:59:18.228Z - task-done: T6: Unknown run ends on an exact refusal
 - 2026-12-21T13:59:18.553Z - task-done: T7: release-expired-idle refuses when the Hub would not accept it
 - 2026-12-21T13:59:18.870Z - task-done: T8: Recovery documentation
+- 2026-12-21T14:55:54.656Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1696 (warning: PR is not a draft)
