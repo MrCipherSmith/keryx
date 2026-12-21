@@ -426,8 +426,10 @@ async function runTelegram(args: string[], deps: AssistantCommandDeps): Promise<
     }
     const dir = dirOf(rest);
     const saved = saveAssistantBotToken(token, dir);
-    if (saved.ok) console.log("Bot token saved (owner-only file). It is not shown again.");
-    else fail(saved.reason);
+    if (saved.ok) {
+      console.log("Bot token saved (owner-only file). It is not shown again.");
+      if (saved.warning !== undefined) console.log(saved.warning);
+    } else fail(saved.reason);
     return;
   }
   if (sub === "set-chat") {

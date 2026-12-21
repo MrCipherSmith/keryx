@@ -84,7 +84,7 @@ import { isAllowedPress, telegramFromConfig, type AssistantTelegramConfig } from
 import { chatListening, type IncomingMeta, queueIncoming } from "./chat-mailbox";
 import { projectOfThread } from "./project-topics";
 import { sessionOfThread } from "./session-topics";
-import { ServiceTopics } from "../remote/service-topics";
+import { hubOwnsTopic } from "../remote/hub-topics";
 import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
@@ -674,18 +674,10 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   /**
    * An allowed user wrote somewhere the assistant does not read (General, a topic it does not know, a closed one):
    * a short hint says where to write, at most once per thread every `HINT_EVERY_MS`. Topics of the serve-side hub
-   * (`service-topics.json`) are that hub's, and are left alone.
+   * (its sessions' and its service topics) are that hub's, and are left alone.
    */
   const hintWhereToWrite = async (message: BotMessage, telegram: AssistantTelegramConfig, threadId: number | undefined): Promise<void> => {
-    if (threadId !== undefined) {
-      try {
-        const hub = new ServiceTopics(deps.dir === undefined ? {} : { dir: deps.dir });
-        hub.load();
-        if (hub.owns(telegram.chatId, threadId)) return;
-      } catch {
-        // Unreadable: no hub topic is known.
-      }
-    }
+    if (threadId !== undefined && hubOwnsTopic(deps.dir, telegram.chatId, threadId)) return;
     const key = String(threadId ?? "");
     const last = hinted.get(key);
     if (last !== undefined && now() - last < HINT_EVERY_MS) return;

@@ -1,4 +1,5 @@
 // Disabled until activation, rollback and compatible clients are implemented.
+import { checkDistinctBot } from "./bot-identity";
 import { createHttpBotApi } from "./bot-api-http";
 import { DEFAULT_APPROVAL_WAIT_MS, DEFAULT_ORPHAN_MS, DEFAULT_REMOTE_PERMISSION_MODE, DEFAULT_RUN_TIMEOUT_MS, REMOTE_CONFIG_SCHEMA_VERSION, type RemoteConfig } from "./config";
 import { loadChannelRecord, migrateLegacyChannelRecord, type ChannelBotIdentity } from "./channel-record";
@@ -78,6 +79,9 @@ export class ChannelControl {
       this.pending = { id: opened.operationId, revision };
       const token = consumeChannelToken(doc.stagingId, this.options.dir);
       if (!token.ok) { this.clear(opened.operationId); return fail(422, "invalid-staging", token.reason); }
+      // Before the pairing polls: one bot, one role on this machine.
+      const distinct = checkDistinctBot("hub", token.value, this.options.dir);
+      if (!distinct.ok) { this.clear(opened.operationId); return fail(422, "bot-in-use", distinct.reason); }
       const api = this.options.openCandidate?.(token.value) ?? createHttpBotApi({ token: token.value });
       const prepared = await Pairing.prepare({ api, ...this.options.pairing, requireConfirmation: true });
       const stillOwned = this.fence.check(opened.operationId, revision);

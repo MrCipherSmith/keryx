@@ -251,6 +251,14 @@ describe("closeGoneTopics", () => {
     expect(api.sent.at(-1)?.text).toContain("The assistant does not read this topic");
     expect(api.sent.at(-1)?.messageThreadId).toBe(thread);
   });
+
+  test("a message in a topic of the remote hub's session gets no hint", async () => {
+    const topic = await api.createForumTopic({ chatId: TELEGRAM.chatId, name: "keryx-1234" });
+    mkdirSync(path.join(dir, "remote"), { recursive: true });
+    writeFileSync(path.join(dir, "remote", "sessions.json"), JSON.stringify({ version: 2, records: [{ name: "keryx-1234", chatId: TELEGRAM.chatId, threadId: topic.message_thread_id }] }));
+    await handler().handle([api.pushMessage({ fromId: OWNER_ID, text: "run the tests", threadId: topic.message_thread_id })]);
+    expect(api.sent).toHaveLength(0);
+  });
 });
 
 describe("repositoryRoot", () => {

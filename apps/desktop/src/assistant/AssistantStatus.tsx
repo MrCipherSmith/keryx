@@ -21,6 +21,7 @@ function telegramLine(telegram: AssistantTelegramView): { label: string; error?:
   if (telegram === "not-configured") return { label: "Not configured" };
   if (telegram === "configured") return { label: "Configured" };
   if (!telegram.lastError) return { label: "Configured" };
+  if (telegram.lastError.kind === "same-bot") return { label: "Off: the remote hub uses this bot", error: telegram.lastError };
   // `config-invalid` is the CLI's kind for a configuration that cannot be used; every other kind is a failed delivery.
   return { label: telegram.lastError.kind === "config-invalid" ? "Configuration invalid" : "Last delivery failed", error: telegram.lastError };
 }

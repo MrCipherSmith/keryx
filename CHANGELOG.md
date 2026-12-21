@@ -18,6 +18,11 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - `keryx assistant autostart on|off|status`: the system (launchd on macOS, systemd on Linux) starts the assistant at login and again after a failure. The background assistant now writes a log, `assistant/assistant.log` in the keryx data folder; before, what it reported was lost.
 - `keryx assistant status` and the Status panel show the assistant chat the background process hosts: its state, restarts and how many apps have it open (behind `KERYX_ASSISTANT_SERVICE=1`).
 
+### Changed
+
+- One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
+- The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same. It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
+
 ### Fixed
 
 - Assistant service (behind `KERYX_ASSISTANT_SERVICE=1`), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.

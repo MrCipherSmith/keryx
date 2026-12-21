@@ -28,7 +28,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { isLoopbackAddress } from "../lib/serve-config";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
-import { parseRemoteConfig } from "./config";
+import { checkDistinctBot, recordBotIdentity } from "./bot-identity";
+import { loadBotToken, parseRemoteConfig } from "./config";
 import { createHttpBotApi } from "./bot-api-http";
 import { commitChannelRecord, disconnectChannelRecord, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
 import { RemoteHub } from "./hub";
@@ -200,6 +201,20 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       surface.detach("Telegram is not connected on this machine; connect it from the shell with /channels");
       return { ok: false, reason: hubReason, notConnected: true };
     }
+    // One bot, one role: when the assistant on this machine uses this bot, polling it here would silence both.
+    const legacyToken = committed.value === null ? loadBotToken(options.dir) : undefined;
+    const token = committed.value?.state === "connected" ? committed.value.token : legacyToken?.ok === true ? legacyToken.value : undefined;
+    if (token !== undefined) {
+      const distinct = checkDistinctBot("hub", token, options.dir);
+      if (!distinct.ok) {
+        notice(`remote control is off: ${distinct.reason}`);
+        hubReason = distinct.reason;
+        surface.detach(distinct.reason);
+        return { ok: false, reason: distinct.reason };
+      }
+      if (distinct.warning !== undefined) notice(distinct.warning);
+      recordBotIdentity("hub", token, options.dir);
+    }
     let started = false;
     let conflictWhileStarting: string | undefined;
     // Read by the poller callback below before it is assigned, so it cannot be a const.
@@ -338,6 +353,9 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         return { ok: true, body: { ...result, hubWasRunning: true, revision: removed.value.revision } };
       }),
       activateCandidate: (candidate) => exclusive(async () => {
+        // Again, not only when the pairing began: the assistant may have been given this bot meanwhile.
+        const distinct = checkDistinctBot("hub", candidate.token, options.dir);
+        if (!distinct.ok) return distinct;
         const running = hub;
         if (running !== undefined) {
           const current = loadChannelRecord(options.dir);
@@ -386,6 +404,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
               hub = staged;
               hubReason = undefined;
               surface.attach(staged);
+              recordBotIdentity("hub", candidate.token, options.dir);
               return { ok: true, revision: committedRevision };
             } catch {
               await staged.stop().catch(() => undefined);
@@ -471,6 +490,7 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
           hub = staged;
           hubReason = undefined;
           surface.attach(staged);
+          recordBotIdentity("hub", candidate.token, options.dir);
           return { ok: true, revision: committed.value.revision };
         } catch {
           await staged.stop().catch(() => undefined);

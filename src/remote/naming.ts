@@ -38,6 +38,15 @@ export function checkName(raw: string): NameCheck {
   return { ok: true, name };
 }
 
+/** `checkName` for a service topic of the hub. The assistant's topic is named `<host> assistant`: that form is its own. */
+export function checkServiceTopicName(raw: string): NameCheck {
+  const checked = checkName(raw);
+  if (checked.ok && nameKey(checked.name).endsWith(" assistant")) {
+    return { ok: false, reason: 'names ending in " assistant" are the assistant\'s' };
+  }
+  return checked;
+}
+
 function projectSlug(project: string): string {
   const base = path.basename(project.replace(/[\\/]+$/, "")) || project;
   const slug = base

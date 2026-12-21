@@ -196,6 +196,13 @@ test("an invalid configuration reads Configuration invalid, not a delivery failu
   expect(text).not.toContain("Last delivery failed");
 });
 
+test("a bot the remote hub uses reads as off, not as a failed delivery", async () => {
+  await mount(async () => ({ ...status, telegram: { lastError: { kind: "same-bot", host: "api.telegram.org" } } }));
+  const text = host.textContent ?? "";
+  expect(text).toContain("Off: the remote hub uses this bot");
+  expect(text).not.toContain("Last delivery failed");
+});
+
 test("a running assistant whose pid is unknown shows Running without a pid", async () => {
   await mount(async () => ({ ...status, pid: null }));
   const text = host.textContent ?? "";
