@@ -280,6 +280,12 @@ input, select, textarea { font: inherit; color: var(--fg); }
   font: 11px/1.45 var(--mono); background: var(--code-bg); border-radius: var(--r-sm);
 }
 .toast-actions { display: flex; margin: -4px -4px 0 0; }
+.toast-action {
+  margin-top: var(--sp-2); padding: 2px var(--sp-2); font: inherit; font-weight: 600; cursor: pointer;
+  color: var(--accent); background: transparent; border: 1px solid var(--border); border-radius: var(--r-sm);
+}
+.toast-action:hover { background: var(--bg-hover); }
+.toast-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* ---- update banner (bottom-left, so it never covers the toasts) ---- */
 .update-banner { position: fixed; left: var(--sp-4); bottom: var(--sp-4); z-index: 60; width: min(380px, calc(100vw - 32px)); }
