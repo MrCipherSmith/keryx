@@ -48,6 +48,8 @@ import path from "node:path";
 import { readConfigFile } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BinaryPin, FilePin } from "./granted-binary";
+// Runtime import of a pure helper; gate.ts imports this module for types only, so there is no cycle at load.
+import { gateArgumentPaths } from "./gate";
 import { type DigestConfig, digestConfigProblems, normalizeDigestConfig } from "./digest-config";
 import { type ReviewConfig, normalizeReviewConfig, reviewConfigProblems } from "./review-config";
 import { grantedToolProblems } from "./granted-tools";
@@ -586,8 +588,8 @@ export function gateProblems(value: unknown): string[] {
       for (const [index, pin] of Object.entries(raw.argPins as Record<string, unknown>)) {
         const i = Number(index);
         const arg = Array.isArray(argv) ? argv[i] : undefined;
-        if (!/^[1-9][0-9]*$/.test(index) || typeof arg !== "string" || !path.isAbsolute(arg)) {
-          problems.push(`action.gate.argPins.${index}: must name an argument (1 or more) that is an absolute path`);
+        if (!/^[1-9][0-9]*$/.test(index) || typeof arg !== "string" || !gateArgumentPaths(arg).some((p) => path.isAbsolute(p))) {
+          problems.push(`action.gate.argPins.${index}: must name an argument (1 or more) that is, or hands over (--flag=/path, -f/path), an absolute path`);
         } else if (!filePinOk(pin)) {
           problems.push(`action.gate.argPins.${index}: must be {realpath (absolute), sha256 (hex), ino?, mtimeMs?}`);
         }

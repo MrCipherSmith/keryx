@@ -1,5 +1,5 @@
 import type { FlowCard } from "../platform/commands";
-import { flowNeed } from "../flows/needsYouFlows";
+import { flowNeed, type FlowNeed } from "../flows/needsYouFlows";
 import { reviewNeedsViewer, type ReviewSummary } from "../../../../src/review/review-entity";
 
 /** The view a clause leads to. */
@@ -21,6 +21,11 @@ export interface WaitClause {
   target: WaitTarget;
   count: number;
   text: string;
+}
+
+/** The Flows filter a clause opens: its flows only ("" for a clause that is not about flows). */
+export function flowNeedOfClause(clause: Pick<WaitClause, "id">): FlowNeed | "" {
+  return clause.id === "flows-blocked" ? "blocked" : clause.id === "flows-next" ? "next" : "";
 }
 
 const plural = (count: number, one: string, many: string) => (count === 1 ? one : many);

@@ -12,7 +12,7 @@
 //                `failOn` pattern → one FULL model run (no item list), at most once
 //                per `fallbackIntervalMinutes` per schedule;
 //   unreachable  a failing exit whose output reads like a network or credential
-//                failure (401/403, ECONNREFUSED, ENOTFOUND, ETIMEDOUT, …) → recorded,
+//                failure (HTTP 401/403, ECONNREFUSED, ENOTFOUND, ETIMEDOUT, …) → recorded,
 //                nothing started. A full run would hit the same wall, so it is never
 //                worth the spend.
 //
@@ -53,11 +53,18 @@ const HANDLED_PREFIX = /^handled:\s*/i;
 /**
  * Network or credential failures. Matched only on a FAILING exit: a gate that
  * prints "403" among its items and exits 0 has simply found work.
+ *
+ * A 401/403 counts only in an HTTP context ("HTTP 401", "HTTP/1.1 403", "status 403",
+ * "401 Unauthorized", "Forbidden (403)", curl's "returned error: 403"). A bare number,
+ * or the word forbidden/unauthorized alone, is also how a broken script fails ("line 403:
+ * syntax error", "exit 401"); that must fall back like any failure, not start nothing.
  */
 const UNREACHABLE_PATTERNS: readonly RegExp[] = [
-  /\b(?:HTTP\s*)?40[13]\b/i,
-  /\bunauthori[sz]ed\b/i,
-  /\bforbidden\b/i,
+  /\bHTTP(?:\/\d(?:\.\d)?)?[\s:]*40[13]\b/i,
+  /\b(?:status|response)(?:\s+code)?[\s:=]*40[13]\b/i,
+  /\b40[13]\s+(?:unauthori[sz]ed|forbidden)\b/i,
+  /\b(?:unauthori[sz]ed|forbidden)\s*[(:]\s*40[13]\b/i,
+  /\breturned error:?\s*40[13]\b/i,
   /\bbad credentials\b/i,
   /\bauthentication (?:failed|required)\b/i,
   /\bE(?:CONNREFUSED|CONNRESET|NOTFOUND|TIMEDOUT|AI_AGAIN|HOSTUNREACH|NETUNREACH)\b/,

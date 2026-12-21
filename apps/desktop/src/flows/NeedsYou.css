@@ -4,7 +4,7 @@
   background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--r-lg);
 }
 .needs-you h2 { margin: 0 0 var(--sp-1); font-size: var(--fs-md); font-weight: 600; }
-.needs-you ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.needs-you ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: min(30vh, 12rem); overflow-y: auto; }
 .needs-you-row {
   display: flex; align-items: baseline; gap: var(--sp-2); width: 100%; padding: var(--sp-1) var(--sp-2);
   border: 0; border-radius: var(--r-md); background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: default;
