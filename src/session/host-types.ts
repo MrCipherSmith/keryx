@@ -176,7 +176,8 @@ export interface SessionHostPort {
   /** Local-only native identity for owner inspection; never serialized to Hub. */
   nativeSessionId(): string;
   /** Closes an exact expired idle owner only after actual owned runtime cessation, then releases its lapsed controller. Expiry selects the target; it never proves a stop. */
-  recoverExpiredIdle(target: LocalOwnerRecoveryTarget): Promise<LocalOwnerRecoveryResult>;
+  /** `refusal` is asked last, when every local condition holds and nothing has been stopped yet: a code refuses the release with no effect. */
+  recoverExpiredIdle(target: LocalOwnerRecoveryTarget, refusal?: () => Promise<string | undefined>): Promise<LocalOwnerRecoveryResult>;
   /** True while this host restored a human-resolved lost crash and nothing but a controller change applied since: only an explicit resume makes it idle. */
   resumableAfterLost(): boolean;
 }

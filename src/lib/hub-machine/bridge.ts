@@ -1416,11 +1416,26 @@ export class MachineBridge {
         return { ok: true, value };
     }
     /** Hub's word on what it still holds of a session (controller-recovery.ts sessionHold). Unreadable throws, an older Hub included. */
-    private async sessionHold(sessionId: string): Promise<{ commandId: string | null; localRelease: 'accepted' | 'session-busy' | 'recovery-required' }> {
+    private async sessionHold(sessionId: string): Promise<{ commandId: string | null; localRelease: 'accepted' | 'session-busy' | 'controller-live' | 'recovery-required' }> {
         const value: unknown = await this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`);
-        if (typeof value !== 'object' || value === null || !('commandId' in value) || !('localRelease' in value) || (value.commandId !== null && typeof value.commandId !== 'string') || (value.localRelease !== 'accepted' && value.localRelease !== 'session-busy' && value.localRelease !== 'recovery-required'))
+        if (typeof value !== 'object' || value === null || !('commandId' in value) || !('localRelease' in value) || (value.commandId !== null && typeof value.commandId !== 'string')
+            || (value.localRelease !== 'accepted' && value.localRelease !== 'session-busy' && value.localRelease !== 'controller-live' && value.localRelease !== 'recovery-required'))
             throw new MachineError('invalid-frame');
         return { commandId: value.commandId, localRelease: value.localRelease };
+    }
+    /** Why Hub would refuse the events of a local release now, if it would. A Hub that cannot say refuses it too: those events could never be replayed. */
+    private async localReleaseRefusal(sessionId: string): Promise<string | undefined> {
+        if (!this.connection?.connected)
+            return 'machine-offline';
+        try {
+            const { localRelease } = await this.sessionHold(sessionId);
+            return localRelease === 'accepted' ? undefined : localRelease;
+        }
+        catch (cause) {
+            const { code } = machineFailure(cause, 'local-control-failed');
+            // A Hub from before this question has no such route.
+            return code === 'machine-http-405' ? 'hub-update-required' : code === 'machine-http-404' ? 'stale-reference' : code;
+        }
     }
     /** The commands answered without a known effect whose session Hub still holds for them: each needs settle-crashed-command. */
     private async heldUndecided(sessionId?: string): Promise<Array<{ commandId: string; runId: null; checkoutId: string; phase: 'unknown' }>> {
@@ -1800,9 +1815,11 @@ export class MachineBridge {
         catch (cause) {
             return settle(ownerRefusal(machineFailure(cause, 'lease-owner-mismatch').code), true);
         }
+        // Hub's refusal comes before the host stops anything, whatever its code says.
+        let hubRefusal: string | undefined;
         let result: Awaited<ReturnType<SessionHostPort['recoverExpiredIdle']>>;
         try {
-            result = await hosted.host.recoverExpiredIdle(target);
+            result = await hosted.host.recoverExpiredIdle(target, async () => hubRefusal = await this.localReleaseRefusal(target.sessionId));
         }
         catch (cause) {
             this.notice(cause);
@@ -1810,7 +1827,7 @@ export class MachineBridge {
         }
         // `recovery-required` means the host attempted its stop without proof: the claim stays unknown.
         if (!result.ok)
-            return settle(ownerRefusal(result.error.code), result.error.code !== 'recovery-required');
+            return settle(ownerRefusal(result.error.code), hubRefusal !== undefined || result.error.code !== 'recovery-required');
         return settle({ ok: true, value: { kind: 'released-expired-idle', ...result.value } }, true);
     }
     async stop(): Promise<void> { if (this.stopped)

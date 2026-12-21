@@ -1521,7 +1521,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }); return result; },
     admitQueued(operationId, payloadDigest, authority) { return serialized((releaseMutation) => admitQueued(operationId, payloadDigest, authority, releaseMutation)); },
     nativeSessionId: () => handle.summary.id,
-    recoverExpiredIdle(target) { return serialized(async () => {
+    recoverExpiredIdle(target, refusal) { return serialized(async () => {
       const refused = (code: string) => ({ ok: false as const, error: { code, message: code } });
       const controller = record.controller;
       // Every pin is checked before any effect, so each refusal below leaves the session exactly as it was.
@@ -1532,6 +1532,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if ((controller.state !== "held" && controller.state !== "expired") || Date.parse(controller.expiresAt) > now()) return refused("controller-live");
       if (record.state !== "idle" || record.activeRunId !== null || active !== undefined || selecting !== undefined || inspections.size > 0) return refused("session-not-idle");
       if (opened.lease.released || opened.lease.checkLost()) return refused("native-lease-lost");
+      const outside = await refusal?.();
+      if (outside !== undefined) return refused(outside);
       recovering = true;
       try {
         // Expiry only selects the target. The proof is the same as dispose(): actual owned runtime cessation, measured now, and settled work.

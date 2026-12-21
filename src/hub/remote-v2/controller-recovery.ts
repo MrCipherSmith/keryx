@@ -33,12 +33,13 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
 /**
  * What Hub still holds of a session, for its own machine: the command its slot waits for, and why Hub would refuse a local release of the
  * session now (the same conditions observeLocalCessation applies to its events). A machine that released it anyway could never replay those
- * events, and would stay offline.
+ * events, and would stay offline. `accepted` stays true: with the lease lapsed on Hub's own clock Hub takes no new change of the session.
  */
-export type SessionHold={commandId:string|null;localRelease:"accepted"|"session-busy"|"recovery-required"};
+export type SessionHold={commandId:string|null;localRelease:"accepted"|"session-busy"|"controller-live"|"recovery-required"};
 export function sessionHold(repo:RemoteRepository,row:SessionRow):SessionHold {
-  const commandId=row.pending?.commandId??row.pendingClosure?.commandId??null;
-  return {commandId,localRelease:commandId!==null||row.pendingController?"session-busy":knownTerminalCessation(repo,row)?"accepted":"recovery-required"};
+  const commandId=row.pending?.commandId??row.pendingClosure?.commandId??null,lease=row.record.controller;
+  const localRelease=commandId!==null||row.pendingController?"session-busy":lease&&Date.parse(lease.expiresAt)>Date.now()?"controller-live":knownTerminalCessation(repo,row)?"accepted":"recovery-required";
+  return {commandId,localRelease};
 }
 /** Accept only deescalation after the owning local process measured actual cessation. */
 export function observeLocalCessation(repo:RemoteRepository,row:SessionRow,m:MachineRecord,event:Extract<Control["SessionEvent"],{kind:"controller-changed"}>):void {
