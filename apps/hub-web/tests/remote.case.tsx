@@ -460,6 +460,20 @@ test("a rejected opening offers to create a new session and keeps the error code
   expect(machine).toBeVisible();
   await waitFor(() => expect(machine).toHaveFocus());
 });
+test("a session says which of the machine's reports the Hub could not record, and why", async () => {
+  navigate({ tab: "sessions", sessionId: "s" }, true);
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>
+    String(url).endsWith("/sessions/s/refused-events")
+      ? Response.json({ refusedEvents: [{ runId: "r", seq: 2, kind: "state", code: "stale-reference", message: "Run transition needs actual lifecycle evidence", at: "2026-01-01T00:00:00.000Z" }, { seq: 7, kind: "command-outcome", code: "invalid-arguments", message: "Command result violates selected schema", at: "2026-01-01T00:00:00.000Z" }] })
+      : original(url, init));
+  show();
+  const entry = await screen.findByText("command-outcome #7: invalid-arguments");
+  expect(entry.closest("li")).toHaveTextContent("Command result violates selected schema");
+  expect(entry.closest("li")!.querySelector("time")).toHaveAttribute("datetime", "2026-01-01T00:00:00.000Z");
+  expect(screen.getByText("run state #2: stale-reference")).toBeInTheDocument();
+  expect(entry.closest("details")!.parentElement).toHaveTextContent("The Hub could not record some of what the machine reported about this session");
+});
 test("a chosen Flow whose list is failing says so, offers a retry and keeps Create session disabled", async () => {
   const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
   vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) =>

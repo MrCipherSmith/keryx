@@ -36,6 +36,8 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 ### Fixed
 
 - The cost estimate for grok counts the reasoning tokens, which xAI reports outside the output count; before, it was too low.
+- Hub sessions: one event the Hub could not apply no longer stops its session and keeps the whole machine offline after a dropped connection. The Hub keeps the event, says on the session page what it could not record and why, and the machine goes on; a machine that is already stuck comes back once the Hub is updated.
+- Hub sessions: a refused answer to a confirmation card leaves the session usable, and `/new`, `/clear`, `/sessions resume`, closing the session or cancelling end a command that still waits for its answer, so its run no longer holds the machine's slot.
 - Hub sessions no longer stay busy after a refusal that changed nothing: the machine says why it refused, and the Hub frees the session for every kind of operation except a close and a resume. Update the machine's `keryx` as well: an older one does not send the cause, and there only a refused queue removal is freed.
 - Hub queue: an item whose start was refused is sent again when the cause passes, ends with its cause, or waits for you and says so. Editing a refused queued message sends it again.
 - A confirmation card that goes away without an answer (a new controller, a closed session, a changed mode, a refused answer, a failed disk write) ends the operation it asked about.
