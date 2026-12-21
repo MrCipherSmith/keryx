@@ -171,7 +171,7 @@ export function createMeteredRoutingProvider(options: MeteredRoutingProviderOpti
   let attemptNumber = 0;
   // Every request goes to `options.target`, so the inner provider is asked about that model.
   return withReasoningEffortSentOf(options.provider, {
-    describe: () => options.provider.describe(),
+    describe: () => options.provider.describe(options.target.modelId),
     async *stream(request: NormalizedRequest, streamOptions: StreamOptions): AsyncIterable<NormalizedEvent> {
       const signal = streamOptions.signal ?? request.signal;
       const selectedRequest = { ...request, providerId: options.target.providerId, modelId: options.target.modelId };

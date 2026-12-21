@@ -324,7 +324,7 @@ export function defaultMakeProvider(dispatch: TriggerDispatch, dir?: string): Pr
  */
 export function guardUsage(inner: ProviderPort, onMissing: () => void): ProviderPort {
   return withReasoningEffortSentOf(inner, {
-    describe: () => inner.describe(),
+    describe: (modelId) => inner.describe(modelId),
     stream: (request, opts) =>
       (async function* (): AsyncGenerator<NormalizedEvent> {
         let sawUsage = false;

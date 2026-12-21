@@ -250,7 +250,6 @@ describe("gateway models", () => {
     "context.window",
     "context.maxOutput",
     "cache.mode",
-    "cache.keyTransport",
     "cache.readRatio",
     "cache.writeRatio",
     "cache.rewriteReadRatio",
@@ -264,16 +263,20 @@ describe("gateway models", () => {
     "reasoning.wire",
     "reasoning.replay",
   ];
-  // The shipped OpenRouter row gives every gateway model the Chat Completions effort wire (flow 550); the
-  // other reasoning fields come from the vendor family only.
+  // The shipped OpenRouter rows give every gateway model the effort wire (flow 550), the replay mode and the
+  // cache key transport (flow 563) of OpenRouter's own API; the other reasoning fields come from the vendor family.
   const GATEWAY_WIRE = { value: { kind: "field", path: "reasoning.effort" }, source: "curated", pattern: "openrouter/*" } as const;
-  const FAMILY_REASONING = REASONING.filter((dotted) => dotted !== "reasoning.wire");
+  const GATEWAY_REPLAY = { value: "reasoning-details", source: "curated", pattern: "openrouter/*" } as const;
+  const GATEWAY_KEY = { value: { body: "session_id" }, source: "curated", pattern: "openrouter/*" } as const;
+  const FAMILY_REASONING = REASONING.filter((dotted) => dotted !== "reasoning.wire" && dotted !== "reasoning.replay");
   function expectNoFamilyReasoning(profile: ModelCapabilityProfile, modelId?: string): void {
     for (const dotted of [...FAMILY_REASONING, "quirks"] as const) expect({ modelId, dotted, field: fieldAt(profile, dotted) }).toEqual({ modelId, dotted, field: UNKNOWN });
     expect(profile.reasoning.wire).toEqual(GATEWAY_WIRE);
+    expect(profile.reasoning.replay).toEqual(GATEWAY_REPLAY);
   }
 
-  function expectGatewayOwnedFieldsUnknown(profile: ModelCapabilityProfile): void {
+  function expectGatewayOwnedFieldsUnknown(profile: ModelCapabilityProfile, keyTransport: unknown = GATEWAY_KEY): void {
+    expect(profile.cache.keyTransport).toEqual(keyTransport as typeof GATEWAY_KEY);
     for (const dotted of NOT_INHERITED) expect({ dotted, field: fieldAt(profile, dotted) }).toEqual({ dotted, field: UNKNOWN });
   }
 
@@ -310,7 +313,7 @@ describe("gateway models", () => {
     expect(profile.quirks).toEqual({ value: { maxTokensField: "max_completion_tokens" }, ...fromFamily });
     expect(profile.api).toEqual(UNKNOWN);
     expect(profile.context.compactAt).toEqual(UNKNOWN);
-    expectGatewayOwnedFieldsUnknown(profile);
+    expectGatewayOwnedFieldsUnknown(profile, UNKNOWN);
   });
 
   test("the gateway's own row beats the vendor family for the same field", () => {
@@ -348,17 +351,29 @@ describe("gateway models", () => {
     // The gateway's own wire wins over the family's budget wire; the family still supplies the levels.
     expect(profile.reasoning.wire).toEqual(GATEWAY_WIRE);
     expect(profile.reasoning.levels).toEqual({ value: ["low", "medium", "high", "xhigh", "max"], source: "curated", pattern: "anthropic/*" });
-    expect(profile.reasoning.replay).toEqual({ value: "encrypted-item", source: "curated", pattern: "anthropic/*" });
+    // So does its replay mode: `encrypted-item` is native to the vendor's own API.
+    expect(profile.reasoning.replay).toEqual(GATEWAY_REPLAY);
     expect(profile.api).toEqual({ value: "chat-completions", source: "curated", pattern: "openrouter/*" });
     expect(profile.context.compactAt).toEqual({ value: 0.85, source: "curated", pattern: "*/*" });
     expectGatewayOwnedFieldsUnknown(profile);
   });
 
-  test("deepseek gets the replay preset of the vendor's own host", () => {
+  test("deepseek gets the gateway's replay, not the one of the vendor's own host, nor its tool-replay rule", () => {
     const profile = openrouter("deepseek/deepseek-reasoner");
-    expect(profile.reasoning.replay).toEqual({ value: "reasoning-content", source: "curated", pattern: "*/*@api.deepseek.com" });
+    expect(profile.reasoning.replay).toEqual(GATEWAY_REPLAY);
+    expect(profile.quirks).toEqual(UNKNOWN);
     expect(profile.api).toEqual({ value: "chat-completions", source: "curated", pattern: "openrouter/*" });
     expectGatewayOwnedFieldsUnknown(profile);
+  });
+
+  test("a quirk of the vendor's own API is not inherited; the others are", () => {
+    expect(openrouter("moonshotai/kimi-k3").quirks).toEqual(UNKNOWN);
+    const vendor = row("*", { quirks: { temperature: false, requiresToolReplay: true, maxTokensField: "max_completion_tokens" } }, { provider: "deepseek" });
+    expect(openrouter("deepseek/deepseek-v4-pro", { rows: [vendor] }).quirks.value).toEqual({ maxTokensField: "max_completion_tokens" });
+    // The same row still holds for the vendor itself, and a gateway row may state such a quirk for its own API.
+    expect(resolveModelCapability({ providerId: "deepseek", modelId: "deepseek-v4-pro", rows: [vendor] }).quirks.value).toMatchObject({ temperature: false, requiresToolReplay: true });
+    const own = row("*", { quirks: { temperature: false } }, { provider: "openrouter" });
+    expect(openrouter("deepseek/deepseek-v4-pro", { rows: [vendor, own] }).quirks.value).toEqual({ temperature: false, maxTokensField: "max_completion_tokens" });
   });
 
   test("cache, price and window come from the gateway's own entry", () => {
@@ -657,7 +672,7 @@ describe("persistence", () => {
     "cache.rewriteReadRatio": [1, 2],
     "price.input": [0, -1],
     "price.output": [3, "3"],
-    quirks: [{ temperature: false }, { temperature: "no" }],
+    quirks: [{ temperature: false, requiresToolReplay: true }, { requiresToolReplay: "no" }],
   };
 
   test("every stored field accepts its valid value and drops its invalid one on read", async () => {

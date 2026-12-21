@@ -162,7 +162,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
           ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
         };
         const countedProvider: ProviderPort = withReasoningEffortSentOf(binding.provider, {
-          describe: () => binding.provider.describe(),
+          describe: (modelId) => binding.provider.describe(modelId),
           async *stream(providerRequest, streamOptions) {
             modelRounds += 1;
             let sawModelEnd = false;

@@ -167,8 +167,8 @@ const REWRITE_RATIO_ROWS: readonly CuratedCapabilityRow[] = (
 
 // --- OpenAI-compatible providers ----------------------------------------------
 
-// The engine sends no effort and no cache key today, so only the API is known.
-// `openai` is in the registry too but `makeProvider` builds it natively.
+// What holds for every provider on the engine; the rows below add what a provider's
+// page states about its effort, replay and cache key. `openai` is in the registry too but `makeProvider` builds it natively.
 const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS.filter((p) => p.name !== "openai").map((p) => ({
   provider: p.name,
   model: "*",
@@ -176,21 +176,29 @@ const COMPAT_API_ROWS: readonly CuratedCapabilityRow[] = OPENAI_COMPAT_PROVIDERS
   mirrors: "make-provider.ts: a registry provider is built on the Chat Completions engine",
 }));
 
-/** `resolveCompatReasoningPreset` (`commands/providers.ts`): replay presets by exact base-URL host. */
-const REPLAY_PRESET_ROWS: readonly CuratedCapabilityRow[] = (
-  [
-    // MiniMax also sends `reasoning_split: true`; that belongs to the `split` shape the adapter builds.
-    ["api.minimax.io", "split"],
-    ["api.minimaxi.com", "split"],
-    ["api.deepseek.com", "reasoning-content"],
-  ] as const
-).map(([host, replay]) => ({
-  provider: "*",
-  model: "*",
-  host,
-  values: { "reasoning.replay": replay },
-  mirrors: "commands/providers.ts resolveCompatReasoningPreset",
-}));
+/**
+ * Replay by exact base-URL host, so a custom provider on the same endpoint is covered.
+ * DeepSeek answers HTTP 400 to a request with tools whose earlier turns lack their
+ * `reasoning_content`; the built-in `deepseek` relies on this row for a tool loop.
+ */
+const REPLAY_HOST_ROWS: readonly CuratedCapabilityRow[] = [
+  ...["api.minimax.io", "api.minimaxi.com"].map(
+    (host): CuratedCapabilityRow => ({
+      provider: "*",
+      model: "*",
+      host,
+      values: { "reasoning.replay": "split" },
+      mirrors: "live run against MiniMax-M3 with reasoning_split (2026-09-17, flow 268)",
+    }),
+  ),
+  {
+    provider: "*",
+    model: "*",
+    host: "api.deepseek.com",
+    values: { "reasoning.replay": "reasoning-content", quirks: { requiresToolReplay: true } },
+    mirrors: "https://api-docs.deepseek.com/guides/thinking_mode (checked 2026-12-21)",
+  },
+];
 
 // --- Published facts ----------------------------------------------------------
 
@@ -383,10 +391,70 @@ const OPENROUTER_EFFORT_ROW: CuratedCapabilityRow = {
   mirrors: "https://openrouter.ai/docs/use-cases/reasoning-tokens (checked 2026-12-20)",
 };
 
+// --- Reasoning replay and cache key on Chat Completions (flow 563) ---------------
+
+const publishedRow = (provider: string, model: string, values: PartialCapabilities, ...pages: readonly string[]): CuratedCapabilityRow => ({
+  provider,
+  model,
+  values,
+  mirrors: `${pages.join(", ")} (checked 2026-12-21)`,
+});
+
+const CEREBRAS_REASONING_PAGE = "https://inference-docs.cerebras.ai/capabilities/reasoning";
+
+// Each provider's own page says the client sends the reasoning back, and in which
+// field. No row for Groq (its pages document neither a replay nor a key) or grok. No
+// Z.AI row for a model before GLM-5.4 on the Coding Plan endpoint: the thinking-mode
+// guide says thinking is preserved there by default, the API reference says it is not.
+const REPLAY_AND_KEY_ROWS: readonly CuratedCapabilityRow[] = [
+  // The K3 series fixes its temperature at 1.0; the guide says not to pass one.
+  publishedRow(
+    "moonshot",
+    "kimi-k3*",
+    { "reasoning.replay": "reasoning-content", "cache.keyTransport": { body: "prompt_cache_key" }, quirks: { temperature: false } },
+    "https://platform.kimi.ai/docs/guide/use-thinking-models",
+    "https://platform.kimi.ai/docs/api/chat",
+  ),
+  // `clear_thinking` defaults to false "for GLM-5.4 and later": 5.4 and up, then any later major version.
+  ...["zai", "zai-coding"].map(
+    (provider): CuratedCapabilityRow => ({
+      ...publishedRow(
+        provider,
+        "glm-*",
+        { "reasoning.replay": "reasoning-content" },
+        "https://docs.z.ai/guides/capabilities/thinking-mode",
+        "https://docs.z.ai/api-reference/llm/chat-completion",
+      ),
+      modelTest: /^glm-(5\.([4-9]|[1-9]\d)|[6-9]|[1-9]\d)(\D|$)/i,
+    }),
+  ),
+  ...["qwen-3.8-27b", "zai-glm-5.3-flash", "kimi-k3", "kimi-k3.1-pro"].map((model) =>
+    publishedRow("cerebras", model, { "reasoning.replay": "reasoning" }, CEREBRAS_REASONING_PAGE),
+  ),
+  publishedRow(
+    "cerebras",
+    "inkling-2-small",
+    { "reasoning.replay": "reasoning", "cache.keyTransport": { body: "prompt_cache_key" } },
+    CEREBRAS_REASONING_PAGE,
+    "https://inference-docs.cerebras.ai/capabilities/prompt-caching",
+  ),
+  // The gateway's own shape for every model, so it wins over the vendor family's replay,
+  // which is native to the vendor's API. `session_id` pins the session to one upstream
+  // provider, whose cache then holds the prefix.
+  publishedRow(
+    "openrouter",
+    "*",
+    { "reasoning.replay": "reasoning-details", "cache.keyTransport": { body: "session_id" } },
+    "https://openrouter.ai/docs/guides/best-practices/reasoning-tokens",
+    "https://openrouter.ai/docs/guides/best-practices/prompt-caching",
+  ),
+];
+
 const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
   ...OPENAI_PUBLISHED_ROWS,
   ...EFFORT_ROWS,
   OPENROUTER_EFFORT_ROW,
+  ...REPLAY_AND_KEY_ROWS,
   // Codex and ChatGPT tasks default to a 500k window on this model, against
   // 1.05M in the API: https://developers.openai.com/api/docs/models/gpt-6.1-sol,
   // checked 2026-12-20. A live figure from the Codex backend still wins.
@@ -425,7 +493,7 @@ export const CURATED_CAPABILITY_ROWS: readonly CuratedCapabilityRow[] = [
   ...OPENAI_ROWS,
   ...REWRITE_RATIO_ROWS,
   ...COMPAT_API_ROWS,
-  ...REPLAY_PRESET_ROWS,
+  ...REPLAY_HOST_ROWS,
   ...PUBLISHED_ROWS,
   {
     provider: "ollama",

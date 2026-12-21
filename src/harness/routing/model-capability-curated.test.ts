@@ -8,7 +8,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
-import { resolveCompatReasoningPreset } from "../../commands/providers";
 import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
 import { AnthropicProvider, anthropicModelFamily } from "../provider/anthropic/anthropic-provider";
@@ -547,22 +546,78 @@ const REPLAY_BASE_URLS = [
   "not a url",
 ];
 
-/** The profile's name for each replay preset the compat engine knows. */
-const REPLAY_BY_PRESET = { minimax: "split", deepseek: "reasoning-content", none: "none" } as const;
+/** The hosts among them that get a replay mode; a subdomain or a lookalike gets none. */
+const REPLAY_BY_HOST: Readonly<Record<string, string>> = { "api.minimax.io": "split", "api.minimaxi.com": "split", "api.deepseek.com": "reasoning-content" };
+const hostOf = (baseUrl: string): string => (URL.canParse(baseUrl) ? new URL(baseUrl).hostname : "");
 
-describe("replay: host-matched rows are resolveCompatReasoningPreset", () => {
+describe("replay by exact base-URL host, for any provider id", () => {
   test.each(REPLAY_BASE_URLS)("%s", (baseUrl) => {
-    const preset = resolveCompatReasoningPreset(undefined, baseUrl)?.replay;
-    const expected = preset === undefined ? "unknown" : REPLAY_BY_PRESET[preset];
+    const expected = REPLAY_BY_HOST[hostOf(baseUrl)] ?? "unknown";
     for (const providerId of ["my-gateway", "deepseek", "grok"]) {
-      expect(resolve(providerId, "some-model", { baseUrl }).reasoning.replay.value).toBe(expected);
+      const { reasoning, quirks } = resolve(providerId, "some-model", { baseUrl });
+      expect(reasoning.replay.value).toBe(expected as "split");
+      // Only DeepSeek's API refuses a tool request without the earlier reasoning.
+      expect(quirks.value).toEqual(expected === "reasoning-content" ? { requiresToolReplay: true } : "unknown");
     }
   });
 
-  test("the built-in deepseek gets its preset from the registry base URL alone", () => {
-    const registry = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === "deepseek");
-    expect(resolveCompatReasoningPreset(undefined, registry?.baseUrl ?? "")?.replay).toBe("deepseek");
+  test("the list holds every host with a replay mode", () => {
+    expect(new Set(REPLAY_BASE_URLS.map(hostOf).filter((host) => host in REPLAY_BY_HOST))).toEqual(new Set(Object.keys(REPLAY_BY_HOST)));
+  });
+
+  test("the built-in deepseek gets its replay from the registry base URL alone", () => {
     expect(loadModelCapabilityProfile("deepseek", "deepseek-chat", { dir: EMPTY_DIR }).reasoning.replay.value).toBe("reasoning-content");
+  });
+});
+
+// --- Replay and cache key on Chat Completions (flow 563) --------------------------
+
+describe("replay, cache key and quirks a provider's page states", () => {
+  const facts = (providerId: string, modelId: string): unknown => {
+    const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
+    return { replay: reasoning.replay.value, key: cache.keyTransport.value, quirks: quirks.value };
+  };
+  const NOTHING = { replay: "unknown", key: "unknown", quirks: "unknown" };
+  const KIMI = { replay: "reasoning-content", key: { body: "prompt_cache_key" }, quirks: { temperature: false } };
+  const GLM = { ...NOTHING, replay: "reasoning-content" };
+  const CEREBRAS = { ...NOTHING, replay: "reasoning" };
+
+  // Read 2026-12-21.
+  test.each([
+    ["moonshot", "kimi-k3", KIMI],
+    ["moonshot", "kimi-k3.1-pro", KIMI],
+    ["moonshot", "kimi-k3.1-pro-highspeed", KIMI],
+    ["moonshot", "kimi-k2.7-code", NOTHING],
+    ["zai", "glm-5.4", GLM],
+    ["zai-coding", "glm-5.4-flash", GLM],
+    ["zai", "glm-5.10", GLM],
+    ["zai", "glm-6", GLM],
+    ["zai", "glm-5.3", NOTHING],
+    ["zai-coding", "glm-5.3", NOTHING],
+    ["zai", "glm-5", NOTHING],
+    ["zai", "glm-4.7", NOTHING],
+    ["cerebras", "qwen-3.8-27b", CEREBRAS],
+    ["cerebras", "zai-glm-5.3-flash", CEREBRAS],
+    ["cerebras", "kimi-k3", CEREBRAS],
+    ["cerebras", "kimi-k3.1-pro", CEREBRAS],
+    ["cerebras", "inkling-2-small", { ...CEREBRAS, key: { body: "prompt_cache_key" } }],
+    ["cerebras", "gpt-oss-120b", NOTHING],
+    ["cerebras", "gemma-4-31b", NOTHING],
+    ["groq", "openai/gpt-oss-120b", NOTHING],
+    ["grok", "grok-4.7", NOTHING],
+    ["openrouter", "anthropic/claude-sonnet-4.5", { replay: "reasoning-details", key: { body: "session_id" }, quirks: "unknown" }],
+    ["openrouter", "moonshotai/kimi-k3", { replay: "reasoning-details", key: { body: "session_id" }, quirks: "unknown" }],
+  ] as const)("%s %s", (providerId, modelId, expected) => {
+    expect(facts(providerId, modelId)).toEqual(expected);
+  });
+
+  test("every such row names its official page and the date it was read", () => {
+    const rows = CURATED_CAPABILITY_ROWS.filter(({ provider, values }) => {
+      const replay = values["reasoning.replay"];
+      return ["moonshot", "zai", "zai-coding", "cerebras", "openrouter"].includes(provider) && (replay !== undefined || values["cache.keyTransport"] !== undefined);
+    });
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.mirrors).toMatch(/^https:\/\/\S+(, https:\/\/\S+)* \(checked 2026-12-21\)$/);
   });
 });
 

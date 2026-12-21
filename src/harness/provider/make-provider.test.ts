@@ -481,12 +481,11 @@ describe("reasoning config threads from a custom file provider onto the compat g
 });
 
 // --- flow 268 T26: the built-in `deepseek` registry entry, which carries no
-// explicit `reasoning` config, must get the `{ format: "field", replay:
-// "deepseek" }` preset from `resolveCompatReasoningPreset` purely off its
-// `baseUrl` host (`api.deepseek.com`) — otherwise `grant.reasoning.replay`
-// stays undefined and `openai-compat-provider.ts` never re-attaches a prior
-// round's `reasoning_content` on a tool-bearing request, which is exactly
-// the shape DeepSeek's thinking mode 400s on.
+// explicit `reasoning` config, must get `reasoning.replay: "reasoning-content"`
+// in its model profile purely off its `baseUrl` host (`api.deepseek.com`) —
+// otherwise `openai-compat-provider.ts` never re-attaches a prior round's
+// `reasoning_content` on a tool-bearing request, which is exactly the shape
+// DeepSeek's thinking mode 400s on.
 describe("the built-in deepseek provider gets the reasoning_content replay preset (flow 268 T26)", () => {
   const COMPAT_REPLAY_PROVIDER_ID = "openai-compat";
 

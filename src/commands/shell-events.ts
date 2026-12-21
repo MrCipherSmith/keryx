@@ -167,7 +167,7 @@ export function observeReviewProvider(port: ProviderPort, sink: ShellEventSink, 
   // Every account of the subscription type is a subscription, not priced per token.
   const subscription = providerTypeOf(provider, userConfigDir) === OPENAI_CODEX_TYPE;
   return withReasoningEffortSentOf(port, {
-    describe: () => port.describe(),
+    describe: (modelId) => port.describe(modelId),
     async *stream(request, opts) {
       const identity = { ...owner, provider, model, requestId: randomUUID() };
       sink.emit({ type: "request_start", ...identity });

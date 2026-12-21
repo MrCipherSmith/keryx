@@ -112,7 +112,7 @@ export function createNativeRoutingClassifier(options: NativeRoutingClassifierOp
         const choice = actual(providerId, modelId); if (choice === undefined) throw new NativeClassifierError("classifier-model-not-permitted");
         const metadata: NativeClassifierProvider = { candidateId: choice.candidate.candidateId, providerId: choice.candidate.providerId, modelId: choice.candidate.modelId, actualProviderId: choice.binding.actualProviderId, actualModelId: choice.binding.actualModelId };
         const provider = options.providerFactory(providerId, modelId);
-        return { ...provider, describe: () => provider.describe(), stream: (request, streamOptions) => (async function* () {
+        return { ...provider, describe: (modelId) => provider.describe(modelId), stream: (request, streamOptions) => (async function* () {
           if (++calls > 1) throw new NativeClassifierError("classifier-call-budget-exceeded");
           let finished!: () => void; const completion = new Promise<void>((resolve) => { finished = resolve; }); pending.add(completion);
           const signal = streamOptions.signal === undefined ? aggregateSignal : AbortSignal.any([streamOptions.signal, aggregateSignal]); let bytes = 0;

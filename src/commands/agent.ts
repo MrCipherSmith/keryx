@@ -2739,8 +2739,8 @@ function planNoteWrap(deps: Pick<AgentDeps, "controlNonce">): (body: string) => 
   return (body) => wrapHarnessNudge(body, nonce);
 }
 
-function requestMessages(deps: Pick<AgentDeps, "provider" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
-  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe().requiresToolReplay === true });
+function requestMessages(deps: Pick<AgentDeps, "provider" | "modelId" | "controlNonce">, history: NormalizedMessage[]): NormalizedMessage[] {
+  const sent = restoredHistoryForProvider(withPlanNotes(history, planNoteWrap(deps)), { requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true });
   return sent === history ? [...history] : sent;
 }
 
@@ -2757,7 +2757,7 @@ async function addOriginNoteOfRestoredSession(
     history,
     sessionDir: liveSessionDir(options) ?? options.planDir?.(),
     cwd: deps.cwd ?? process.cwd(),
-    requiresToolReplay: deps.provider.describe().requiresToolReplay === true,
+    requiresToolReplay: deps.provider.describe(deps.modelId).requiresToolReplay === true,
     envelope: (notice) => wrapHarnessNudge(notice, controlNonce),
     outsideText: (record) => scrubControlNonce(record, controlNonce),
     now: deps.now ?? (() => new Date().toISOString()),
@@ -2826,7 +2826,7 @@ export async function runAgentTurn(
     const beforeAction = io.beforeAction;
     turnDeps.provider = {
       ...deps.provider,
-      describe: () => deps.provider.describe(),
+      describe: (modelId) => deps.provider.describe(modelId),
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();

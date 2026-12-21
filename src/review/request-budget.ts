@@ -71,7 +71,7 @@ export function guardReviewRequests(port: ProviderPort, file?: string): Provider
   if (!file) return port;
   let limits: Limits | undefined;
   return withReasoningEffortSentOf(port, {
-    describe: () => port.describe(),
+    describe: (modelId) => port.describe(modelId),
     async *stream(request, options) {
       requestBudgetDb(file, db => {
         limits ??= db.query<Limits, []>("SELECT tokens,deadline FROM limits").get() ?? undefined;

@@ -6,8 +6,8 @@
 // `./model-profile.ts` (`model-profiles.json`).
 //
 // The rewrite gate, the cost estimate, the context window and `/status` read
-// the resolved profile (flow P2); the adapters still build requests from their
-// own tables.
+// the resolved profile (flow P2). The Chat Completions engine builds requests from
+// it: the effort (flow P3), reasoning replay, the cache key and the quirks (flow P4).
 //
 // No runtime import of `./model-profile.ts` here (type-only), so that module can
 // import the sanitizer without a cycle.
@@ -23,7 +23,14 @@ export type ReasoningWire =
   | { readonly kind: "budget"; readonly path: string; readonly tokens: Readonly<Record<string, number>> }
   | { readonly kind: "adaptive" };
 
-export type ReasoningReplayMode = "none" | "encrypted-item" | "reasoning-content" | "split";
+/**
+ * How a model gets its earlier reasoning back. `encrypted-item` belongs to the native
+ * adapters. On Chat Completions the assistant message carries: `reasoning-content` a
+ * `reasoning_content` string; `reasoning` a `reasoning` string; `reasoning-details` the
+ * `reasoning_details` array as received; `split` MiniMax's out-of-band mode, which also
+ * asks for it with `reasoning_split: true`.
+ */
+export type ReasoningReplayMode = "none" | "encrypted-item" | "reasoning-content" | "split" | "reasoning" | "reasoning-details";
 
 export type CacheMode = "auto-prefix" | "key" | "breakpoints" | "none";
 
@@ -34,8 +41,15 @@ export interface CacheKeyTransport {
 
 export interface ModelQuirks {
   readonly maxTokensField?: "max_tokens" | "max_completion_tokens";
+  /** `false`: the model fixes its own temperature, so a request leaves the field out. */
   readonly temperature?: boolean;
+  /** `true`: the gateway refuses a body field it does not know, so no cache key is sent. */
   readonly rejectsUnknownFields?: boolean;
+  /**
+   * `true`: the API refuses a request with tools when an earlier assistant tool-call turn
+   * comes without its reasoning, so a restored session's tool rounds go to it as text.
+   */
+  readonly requiresToolReplay?: boolean;
 }
 
 /**
@@ -151,7 +165,7 @@ export interface ModelCapabilityProfile {
 const MODEL_APIS: ReadonlySet<string> = new Set(["chat-completions", "responses", "anthropic-messages", "gemini", "ollama"]);
 // The effort vocabulary, from the leaf `src/lib/reasoning-effort.ts`.
 export const CAPABILITY_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = REASONING_EFFORT_LEVELS;
-const REPLAY_MODES: ReadonlySet<string> = new Set(["none", "encrypted-item", "reasoning-content", "split"]);
+const REPLAY_MODES: ReadonlySet<string> = new Set(["none", "encrypted-item", "reasoning-content", "split", "reasoning", "reasoning-details"]);
 const CACHE_MODES: ReadonlySet<string> = new Set(["auto-prefix", "key", "breakpoints", "none"]);
 const STORED_SOURCES: ReadonlySet<string> = new Set(["operator", "measured", "reported"]);
 
@@ -191,12 +205,13 @@ function isKeyTransport(value: unknown): boolean {
   return value.headers === undefined || (Array.isArray(value.headers) && value.headers.every(isNonEmptyString));
 }
 
+const QUIRK_FLAGS = ["temperature", "rejectsUnknownFields", "requiresToolReplay"] as const satisfies readonly (keyof ModelQuirks)[];
+
 function isQuirks(value: unknown): boolean {
   if (!isRecord(value)) return false;
-  const { maxTokensField, temperature, rejectsUnknownFields } = value;
+  const { maxTokensField, ...flags } = value;
   if (maxTokensField !== undefined && maxTokensField !== "max_tokens" && maxTokensField !== "max_completion_tokens") return false;
-  if (temperature !== undefined && typeof temperature !== "boolean") return false;
-  return rejectsUnknownFields === undefined || typeof rejectsUnknownFields === "boolean";
+  return QUIRK_FLAGS.every((flag) => flags[flag] === undefined || typeof flags[flag] === "boolean");
 }
 
 const isPrice = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;

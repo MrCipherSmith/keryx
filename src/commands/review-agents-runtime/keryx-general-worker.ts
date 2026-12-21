@@ -152,7 +152,7 @@ export async function runKeryxExternalWorker(input: KeryxExternalWorkerInput): P
   let partial = false;
   let requestNumber = 0;
   const monitoredProvider: ProviderPort = withReasoningEffortSentOf(input.provider, {
-    describe: () => input.provider.describe(),
+    describe: (modelId) => input.provider.describe(modelId),
     stream: (request, options) => (async function* () {
       lastAttemptEnded = false;
       lastAttemptFailed = false;

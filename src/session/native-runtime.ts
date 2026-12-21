@@ -99,7 +99,7 @@ export interface NativeOwnedProcessEvent { phase: "intent" | "started" | "failed
  * class, whose method sits on the prototype.
  */
 export function observedNativeProvider(inner: ProviderPort, stream: ProviderPort["stream"]): ProviderPort {
-  return withReasoningEffortSentOf(inner, { describe: () => inner.describe(), stream });
+  return withReasoningEffortSentOf(inner, { describe: (modelId) => inner.describe(modelId), stream });
 }
 export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   const jobOwners = new AsyncLocalStorage<JobOwner>();
@@ -214,7 +214,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
     onNativeTurn: (turn) => { children.set(turn, jobOwners.getStore()); void turn.then(() => children.delete(turn), () => children.delete(turn)); },
     configuredMaxToolCalls: options.deps?.maxToolCalls ?? 100,
     getParentModel: () => selected,
-    makeProvider: providerFor, describeProvider: (providerId, modelId) => providerFor(providerId, modelId).describe(),
+    makeProvider: providerFor, describeProvider: (providerId, modelId) => providerFor(providerId, modelId).describe(modelId),
     getDetectedProviders: () => [{ name: selected.providerId, models: [selected.modelId] }], getSlateSession: () => slateSession,
     ...(options.deps?.hooks === undefined ? {} : { hooks: options.deps.hooks.runtime }),
   });

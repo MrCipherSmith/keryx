@@ -34,7 +34,7 @@ export class ProbeTurnLimitError extends Error {
 export function boundedProbeProvider(provider: ProviderPort): ProviderPort {
   let requests = 0;
   return withReasoningEffortSentOf(provider, {
-    describe: () => provider.describe(),
+    describe: (modelId) => provider.describe(modelId),
     async *stream(request, options) {
       if (++requests > REQUEST_LIMIT || Buffer.byteLength(JSON.stringify(request), "utf8") > INPUT_BYTES
         || request.budget.maxOutputTokens > OUTPUT_TOKENS)
@@ -67,7 +67,7 @@ export async function nativeProbeTurn(input: ProbeTurnInput, providerId: string,
     let terminalSeen = false;
     let streamFailed = false;
     const provider: ProviderPort = withReasoningEffortSentOf(bounded, {
-      describe: () => bounded.describe(),
+      describe: (modelId) => bounded.describe(modelId),
       async *stream(request, streamOptions) {
         terminalSeen = false;
         try {
