@@ -72,7 +72,7 @@ describe("sanitiseNotifyText: what a hostile turn can put in a notification", ()
   test("control, newline and bidirectional characters become spaces", () => {
     const text = sanitiseNotifyText("a\u0000b\nc\r\nd\u202Eevil\u200Bz\u001b[31m", 100, identity);
     expect(text).toBe("a b c d evil z [31m");
-    expect(text).not.toMatch(/[\u0000-\u001f\u202E\u200B]/);
+    expect(text).not.toMatch(/[\p{Cc}\u202E\u200B]/u);
   });
 
   test("a secret is redacted even when the cap would have cut it in half", () => {

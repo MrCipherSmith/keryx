@@ -240,7 +240,7 @@ describe("AC10: model-chosen notification text cannot be an exfiltration channel
     expect(text).not.toContain("ghp_abcdefghijklmnopqrstuvwxyz0123456789");
     expect(text).toContain("[redacted:github_token]");
     expect(text).not.toContain("://");
-    expect(text).not.toMatch(/[\u0000-\u001f]/);
+    expect(text).not.toMatch(/\p{Cc}/u);
     expect(text.length).toBeLessThanOrEqual(RUN_REPORT_NOTIFY_MAX + 40);
     const stored = (await lastRecord()).agentTask?.runReport;
     expect(stored?.notify).not.toContain("ghp_");

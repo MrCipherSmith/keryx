@@ -116,7 +116,7 @@ export function parseRunReport(finalMessage: string): RunReport | undefined {
 
 // Control characters, plus the invisible and direction-changing characters that can hide or
 // reorder text in a message.
-const CONTROL_AND_INVISIBLE = new RegExp("[\\u0000-\\u001f\\u007f-\\u009f\\u00ad\\u200b-\\u200f\\u2028-\\u202e\\u2060-\\u2069\\ufeff]", "g");
+const CONTROL_AND_INVISIBLE = /[\p{Cc}\u00ad\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/gu;
 const URL_SCHEME = /\b([A-Za-z][A-Za-z0-9+.-]*):\/\//g;
 /** Redaction runs on at most this much text; a token cut by a later cap never reaches the scrubber half-formed. */
 const PRE_REDACT_CHARS = 4000;
