@@ -1791,6 +1791,30 @@ test("sessions.resume reuses the exact owned native lease without recursive host
   } finally { await host.dispose(); }
 });
 
+test("a resume names its refusal only when it left nothing taken: not with a checkout it could not give back, and not once the native session is open again", async () => {
+  let checkoutHeld = true, services = 0; const cwd = await mkdtemp(join(tmpdir(), "keryx-native-resume-refused-")); roots.push(cwd); expect(await Bun.spawn(["git", "init", cwd], { stdout: "ignore", stderr: "pipe" }).exited).toBe(0);
+  let baseline = digest; const runtime = createNativeSessionRuntime({ cwd, provider: scriptedProvider([]).provider, providerId: "scripted", modelId: "m",
+    servicesFactory: () => { if (services++ > 0) throw new Error("the services do not start again"); return { integrations: {}, settings: { snapshot: async () => { throw new Error("unused"); } }, interactiveTools: [], readyDrivers: {}, close: async () => ({ stopped: true }) } as never; } });
+  let selfRefusal: unknown;
+  const host = await createSessionHost({ cwd, dataDir: join(cwd, "state"), record: record(), runtime, authorizeController: async () => true, authorizeQueued: async () => true, authorizeAction: async () => true,
+    workspace: { verify: async (expected) => baseline === expected ? { ok: true, baseline } : { ok: false, reason: "workspace-conflict" } as never, checkpoint: async () => ({ ok: true, baseline }), checkoutLease: { release: () => { checkoutHeld = false; }, reacquire: () => { if (checkoutHeld) return false; checkoutHeld = true; return true; } } },
+    lifecycle: { async apply(input) { try { await input.resumeSource(); } catch (cause) { selfRefusal = cause; } return { ok: false, error: { code: "forbidden", message: "forbidden" } }; }, async list() { return { ok: true, value: [] }; }, async open(input) { return { ok: true, value: input.source }; } } });
+  const controller = { controllerLeaseId: "controller", expectedControllerVersion: 1 };
+  const pins = async () => { const row = await host.inspect(); return { expectedSessionVersion: row.version, controller, expectedHistoryVersion: row.historyVersion, expectedWorkspaceBaseline: digest }; };
+  const resume = async (operationId: string) => { const request = await pins(); return host.apply({ kind: "resume-session", operationId, payloadDigest: canonicalDigest(request), actorId: "human", request }); };
+  try {
+    // The session is open: its native lease is held, so a checkout it takes for the attempt is not given back.
+    baseline = "9".repeat(64); const plain = await resume("changed"); expect([plain.status, provenRefusal(plain)]).toEqual(["rejected", "workspace-conflict"]);
+    checkoutHeld = false; const kept = await resume("changed-and-taken"); expect([kept.status, provenRefusal(kept), checkoutHeld]).toEqual(["recovery-required", undefined, true]);
+    // The same session asked to resume itself: the lifecycle caller gives no cause, the host knows it.
+    const row = await host.inspect(), request: Control["CommandInvoke"] = { commandName: "sessions.resume", arguments: { sessionId: row.sessionId, ...await pins() }, expectedSessionVersion: row.version, expectedConfigVersion: 1, controller, catalogueDigest: (await host.catalogue()).catalogueDigest, busyPolicy: "reject" };
+    const self = await host.apply({ kind: "command", operationId: "changed-self", payloadDigest: canonicalDigest(request), actorId: "human", request }); expect(selfRefusal).toBeInstanceOf(Error); expect([self.status, provenRefusal(self)]).toEqual(["rejected", "workspace-conflict"]);
+    baseline = digest; const close: Control["SessionClose"] = { expectedSessionVersion: (await host.inspect()).version, controller, mode: "when-idle" };
+    expect((await host.apply({ kind: "close-session", operationId: "close", payloadDigest: canonicalDigest(close), actorId: "human", request: close })).status).toBe("applied"); expect(checkoutHeld).toBe(false);
+    const reopened = await resume("half-open"); expect([reopened.status, provenRefusal(reopened)]).toEqual(["recovery-required", undefined]); expect((await host.inspect()).state).toBe("recovery-required"); expect(services).toBe(2);
+  } finally { await host.dispose(); }
+}, 30000);
+
 test("goal continuation reads the admitted canonical Hub Flow without provisioning a local Flow", async () => {
   let reads = 0; const done: Script = [{ kind: "text_delta", text: "GOAL_ROUND_COMPLETE" }, { kind: "model_end" }];
   const verifier: Script = [{ kind: "text_delta", text: '{"achieved":true,"gaps":[]}' }, { kind: "model_end" }];

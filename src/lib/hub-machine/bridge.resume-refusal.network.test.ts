@@ -5,6 +5,7 @@ import {bridgeHarness,wait,type Machine,type Session} from './bridge.test-suppor
 import {okReply} from '../../commands/agent.test-helpers';
 import {success,hubSessionPending} from '../../hub/remote-v2/fixture.test-support';
 import type {Control} from '../../remote-control/protocol';
+import type {SessionHostPort} from '../../session/host-types';
 
 /** Flow 561, through the real Hub, MachineBridge and native host: a resume the machine refused before it reopened anything frees the slot. */
 type Lease=Control['ControllerLease'];
@@ -56,4 +57,21 @@ test('`/sessions resume` of a session whose checkout is taken frees the session 
  await success(await settled(async()=>c.invoke(lc,'sessions.resume',{sessionId:a.sessionId,...await resumePins(a,la)})));
  await free(c);expect(await resuming(a)).toBeUndefined();expect((await c.read()).state).toBe('idle');expect((await b.read()).state).toBe('idle');
  await runs(c,lc,'The sending session goes on');
+});
+
+const shown=async(s:Session,id:string)=>{const r=await h.hub().call(`${s.path}/operations/${id}`,{cookie:h.hub().cookie});const b=await r.json() as {status?:string;errorCode?:string;error?:{code:string}};return {http:r.status,status:b.status,code:b.error?.code??b.errorCode};};
+test('`/sessions resume` of a session whose folder changed says so and frees the session it was sent from',async()=>{
+ const m=await h.machine({checkouts:2,scripts:[okReply]});const [a,c]=m.sessions as [Session,Session];const la=(await a.claim()).lease;await free(a);const lc=(await c.claim()).lease;await free(c);
+ await close(a,la);writeFileSync(path.join(m.state.cwd,'seed.txt'),'edited by hand');
+ const {operationId}=await success<{operationId:string}>(await settled(async()=>c.invoke(lc,'sessions.resume',{sessionId:a.sessionId,...await resumePins(a,la)})));
+ await free(c);expect(await resuming(a)).toBeUndefined();expect((await shown(c,operationId)).code).not.toBe('recovery-required');expect((await a.read()).state).toBe('closed');await runs(c,lc,'The sending session goes on');
+});
+
+test('`/sessions resume` refused after the session it was sent from was closed for it keeps that session held: something did change',async()=>{
+ const m=await h.machine({scripts:[okReply]});const a=m.session;const la=(await a.claim()).lease;await free(a);await close(a,la);const b=await open(m);const lb=(await b.claim()).lease;await free(b);
+ const host=(m.bridge as unknown as {hosted:Map<string,{host:SessionHostPort}>}).hosted.get(a.sessionId)!.host,apply=host.apply.bind(host);
+ host.apply=async operation=>apply(operation.kind==='resume-session'?{...operation,request:{...operation.request,expectedHistoryVersion:operation.request.expectedHistoryVersion+7}}:operation);
+ const {operationId}=await success<{operationId:string}>(await settled(async()=>b.invoke(lb,'sessions.resume',{sessionId:a.sessionId,...await resumePins(a,la)})));
+ await wait(b.read,v=>v.state==='closed');await wait(async()=>(await h.hubCommands() as unknown as Array<{operationId:string;receipt?:{errorCode:string|null}}>).find(c=>c.operationId===operationId)?.receipt?.errorCode,v=>v==='recovery-required');
+ expect(held(b)).toBe(true);
 });

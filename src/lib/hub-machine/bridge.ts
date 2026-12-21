@@ -25,7 +25,7 @@ import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCom
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
-import { knownRefusal, provenRefusal, savedRefusal, type ReceiptErrorCode } from '../../session/refusal';
+import { knownRefusal, provenRefusal, savedRefusal, type ReceiptErrorCode, type RefusalCode } from '../../session/refusal';
 import { settledUnknownReceiptId, undecidedReceipt } from '../../remote-control/settled-receipt';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
@@ -34,6 +34,10 @@ const hasControlCharacter = (value: string): boolean => Array.from(value).some(c
 const launchesWork = (frame: FrameOf<'command'> | FrameOf<'session-command'>): boolean => frame.type === 'command' ? frame.payload.kind === 'start-turn'
     : frame.payload.kind === 'submit-message' || frame.payload.kind === 'create-session' || frame.payload.kind === 'fork-session' || (frame.payload.kind === 'invoke-command' && frame.payload.target.scope === 'run');
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
+/** What Hub is told of a machine error that refused a command before any effect; an error without a word of its own there gives none. */
+const refusalCode = (code: string): RefusalCode | undefined => code === 'command-expired' || code === 'payload-conflict' ? code : code === 'stale-reference' ? 'stale-version'
+    : code === 'machine-busy' || code === 'quota-exceeded' ? 'session-busy' : code === 'checkout-dirty' || code === 'workspace-conflict' ? 'workspace-conflict'
+    : code === 'scope-denied' || code === 'authorization-not-applied' || code === 'machine-http-403' ? 'scope-denied' : undefined;
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
 /** How often mapped checkouts are re-measured while connected (HEAD, cleanliness, Git operation; never file content). Publication follows only a change. */
@@ -555,7 +559,7 @@ export class MachineBridge {
                 }
             }
             if (frame.type === 'session-command') {
-                const code: FrameOf<'session-command-receipt'>['payload']['errorCode'] = error.code === 'command-expired' ? 'command-expired' : error.code === 'payload-conflict' ? 'payload-conflict' : error.code === 'stale-reference' ? 'stale-version' : error.code === 'machine-busy' || error.code === 'quota-exceeded' ? 'session-busy' : error.code === 'checkout-dirty' || error.code === 'workspace-conflict' ? 'workspace-conflict' : error.code === 'scope-denied' || error.code === 'authorization-not-applied' || error.code === 'machine-http-403' ? 'scope-denied' : 'recovery-required';
+                const code = refusalCode(error.code) ?? 'recovery-required';
                 const receipt: FrameOf<'session-command-receipt'>['payload'] = { commandId: c.commandId, hubSequence: c.hubSequence, sessionId, observedSessionVersion: actual?.version ?? Math.max(1, frame.payload.target.expectedSessionVersion), status: 'rejected', receiptId: randomUUID(), errorCode: code };
                 this.ledger!.finish(this.options.enrollment.hubId, c.commandId, 'rejected', receipt);
                 if (this.connection?.connected)
@@ -1020,6 +1024,8 @@ export class MachineBridge {
                 throw new MachineError('invalid-frame');
             const expectedKind = input.command.commandName === 'sessions.fork' ? 'fork-session' : input.command.commandName === 'sessions.resume' ? 'resume-session' : 'create-session';
             if (receipt.kind !== expectedKind)
+        // Set before the first step that can change something: until then a refusal of a resume changed nothing and says why.
+        let started = false;
                 throw new MachineError('invalid-frame');
             const target = validateControl('SessionRecord', await this.connection!.request(`/hub/v2/projects/${input.source.projectId}/sessions/${receipt.sessionId}`));
             if (!target.ok)
@@ -1042,6 +1048,7 @@ export class MachineBridge {
                         throw new MachineError('recovery-required');
                     source.lease.release(source.lease.nonce);
                 }
+                started = true;
                 this.lifecycleContext(input);
                 let actual: Control['SessionRecord'];
                 if (source === hosted)
@@ -1095,7 +1102,7 @@ export class MachineBridge {
         }
         catch (cause) {
             const error = machineFailure(cause);
-            return { ok: false as const, error: { code: error.code, message: error.code } };
+            return { ok: false as const, error: { code: error.code, message: error.code }, ...(started || input.command.commandName !== 'sessions.resume' ? {} : { refusal: refusalCode(error.code) ?? 'scope-denied' as const }) };
         }
     }
     private async materializeRecord(r: Control['SessionRecord'], mapping: CheckoutMapping, profile: MachineProfile, workspace: OwnedWorkspace, lease: Hosted['lease'], nativeSessionId?: string, guard: () => boolean = () => false, initial: Pick<SessionHostOptions, 'initialHistory' | 'initialRestriction' | 'crashRecovery'> = {}): Promise<Hosted> {

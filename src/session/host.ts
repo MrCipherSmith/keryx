@@ -1020,7 +1020,11 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if (opened.lease.checkLost()) throw new SessionHostError("native-lease-lost");
       if (opened.lease.released) reopened = openLeasedSession({ cwd: options.cwd, resumeId: nativeId, ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }) });
     } catch (cause) {
-      if (reacquired && opened.lease.released) options.workspace.checkoutLease?.release();
+      if (reacquired) {
+        // Not given back while the native lease is held: the attempt then left something taken, and that is no plain refusal.
+        if (!opened.lease.released) throw new SessionHostError("recovery-required", { cause });
+        options.workspace.checkoutLease?.release();
+      }
       throw new ResumeRefused(cause);
     }
     if (reopened !== undefined) {
@@ -1286,13 +1290,16 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       // today only `goal` and contributed workspace commands). Any other entry is refused here, busy or idle, so no client can
       // queue a `reasoning`, `model` or routing command as a config item. The Hub's invoke route applies the same rule.
       if (entry !== undefined && !entryAdmitsBusyPolicy(entry, request.busyPolicy)) return refuse(operation, "busy");
+      let resumeRefusal: RefusalCode | undefined;
       const lifecycleInput: SessionLifecycleInput = { operationId: operation.operationId, payloadDigest: operation.payloadDigest, actorId: operation.actorId, command: request,
         source: structuredClone(record), readonlyRestriction: restriction(),
         resumeSource: async () => {
           const args = request.arguments;
           if (!authorized(operation) || request.commandName !== "sessions.resume" || !object(args) || args.sessionId !== record.sessionId) throw new SessionHostError("native-resume-binding-mismatch");
           const { sessionId: _sessionId, ...target } = args;
-          return resumeOwnedSession(checked("SessionResume", target));
+          const resume = checked("SessionResume", target);
+          try { return await resumeOwnedSession(resume); }
+          catch (cause) { if (cause instanceof ResumeRefused) resumeRefusal = guardRefusalCode(cause.reason); throw cause; }
         },
         releaseSource: async () => {
           if (active !== undefined || !authorized(operation) || opened.lease.checkLost()) throw new SessionHostError("lifecycle-source-authority-changed");
@@ -1329,7 +1336,10 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         if (active !== undefined || options.lifecycle === undefined) return refuse(operation, "busy");
         if (!opened.lease.released) syncHistory();
         const applied = await options.lifecycle.apply(lifecycleInput);
-        if (!applied.ok) return applied.refusal === undefined ? remember(operation, opReceipt(operation, "rejected", "forbidden")) : refuse(operation, "forbidden", applied.refusal);
+        if (!applied.ok) {
+          const refusal = applied.refusal ?? resumeRefusal;
+          return refusal === undefined ? remember(operation, opReceipt(operation, "rejected", "forbidden")) : refuse(operation, "forbidden", refusal);
+        }
         const receipt = checked("SessionOperationReceipt", applied.value);
         const expectedKind = request.commandName === "sessions.fork" ? "fork-session" : request.commandName === "sessions.resume" ? "resume-session" : "create-session";
         if (receipt.operationId !== operation.operationId || receipt.kind !== expectedKind || receipt.sessionId !== receipt.session?.sessionId
