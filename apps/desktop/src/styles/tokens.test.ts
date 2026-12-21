@@ -114,7 +114,7 @@ function definedTokens(sources: Source[]): Set<string> {
   const defined = new Set<string>();
   for (const { rel, code } of sources) {
     if (rel !== `${STYLES}/tokens.css` && rel !== `${STYLES}/themes.css`) continue;
-    for (const match of code.matchAll(CUSTOM_PROPERTY_DEFINITION)) defined.add(match[1]);
+    for (const match of code.matchAll(CUSTOM_PROPERTY_DEFINITION)) defined.add(match[1]!);
   }
   return defined;
 }
@@ -123,7 +123,7 @@ function runtimeProperties(sources: Source[]): Set<string> {
   const set = new Set<string>();
   for (const { rel, code } of sources) {
     if (rel.endsWith(".css")) continue;
-    for (const match of code.matchAll(QUOTED_PROPERTY)) set.add(match[1]);
+    for (const match of code.matchAll(QUOTED_PROPERTY)) set.add(match[1]!);
   }
   return set;
 }
@@ -138,7 +138,7 @@ export function findUndefinedVars(sources: Source[]): string[] {
     code.split("\n").forEach((line, index) => {
       for (const match of line.matchAll(VAR_USE)) {
         const name = match[1];
-        if (!global.has(name) && !local.has(name) && !runtime.has(name)) found.push(`${rel}:${index + 1}  ${name}`);
+        if (!global.has(name!) && !local.has(name!) && !runtime.has(name!)) found.push(`${rel}:${index + 1}  ${name}`);
       }
     });
   }
@@ -172,7 +172,7 @@ function rules(css: string): Array<[string, string]> {
 
 function declarations(body: string): Map<string, string> {
   const map = new Map<string, string>();
-  for (const match of body.matchAll(/(--[A-Za-z0-9_-]+)\s*:\s*([^;]+);/g)) map.set(match[1], match[2].trim());
+  for (const match of body.matchAll(/(--[A-Za-z0-9_-]+)\s*:\s*([^;]+);/g)) map.set(match[1]!, match[2]!.trim());
   return map;
 }
 
@@ -222,7 +222,7 @@ describe("Desktop colour tokens", () => {
 
   test("light and dark token sets define the same keys", () => {
     const tokens = sources.find((s) => s.rel === `${STYLES}/tokens.css`);
-    expect(tokens).toBeDefined();
+    expect(tokens.length).toBeGreaterThan(0);
     expect(tokenSetDrift(readTokenSets(tokens!.raw))).toEqual([]);
   });
 });
