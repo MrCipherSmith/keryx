@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { fixture, admittedSession, appliedController, hubSessionPending, success, type Fixture } from "./fixture.test-support";
 import { openHubStore } from "../store";
 import { expirePendingCommands } from "./delivery";
+import { trustBaseline } from "./guards";
 import type { Control, FrameOf } from "../../remote-control/protocol";
 import type { QueueRow, SessionRow, StoredCommand } from "./model";
 
@@ -149,4 +150,9 @@ test("review r7: a reauthorized message goes on with the association its reautho
   await q.emit({ kind: "operation-receipt", receipt: { ...replacement, status: "applied", observedSessionVersion: q.record.version + 1, session: { ...q.record, version: q.record.version + 1 } } }); await q.state({ version: q.record.version + 1 });
   q.receipt(sent, "applied", null, q.record.version, replacement.receiptId);
   expect((await q.s.peer.next("command")).payload).toMatchObject({ kind: "start-turn", body: { request: { association: association(2) } } });
+});
+
+test("the end of an unanswered command restores trust in the measured baseline, but not while a crashed run resolved as lost still puts it in doubt", () => {
+  const row = (state: string, lost: boolean) => { const value = { baselineVerified: false, record: { state }, ...(lost ? { lostRecovery: { runId: "run", reconciliationId: "r" } } : {}) } as unknown as SessionRow; trustBaseline(value); return value.baselineVerified; };
+  expect([row("idle", false), row("opening", false), row("idle", true)]).toEqual([true, false, false]);
 });

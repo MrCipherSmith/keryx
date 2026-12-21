@@ -4,6 +4,10 @@ import path from 'node:path';
 import {bridgeHarness,wait,type Machine,type Session} from './bridge.test-support';
 import {okReply} from '../../commands/agent.test-helpers';
 import {success,hubSessionPending} from '../../hub/remote-v2/fixture.test-support';
+import {openHubStore} from '../../hub/store';
+import {expirePendingCommands} from '../../hub/remote-v2/delivery';
+import {endRefusedResume} from '../../hub/remote-v2/closure';
+import type {SessionRow,StoredCommand} from '../../hub/remote-v2/model';
 import type {Control} from '../../remote-control/protocol';
 import type {SessionHostPort} from '../../session/host-types';
 
@@ -74,4 +78,18 @@ test('`/sessions resume` refused after the session it was sent from was closed f
  const {operationId}=await success<{operationId:string}>(await settled(async()=>b.invoke(lb,'sessions.resume',{sessionId:a.sessionId,...await resumePins(a,la)})));
  await wait(b.read,v=>v.state==='closed');await wait(async()=>(await h.hubCommands() as unknown as Array<{operationId:string;receipt?:{errorCode:string|null}}>).find(c=>c.operationId===operationId)?.receipt?.errorCode,v=>v==='recovery-required');
  expect(held(b)).toBe(true);
+});
+
+test('a resume that expired before it left Hub frees the session, and never ends the mark of a newer one',async()=>{
+ const m=await h.machine({scripts:[okReply]});const a=m.session;const la=(await a.claim()).lease;await free(a);await close(a,la);
+ // Hub accepted it, and the connection broke before it was sent: the machine never sees it and the stored command has no delivery.
+ const i=m.bridge as unknown as {receive(f:{payload:{kind?:string}}):Promise<void>},receive=i.receive.bind(i);i.receive=async f=>f.payload.kind==='resume-session'?undefined:receive(f);
+ const id=await resume(a,la);expect(await resuming(a)).toBe(id);const {deliveredAt:_deliveredAt,deliveryEpoch:_deliveryEpoch,...sent}=(await h.hubCommands() as unknown as StoredCommand[]).find(c=>c.operationId===id)!;
+ const store=openHubStore(h.hub().dataDir);let marks:Array<string|undefined>=[];
+ try{store.writeTransaction((_s,repo)=>{
+  repo.put('remote_command',sent.envelope.commandId,sent);expirePendingCommands(repo,Date.parse(sent.envelope.expiresAt)+1);const row=()=>repo.get<SessionRow>('remote_session',a.sessionId)!;marks=[row().resumingOperationId];
+  repo.put('remote_session',a.sessionId,{...row(),resumingOperationId:'a-newer-resume'});endRefusedResume(repo,sent);marks.push(row().resumingOperationId);endRefusedResume(repo,{...sent,operationId:'a-newer-resume'});marks.push(row().resumingOperationId);
+ });}finally{store.close();}
+ expect(marks).toEqual([undefined,'a-newer-resume',undefined]);expect(held(a)).toBe(false);expect(await shown(a,id)).toMatchObject({http:409,code:'command-expired'});
+ Reflect.deleteProperty(i,'receive');expect((await answered(a,await resume(a,la))).status).toBe('applied');await free(a);await runs(a,la,'After the late resume');
 });
