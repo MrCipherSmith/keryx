@@ -11,7 +11,7 @@
   "title": "Hub: one refused event never stops a session's stream or the machine",
   "status": "implemented",
   "createdAt": "2026-12-21T10:16:41.390Z",
-  "updatedAt": "2026-12-21T12:17:29.379Z",
+  "updatedAt": "2026-12-21T12:23:03.687Z",
   "source": {
     "type": "description",
     "ref": null
@@ -95,15 +95,22 @@
       "title": "Self-review and prepare draft PR",
       "kind": "review",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T12:23:03.352Z",
+            "outcome": "started",
+            "detail": "three review rounds; PR 1687"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -154,6 +161,16 @@
       "at": "2026-12-21T12:17:29.379Z",
       "event": "implemented",
       "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1687 (warning: PR is not a draft)"
+    },
+    {
+      "at": "2026-12-21T12:23:03.352Z",
+      "event": "task-attempt",
+      "detail": "T4: started (attempt 1) — three review rounds; PR 1687"
+    },
+    {
+      "at": "2026-12-21T12:23:03.687Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
     }
   ],
   "acKinds": {
