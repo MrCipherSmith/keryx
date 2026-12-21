@@ -9,9 +9,9 @@
   "id": "563",
   "slug": "model-capability-profile-p4-replay-cache",
   "title": "Model capability profile P4: reasoning replay and cache routing",
-  "status": "implemented",
+  "status": "done",
   "createdAt": "2026-12-21T11:36:04.166Z",
-  "updatedAt": "2026-12-21T13:14:07.936Z",
+  "updatedAt": "2026-12-21T16:12:21.918Z",
   "source": {
     "type": "description",
     "ref": null
@@ -352,6 +352,20 @@
       "at": "2026-12-21T13:14:07.936Z",
       "event": "task-done",
       "detail": "T4: Self-review and prepare draft PR"
+    },
+    {
+      "at": "2026-12-21T16:12:12.221Z",
+      "event": "completing"
+    },
+    {
+      "at": "2026-12-21T16:12:21.916Z",
+      "event": "completion-attempt-recorded",
+      "detail": "attempt 1: passed"
+    },
+    {
+      "at": "2026-12-21T16:12:21.918Z",
+      "event": "done",
+      "detail": "completed with exceptions: review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded; operator: Да | review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded; operator: Да"
     }
   ],
   "acKinds": {
@@ -519,6 +533,242 @@
       },
       "criterion": "AC11",
       "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b"
+    },
+    {
+      "at": "2026-12-21T16:12:21.918Z",
+      "kind": "complete",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        }
+      ],
+      "identity": {
+        "value": "200531777+MrCipherSmith@users.noreply.github.com",
+        "basis": "derived",
+        "source": "git config user.email in this checkout — this is who RAN the command, which is not necessarily who signed. Pass --signed-by to record the actual signer."
+      },
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
+      "headCommit": "ba4e488f2"
     }
-  ]
+  ],
+  "completionAttempts": [
+    {
+      "at": "2026-12-21T16:12:21.916Z",
+      "gates": [
+        {
+          "name": "acceptance-criteria",
+          "status": "pass",
+          "detail": "11 confirmed"
+        },
+        {
+          "name": "main-merge",
+          "status": "pass",
+          "detail": "ba4e488f2 is contained in origin/main"
+        },
+        {
+          "name": "base-branch",
+          "status": "pass",
+          "detail": "ba4e488f2 is contained in origin/main, the base this flow recorded"
+        },
+        {
+          "name": "tasks",
+          "status": "pass",
+          "detail": "7 task(s) terminal"
+        },
+        {
+          "name": "owner",
+          "status": "pass",
+          "detail": "owner: MrCipherSmith"
+        },
+        {
+          "name": "folder-committed",
+          "status": "pass",
+          "detail": "563-2026-12-21-model-capability-profile-p4-replay-cache is committed in HEAD"
+        },
+        {
+          "name": "review",
+          "status": "fail",
+          "detail": "4 of 5 conditions failed — ingested-round (unobserved): no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed. | terminal-dispositions (unobserved): no ingested round to read findings from | head-commit (unobserved): no ingested round to compare against the PR head | verifier-stats (unobserved): no ingested round to read verification stats from",
+          "conditions": [
+            {
+              "id": "ingested-round",
+              "status": "unobserved",
+              "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed."
+            },
+            {
+              "id": "terminal-dispositions",
+              "status": "unobserved",
+              "detail": "no ingested round to read findings from"
+            },
+            {
+              "id": "head-commit",
+              "status": "unobserved",
+              "detail": "no ingested round to compare against the PR head"
+            },
+            {
+              "id": "external-comments",
+              "status": "pass",
+              "detail": "MrCipherSmith/keryx#1694: 0 comment(s) collected over 1 round(s) up to the PR head 4498300f028c3c5fed92fa79ce03d96f598468fc (round 1), 0 answered, 0 outstanding"
+            },
+            {
+              "id": "verifier-stats",
+              "status": "unobserved",
+              "detail": "no ingested round to read verification stats from"
+            }
+          ]
+        },
+        {
+          "name": "health",
+          "status": "pass",
+          "detail": "health gate: pass"
+        },
+        {
+          "name": "security",
+          "status": "pass",
+          "detail": "security advisory: informational (advisory does not block)"
+        },
+        {
+          "name": "confirmation",
+          "status": "skipped",
+          "detail": "confirmation gate not enabled for this flow; a flow opts in at creation with `flow init --require-confirmation` or `completion.require_confirmation: true`"
+        }
+      ],
+      "passed": true,
+      "acChecksum": "sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b",
+      "cleanCompletion": false,
+      "exceptions": [
+        {
+          "gate": "review",
+          "condition": "ingested-round",
+          "detail": "no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "terminal-dispositions",
+          "detail": "no ingested round to read findings from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "head-commit",
+          "detail": "no ingested round to compare against the PR head",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        },
+        {
+          "gate": "review",
+          "condition": "verifier-stats",
+          "detail": "no ingested round to read verification stats from",
+          "reason": "Reviewed in session; no managed review package was recorded",
+          "operatorWords": "Да",
+          "confirmedVia": "host-question",
+          "hostQuestion": {
+            "source": "claude-code",
+            "ref": "AskUserQuestion-2026-12-21-flow-563",
+            "questionText": "Complete flow 563 with exceptions? review:ingested-round: no managed review package exists under `.metaproject/flows/563-2026-12-21-model-capability-profile-p4-replay-cache/reviews/`. A flow with no recorded review has not been reviewed cleanly; it has not been reviewed.; reason: Reviewed in session; no managed review package was recorded review:terminal-dispositions: no ingested round to read findings from; reason: Reviewed in session; no managed review package was recorded review:head-commit: no ingested round to compare against the PR head; reason: Reviewed in session; no managed review package was recorded review:verifier-stats: no ingested round to read verification stats from; reason: Reviewed in session; no managed review package was recorded Context: {\"head\":\"ba4e488f2\",\"acChecksum\":\"sha256:75206e898dd519fc816b2c64f3a141ff31d7fb5c2b1592bb3c51aa7c192ca60b\",\"prUrl\":\"https://github.com/MrCipherSmith/keryx/pull/1694\",\"baseBranch\":\"main\",\"mergedCommit\":\"ba4e488f2\"}",
+            "answerText": "Да",
+            "time": "2026-12-21T16:12:17.015Z"
+          },
+          "at": "2026-12-21T16:12:21.916Z"
+        }
+      ]
+    }
+  ],
+  "merged": {
+    "commit": "ba4e488f2",
+    "ref": "origin/main",
+    "at": "2026-12-21T16:12:21.918Z"
+  }
 }
