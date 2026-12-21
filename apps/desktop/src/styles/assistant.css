@@ -43,7 +43,7 @@
 .assistant-pending-dialog { display: grid; gap: var(--sp-3); min-width: 0; }
 .assistant-pending-detail {
   margin: 0; padding: var(--sp-2); max-height: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  font-family: monospace; font-size: var(--fs-sm); background: var(--bg-canvas); border: 1px solid var(--border); border-radius: var(--r-md);
+  font-family: var(--mono); font-size: var(--fs-sm); background: var(--bg-canvas); border: 1px solid var(--border); border-radius: var(--r-md);
 }
 .assistant-pending-options { display: grid; gap: var(--sp-2); list-style: none; margin: 0; padding: 0; }
 .assistant-pending-options li { display: grid; gap: var(--sp-1); justify-items: start; }
