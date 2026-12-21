@@ -23,7 +23,10 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Changed
 
-- `/reasoning` now reaches OpenAI-compatible providers whose docs define it (DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax, OpenRouter via the vendor family), says what the current model gets or that nothing is sent, and a model's own default effort (set by the operator) outranks the global setting; grok waits for the Responses API. A reasoning level saved before this release now reaches those providers too, where they used their own default before.
+- `/reasoning` now reaches OpenAI-compatible providers whose docs define it (DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax, OpenRouter via the vendor family), says what the current model gets or that nothing is sent, and a model's own default effort (set by the operator) outranks the global setting. On `grok-4.7` it works from a measurement, since xAI documents the field for another API. A reasoning level saved before this release now reaches those providers too, where they used their own default before.
+- Models that keep their reasoning between tool calls now get it back: Kimi K3, GLM-5.4 and later, the Cerebras models whose docs ask for it, and every OpenRouter model that returns `reasoning_details`. It goes only to the model that wrote it. Requests to these models carry more input than before.
+- Kimi K3, Cerebras `inkling-2-small` and OpenRouter requests carry a session key, so the provider can route a session to the cache that holds its history. Kimi K3 requests no longer send a temperature, which that model fixes itself.
+- Reasoning levels set with `keryx routing profile set` now also reach Anthropic, OpenAI, Codex and Gemini models. A stored cache key field, token-limit field, temperature or unknown-field quirk of an OpenAI-compatible model changes its requests too, and `--quirk` takes `requires-tool-replay`.
 - Hub panel, session settings: a changed reasoning level is saved as the `/reasoning` command, and the level in force is read only when asked for. The controls follow the session's slot as the Hub reports it. An answer whose reply was lost reads as unknown, not as refused.
 - Hub: `model`, `reasoning` and routing commands can no longer be queued for the idle boundary (409); a configuration change still can. A suspended configuration change can be removed from the queue, from the panel and with `/queue remove`; suspended items now count towards the queue limit.
 - The assistant address book is on by default: the chat knows every keryx project on the machine and `@` names one. With it on, the chat asks on a card before it opens a new session in a project, in every permission mode.
@@ -32,6 +35,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- The cost estimate for grok counts the reasoning tokens, which xAI reports outside the output count; before, it was too low.
 - Hub sessions no longer stay busy after a refusal that changed nothing: the machine says why it refused, and the Hub frees the session for every kind of operation except a close and a resume. Update the machine's `keryx` as well: an older one does not send the cause, and there only a refused queue removal is freed.
 - Hub queue: an item whose start was refused is sent again when the cause passes, ends with its cause, or waits for you and says so. Editing a refused queued message sends it again.
 - A confirmation card that goes away without an answer (a new controller, a closed session, a changed mode, a refused answer, a failed disk write) ends the operation it asked about.
