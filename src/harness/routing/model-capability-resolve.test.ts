@@ -339,9 +339,11 @@ describe("gateway models", () => {
     }
   });
 
-  test("with the shipped rows x-ai has no reasoning fact to inherit", () => {
+  test("with the shipped rows x-ai/grok-4.7 inherits the levels, and an x-ai model with no row nothing", () => {
+    expectNoFamilyReasoning(openrouter("x-ai/grok-4.6"));
     const profile = openrouter("x-ai/grok-4.7");
-    expectNoFamilyReasoning(profile);
+    expect(profile.reasoning.levels).toEqual({ value: ["low", "medium", "high", "xhigh"], source: "curated", pattern: "grok/grok-4.7" });
+    expect(profile.reasoning.wire).toEqual(GATEWAY_WIRE);
     expect(profile.api).toEqual({ value: "chat-completions", source: "curated", pattern: "openrouter/*" });
     expectGatewayOwnedFieldsUnknown(profile);
   });

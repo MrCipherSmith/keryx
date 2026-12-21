@@ -49,7 +49,14 @@ describe("requests and events are byte-identical to those before the step", () =
   });
 
   test.each(BYTE_IDENTITY_CASES.map((c) => [c.name, c] as const))("%s", async (name, c) => {
-    expect(JSON.parse(JSON.stringify(await byteIdentityRun(c, CONFIG_DIR)))).toEqual(golden[name]);
+    let sent = JSON.stringify(await byteIdentityRun(c, CONFIG_DIR));
+    if (c.provider === "grok") {
+      // The one intended change: grok-4.7 gained an effort row after the fixture was recorded, and the loop asks `high`.
+      const effort = ',\\"reasoning_effort\\":\\"high\\"';
+      expect(sent.split(effort)).toHaveLength(sent.split('"body":').length);
+      sent = sent.replaceAll(effort, "");
+    }
+    expect(JSON.parse(sent)).toEqual(golden[name]);
   });
 });
 

@@ -273,8 +273,7 @@ const OPENAI_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
 // as a top-level `reasoning_effort`. A level a page does not state is not listed;
 // the engine then sends nothing for it. No `reasoning.defaultEffort`: a model's
 // own default stays with the provider, so a request without an effort is
-// unchanged. No row for grok (Chat Completions effort is undocumented) or
-// github-copilot (no public docs).
+// unchanged. No row for github-copilot (no public docs).
 const EFFORT_FIELD = { kind: "field", path: "reasoning_effort" } as const;
 
 interface EffortRowSpec {
@@ -284,6 +283,8 @@ interface EffortRowSpec {
   readonly clamp?: Readonly<Partial<Record<ReasoningEffortLevel, ReasoningEffortLevel>>>;
   readonly host?: string;
   readonly page: string;
+  /** When and how the row was checked. Default: the page, read 2026-12-20. */
+  readonly checked?: string;
 }
 
 const EFFORT_ROW_SPECS: readonly EffortRowSpec[] = [
@@ -357,6 +358,16 @@ const EFFORT_ROW_SPECS: readonly EffortRowSpec[] = [
     host: "api.minimax.io",
     page: "https://platform.minimax.io/docs/guides/text-models-matrix",
   },
+  {
+    // The page gives the levels, for the Responses API. On Chat Completions the field is not documented but
+    // is honoured: over 14 task pairs, `low` thought less than `high` in 12 (median 1210 against 1859 tokens),
+    // while `xhigh` did not differ from `high`. Only this model was measured, so grok-4.6 and 4.5 have no row.
+    providers: ["grok"],
+    models: ["grok-4.7"],
+    levels: ["low", "medium", "high", "xhigh"],
+    page: "https://docs.grok.com/docs/guides/reasoning",
+    checked: "2026-12-21, and measured on Chat Completions",
+  },
 ];
 
 const EFFORT_ROWS: readonly CuratedCapabilityRow[] = EFFORT_ROW_SPECS.flatMap((spec) =>
@@ -371,7 +382,7 @@ const EFFORT_ROWS: readonly CuratedCapabilityRow[] = EFFORT_ROW_SPECS.flatMap((s
           ...(spec.clamp === undefined ? {} : { "reasoning.clamp": spec.clamp }),
           "reasoning.wire": EFFORT_FIELD,
         },
-        mirrors: `${spec.page} (checked 2026-12-20)`,
+        mirrors: `${spec.page} (checked ${spec.checked ?? "2026-12-20"})`,
       }),
     ),
   ),

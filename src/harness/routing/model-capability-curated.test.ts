@@ -756,6 +756,7 @@ describe("effort on Chat Completions", () => {
     ["cerebras", "zai-glm-5.3-flash", ["low", "high", "max"]],
     ["cerebras", "gemma-4-31b", ["low", "medium", "high"]],
     ["cerebras", "inkling-2-small", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["grok", "grok-4.7", ["low", "medium", "high", "xhigh"]],
     ["minimax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
     ["minimax", "MiniMax-M4-Highspeed", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
     ["my-gateway", "MiniMax-M3.1-Flash", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
@@ -773,7 +774,7 @@ describe("effort on Chat Completions", () => {
     for (const row of CURATED_CAPABILITY_ROWS) {
       // Rows that mirror an adapter's code (Gemini, OpenAI) name that code, not a page.
       if (row.values["reasoning.wire"]?.kind !== "field" || ["gemini", "openai", "openai-codex"].includes(row.provider)) continue;
-      expect(row.mirrors).toMatch(/^https:\/\/\S+ \(checked 2026-12-20\)$/);
+      expect(row.mirrors).toMatch(/^https:\/\/\S+ \(checked 2026-12-2[01](, and measured on Chat Completions)?\)$/);
     }
   });
 
@@ -817,12 +818,26 @@ describe("effort on Chat Completions", () => {
     expect(effectiveReasoningEffort(profile, "high")).toBeUndefined();
   });
 
-  test("grok and github-copilot resolve to no wire", () => {
-    for (const provider of ["grok", "github-copilot"]) {
-      for (const model of ["grok-4.7", "some-model", "gpt-5.6"]) {
-        expect(load(provider, model).reasoning.wire.source).toBe("unknown");
-      }
+  test("github-copilot, and a grok model that was not measured on Chat Completions, resolve to no wire", () => {
+    for (const [provider, model] of [
+      ["github-copilot", "grok-4.7"],
+      ["github-copilot", "gpt-5.6"],
+      ["grok", "grok-4.6"],
+      ["grok", "grok-4.5"],
+      ["grok", "some-model"],
+    ] as const) {
+      expect(load(provider, model).reasoning.wire.source).toBe("unknown");
     }
+  });
+
+  test("makeProvider sends grok-4.7 the asked level, clamps max to xhigh, and adds nothing when no effort is asked", async () => {
+    const env = { XAI_API_KEY: "fixture-key" };
+    const build = (transport: typeof fetch): ProviderPort => makeProvider("grok", "grok-4.7", { fetch: transport, env, configDir: EMPTY_DIR });
+    const sent = async (reasoning?: string): Promise<unknown> => (await send(build, buildRequest("grok", "grok-4.7", reasoning === undefined ? {} : { reasoning }))).body.reasoning_effort;
+    expect(await sent("low")).toBe("low");
+    expect(await sent("max")).toBe("xhigh");
+    expect(await sent("off")).toBeUndefined();
+    expect(await sent()).toBeUndefined();
   });
 
   test("makeProvider sends the effort for a DeepSeek model, and nothing for a model without a wire", async () => {

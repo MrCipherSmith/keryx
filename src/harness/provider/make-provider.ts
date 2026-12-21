@@ -32,8 +32,7 @@ import { liveLoginAccess } from "../../lib/oauth/live-access";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import type { ModelCapabilityProfile } from "../routing/model-capability";
-import { loadModelCapabilityProfile, resolveModelCapability } from "../routing/model-capability-resolve";
-import { modelProfilesStoreStamp } from "../routing/session-capability";
+import { resolveModelCapability } from "../routing/model-capability-resolve";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
 import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
@@ -160,31 +159,14 @@ function credentialSource(name: string, opts: MakeProviderOpts): Record<string, 
 }
 
 /**
- * The capability profile of a model on provider `name`, for the compat engine. It asks on
- * every round and `/reasoning` asks through the same engine, so one answer is kept per
- * model id until `model-profiles.json` changes (its mtime and size, as
- * `resolveSessionCapability` keys it): `keryx routing profile set` or `keryx model probe`
- * may write it mid-session. A store that cannot be read leaves the curated values, which
- * is never kept, so the next round tries again. An empty model id has no stored values:
- * it answers what the curated rows say of every model of the provider, reading no file.
+ * The capability profile of a model on provider `name`, for the compat engine: the stored
+ * one, or the curated values when the store cannot be read. An empty model id has no stored
+ * values: it answers what the curated rows say of every model of the provider, reading no file.
  */
 function compatModelProfile(name: string, type: string, baseUrl: string, configDir: string | undefined): (modelId: string) => ModelCapabilityProfile {
-  const profiles = new Map<string, { readonly stamp: string; readonly profile: ModelCapabilityProfile }>();
+  const stored = storeProfileResolver(name, configDir, baseUrl);
   const curated = (modelId: string): ModelCapabilityProfile => resolveModelCapability({ providerId: name, providerType: type, modelId, baseUrl });
-  return (modelId) => {
-    if (modelId === "") return curated("");
-    const stamp = JSON.stringify(modelProfilesStoreStamp(configDir));
-    const cached = profiles.get(modelId);
-    if (cached?.stamp === stamp) return cached.profile;
-    profiles.delete(modelId);
-    try {
-      const profile = loadModelCapabilityProfile(name, modelId, { baseUrl, ...(configDir === undefined ? {} : { dir: configDir }) });
-      profiles.set(modelId, { stamp, profile });
-      return profile;
-    } catch {
-      return curated(modelId);
-    }
-  };
+  return (modelId) => (modelId === "" ? undefined : stored(modelId)) ?? curated(modelId);
 }
 
 /** Every provider type that is built from an API key or the loopback grant (all but `openai-codex`). */
