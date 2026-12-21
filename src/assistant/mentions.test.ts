@@ -65,7 +65,7 @@ describe("mentionNote", () => {
     expect(note).toContain("no live session");
     expect(note).toContain("keryx_query");
     expect(note).toContain('project "@goodea/keryx" and newSession: true');
-    expect(note).toContain("Open a new session in keryx and send this?");
+    expect(note).toContain("Open a new session in @goodea/keryx and send this?");
   });
 
   test("ambiguous and unknown handles: ask which one; an unknown may be a person", () => {

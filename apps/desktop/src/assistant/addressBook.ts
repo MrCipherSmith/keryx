@@ -93,6 +93,15 @@ export function buildMentionGroups(data: MentionData, query: string): MentionGro
   if (!book.enabled) return [];
   const handleOf = (project: string): string | undefined => book.projects.find((p) => samePath(p.path, project))?.handle;
   const groups: MentionGroup[] = [];
+  const nameCount = new Map<string, number>();
+  for (const p of book.projects) nameCount.set(p.name.toLowerCase(), (nameCount.get(p.name.toLowerCase()) ?? 0) + 1);
+  // Projects of the same name are told apart by their path; any other shows its folder, once.
+  const projectDetail = (p: BookProject): string => {
+    const folder = folderOf(p.path);
+    const place = (nameCount.get(p.name.toLowerCase()) ?? 0) > 1 ? [...(p.worktree ? ["worktree"] : []), p.path] : [p.worktree ? "worktree" : folder];
+    const name = p.name !== p.handle && !place.includes(p.name) && nameCount.get(p.name.toLowerCase()) === 1 ? [p.name] : [];
+    return [...name, ...place, ...(p.stale ? ["not answering"] : [])].join(" · ");
+  };
   const projects: MentionItem[] = book.projects
     .filter((p) => has(query, p.handle, p.name))
     .slice(0, MENTION_SECTION_MAX)
@@ -101,7 +110,7 @@ export function buildMentionGroups(data: MentionData, query: string): MentionGro
       key: `project:${p.handle}`,
       handle: p.handle,
       label: `@${p.handle}`,
-      detail: `${p.name !== p.handle ? `${p.name} · ` : ""}${p.worktree ? "worktree" : folderOf(p.path)}${p.stale ? " · not answering" : ""}`,
+      detail: projectDetail(p),
     }));
   if (projects.length > 0) groups.push({ title: "Projects", items: projects });
   const requests: MentionItem[] = pending

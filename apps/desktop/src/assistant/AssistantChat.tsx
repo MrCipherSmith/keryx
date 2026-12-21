@@ -86,9 +86,11 @@ export function AssistantChat({ chat, visible, loadPending = assistantPending, o
   const { loadAddressBook } = chat;
   // The `@` popup opens only when keryx has the address book on; its requests come from the list the panel beside shows.
   const mentionSource = useMemo(() => ({
-    load: async (): Promise<MentionData | null> => {
+    load: async (onFirst: (data: MentionData) => void): Promise<MentionData | null> => {
       const book = await loadAddressBook();
       if (!book) return null;
+      // The requests take a `keryx` process to read: the projects and sessions do not wait for them.
+      onFirst({ book, pending: [] });
       return { book, pending: await loadPending().catch(() => []) };
     },
     onOpenRequest: (requestId: string) => onOpenRequest?.(requestId),

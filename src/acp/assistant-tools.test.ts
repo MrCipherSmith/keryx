@@ -1737,7 +1737,7 @@ describe("projects_list shows each project's @handle from the address book", () 
       expect(send.confirmationApplies?.({ project: "@alpha", text: "hi" })).toBe(false);
       const card = await send.confirmation?.(input);
       if (card === undefined || !("token" in card) || card.token === undefined) throw new Error("expected a card with a token");
-      expect(card.title).toBe("Open a new session in alpha and send this?");
+      expect(card.title).toBe("Open a new session in @alpha and send this?");
       expect(card.card.join("\n")).toContain("run the tests");
       const changed = await send.invoke({ ...input, text: "rm -rf /" }, { confirmationToken: card.token, confirmationVia: "local" });
       expect(changed.isError).toBe(true);

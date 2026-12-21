@@ -13,6 +13,10 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 - Build: <keryx version and commit, Desktop version>
 - Result: <pass | fail: step N, what happened | skipped: why>
 
+### Fixed
+
+- Assistant address book (behind `KERYX_ASSISTANT_ADDRESS_BOOK=1`), found in a live check: a live session is now found in every project of the book, not only in projects registered from the CLI, so `@project` relays to it instead of offering a new session; keryx's note on the mentions no longer appears in the operator's message when the chat is reopened; the new-session card names the project by its `@handle`. In the `@` popup, projects of the same name show their paths, a long request keeps its detail visible, and projects and sessions show without waiting for the requests.
+
 ## [0.6.10] - 2026-12-20
 
 CLI 0.6.10 with Keryx Desktop 0.4.9. The request registry is now on by default: a question or approval card closes through one record, wherever it was answered (`KERYX_REQUEST_REGISTRY=0` restores the old close paths). The assistant service (`KERYX_ASSISTANT_SERVICE=1`) is still off by default.

@@ -212,7 +212,7 @@ import {
 import { assistantWorkspaceDir } from "../lib/keryx-home";
 import { lastKnownAssistantProjects, listAssistantProjects, type AssistantProject, type ProjectRefreshSeams } from "./assistant-project-refresh";
 import { addressBookEnabled, readAddressBook, refreshAddressBook, storeDesktopProjects, type AddressBook } from "../assistant/address-book";
-import { findMentions, mentionNote, resolveMention, type MentionResolution } from "../assistant/mentions";
+import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionResolution } from "../assistant/mentions";
 import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
@@ -1683,12 +1683,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** The live sessions of this machine, from the session feed. */
-  const liveSessionFeed = () =>
-    listLiveSessions({
+  const liveSessionFeed = () => {
+    const bookDir = addressBookDir();
+    return listLiveSessions({
       ...(options.shellConfigDir !== undefined ? { dir: options.shellConfigDir } : {}),
+      ...(bookDir !== undefined ? { bookDir } : {}),
       ...(options.dataDir !== undefined ? { dataDir: options.dataDir } : {}),
       ...options.assistantSessionFeed,
     });
+  };
 
   /**
    * `_keryx/assistant/address_book` (assistant profile, ADR-0005 slice 3): what Desktop's `@` popup lists. Projects come
@@ -4848,6 +4851,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // Harness control messages are context for the model, not operator input.
         // Injected delegate and terminal notes retain their replay contracts below.
         if (message.provenance === "harness" && message.injected !== true) continue;
+        // keryx's note on the operator's @handles (ADR-0005): for the model only, as in the live turn.
+        if (message.provenance === "harness" && isMentionNote(message.content)) continue;
         if (!injected) parentTurn++;
         const note = injected ? parseDelegateNote(message.content) : undefined;
         if (note !== undefined) {

@@ -189,7 +189,7 @@ export interface AcpAssistantToolsInput {
   readonly listSessions: () => Promise<SessionFeed>;
   /**
    * The project address book is on (ADR-0005, `KERYX_ASSISTANT_ADDRESS_BOOK=1`): the rows carry `handle`, and a send that
-   * opens a new session takes the operator's card "Open a new session in <project> and send this?" in every mode
+   * opens a new session takes the operator's card "Open a new session in @<handle> and send this?" in every mode
    * (decision 4: the chat never opens a session on its own).
    */
   readonly addressBook?: boolean;
@@ -635,7 +635,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const { entry, send: request } = prepared.value;
       const token = randomBytes(12).toString("hex");
       tokens.issue(token, newSessionKey(entry, request));
-      const title = `Open a new session in ${display(entry.displayName)} and send this?`;
+      const title = `Open a new session in ${display(entry.handle !== undefined ? `@${entry.handle}` : entry.displayName)} and send this?`;
       return {
         title,
         token,
