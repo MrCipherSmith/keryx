@@ -16,6 +16,7 @@ import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
 import type { ModelCapabilityProfile, ReasoningWire } from "../../routing/model-capability";
 import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import { bindingAfter, bindThinking, replayItemsByData, type ThinkingBinding } from "../bound-thinking";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { budgetTokens, nativeReasoningProfile, planNativeEffort, profileWire, type NativeReasoningProfileResolver } from "../native-reasoning";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
@@ -30,6 +31,7 @@ import type {
   ProviderDescription,
   ProviderErrorKind,
   ProviderPort,
+  ProviderReplayItem,
   StreamOptions,
 } from "../types";
 import { AnthropicSSEParser } from "./sse";
@@ -378,6 +380,49 @@ function parseToolInput(rawArguments: string): Record<string, unknown> {
   }
 }
 
+/** The part of the prefix-check error Anthropic's documentation says to match on; the rest may change. */
+const BOUND_ELSEWHERE = "The block is bound to a different conversation";
+
+interface AnthropicConversation {
+  readonly messages: readonly Record<string, unknown>[];
+  /** Set for a model that checks what its thinking was written after. */
+  readonly next?: ThinkingBinding;
+  readonly withoutThinking: () => Record<string, unknown>[];
+}
+
+/** The request's messages. For a model with the prefix check, without the thinking that would fail it. */
+function anthropicConversation(
+  request: NormalizedRequest,
+  tools: readonly Record<string, unknown>[] | undefined,
+  quirks: ModelCapabilityProfile["quirks"]["value"],
+): AnthropicConversation {
+  const wire = toAnthropicMessages(request.messages);
+  const items = replayItemsByData(request.messages);
+  const keep = (sendable: ReadonlySet<ProviderReplayItem>): Record<string, unknown>[] =>
+    wire.flatMap((message) => {
+      if (!Array.isArray(message.content)) return [message];
+      const content = message.content.filter((block) => {
+        const item = items.get(block);
+        return item === undefined || sendable.has(item);
+      });
+      // A round that was nothing but thinking: Anthropic rejects an empty message.
+      return content.length === 0 ? [] : [content.length === message.content.length ? message : { ...message, content }];
+    });
+  const withoutThinking = (): Record<string, unknown>[] => keep(new Set());
+  if (quirks === "unknown" || quirks.thinkingBoundToPrefix !== true) return { messages: wire, withoutThinking };
+  const { sendable, next } = bindThinking(
+    { system: request.systemInstruction, tools },
+    wire.map(({ role, content }) => {
+      const blocks: unknown[] = Array.isArray(content) ? content : [{ type: "text", text: content }];
+      return {
+        thinking: blocks.flatMap((block) => items.get(block) ?? []),
+        rest: { role, content: blocks.filter((block) => !items.has(block)) },
+      };
+    }),
+  );
+  return { messages: keep(sendable), next, withoutThinking };
+}
+
 /** Anthropic allows at most 4 `cache_control` breakpoints per request. */
 const MAX_CACHE_BREAKPOINTS = 4;
 const CACHE_CONTROL = { type: "ephemeral" } as const;
@@ -694,41 +739,50 @@ export class AnthropicProvider implements ProviderPort {
     // (temperature/top_p/top_k) are rejected alongside `thinking` on the
     // newer models — this adapter never sends them at all, so no gating is
     // needed here.
+    const profile = nativeReasoningProfile(PROVIDER_ID, request.modelId, this.deps.reasoningProfile);
     const thinkingParams = buildThinkingParams(
-      nativeReasoningProfile(PROVIDER_ID, request.modelId, this.deps.reasoningProfile),
+      profile,
       request.options?.reasoning,
       request.budget.maxOutputTokens,
     );
-    // Prompt caching (flow 387 T15): breakpoints on tools / system / last messages.
-    const cached = withCacheBreakpoints(
-      request.systemInstruction,
-      toAnthropicMessages(request.messages),
-      request.tools?.map((tool) => ({
-        name: tool.name,
-        ...(tool.description !== undefined ? { description: tool.description } : {}),
-        input_schema: tool.inputSchema,
-      })),
-    );
-    const payload: Record<string, unknown> = {
-      model: request.modelId,
-      max_tokens: thinkingParams.maxTokens,
-      system: cached.system,
-      messages: cached.messages,
-      stream: true,
-      ...(thinkingParams.thinking !== undefined ? { thinking: thinkingParams.thinking } : {}),
-      ...(thinkingParams.outputConfig !== undefined ? { output_config: thinkingParams.outputConfig } : {}),
-      ...(cached.tools !== undefined ? { tools: cached.tools } : {}),
-    };
-    const init: RequestInit = {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+    const tools = request.tools?.map((tool) => ({
+      name: tool.name,
+      ...(tool.description !== undefined ? { description: tool.description } : {}),
+      input_schema: tool.inputSchema,
+    }));
+    const conversation = anthropicConversation(request, tools, profile.quirks.value);
+    // What the reply's next thinking block is bound to; `undefined` when the model does not check it.
+    let binding = conversation.next;
+    const requestInit = (messages: readonly Record<string, unknown>[]): RequestInit => {
+      // Prompt caching (flow 387 T15): breakpoints on tools / system / last messages.
+      const cached = withCacheBreakpoints(request.systemInstruction, messages, tools);
+      const payload: Record<string, unknown> = {
+        model: request.modelId,
+        max_tokens: thinkingParams.maxTokens,
+        system: cached.system,
+        messages: cached.messages,
+        stream: true,
+        ...(thinkingParams.thinking !== undefined ? { thinking: thinkingParams.thinking } : {}),
+        ...(thinkingParams.outputConfig !== undefined ? { output_config: thinkingParams.outputConfig } : {}),
+        ...(cached.tools !== undefined ? { tools: cached.tools } : {}),
+      };
+      return {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        ...(opts.signal !== undefined ? { signal: opts.signal } : {}),
+      };
     };
 
     let response: Response;
     try {
-      response = await this.deps.fetch(url, init);
+      response = await this.deps.fetch(url, requestInit(conversation.messages));
+      // A change `boundTo` did not catch. The history still holds it, so the same request would
+      // fail for the rest of the session: ask once more without any earlier thinking.
+      if (binding?.previous !== undefined && response.status === 400 && (await response.clone().text()).includes(BOUND_ELSEWHERE)) {
+        binding = { prefix: binding.prefix };
+        response = await this.deps.fetch(url, requestInit(conversation.withoutThinking()));
+      }
     } catch (cause) {
       if (opts.signal?.aborted === true) {
         yield errorEvent({ kind: "cancelled", retryable: retryableFor("cancelled", false), message: "attempt cancelled" });
@@ -802,6 +856,11 @@ export class AnthropicProvider implements ProviderPort {
 
     const bodies: EventBody[] = [];
     const blocks = new Map<number, BlockState>();
+    const replayBody = (kind: string, data: Record<string, unknown>): EventBody => {
+      const replay: ProviderReplayItem = { providerId: PROVIDER_ID, kind, data, ...(binding === undefined ? {} : { boundTo: binding }) };
+      if (binding !== undefined) binding = bindingAfter(binding, replay);
+      return { kind: "reasoning_replay", replay };
+    };
     let inputTokens: number | undefined;
     let cacheReadTokens: number | undefined;
     let cacheWriteTokens: number | undefined;
@@ -888,6 +947,7 @@ export class AnthropicProvider implements ProviderPort {
             const block = asRecord(data.content_block);
             const blockType = asString(block.type);
             if (blockType === "tool_use") {
+              binding = undefined;
               const state: BlockState = { type: "tool", input: "" };
               const toolCallId = asString(block.id);
               if (toolCallId !== undefined) {
@@ -928,6 +988,9 @@ export class AnthropicProvider implements ProviderPort {
               if (text !== undefined) {
                 body.text = text;
               }
+              // A later request sends a round's thinking first, so a block written after text or a
+              // call would come back in another place: it gets no binding, and is not sent.
+              if (text) binding = undefined;
               bodies.push(body);
             } else if (deltaType === "input_json_delta") {
               const fragment = asString(delta.partial_json) ?? "";
@@ -972,23 +1035,9 @@ export class AnthropicProvider implements ProviderPort {
               }
               bodies.push(endBody);
             } else if (block !== undefined && block.type === "thinking") {
-              bodies.push({
-                kind: "reasoning_replay",
-                replay: {
-                  providerId: PROVIDER_ID,
-                  kind: "thinking",
-                  data: { type: "thinking", thinking: block.input, signature: block.signature ?? "" },
-                },
-              });
+              bodies.push(replayBody("thinking", { type: "thinking", thinking: block.input, signature: block.signature ?? "" }));
             } else if (block !== undefined && block.type === "redacted_thinking") {
-              bodies.push({
-                kind: "reasoning_replay",
-                replay: {
-                  providerId: PROVIDER_ID,
-                  kind: "redacted_thinking",
-                  data: { type: "redacted_thinking", data: block.redactedData ?? "" },
-                },
-              });
+              bodies.push(replayBody("redacted_thinking", { type: "redacted_thinking", data: block.redactedData ?? "" }));
             }
             break;
           }

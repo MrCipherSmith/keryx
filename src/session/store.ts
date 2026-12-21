@@ -219,6 +219,16 @@ function readReplayProducer(value: unknown): ProviderReplayItem["producer"] {
   return typeof provider === "string" && typeof model === "string" ? { provider, model } : undefined;
 }
 
+/** What the item was written after; dropped when malformed, and an item without it is not sent to a model that checks it. */
+function readReplayBinding(value: unknown): ProviderReplayItem["boundTo"] {
+  if (value === null || typeof value !== "object") {
+    return undefined;
+  }
+  const { prefix, previous } = value as Record<string, unknown>;
+  if (typeof prefix !== "string" || (previous !== undefined && typeof previous !== "string")) return undefined;
+  return { prefix, ...(previous === undefined ? {} : { previous }) };
+}
+
 /**
  * Same defensive-drop policy as `readToolCalls`: a malformed replay entry is
  * dropped, not handed to an adapter. `data` is kept byte-exact — it is never
@@ -246,7 +256,14 @@ function readReplayItems(value: unknown): ProviderReplayItem[] | undefined {
       continue;
     }
     const producer = readReplayProducer(record.producer);
-    items.push({ providerId, kind, data: record.data, ...(producer === undefined ? {} : { producer }) });
+    const boundTo = readReplayBinding(record.boundTo);
+    items.push({
+      providerId,
+      kind,
+      data: record.data,
+      ...(producer === undefined ? {} : { producer }),
+      ...(boundTo === undefined ? {} : { boundTo }),
+    });
   }
   return items.length > 0 ? items : undefined;
 }

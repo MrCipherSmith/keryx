@@ -48,7 +48,7 @@ import { AnthropicSSEParser } from "../anthropic/sse";
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
 import { ThinkTagParser } from "./think-tag-parser";
-import { CompatReplayCollector, resolveAssistantReplay, resolveCompatReasoning, type CompatReasoningConfig } from "./reasoning-replay";
+import { boundReasoningDetails, CompatReplayCollector, resolveAssistantReplay, resolveCompatReasoning, type CompatReasoningConfig } from "./reasoning-replay";
 import { FieldThinkTagStripper } from "./think-tag-stripper";
 import type {
   NormalizedError,
@@ -735,6 +735,16 @@ export class OpenAiCompatEngine implements ProviderPort {
       }
       messages.push({ role: message.role, content: message.content });
     }
+    const tools = request.tools?.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.name,
+        ...(tool.description !== undefined ? { description: tool.description } : {}),
+        parameters: tool.inputSchema,
+      },
+    }));
+    // Claude behind a gateway: its signed blocks keep the prefix check of its own API.
+    const bound = quirks.thinkingBoundToPrefix === true && reasoning.replay === "reasoning-details" ? boundReasoningDetails(messages, request.messages, tools) : undefined;
     const payload: Record<string, unknown> = {
       model: request.modelId,
       stream: true,
@@ -748,23 +758,12 @@ export class OpenAiCompatEngine implements ProviderPort {
       // See `OpenAiCompatCapabilityGrant.streamUsage`: without this the stream
       // reports no token usage whatsoever.
       ...(this.deps.grant?.streamUsage === true ? { stream_options: { include_usage: true } } : {}),
-      messages,
+      messages: bound?.messages ?? messages,
       // `temperature` stays conditional: it is genuinely absent (not merely
       // defaulted) on every request until an operator configures one (AC3), and
       // left out for a model that fixes its own.
       ...(request.options?.temperature !== undefined && quirks.temperature !== false ? { temperature: request.options.temperature } : {}),
-      ...(request.tools !== undefined
-        ? {
-            tools: request.tools.map((tool) => ({
-              type: "function",
-              function: {
-                name: tool.name,
-                ...(tool.description !== undefined ? { description: tool.description } : {}),
-                parameters: tool.inputSchema,
-              },
-            })),
-          }
-        : {}),
+      ...(tools !== undefined ? { tools } : {}),
     };
     // Effort (flow 550): the one rule `reasoningEffortSent` reports. A
     // `requestParams` key at the wire's head is left to the merge below, so an
@@ -961,7 +960,7 @@ export class OpenAiCompatEngine implements ProviderPort {
     // Compat replay accumulation (flow 268 T12 / AC7) across the whole round,
     // reported ONCE via `emitReplayEvents()` at the same normal-termination points
     // `flushThinkTagParser()` is called — never on abort/timeout/error paths.
-    const replayCollector = new CompatReplayCollector(reasoning, producer);
+    const replayCollector = new CompatReplayCollector(reasoning, producer, bound?.next);
     const emitReplayEvents = (): void => {
       const replay = replayCollector.item();
       if (replay !== undefined) bodies.push({ kind: "reasoning_replay", replay });

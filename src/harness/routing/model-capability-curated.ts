@@ -40,6 +40,8 @@ const ANTHROPIC_BUDGET_TOKENS = { low: 2048, medium: 4096, high: 8192, xhigh: 16
 const ANTHROPIC_BUDGET_FAMILY = /(^|\D)4-5(\D|$)|claude-[23](\D|$)/i;
 /** The 4.6 generation has no `xhigh`. */
 const ANTHROPIC_NO_XHIGH = /(^|\D)4-6(\D|$)/i;
+/** Claude 2, 3, 4, 4.x and the 5.0 models: no prefix check on their thinking blocks. */
+const ANTHROPIC_UNBOUND_THINKING = /claude-[23](\D|$)|(^|\D)4-\d(\D|$)|[a-z]-[45](-\d{8})?$/i;
 
 const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
   {
@@ -56,6 +58,9 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "cache.mode": "breakpoints",
       "cache.readRatio": 0.1,
       "cache.writeRatio": 1.25,
+      // The default for an id keryx does not know too: a new model is likelier to check than not,
+      // and a wrong guess costs a few old thinking blocks, not the session.
+      quirks: { thinkingBoundToPrefix: true },
     },
     mirrors:
       "anthropic-provider.ts buildThinkingParams (adaptive family), signed thinking replay and cache_control; billing cache ratios 0.1 read, 1.25 write",
@@ -81,6 +86,13 @@ const ANTHROPIC_ROWS: readonly CuratedCapabilityRow[] = [
       "reasoning.clamp": { ...ANTHROPIC_CLAMP, xhigh: "high" },
     },
     mirrors: "Opus and Sonnet 4.6 take no xhigh (flow 268)",
+  },
+  {
+    provider: "anthropic",
+    model: "*",
+    modelTest: ANTHROPIC_UNBOUND_THINKING,
+    values: { quirks: { thinkingBoundToPrefix: false } },
+    mirrors: "https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks names the models that check; these are not among them",
   },
 ];
 

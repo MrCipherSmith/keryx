@@ -35,6 +35,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- Claude 5.5, Fable 5.1 and later: a session no longer stops on "The block is bound to a different conversation" after keryx prunes or compacts its history, rebuilds the instructions or changes the tools. These models refuse an earlier thinking block when anything before it changed; keryx now leaves such blocks out, also for Claude behind OpenRouter. The text and the tool calls stay. Sessions saved before this release send their old thinking blocks no more; `keryx model show` names the rule as the quirk `thinkingBoundToPrefix`.
 - The cost estimate for grok counts the reasoning tokens, which xAI reports outside the output count; before, it was too low.
 - Hub sessions: one event the Hub could not apply no longer stops its session and keeps the whole machine offline after a dropped connection. The Hub keeps the event, says on the session page what it could not record and why, and the machine goes on; a machine that is already stuck comes back once the Hub is updated.
 - Hub sessions: a refused answer to a confirmation card leaves the session usable, and `/new`, `/clear`, `/sessions resume`, closing the session or cancelling end a command that still waits for its answer, so its run no longer holds the machine's slot.
