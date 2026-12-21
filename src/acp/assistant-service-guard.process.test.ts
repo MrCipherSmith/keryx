@@ -46,7 +46,7 @@ test("a live service that is not this process's parent: the chat refuses every s
   stand = Bun.spawn(["sleep", "30"]);
   writeServiceState(box.configDir, { pid: stand.pid, child: { state: "running", restarts: 0 } });
   const reply = await openSession(box);
-  expect(reply.error?.message).toContain("runs in the assistant service");
+  expect(reply.error?.message).toContain("The background assistant runs the assistant chat");
 }, 60_000);
 
 test("no service: the same chat opens a session as before", async () => {

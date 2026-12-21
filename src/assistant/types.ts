@@ -173,6 +173,11 @@ export interface AssistantDecision {
 export type AssistantTier = "light" | "standard";
 export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
+/** The parts of the assistant the operator turns on and off (switches.ts). */
+export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities"] as const;
+export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
+export type AssistantSwitches = Record<AssistantSwitch, boolean>;
+
 /** `config.json`. Holds a tier name, never a model id (AC2). */
 export interface AssistantConfig {
   /**
@@ -180,6 +185,8 @@ export interface AssistantConfig {
    * assistant, which posts them to Telegram. Default true; nothing is sent unless the relay can reach the operator.
    */
   relayDesktopSessions: boolean;
+  /** Read once per process: a change applies at the next start (switches.ts). */
+  switches: AssistantSwitches;
   telegram: {
     /** Topic name; null means the default `<host> assistant`, derived at send time. */
     topicName: string | null;

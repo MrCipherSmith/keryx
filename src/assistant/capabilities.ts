@@ -19,14 +19,15 @@
 // permission mode gates them, as it gates every agent session (ADR-0004, open question).
 //
 // The capability decides whether the assistant may answer a project session's request itself only behind
-// `KERYX_ASSISTANT_CAPABILITIES=1` (`capabilityApprovalEnabled`; request-answer.ts `assistantMayAnswer`); off by default,
+// the `capabilities` switch (switches.ts; `capabilityApprovalEnabled`; request-answer.ts `assistantMayAnswer`); off by default,
 // where shell-answerable.ts still reads the command's text.
 //
-// Pure: no I/O.
+// No I/O but the switch, read once from config.json.
 
 import { isAskRow } from "./escalation";
 import { KERYX_QUERY_LEFT_OUT, KERYX_QUERY_VERBS } from "./keryx-allowlist";
 import { effectiveClass } from "./answer-provider";
+import { assistantSwitchOn, SWITCH_ENV } from "./switches";
 import { REQUEST_CLASSES, type AssistantRequest, type RequestClass } from "./types";
 
 export type Capability = "read" | "change-with-card" | "never";
@@ -40,11 +41,11 @@ export const CAPABILITY_MEANING: Readonly<Record<Capability, string>> = {
 };
 
 /** The flag that lets capabilities decide what the assistant answers for a project session (off by default). */
-export const CAPABILITY_APPROVAL_ENV = "KERYX_ASSISTANT_CAPABILITIES";
+export const CAPABILITY_APPROVAL_ENV = SWITCH_ENV.capabilities;
 
-/** Whether capabilities decide the assistant's answers to project sessions' requests: `KERYX_ASSISTANT_CAPABILITIES=1`. */
+/** Whether capabilities decide the assistant's answers to project sessions' requests: the `capabilities` switch. */
 export function capabilityApprovalEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env[CAPABILITY_APPROVAL_ENV] === "1";
+  return assistantSwitchOn("capabilities", env);
 }
 
 export interface DeclaredCapability {
@@ -157,8 +158,8 @@ export function renderCapabilityInventory(rows: readonly CapabilityRow[], enable
   lines.push(
     "",
     enabled
-      ? `${CAPABILITY_APPROVAL_ENV}=1: the capability decides which project-session requests the assistant answers itself.`
-      : `${CAPABILITY_APPROVAL_ENV} is off: the assistant still reads a shell command's text to decide (shell-answerable); set it to 1 to decide by capability.`,
+      ? `switches.capabilities is on: the capability decides which project-session requests the assistant answers itself.`
+      : `switches.capabilities is off: the assistant still reads a shell command's text to decide (shell-answerable); keryx assistant config set switches.capabilities on decides by capability from the next start.`,
   );
   return `${lines.join("\n")}\n`;
 }

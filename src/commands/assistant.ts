@@ -39,12 +39,13 @@ import { loadAssistantConfig } from "../assistant/config";
 import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
-import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
+import { ASSISTANT_SWITCHES, FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
 import { runAssistant, startAssistant, stopAssistant, waitForAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
 import { autostartState, startThroughAutostart, turnAutostartOff, turnAutostartOn } from "../assistant/autostart";
 import { assistantLogPath, trimAssistantLog } from "../assistant/log-file";
 import type { ScheduleHost } from "../trigger/install";
 import { assistantServiceEnabled, serviceSocketPath } from "../assistant/service-state";
+import { SWITCH_ENV, switchesFromEnv } from "../assistant/switches";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
 import { spawnChatChild, startAssistantService } from "../acp/assistant-service";
@@ -54,7 +55,7 @@ import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import { selfEntryArgs } from "../lib/self-invocation";
 import path from "node:path";
 import { saveAssistantBotToken } from "../assistant/telegram-config";
-import { ADDRESS_BOOK_ENV, addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
+import { addressBookEnabled, addressBookPath, readAddressBook, refreshAddressBook, type AddressBook } from "../assistant/address-book";
 
 const HIDDEN_DIR_FLAG = "--dir";
 const JSON_FLAGS = ["--json", HIDDEN_DIR_FLAG] as const;
@@ -133,7 +134,7 @@ export function renderAddressBookText(book: AddressBook, file: string, flagOn: b
   if (book.projects.length === 0) lines.push("  (no keryx projects found)");
   if (book.skipped > 0) lines.push(`Left out: ${book.skipped} folder${book.skipped === 1 ? "" : "s"} without .metaproject/index.md, or that did not answer.`);
   for (const warning of book.warnings) lines.push(`Warning: ${warning}`);
-  if (!flagOn) lines.push(`The assistant keeps this book up to date only with ${ADDRESS_BOOK_ENV}=1; run with --refresh to rebuild it by hand.`);
+  if (!flagOn) lines.push(`The assistant keeps this book up to date only with switches.addressBook on; run with --refresh to rebuild it by hand.`);
   return `${lines.join("\n")}\n`;
 }
 
@@ -154,7 +155,7 @@ async function runProjects(args: string[]): Promise<void> {
     console.log(JSON.stringify(stored.book, null, 2));
     return;
   }
-  console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled()).trimEnd());
+  console.log(renderAddressBookText(stored.book, addressBookPath(dir), addressBookEnabled(process.env, dir)).trimEnd());
 }
 
 async function runStart(args: string[]): Promise<void> {
@@ -629,6 +630,9 @@ export type ConfigShowView =
       config: {
         deadlineSeconds: number;
         relayDesktopSessions: boolean;
+        switches: AssistantConfig["switches"];
+        /** The switches an environment variable decides here, whatever `switches` says. */
+        switchesFromEnv: Partial<AssistantConfig["switches"]>;
         tiers: AssistantConfig["tiers"];
         breaker: AssistantConfig["breaker"];
         /** `null` / `[]`: not set. A `null` topic means the default `<hostname> assistant`. */
@@ -654,6 +658,8 @@ function configShowView(dir: string | undefined): ConfigShowView {
     config: {
       deadlineSeconds: config.deadlineSeconds,
       relayDesktopSessions: config.relayDesktopSessions,
+      switches: { ...config.switches },
+      switchesFromEnv: switchesFromEnv(),
       tiers: { ...config.tiers },
       breaker: { ...config.breaker },
       telegram: {
@@ -673,6 +679,10 @@ function renderConfigText(view: Extract<ConfigShowView, { outcome: "ok" }>): str
     view.source === "file" ? `Config file: ${view.path}` : `Config file: none at ${view.path}; the defaults apply.`,
     `deadlineSeconds: ${config.deadlineSeconds}${config.deadlineSeconds === 0 ? " (no deadline)" : ""}`,
     `relayDesktopSessions: ${config.relayDesktopSessions}`,
+    ...ASSISTANT_SWITCHES.map((name) => {
+      const env = config.switchesFromEnv[name];
+      return `switches.${name}: ${config.switches[name]}${env === undefined ? "" : ` (${SWITCH_ENV[name]} sets it to ${env} here)`}`;
+    }),
     `tiers.triage: ${config.tiers.triage}`,
     `tiers.judgement: ${config.tiers.judgement}`,
     `breaker: consecutive ${config.breaker.consecutive}, flood ${config.breaker.flood}`,
@@ -862,7 +872,7 @@ async function runRights(args: string[], deps: AssistantCommandDeps): Promise<vo
 }
 
 /**
- * The assistant service's chat (ADR-0002), when `KERYX_ASSISTANT_SERVICE=1`: `keryx acp --profile assistant` run by this
+ * The assistant service's chat (ADR-0002), when the `service` switch is on: `keryx acp --profile assistant` run by this
  * process as a supervised child, with this process as its only client. Undefined with the flag off, and for a `--dir`
  * the child cannot be pointed at (the child reads the default config directory, or the one `XDG_DATA_HOME` names).
  */
@@ -871,7 +881,7 @@ export function assistantServiceHost(
   env: Readonly<Record<string, string | undefined>>,
   logError: (line: string) => void = (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
 ): RunAssistantOptions["chatHost"] {
-  if (!assistantServiceEnabled(env)) return undefined;
+  if (!assistantServiceEnabled(env, dir)) return undefined;
   const childEnv: Record<string, string | undefined> = { ...env };
   if (dir !== undefined && path.resolve(dir) !== path.resolve(keryxConfigDir())) {
     if (path.basename(dir) !== "keryx") {
@@ -907,7 +917,7 @@ export interface AttachStreams {
  */
 export function attachToService(socketPath: string, streams: AttachStreams): Promise<number> {
   if (!existsSync(socketPath)) {
-    streams.logError(`keryx assistant attach: the assistant service is not running (no socket at ${socketPath}). Start it with KERYX_ASSISTANT_SERVICE=1 keryx assistant start.`);
+    streams.logError(`keryx assistant attach: the assistant service is not running (no socket at ${socketPath}). Turn it on with keryx assistant config set switches.service on, then keryx assistant stop and keryx assistant start.`);
     return Promise.resolve(1);
   }
   return new Promise((resolve) => {
@@ -1098,7 +1108,7 @@ it), and writes the file read-only with its revision one above the previous file
 nothing when the file is at another revision. The running assistant reads it on its next request.
 
 attach connects standard input and output to the assistant chat the assistant service runs
-(KERYX_ASSISTANT_SERVICE=1), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
+(switches.service), speaking ACP as keryx acp --profile assistant does; Keryx Desktop runs it
 while the service is on. Ending it leaves the chat running. It fails when no service runs.
 
 projects prints the assistant's address book: the keryx projects on this machine (folders holding
@@ -1106,6 +1116,6 @@ projects prints the assistant's address book: the keryx projects on this machine
 registry and the roots in <config dir>/assistant/projects.json, each with the @handle the chat knows it
 by. Two projects with the same name get handles with their parent folder (goodea/keryx); an alias in
 projects.json pins one. --refresh rebuilds the book here and now, without the assistant; with
-${ADDRESS_BOOK_ENV}=1 the running assistant keeps it up to date. --json prints the stored book.
+switches.addressBook on (the default) the running assistant keeps it up to date. --json prints the stored book.
 `);
 }

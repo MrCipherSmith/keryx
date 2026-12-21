@@ -124,7 +124,7 @@ describe("capabilities", () => {
   test("prints every capability, the chat's tools, its cards, the keryx verbs and the request classes", async () => {
     await assistantCommand(["capabilities"]);
     const text = printed();
-    for (const part of ["read", "change-with-card", "never", "project_request_answer", "review_publish", "project_gdgraph_build", "keryx wiki ask", "project-shell", "KERYX_ASSISTANT_CAPABILITIES"]) {
+    for (const part of ["read", "change-with-card", "never", "project_request_answer", "review_publish", "project_gdgraph_build", "keryx wiki ask", "project-shell", "switches.capabilities"]) {
       expect(text).toContain(part);
     }
     expect(process.exitCode ?? 0).toBe(0);
@@ -935,6 +935,8 @@ describe("config show", () => {
     config: {
       deadlineSeconds: number;
       relayDesktopSessions: boolean;
+      switches: { addressBook: boolean; service: boolean; capabilities: boolean };
+      switchesFromEnv: Record<string, boolean>;
       tiers: { triage: string; judgement: string };
       breaker: { consecutive: number; flood: number };
       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
@@ -953,6 +955,8 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
+        switches: { addressBook: true, service: false, capabilities: false },
+        switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -975,6 +979,8 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
+      switches: { addressBook: true, service: false, capabilities: false },
+      switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },
       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
@@ -992,6 +998,8 @@ describe("config show", () => {
     expect(text).toContain(`Config file: none at ${assistantConfigPath(dir)}; the defaults apply.`);
     expect(text).toContain("deadlineSeconds: 0 (no deadline)");
     expect(text).toContain("relayDesktopSessions: true");
+    expect(text).toContain("switches.addressBook: true");
+    expect(text).toContain("switches.service: false");
     expect(text).toContain("tiers.triage: light");
     expect(text).toContain("tiers.judgement: standard");
     expect(text).toContain("telegram.chatId: (not set)");

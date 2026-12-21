@@ -6,7 +6,7 @@
 //   - a dangerous request is refused by the tool before anything is asked or written;
 //   - a request of a session the chat does not drive, or raised before the watch began, is never handed over.
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -39,6 +39,17 @@ import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import { ACP_CLIENT_METHODS, KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE } from "./protocol";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { callsOf, recordingProvider, removeFixtureFiles, shellHarness, textRound, toolRound, updates, type Round, type ShellHarness } from "./shell-profile.test-helpers";
+
+// With the address book on, opening a session asks on a card first (assistant-mentions.server.test.ts). These tests are
+// about what follows the send, so the book is off here.
+const bookBefore = process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+beforeAll(() => {
+  process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = "0";
+});
+afterAll(() => {
+  if (bookBefore === undefined) delete process.env["KERYX_ASSISTANT_ADDRESS_BOOK"];
+  else process.env["KERYX_ASSISTANT_ADDRESS_BOOK"] = bookBefore;
+});
 
 const TIMEOUT_MS = 60_000;
 const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;

@@ -47,6 +47,8 @@ function defaultConfig(): AssistantConfigValues {
   return {
     deadlineSeconds: 120,
     relayDesktopSessions: true,
+    switches: { addressBook: true, service: false, capabilities: false },
+    switchesFromEnv: {},
     tiers: { triage: "light", judgement: "standard" },
     breaker: { consecutive: 3, flood: 20 },
     telegram: { chatId: null, allowedUserIds: [], topicName: null },
@@ -96,6 +98,13 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
         const stored = String(state.config.relayDesktopSessions);
         if (expected !== stored) throw stale(`Not saved (stale): ${key} is now ${stored}, not ${expected} as expected: it changed since it was read. config.json is unchanged.`);
         state.config.relayDesktopSessions = value === "true";
+        return ok;
+      }
+      if (key.startsWith("switches.")) {
+        const switches = state.config.switches!;
+        const name = key.slice("switches.".length) as keyof typeof switches;
+        if (expected !== String(switches[name])) throw stale(`Not saved (stale): ${key} is now ${switches[name]}, not ${expected} as expected.`);
+        switches[name] = value === "true";
         return ok;
       }
       const now = key === "deadlineSeconds" ? String(state.config.deadlineSeconds) : state.config.tiers[key === "tiers.triage" ? "triage" : "judgement"];
@@ -1151,4 +1160,32 @@ test("a keryx without the relay setting shows no toggle", async () => {
   const { relayDesktopSessions: _unused, ...older } = defaultConfig();
   await mount(fakeCli({ config: older }));
   expect(relayBox()).toBeNull();
+});
+
+// ---- Features (the assistant's switches) ----
+
+const featureBox = (label: string) => [...host.querySelectorAll<HTMLInputElement>("label.settings-row")].find((l) => l.textContent?.includes(label))?.querySelector("input") ?? null;
+
+test("a feature switch is saved over the value this tab read, and the tab says when it applies", async () => {
+  const cli = fakeCli();
+  await mount(cli);
+  expect(featureBox("Project address book")!.checked).toBe(true);
+  expect(featureBox("Run the chat in the background")!.checked).toBe(false);
+  expect(text()).toContain("Changes apply after the assistant and Keryx Desktop restart.");
+  await React.act(async () => { featureBox("Run the chat in the background")!.click(); });
+  await settle();
+  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", "switches.service", "true", "false"]]);
+  expect(featureBox("Run the chat in the background")!.checked).toBe(true);
+  expect(text()).toContain("quit and open Keryx Desktop");
+});
+
+test("a switch an environment variable decides shows that value and cannot be changed; an older keryx shows none", async () => {
+  await mount(fakeCli({ config: { ...defaultConfig(), switchesFromEnv: { addressBook: false } } }));
+  expect(featureBox("Project address book")!.checked).toBe(false);
+  expect(featureBox("Project address book")!.disabled).toBe(true);
+  expect(text()).toContain("An environment variable keeps this off.");
+  const { switches: _unused, ...older } = defaultConfig();
+  await React.act(() => root.render(null));
+  await mount(fakeCli({ config: older }));
+  expect(featureBox("Project address book")).toBeNull();
 });

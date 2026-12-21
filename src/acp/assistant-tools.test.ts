@@ -296,7 +296,9 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
     }
   }, TIMEOUT_MS);
 
-  test("trust mode lets it run unasked, as every other non-destructive mutating tool; newSession is passed on", async () => {
+  test("with the address book off, trust mode lets it run unasked, as every other non-destructive mutating tool; newSession is passed on", async () => {
+    const book = process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     const { configDir, alpha } = machine();
     const h = assistantHarness({
       configDir,
@@ -315,6 +317,8 @@ describe("AC3 — project_session_send sends only after the approval is allowed"
       const notice = callsOf(h.frames, "project_session_send").updates.find((update) => update._meta?.keryx?.["autoApproved"] === true);
       expect(notice).toBeDefined();
     } finally {
+      if (book === undefined) delete process.env[ADDRESS_BOOK_ENV];
+      else process.env[ADDRESS_BOOK_ENV] = book;
       await h.end();
     }
   }, TIMEOUT_MS);
@@ -1796,7 +1800,7 @@ describe("projects_list shows each project's @handle from the address book", () 
   }, TIMEOUT_MS);
 
   test("wire, flag off: nothing is kept and no handle is shown", async () => {
-    delete process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     const { configDir, alpha } = machine();
     const h = assistantHarness({ configDir, rounds: [toolRound("c1", "projects_list", {}), textRound("listed")] });
     try {

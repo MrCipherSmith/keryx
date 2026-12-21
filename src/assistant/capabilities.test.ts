@@ -96,7 +96,7 @@ describe("requestCapability", () => {
 });
 
 describe("the flag", () => {
-  test("only KERYX_ASSISTANT_CAPABILITIES=1 turns approval by capability on", () => {
+  test("approval by capability is off by default; the variable turns it on with 1", () => {
     expect(capabilityApprovalEnabled({})).toBe(false);
     expect(capabilityApprovalEnabled({ [CAPABILITY_APPROVAL_ENV]: "0" })).toBe(false);
     expect(capabilityApprovalEnabled({ [CAPABILITY_APPROVAL_ENV]: "true" })).toBe(false);
@@ -122,7 +122,7 @@ describe("the inventory", () => {
     for (const capability of CAPABILITIES) expect(off).toContain(capability);
     expect(off).toContain("keryx wiki ask");
     expect(off).toContain("review_publish");
-    expect(off).toContain(`${CAPABILITY_APPROVAL_ENV} is off`);
-    expect(renderCapabilityInventory(rows, true)).toContain(`${CAPABILITY_APPROVAL_ENV}=1`);
+    expect(off).toContain("switches.capabilities is off");
+    expect(renderCapabilityInventory(rows, true)).toContain("switches.capabilities is on");
   });
 });

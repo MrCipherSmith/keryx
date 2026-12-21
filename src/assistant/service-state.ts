@@ -1,6 +1,6 @@
 // The assistant service (assistant v2 P3 slice 1; docs/decisions/assistant-v2/ADR-0002-assistant-service.md).
 //
-// With `KERYX_ASSISTANT_SERVICE=1` the assistant process hosts the assistant chat itself: it runs `keryx acp
+// With the `service` switch on (switches.ts, or `KERYX_ASSISTANT_SERVICE=1`) the assistant process hosts the assistant chat itself: it runs `keryx acp
 // --profile assistant` as a supervised child and is that child's only client (src/acp/assistant-service.ts). Off by
 // default; with the flag off none of these files is written and nothing reads them to any effect.
 //
@@ -16,14 +16,15 @@
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
+import { assistantSwitchOn, SWITCH_ENV } from "./switches";
 import { processIsAlive } from "./telegram-runtime";
 import { unlinkSync } from "node:fs";
 
-/** The flag that turns the service on. Only the exact value `1` does. */
-export const ASSISTANT_SERVICE_ENV = "KERYX_ASSISTANT_SERVICE";
+/** The variable that overrides the `service` switch: `1` on, `0` off. */
+export const ASSISTANT_SERVICE_ENV = SWITCH_ENV.service;
 
-export function assistantServiceEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  return env[ASSISTANT_SERVICE_ENV]?.trim() === "1";
+export function assistantServiceEnabled(env: Readonly<Record<string, string | undefined>> = process.env, dir?: string): boolean {
+  return assistantSwitchOn("service", env, dir);
 }
 
 export const SERVICE_STATE_FILE = "service.json";
@@ -88,7 +89,7 @@ export function removeServiceState(dir: string | undefined, pid: number): void {
 
 /** The refusal a chat that Desktop spawned gets while the service owns the assistant chat. */
 export const SERVICE_OWNS_CHAT =
-  "The assistant chat runs in the assistant service (KERYX_ASSISTANT_SERVICE=1), so this app opens it through the service: start it with KERYX_ASSISTANT_SERVICE=1 in its environment, or write to the assistant in Telegram.";
+  "The background assistant runs the assistant chat, and this app is not set to open it there. Turn on Run the chat in the background in Settings → Assistant and open Keryx Desktop again, or write to the assistant in Telegram.";
 
 /**
  * The variable the service sets for its chat child: the service's pid. It survives the CLI's own re-exec (a child

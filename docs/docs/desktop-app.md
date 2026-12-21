@@ -640,7 +640,8 @@ terminal tab it opened.
 Since Desktop 0.4.9 a card settled while the app was closed or detached is
 dropped when the app comes back (it asks keryx which of its open cards are
 already settled), and with `KERYX_ASSISTANT_SERVICE=1` in its login
-environment the app attaches to the assistant chat the daemon runs instead of
+environment (or, since 0.4.10, **Run the chat in the background** on in Settings →
+Assistant) the app attaches to the assistant chat the daemon runs instead of
 starting its own.
 
 ### From Hub

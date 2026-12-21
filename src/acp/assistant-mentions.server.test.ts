@@ -115,7 +115,7 @@ test(
   "no note: the flag off, a message with no mention, or the shell profile",
   async () => {
     const { configDir } = await machine();
-    delete process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     expect(notesIn(await promptOnce({ configDir, text: "ask @alpha" }))).toEqual([]);
     process.env[ADDRESS_BOOK_ENV] = "1";
     expect(notesIn(await promptOnce({ configDir, text: "mail owner@example.com" }))).toEqual([]);

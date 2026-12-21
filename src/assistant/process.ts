@@ -201,7 +201,7 @@ export interface RunAssistantOptions {
   chatHost?: () => { stop(): Promise<void> };
   /**
    * The project address book (ADR-0005), kept fresh while this process runs. Started once the lock is held, stopped on
-   * the way out. Absent: started when `KERYX_ASSISTANT_ADDRESS_BOOK=1`, else not at all. A test passes its own.
+   * the way out. Absent: started when the `addressBook` switch is on, else not at all. A test passes its own.
    */
   addressBook?: () => { stop(): Promise<void> };
 }
@@ -249,7 +249,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     chat = options.chatHost?.();
     addressBook =
       options.addressBook?.() ??
-      (addressBookEnabled() ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
+      (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     // The chat and the allowlist are re-read from config.json on every press and every tick, never held
     // from start: `keryx assistant telegram set-chat` takes effect in a running assistant at once, and a

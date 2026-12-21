@@ -93,7 +93,7 @@ describe("the projects the feed walks (ADR-0005)", () => {
 
   test("flag off, or a book that cannot be read: the registry alone", async () => {
     machine();
-    delete process.env[ADDRESS_BOOK_ENV];
+    process.env[ADDRESS_BOOK_ENV] = "0";
     expect((await walked()).walked).toEqual(["registered"]);
     process.env[ADDRESS_BOOK_ENV] = "1";
     writeOwnerOnlyFileAtomic(addressBookPath(dir), "not json");
