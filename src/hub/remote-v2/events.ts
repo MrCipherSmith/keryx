@@ -1,5 +1,6 @@
 import { confirmMessageDelivery, observeMessageDelivery } from "./message-delivery";
 import {endRefusedResume,observeClosureReceipt,settleClosure} from './closure';
+import {settledUnknownReceipt,undecidedReceipt} from '../../remote-control/settled-receipt';
 import {applicationObserved} from './application-proof';
 import {releaseQueuedAttempt} from './queue-retry';
 import { misfiledQueueRow, parseQueueRequest } from "./queue-request";
@@ -309,6 +310,22 @@ function failRejectedDelivery(repo: RemoteRepository, command: StoredCommand, p:
   repo.put("remote_operation", operation.id, operation);
 }
 /**
+ * The operator settled a command whose effect cannot be established. The machine reports it only once nothing applies the command any more
+ * (its daemon is gone, or its host answered and is idle), and Hub authorizes no command it has a final receipt for. So the session's slot
+ * is free, while the operation goes on reading that its effect is not known.
+ */
+function settleUnknownOutcome(repo: RemoteRepository, command: StoredCommand): void {
+  const { commandId } = command.envelope, row = "target" in command.envelope ? repo.get<SessionRow>("remote_session", command.envelope.target.sessionId) : undefined;
+  if (!row || (row.pending?.commandId !== commandId && row.pendingClosure?.commandId !== commandId)) return;
+  if (row.pending?.commandId === commandId) { delete row.pending; delete row.pendingController; if (row.lostRecovery === undefined) row.baselineVerified = row.record.state !== "opening"; }
+  else { delete row.pendingClosure; row.closing = false; }
+  saveSession(repo, row); endRefusedResume(repo, command);
+  const operation = repo.get<OperationRecord>("remote_operation", command.operationId);
+  if (!operation) return;
+  operation.status = 409; operation.deliveryFailure = { error: { code: "recovery-required", message: "It is not known whether this operation was applied; the machine confirmed that it can no longer take effect" } };
+  repo.put("remote_operation", operation.id, operation);
+}
+/**
  * A run whose command the machine refused before starting it never ran, and the machine sends no run-event for it: Hub ends it
  * here, frees its run capacity and fails its operation. A queued admission is ended by releaseQueuedAttempt first, so it is
  * past `dispatching` by now.
@@ -354,7 +371,8 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
     || (frame.type === "session-command-receipt" && command.frameType !== "session-command")) fail(409, "stale-reference", "Receipt target differs from immutable command");
   const digest = command.frameType === "command" && "runId" in command.envelope ? runCommandDigest(command.envelope) : "target" in command.envelope ? sessionCommandDigest(command.envelope) : null;
   if (digest !== command.envelope.commandDigest) fail(409, "payload-conflict", "Stored command integrity changed");
-  if (command.receipt && canonicalDigest(command.receipt) !== canonicalDigest(p) && ["applied", "rejected", "not-applied"].includes((command.receipt as {status:string}).status)) fail(409, "payload-conflict", "Terminal command receipt changed");
+  const settled = frame.type === "session-command-receipt" && settledUnknownReceipt(frame.payload) && undecidedReceipt(command.receipt);
+  if (command.receipt && !settled && canonicalDigest(command.receipt) !== canonicalDigest(p) && ["applied", "rejected", "not-applied"].includes((command.receipt as {status:string}).status)) fail(409, "payload-conflict", "Terminal command receipt changed");
   observeMessageReceipt(repo, command, p);
   const stillQueued = releaseQueuedAttempt(repo,command,frame,authorityValid?.(command.authority,command.projectId)===true);
   if (knownNonApplication(p) && command.status !== "admitted" && command.status !== "applied") {
@@ -380,6 +398,7 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
     if(row?.pending?.commandId===p.commandId&&frame.payload.observedSessionVersion===row.record.version&&applicationObserved(repo,row,{...command,receipt:p},row.record)){delete row.pending;delete row.pendingController;saveSession(repo,row);}
   }
   endRefusedRun(repo, command, p);
+  if (frame.type === "session-command-receipt" && settledUnknownReceipt(frame.payload)) settleUnknownOutcome(repo, command);
   command.receipt = p; command.status = p.status; repo.put("remote_command", p.commandId, command, { machineId: machine.machineId, projectId: command.projectId, sessionId: targetSession, ...("runId" in command.envelope ? { runId: command.envelope.runId } : {}), seq: p.hubSequence });
 }
 

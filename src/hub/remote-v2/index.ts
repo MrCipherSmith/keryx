@@ -2,10 +2,10 @@ import { initialMessageDelivery } from "./message-delivery";
 import type { ManagedExecutionPort } from "./managed-execution";
 import { isStopOnlyCommand, validateOwnedControl } from "./owned-control";
 import {authorizeLifecycle} from './lifecycle';
-import {expirePendingCommands} from "./delivery";
+import {expirePendingCommands, unanswered} from "./delivery";
 import { retireRunLogs } from "./retention";
 import { admitHello, completeCursorRecovery } from "./replay";
-import { releasedControllerAlias } from "./controller-recovery";
+import { releasedControllerAlias, sessionHold } from "./controller-recovery";
 import { reconcile, resolveRun } from "./recovery";
 import { executionBinding } from "./execution";
 import { drainSessionQueue } from "./queue";
@@ -98,12 +98,17 @@ export function createRemoteControl(ports: RemotePorts) {
       const deliveries: { socket: ServerWebSocket<RemoteSocketData>; command: StoredCommand; epoch: number }[] = [];
       for (const command of repo.dispatchCommands<StoredCommand>()) {
         const socket = machines.get(command.machineId), m = repo.get<MachineRecord>("remote_machine", command.machineId);
-        if (!socket || socket.data.kind !== "machine" || !socket.data.daemonId || command.status !== "pending" || Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId) || !m || m.revoked || m.recoveryRequired || m.connectedEpoch !== m.epoch || m.inventoryEpoch !== m.epoch || !m.projectIds.includes(command.projectId)) continue;
+        if (!socket || socket.data.kind !== "machine" || !socket.data.daemonId || !m || m.revoked || m.recoveryRequired || m.connectedEpoch !== m.epoch || m.inventoryEpoch !== m.epoch || !m.projectIds.includes(command.projectId) || !socketAuthorityCurrent(m,socket.data)) continue;
         const sessionId = "target" in command.envelope ? command.envelope.target.sessionId : command.envelope.sessionId;
-        const row = repo.get<SessionRow>("remote_session", sessionId);
-        const projection = row && repo.get<import("./model").Projection>("remote_projection", canonicalDigest([m.machineId, command.projectId, command.envelope.checkoutId, row.record.agentProfileId]));
-        if (!socketAuthorityCurrent(m,socket.data) || !projection || projection.connectionEpoch !== m.epoch || projection.inventoryVersion !== m.inventoryVersion) continue;
-        if (command.deliveryEpoch === m.epoch && command.deliveredAt && Date.now() - Date.parse(command.deliveredAt) < 5000) continue;
+        if (command.status !== "pending") {
+          if (command.deliveryEpoch === m.epoch || !unanswered(command)) continue;
+        } else {
+          if (Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId)) continue;
+          const row = repo.get<SessionRow>("remote_session", sessionId);
+          const projection = row && repo.get<import("./model").Projection>("remote_projection", canonicalDigest([m.machineId, command.projectId, command.envelope.checkoutId, row.record.agentProfileId]));
+          if (!projection || projection.connectionEpoch !== m.epoch || projection.inventoryVersion !== m.inventoryVersion) continue;
+          if (command.deliveryEpoch === m.epoch && command.deliveredAt && Date.now() - Date.parse(command.deliveredAt) < 5000) continue;
+        }
         command.deliveredAt = iso(); command.deliveryEpoch = m.epoch;
         repo.put("remote_command", command.envelope.commandId, command, { projectId: command.projectId, machineId: m.machineId, sessionId, seq: command.envelope.hubSequence });
         deliveries.push({ socket, command, epoch: m.epoch });
@@ -347,6 +352,11 @@ export function createRemoteControl(ports: RemotePorts) {
       for (; count < Math.max(runs.length, sessions.length); count++) { const size = Buffer.byteLength(JSON.stringify(runs[count] ?? null)) + Buffer.byteLength(JSON.stringify(sessions[count] ?? null)) + 2; if (bytes + size > LIMITS.eventPageBytes) break; bytes += size; }
       const cursor = after + count;
       return json(control("RecoveryPage", { runs:runs.slice(0,count), sessions:sessions.slice(0,count), cursor, hasMore: Math.max(all.length,allSessions.length) > cursor, hubSequence: m.hubSequence }));
+    }
+    if (p[2] === "sessions" && p[3] && p[4] === "hold" && p.length === 5 && request.method === "GET") {
+      const row = store.remote.get<SessionRow>("remote_session", p[3]);
+      if (!row || row.record.machineId !== m.machineId || !m.projectIds.includes(row.record.projectId)) fail(404, "not-found", "Session not found");
+      return json(sessionHold(store.remote, row));
     }
     if (request.method !== "POST") fail(405, "method-not-allowed", "Unsupported machine method");
     const key = mutationKey(request);

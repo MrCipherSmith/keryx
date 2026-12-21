@@ -26,6 +26,7 @@ import { currentProcessIdentity, processPresence, readProcessIdentity, type Proc
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
 import { knownRefusal, provenRefusal, savedRefusal, type ReceiptErrorCode } from '../../session/refusal';
+import { settledUnknownReceiptId, undecidedReceipt } from '../../remote-control/settled-receipt';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
 const hasControlCharacter = (value: string): boolean => Array.from(value).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
@@ -64,6 +65,8 @@ export interface MachineBridgeOptions {
     /** How often mapped checkouts are re-measured while connected, 100 ms to 60 s; absent keeps 10 s. */
     inventoryIntervalMs?: number;
 }
+/** The detail of a command asked about again that this ledger started before and has no answer for. */
+const REPLAYED_START = 'replayed-start';
 /** Outbound transport/application composition. Local factories and mapping paths never come from frames. */
 export class MachineBridge {
     private readonly daemonId = randomUUID();
@@ -571,7 +574,9 @@ export class MachineBridge {
             }
         }
         else {
-            hosted?.host.setConnected(false);
+            // Being asked again about a start of before says nothing new about the host: only the attempt itself pauses it.
+            if (error.detail !== REPLAYED_START)
+                hosted?.host.setConnected(false);
             if (frame.type === 'session-command') {
                 const receipt: FrameOf<'session-command-receipt'>['payload'] = { commandId: c.commandId, hubSequence: c.hubSequence, sessionId, observedSessionVersion: actual?.version ?? Math.max(1, frame.payload.target.expectedSessionVersion), status: 'unknown', receiptId: randomUUID(), errorCode: 'recovery-required' };
                 this.ledger!.recordReceipt(this.options.enrollment.hubId, c.commandId, receipt);
@@ -614,7 +619,7 @@ export class MachineBridge {
                 return;
             }
             if (claim.phase === 'unknown' || claim.phase === 'lost')
-                throw new MachineError('recovery-required');
+                throw new MachineError('recovery-required', { detail: REPLAYED_START });
         }
         if (Date.parse(c.expiresAt) <= Date.now())
             throw new MachineError('command-expired');
@@ -1392,6 +1397,11 @@ export class MachineBridge {
                 break;
             value.unresolved.push(item);
         }
+        for (const item of await this.heldUndecided(sessionId)) {
+            if (!fits(item, value.unresolved.length, 1000))
+                break;
+            value.unresolved.push(item);
+        }
         for (const claim of claims.filter(item => sessionId === undefined || item.sessionId === sessionId)) {
             if (!fits(claim, value.recoveryClaims.length, 1000))
                 break;
@@ -1404,6 +1414,19 @@ export class MachineBridge {
             value.uncertainRuns.push(reservation);
         }
         return { ok: true, value };
+    }
+    /** Hub's word on what it still holds of a session (controller-recovery.ts sessionHold). Unreadable throws, an older Hub included. */
+    private async sessionHold(sessionId: string): Promise<{ commandId: string | null; localRelease: 'accepted' | 'session-busy' | 'recovery-required' }> {
+        const value: unknown = await this.connection!.request(`/hub/v2/machines/${this.options.enrollment.machineId}/sessions/${encodeURIComponent(sessionId)}/hold`);
+        if (typeof value !== 'object' || value === null || !('commandId' in value) || !('localRelease' in value) || (value.commandId !== null && typeof value.commandId !== 'string') || (value.localRelease !== 'accepted' && value.localRelease !== 'session-busy' && value.localRelease !== 'recovery-required'))
+            throw new MachineError('invalid-frame');
+        return { commandId: value.commandId, localRelease: value.localRelease };
+    }
+    /** The commands answered without a known effect whose session Hub still holds for them: each needs settle-crashed-command. */
+    private async heldUndecided(sessionId?: string): Promise<Array<{ commandId: string; runId: null; checkoutId: string; phase: 'unknown' }>> {
+        const rows = this.connection?.connected ? this.ledger!.undecidedCommands(this.options.enrollment.hubId).filter(row => sessionId === undefined || row.sessionId === sessionId) : [];
+        const holds = await Promise.all([...new Set(rows.map(row => row.sessionId))].map(id => this.sessionHold(id).then(hold => hold.commandId, () => null)));
+        return rows.filter(row => holds.includes(row.id)).map(row => ({ commandId: row.id, runId: null, checkoutId: row.checkout, phase: 'unknown' as const }));
     }
     /** Records a spawn intent before the process may exist (a throw refuses the spawn), then its identity, or drops an intent that created nothing. */
     private ownedProcess(event: NativeOwnedProcessEvent, checkoutId: string, sessionId: string): void {
@@ -1623,6 +1646,8 @@ export class MachineBridge {
      * refusal the host recorded; `applied` only when this ledger durably recorded the command's own effect and Hub's recovery read shows
      * Hub ingested that record; otherwise `unknown`. The row is kept with its final receipt, which Hub receives as the frozen
      * session-command-receipt. Nothing else is released: run fences, leases and the guarded re-host stay exactly as they are.
+     * It also settles, as `unknown`, a command whose recorded answer leaves its effect open while Hub holds the session for it. The host
+     * answered, so nothing applies that command any more; a session this daemon hosts must be at rest as well.
      */
     private async settleCrashedCommand(requestId: string, target: LocalCrashedCommandTarget): Promise<LocalOwnerResult> {
         const e = this.options.enrollment, ledger = this.ledger!, digest = canonicalDigest({ hubId: e.hubId, operation: 'settle-crashed-command', target });
@@ -1651,15 +1676,22 @@ export class MachineBridge {
             this.send(this.envelope('session-command-receipt', receipt));
             return settle(report(row.phase, receipt));
         }
-        if (!['received', 'starting', 'unknown'].includes(row.phase))
+        const recorded = row.receipt as FrameOf<'session-command-receipt'>['payload'] | null;
+        // Answered, but the answer leaves the effect open and Hub holds the session for it.
+        const undecided = recorded !== null && undecidedReceipt(recorded);
+        if (!undecided && !['received', 'starting', 'unknown'].includes(row.phase))
             return settle(ownerRefusal('stale-reference'));
-        // Only a daemon of this installation that is gone, judged by its recorded identity, can have left it uncertain.
-        if (row.daemon === this.daemonId)
+        // This daemon's own command is over once its attempt has ended, which its recorded answer says. Until then it may still take effect.
+        const own = row.daemon === this.daemonId;
+        if (own && !undecided && recorded?.status !== 'unknown')
             return settle(ownerRefusal('daemon-live'));
-        const daemon = row.daemon === null ? null : ledger.daemonRecord(row.daemon);
-        if (!daemon || daemon.daemonId !== row.daemon)
+        // Any other one was left by a daemon of this installation that is gone, judged by its recorded identity. A daemon that stopped cleanly
+        // keeps no record, and an answered command had ended before it did.
+        const claimedBy = row.daemon, daemon = own || claimedBy === null ? null : ledger.daemonRecord(claimedBy);
+        if (claimedBy === null || (!daemon && !own && !undecided))
             return settle(ownerRefusal('recovery-required'));
-        const absence = (): string | undefined => { const own = processPresence(daemon); if (own !== 'absent')
+        const absence = (): string | undefined => { if (!daemon)
+            return undefined; const own = processPresence(daemon); if (own !== 'absent')
             return own === 'live' ? 'daemon-live' : 'recovery-required'; const owned = this.ownedPresence(daemon, row.checkout); return owned === 'absent' ? undefined : owned === 'live' ? 'owned-process-live' : 'recovery-required'; };
         const before = absence();
         if (before !== undefined)
@@ -1667,8 +1699,17 @@ export class MachineBridge {
         const mapping = e.mappings.find(m => m.projectId === command.projectId && m.checkoutId === command.checkoutId);
         if (!mapping || row.checkout !== command.checkoutId)
             return settle(ownerRefusal('stale-reference'));
-        const busy = () => this.hosted.has(sessionId) || this.inFlight.has(command.commandId) || this.pendingFrames.some(pending => pending.payload.commandId === command.commandId);
-        if (busy())
+        const busy = async () => {
+            if (this.inFlight.has(command.commandId) || this.pendingFrames.some(pending => pending.payload.commandId === command.commandId))
+                return true;
+            const host = this.hosted.get(sessionId)?.host;
+            if (!host)
+                return false;
+            // A command that has ended leaves nothing of itself in a host at rest.
+            const current = own || undecided ? await host.inspect() : undefined;
+            return !current || current.activeRunId !== null || (current.state !== 'idle' && current.state !== 'closed' && current.state !== 'recovery-required');
+        };
+        if (await busy())
             return settle(ownerRefusal('session-busy'));
         // Hub's own view: the session record and its event cursor, read through the machine recovery route.
         const record = (await readAllRecovery(cursor => this.connection!.request(`/hub/v2/machines/${e.machineId}/recovery?after=${cursor}`))).sessions.find(session => session.sessionId === sessionId);
@@ -1693,13 +1734,20 @@ export class MachineBridge {
                 if (!(cause instanceof MachineError) || !['machine-http-404', 'machine-http-409'].includes(cause.code))
                     throw cause;
             }
-            const evidence = this.crashedCommandEvidence(command, operation);
+            // The host's own answer is the last word on what it recorded: it did not know the effect.
+            const evidence = undecided ? { found: false as const } : this.crashedCommandEvidence(command, operation);
             // A record Hub has not ingested yet is still being replayed: retry the same request once the reconnect replay settled.
             if (evidence.found && record.sessionEventCursor < evidence.seq)
                 throw new MachineError('replay-gap');
             const known = evidence.found && (evidence.outcome === 'applied' || evidence.outcome === 'admitted');
             phase = known ? 'applied' : evidence.found && evidence.outcome === 'refused' ? 'rejected' : 'lost';
             status = known ? (evidence.outcome === 'admitted' ? 'admitted' : 'applied') : 'not-applied';
+            if (phase === 'lost') {
+                // Once Hub frees the session it takes no late record of this command, so it has to have every record of this ledger first.
+                if (ledger.pendingEvents(`session:${sessionId}`).length > 0)
+                    throw new MachineError('replay-gap');
+                receiptId = settledUnknownReceiptId(command.commandId);
+            }
             if (known && evidence.found && evidence.receiptId !== undefined)
                 receiptId = evidence.receiptId;
             // A refusal the host recorded is known to have changed nothing when its cause says so: Hub then frees the session's slot too.
@@ -1711,9 +1759,9 @@ export class MachineBridge {
         const now = absence();
         if (now !== undefined)
             return settle(ownerRefusal(now));
-        if (busy())
+        if (await busy())
             return settle(ownerRefusal('session-busy'));
-        ledger.settleCommand(e.hubId, command.commandId, { phase: row.phase, daemon: daemon.daemonId }, phase, receipt, requestId);
+        ledger.settleCommand(e.hubId, command.commandId, { phase: row.phase, daemon: claimedBy }, phase, receipt, requestId);
         this.send(this.envelope('session-command-receipt', receipt));
         return settle(report(phase, receipt));
     }

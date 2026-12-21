@@ -1,3 +1,4 @@
+import { undecidedReceipt } from '../../remote-control/settled-receipt';
 import { canonicalDigest, validateControl, LIMITS, type Control } from '../../remote-control/protocol';
 import { Database } from 'bun:sqlite';
 import { randomUUID } from 'node:crypto';
@@ -496,11 +497,20 @@ export class MachineLedger {
         this.db.transaction(()=>{
             const row=this.stored(hub,id);if(!row)throw new MachineError('stale-reference');
             const key=`settled:${id}`,prior=this.db.query<{value:string},[string]>('SELECT value FROM machine_meta WHERE key=?').get(key);
-            if(prior){if(prior.value!==requestId)throw new MachineError('payload-conflict');return;}
+            // A command settled as lost before Hub could be told that it is over may be settled once more, only as lost again.
+            if(prior?.value===requestId)return;if(prior&&(row.phase!=='lost'||phase!=='lost'))throw new MachineError('payload-conflict');
             if(row.phase!==expected.phase||row.daemon!==expected.daemon)throw new MachineError('session-busy');
             this.db.query('UPDATE machine_commands SET phase=?,receipt=? WHERE hub=? AND id=?').run(phase,JSON.stringify(receipt),hub,id);
-            this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?)').run(key,requestId);
+            this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key,requestId);
         }).immediate();
+    }
+    /**
+     * The latest session commands whose recorded answer leaves their effect open: the host answered without knowing it, or an earlier
+     * settlement recorded them lost. Only those Hub still holds a session for need the operator.
+     */
+    undecidedCommands(hub:string):Array<{id:string;checkout:string;sessionId:string}>{
+        return this.db.query<{id:string;checkout:string;envelope:string;receipt:string},[string]>("SELECT id,checkout,envelope,receipt FROM machine_commands WHERE hub=? AND run IS NULL AND phase IN ('rejected','lost') AND envelope IS NOT NULL AND json_extract(receipt,'$.status')='not-applied' AND json_extract(receipt,'$.errorCode')='recovery-required' ORDER BY sequence DESC LIMIT 50").all(hub)
+            .filter(row=>undecidedReceipt(JSON.parse(row.receipt))).flatMap(row=>{const target=(JSON.parse(row.envelope) as {payload?:{target?:{sessionId?:unknown}}}).payload?.target?.sessionId;return typeof target==='string'?[{id:row.id,checkout:row.checkout,sessionId:target}]:[];});
     }
     /** `detail`: the fixed reason token of the guard that refused (MachineError.detail), when the code alone does not name it. */
     recordDiagnostic(commandId: string, code: string, detail?: string): void { this.db.query('INSERT INTO machine_meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(`fault:${commandId}`, JSON.stringify({ commandId, code, ...(detail === undefined ? {} : { detail }), observedAt: new Date().toISOString() })); }

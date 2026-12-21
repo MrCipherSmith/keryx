@@ -32,7 +32,7 @@ export function settleClosure(repo:RemoteRepository,row:SessionRow):void{
   if(receipt.ok&&receipt.value.kind==='resume-session'&&receipt.value.status==='applied'&&receipt.value.sessionId===row.record.sessionId&&receipt.value.observedSessionVersion<=row.record.version){row.closing=false;delete row.resumingOperationId;}
  }
 }
-/** A resume that is known not to have applied no longer marks its target as resuming: a shared shell may use the checkout again. */
+/** A resume that can no longer apply does not mark its target as resuming: a shared shell may use the checkout again. */
 export function endRefusedResume(repo:RemoteRepository,command:StoredCommand):void{
  const envelope=command.envelope;if(!('target' in envelope))return;
  const args=envelope.kind==='invoke-command'&&envelope.body.commandName==='sessions.resume'?envelope.body.arguments:undefined;
