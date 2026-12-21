@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "reviewId": "2026-12-20-branch-origin-main-r02",
+  "mode": "ingest",
+  "status": "draft",
+  "target": {
+    "kind": "branch",
+    "ref": "origin/main",
+    "head": "e30f44a23302c42d017411cbab3d3a94d7aa332f"
+  },
+  "artifacts": {
+    "scope": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/scope.md",
+    "coverage": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/coverage.md",
+    "report": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/report.md",
+    "findings": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/findings.json",
+    "learning": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/learning.md",
+    "decisions": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/reviews/2026-12-20-branch-origin-main-r02/decisions.md",
+    "research": "research.json",
+    "reviewerDispatch": "research.json"
+  },
+  "coverage": [
+    {
+      "reviewer": "review-architecture",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-core-boundaries",
+      "status": "skipped",
+      "reason": "routed out: slice routing gave this role no slice, so it was not dispatched"
+    },
+    {
+      "reviewer": "review-degradation",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-flow-graph",
+      "status": "skipped",
+      "reason": "routed out: slice routing gave this role no slice, so it was not dispatched"
+    },
+    {
+      "reviewer": "review-highload",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-layout",
+      "status": "skipped",
+      "reason": "routed out: slice routing gave this role no slice, so it was not dispatched"
+    },
+    {
+      "reviewer": "review-logic",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-performance",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-regression",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-security-code",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-testing-practices",
+      "status": "run",
+      "reason": "dispatched; the research ledger records it complete"
+    },
+    {
+      "reviewer": "review-ui-ux",
+      "status": "skipped",
+      "reason": "routed out: slice routing gave this role no slice, so it was not dispatched"
+    }
+  ],
+  "filter_stats": {
+    "schema_version": 1,
+    "total": 31,
+    "dropped_prefilter": 1,
+    "dropped_low_confidence": null,
+    "dropped_refuted": 0,
+    "dropped_scope_b": 0,
+    "dropped_findings_cap": 0,
+    "merged_duplicates": 0,
+    "retained": 31,
+    "dismissed_by_round": null,
+    "by_reason": {
+      "prefilter:generated": 1
+    },
+    "not_measured": [
+      {
+        "stage": "low_confidence",
+        "reason": "this pipeline has no confidence threshold: `confidence` is recorded on every finding and no stage filters on it. The field is declared because the roadmap names it, and reports `null` so that a threshold added later cannot be mistaken for one that had always dropped nothing."
+      },
+      {
+        "stage": "round_dismissed",
+        "reason": "the round recorded no dismissals channel (`--refuted` was not supplied). This is NOT `dismissed 0`: what survives to findings.json is then the survivors of an unlogged triage, which is why measuring such a corpus returns 100% precision by construction."
+      }
+    ]
+  },
+  "report_fields": [
+    "evidence-level"
+  ],
+  "createdAt": "2026-12-20T13:48:28.675Z",
+  "updatedAt": "2026-12-20T13:48:28.675Z",
+  "flow": {
+    "id": "550",
+    "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort"
+  }
+}
