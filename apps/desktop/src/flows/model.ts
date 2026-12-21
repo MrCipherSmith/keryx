@@ -102,12 +102,8 @@ export function stateActions(card: Pick<FlowCard, "status" | "blocked">, criteri
   const done = card.status === "done";
   const initializing = card.status === "initializing";
 
-  // The same rule as `nextStepHint`: blocked → unblock; initializing with criteria → freeze; ready → start.
-  const primaryId: StateActionId | null = blocked
-    ? "unblock"
-    : initializing
-      ? criteriaCount > 0 ? "freeze" : null
-      : card.status === "ready" ? "start" : null;
+  // The one step the flow waits on: the same `nextStep` that words `nextStepHint`.
+  const primaryId = nextStep(card, criteriaCount)?.id ?? null;
 
   const freeze: Omit<StateAction, "primary"> = blocked
     ? { id: "freeze", label: "Freeze criteria…", enabled: false, hint: "Unblock the flow first." }
@@ -148,14 +144,33 @@ export function blockReason(entries: readonly FlowJournalEntry[]): string | null
   return null;
 }
 
+/**
+ * The single place that decides what a flow waits on the user for: the action that moves it on (`id`, the primary
+ * state action) and the line that names it (`hint`). blocked → unblock; initializing with criteria → freeze;
+ * ready → start; initializing without criteria waits on the criteria being written (no action of ours); else nothing.
+ */
+export function nextStep(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): { id: StateActionId | null; hint: string } | null {
+  if (card.blocked || card.status === "blocked") return { id: "unblock", hint: "Blocked: unblock the flow to continue." };
+  if (card.status === "initializing") {
+    return criteriaCount === 0
+      ? { id: null, hint: "Next: write the acceptance criteria, then freeze them." }
+      : { id: "freeze", hint: "Next: freeze the criteria, then start the flow." };
+  }
+  if (card.status === "ready") return { id: "start", hint: "Next: start the flow." };
+  return null;
+}
+
 /** The one-line next step the action bar shows under the buttons, or null when nothing is pending. */
 export function nextStepHint(card: Pick<FlowCard, "status" | "blocked">, criteriaCount: number): string | null {
-  if (card.blocked || card.status === "blocked") return "Blocked: unblock the flow to continue.";
-  if (card.status === "initializing") {
-    return criteriaCount === 0 ? "Next: write the acceptance criteria, then freeze them." : "Next: freeze the criteria, then start the flow.";
-  }
-  if (card.status === "ready") return "Next: start the flow.";
-  return null;
+  return nextStep(card, criteriaCount)?.hint ?? null;
+}
+
+/**
+ * The criteria count every "what is the next step" rule is fed with: the card's own `acTotal` (the board, the Needs-you
+ * list, the top line and the detail panel all read the same card), never a second count taken from elsewhere.
+ */
+export function criteriaCountOf(card: Pick<FlowCard, "acTotal">): number {
+  return card.acTotal;
 }
 
 /** Free-text CLI argument rules (the Rust core refuses the same). */

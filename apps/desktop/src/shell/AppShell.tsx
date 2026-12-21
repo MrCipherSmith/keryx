@@ -85,7 +85,7 @@ interface ShellProps {
   /** The clauses of the "what waits for you" line (see `whatWaitsClauses`); the line is not drawn while there are none. */
   whatWaits?: readonly WaitClause[];
   /** A clause was pressed: show the view it leads to. */
-  onWhatWaits?: (target: WaitTarget) => void;
+  onWhatWaits?: (target: WaitTarget, clause: WaitClause) => void;
   /** The GitHub side-panel group, given only while GitHub is connected (§7.2); without it that group takes no room. */
   github?: SideGitHubGroup | undefined;
   /** The projects on the rail, in the user's order; `cwd` is one of them. */

@@ -56,6 +56,11 @@ interface Props {
   rulesTarget?: RulesTarget | null | undefined;
   onIndicatorChange?: ((indicator: ReviewsTabIndicator) => void) | undefined;
   onVerifiedList?: ((snapshot: ReviewsSnapshot | null) => void) | undefined;
+  /** Whether the last read of the list failed (the list shown, if any, is then the last available one): the "what waits" line drops its reviews clause while true. */
+  onReadFailed?: ((failed: boolean) => void) | undefined;
+  /** A request to show only the reviews that wait for the viewer (a new nonce repeats it); `onWaitingHandled` hands it back once taken. */
+  waitingFocus?: number | null | undefined;
+  onWaitingHandled?: ((nonce: number) => void) | undefined;
   flows?: readonly FlowCard[] | undefined;
   reviewModels?: readonly ReviewLaunchModel[] | undefined;
   sessionMarks?: Readonly<Record<string, SessionMark>>;
@@ -143,7 +148,7 @@ export function ReviewsView(props: Props) {
     selectRepo={selectRepo} focusRepo={setRepo} pending={pending} settlePending={settlePending} />;
 }
 
-function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose,
+function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onVerifiedList, onReadFailed, waitingFocus, onWaitingHandled, reloadSignal, rulesTarget: boardRules, flows, reviewModels, sessionMarks, onResumeReview, onStopSessionReview, onRestartReview, onCheckReviewRouting, onChoosePullRequest, pullRequestsUnavailable, onOpenOriginSession, onOpenReviewSession, onOpenFlow, onFixFindings, onDiagnose,
   load = fetchReviews, runCommand, publishCommand, rulesCommand = reviewRules, repo, selectRepo, focusRepo, pending, settlePending }: Props & RepositoryProps) {
   const [read, setRead] = useState<ReadState>({ snapshot: null, error: "", loading: true, request: 0 });
   const [attempt, setAttempt] = useState(0);
@@ -154,6 +159,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   const [query, setQuery] = useState("");
   const q = useDeferredValue(query);
   const [includeClosed, setIncludeClosed] = useState(false);
+  // Only the reviews that wait for the viewer (`reviewNeedsViewer`, the rule behind the tab indicator and the "what waits" line).
+  const [waitingOnly, setWaitingOnly] = useState(false);
   const showClosed = filters.state === "closed" || includeClosed;
   const [view, setView] = useState<"board" | "list">("board");
   const [panelWidth, setPanelWidth] = useState(560);
@@ -166,6 +173,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
     setFilters(EMPTY_REVIEW_FILTERS);
     setQuery("");
     setIncludeClosed(false);
+    setWaitingOnly(false);
     setSelected(null);
     setNotice("");
   }, []);
@@ -211,6 +219,22 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
   useEffect(() => {
     onVerifiedList?.(read.snapshot);
   }, [read.snapshot, onVerifiedList]);
+  const readFailed = !!read.error;
+  useEffect(() => { onReadFailed?.(readFailed); }, [readFailed, onReadFailed]);
+  useEffect(() => () => onReadFailed?.(false), [onReadFailed]);
+
+  // The "what waits" line asks for the waiting reviews: other filters and the search are cleared so none of them hides a counted review.
+  const takenWaiting = useRef<number | null | undefined>(undefined);
+  useEffect(() => {
+    if (waitingFocus == null || waitingFocus === takenWaiting.current) return;
+    takenWaiting.current = waitingFocus;
+    setFilters(EMPTY_REVIEW_FILTERS);
+    setQuery("");
+    setIncludeClosed(false);
+    setWaitingOnly(true);
+    setSelected(null);
+    onWaitingHandled?.(waitingFocus);
+  }, [waitingFocus, onWaitingHandled]);
 
   useEffect(() => {
     if (restoreFocus.current && !overlayOpen()) search.current?.focus();
@@ -321,7 +345,8 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
     if (previous !== undefined && previous !== signature) refresh();
   }, [refresh]);
 
-  const visible = useMemo(() => snapshot ? filterReviewList(snapshot.reviews, filters, q, showClosed) : [], [snapshot, filters, q, showClosed]);
+  const visible = useMemo(() => snapshot ? filterReviewList(snapshot.reviews, filters, q, showClosed).filter(item => !waitingOnly || reviewNeedsViewer(item)) : [],
+    [snapshot, filters, q, showClosed, waitingOnly]);
   const target = useMemo(() => snapshot ? { repo: snapshot.repo, repositoryId: snapshot.repositoryId, viewer: snapshot.viewer } : null,
     [snapshot?.repo, snapshot?.repositoryId, snapshot?.viewer]);
   const review = selected && snapshot?.reviews.find(item => item.id === selected.id);
@@ -329,7 +354,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
     ? (card: ReviewCard, prompt: string, fixRoundPrompt: (flow: FixFindingsFlow) => string) =>
       onFixFindings(card, { repo: target.repo, repositoryId: target.repositoryId }, prompt, fixRoundPrompt) : undefined,
   [onFixFindings, target]);
-  const narrowed = filtersActive(filters) || !!q.trim();
+  const narrowed = filtersActive(filters) || !!q.trim() || waitingOnly;
   const closedCount = snapshot?.reviews.filter(isClosedOrArchived).length ?? 0;
   // Review rules from the Pull requests board when this list could not be read (an older CLI, GitHub unavailable).
   const rulesTarget = target ?? (!snapshot && read.error && !accessProblem(read.error) && boardRules &&
@@ -344,7 +369,7 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
     setNotice("");
     void onOpenOriginSession(review.sessionId).catch(error => setNotice(errMessage(error)));
   }, [onOpenOriginSession, openDetails]);
-  const resetFilters = () => { setFilters(EMPTY_REVIEW_FILTERS); setQuery(""); search.current?.focus(); };
+  const resetFilters = () => { setFilters(EMPTY_REVIEW_FILTERS); setQuery(""); setWaitingOnly(false); search.current?.focus(); };
   const setFilter = <K extends keyof ReviewFilters>(key: K, value: ReviewFilters[K]) => setFilters(old => ({ ...old, [key]: value }));
 
   return <div className="review-workspace reviews-workspace" hidden={!active}>
@@ -374,6 +399,10 @@ function RepositoryReviews({ cwd, expectedViewer, active, onIndicatorChange, onV
           <option value="">Any source</option>
           {(Object.keys(SOURCE_LABEL) as Array<keyof typeof SOURCE_LABEL>).map(source => <option key={source} value={source}>{SOURCE_LABEL[source]}</option>)}
         </select>
+        <Button size="sm" aria-pressed={waitingOnly} disabled={!snapshot} onClick={() => setWaitingOnly(value => !value)}
+          aria-label="Needs you" title="Only the reviews that wait for you">
+          <span className="toolbar-label">Needs you</span>
+        </Button>
         <Button size="sm" aria-pressed={showClosed} disabled={!snapshot || filters.state === "closed"} onClick={() => setIncludeClosed(value => !value)}
           aria-label="Show closed" title={filters.state === "closed" ? "The Closed filter includes closed reviews" : `Show closed${closedCount ? ` (${closedCount})` : ""}`}>
           <Icon name="archive" size={14} /> <span className="toolbar-label">Show closed</span>
