@@ -1,5 +1,5 @@
 import { confirmMessageDelivery, observeMessageDelivery } from "./message-delivery";
-import {endWaitingCommands,observeClosureReceipt,settleClosure} from './closure';
+import {endUnstartedRuns,observeClosureReceipt,settleClosure} from './closure';
 import {applicationObserved} from './application-proof';
 import {releaseQueuedAttempt} from './queue-retry';
 import {observeLocalCessation,type ReleasedControllerRow} from "./controller-recovery";
@@ -7,11 +7,11 @@ import { LIMITS, canonicalDigest, parseMachineFrame, runCommandDigest, sessionCo
 import { fail } from "../domain";
 import type { RemoteRepository } from "./storage";
 import type { ApprovalRow, MachineRecord, OperationRecord, Projection, QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
-import { commandRunId, control, endRun, projectionKey, saveSession } from "./guards";
+import { commandRunId, control, endRun, projectionKey, saveSession, TERMINAL_RUN as terminal } from "./guards";
 import { redact } from "./results";
 import { addReportedUsage } from "./chat-usage";
 import type { ConfirmationRow, CommandConfirmationRow } from "./config";
-import { keepRefusedRunEvent, keepRefusedSessionEvent, observeRefusedAnswer, refusalOf, storeRunEvent, storeSessionEvent, type Ingested } from "./refused-events";
+import { REFUSED_RUN_STATE, keepRefusedRunEvent, keepRefusedSessionEvent, observeRefusedAnswer, refusalOf, storeRunEvent, storeSessionEvent, type Ingested } from "./refused-events";
 type ReceiptPayload = FrameOf<"command-receipt">["payload"] | FrameOf<"session-command-receipt">["payload"];
 /** `observe` runs with the event: what it refuses is refused as a whole. */
 export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"], observe?: () => void): Ingested {
@@ -28,7 +28,7 @@ export function ingestSessionEvent(repo: RemoteRepository, m: MachineRecord, eve
 /** Applies a close Hub could not record while a run of the session was unresolved. True when it did. */
 export function settleWaitingClose(repo: RemoteRepository, m: MachineRecord, sessionId: string): boolean {
   const row = repo.get<SessionRow>("remote_session", sessionId), waiting = row?.waitingClose;
-  if (!row || !waiting || row.record.machineId !== m.machineId || repo.unresolvedSessionRuns(sessionId) > 0) return false;
+  if (!row || !waiting || row.record.machineId !== m.machineId) return false;
   return refusalOf(repo, () => { applySessionEvent(repo, m, row, { ...waiting, sessionEventSeq: row.record.sessionEventCursor }); saveSession(repo, row); }) === undefined;
 }
 function applySessionEvent(repo: RemoteRepository, m: MachineRecord, row: SessionRow, event: Control["SessionEvent"]): void {
@@ -40,7 +40,7 @@ function applySessionEvent(repo: RemoteRepository, m: MachineRecord, row: Sessio
       const expiryOnly = previous?.state === "held" && lease?.state === "expired" && Date.parse(previous.expiresAt) <= Date.now() && canonicalDigest({ ...previous, state: "expired" }) === canonicalDigest(lease);
       if (!expiryOnly) fail(409, "stale-reference", "Controller authority changes require an exact accepted controller receipt");
     }
-    if(next.state==='closed')endWaitingCommands(repo,row.record.sessionId);
+    if(next.state==='closed')endUnstartedRuns(repo,row.record.sessionId);
     if(next.state==='closed'&&repo.unresolvedSessionRuns(row.record.sessionId)>0)fail(409,'recovery-required','Unknown or active work prevents a closed projection');
     // Machine publishes applied projection; never roll back newer accepted controller/queue versions.
     if (next.version < row.record.version) fail(409, "stale-version", "Applied machine projection regressed");
@@ -198,16 +198,19 @@ function resolveEventOperation(repo: RemoteRepository, machineId: string, projec
   return operation;
 }
 function updateOperation(repo: RemoteRepository, operationId: string, response: unknown) { const operation = repo.get<OperationRecord>("remote_operation", operationId); if (!operation) fail(409, "stale-reference", "Operation not owned by Hub"); operation.response = response; operation.status=200; delete operation.deliveryFailure; repo.put("remote_operation", operationId, operation, { projectId: operation.projectId, sessionId: operation.sessionId }); }
-const terminal = new Set(["succeeded", "failed", "cancelled", "rejected", "lost"]);
+// A cancel the host refused, or that came too late, moves nothing: the run goes on from `cancelling` as from the state before it.
 const transitions: Record<RunRow["state"], Set<RunRow["state"]>> = {
-  dispatching: new Set(["received", "rejected", "unknown"]), received: new Set(["starting", "rejected", "unknown"]), starting: new Set(["running", "failed", "unknown"]), running: new Set(["waiting-approval", "paused", "cancelling", "succeeded", "failed", "unknown"]), "waiting-approval": new Set(["running", "paused", "cancelling", "failed", "unknown"]), paused: new Set(["running", "cancelling", "failed", "unknown"]), cancelling: new Set(["cancelled", "succeeded", "failed", "unknown"]), unknown: new Set(), succeeded: new Set(), failed: new Set(), cancelled: new Set(), rejected: new Set(), lost: new Set(),
+  dispatching: new Set(["received", "rejected", "unknown"]), received: new Set(["starting", "rejected", "unknown"]), starting: new Set(["running", "failed", "unknown"]), running: new Set(["waiting-approval", "paused", "cancelling", "succeeded", "failed", "unknown"]), "waiting-approval": new Set(["running", "paused", "cancelling", "failed", "unknown"]), paused: new Set(["running", "cancelling", "failed", "unknown"]), cancelling: new Set(["cancelled", "running", "waiting-approval", "paused", "succeeded", "failed", "unknown"]), unknown: new Set(), succeeded: new Set(), failed: new Set(), cancelled: new Set(), rejected: new Set(), lost: new Set(),
 };
 /**
  * Hub calls a delivered start unknown when its delivery time ran out unanswered. The machine's first word on that run is the missing
- * answer, so the run goes on from where Hub left it, and its operation is no longer in doubt.
+ * answer, so the run goes on from where Hub left it, and its operation is no longer in doubt. The same holds for a run Hub could not
+ * follow: its next state, with the same native identity, says where it is.
  */
-function observedState(repo: RemoteRepository, run: RunRow): RunRow["state"] {
-  if (run.state !== "unknown" || run.lastLocalSeq !== 0) return run.state;
+function observedState(repo: RemoteRepository, run: RunRow, event: Extract<FrameOf<"run-event">["payload"], { kind: "state" }>): RunRow["state"] {
+  if (run.state !== "unknown") return run.state;
+  if (run.incident === REFUSED_RUN_STATE && run.nativeIdentity && canonicalDigest(event.nativeIdentity) === canonicalDigest(run.nativeIdentity)) { delete run.incident; return "running"; }
+  if (run.lastLocalSeq !== 0) return run.state;
   const command = repo.get<StoredCommand>("remote_command", run.commandId), operation = command && repo.get<OperationRecord>("remote_operation", command.operationId);
   if (command?.status === "unknown") { command.status = "received"; repo.put("remote_command", run.commandId, command); }
   if (operation?.deliveryFailure?.error.code === "recovery-required") { operation.status = 200; delete operation.deliveryFailure; repo.put("remote_operation", operation.id, operation); }
@@ -241,7 +244,7 @@ function applyRunEvent(repo: RemoteRepository, m: MachineRecord, run: RunRow, ra
   const event = structuredClone(raw); let logBytes: number | undefined;
   if (event.kind === "log-gap") run.chatUsageGap = true;
   if (event.kind === "state") {
-    const from = observedState(repo, run);
+    const from = observedState(repo, run, event);
     if (event.state === "cancelling") run.cancelRequested = true;
     // A cancel can overtake the native start. It is noted and moves nothing: the run may still report that it started, or that it never will.
     const early = event.state === "cancelling" && ["dispatching", "received", "starting"].includes(from) && !run.nativeIdentity && !event.nativeIdentity;

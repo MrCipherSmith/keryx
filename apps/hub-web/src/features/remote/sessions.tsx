@@ -391,7 +391,7 @@ export function SessionSurface({
   const opening = useRemoteQuery<{ errorCode: string | null }>(
     ["opening-status",record.sessionId],path+"/opening-status",record.state==="opening",
   );
-  const refused = useRemoteQuery<{ refusedEvents: { seq: number; kind: string; code: string; message: string; at: string }[] }>(
+  const refused = useRemoteQuery<{ refusedEvents: { runId?: string; seq: number; kind: string; code: string; message: string; at: string }[] }>(
     ["refused-events",record.sessionId],path+"/refused-events",
   );
   const refusedEvents = refused.data?.refusedEvents ?? [];
@@ -414,7 +414,7 @@ export function SessionSurface({
         {t("sessionEventsRefused")}
         <details>
           <summary>{t("sessionOpeningDetails")}</summary>
-          <ul>{refusedEvents.map(event => <li key={`${event.kind}:${event.seq}:${event.at}`}><code>{event.kind} #{event.seq}: {event.code}</code> {event.message}</li>)}</ul>
+          <ul>{refusedEvents.map(event => <li key={`${event.runId}:${event.kind}:${event.seq}`}><time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time> <code>{event.runId ? "run " : ""}{event.kind} #{event.seq}: {event.code}</code> {event.message}</li>)}</ul>
         </details>
       </Notice>
     )}

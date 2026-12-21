@@ -818,6 +818,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     remember(operation, outcome); emit({ kind: "command-outcome", outcome }); emit({ kind: "session-state", session: structuredClone(record) }); return outcome;
   };
   const withdrawExecutions = () => { for (const confirmationId of [...pendingExecutions.keys()]) endCard(confirmationId); };
+  /** Every card is withdrawn and its operation reported as rejected: an answer that comes later has nothing left to allow. */
+  const withdrawCards = () => { withdrawExecutions(); for (const confirmationId of [...pendingConfigurations.keys(), ...pendingPlans.keys()]) endCard(confirmationId); };
   const clearCards = () => { withdrawExecutions(); pendingConfigurations.clear(); pendingPlans.clear(); };
   /**
    * Ends a card nobody will allow any more and reports the operation behind it as rejected. For a waiting command that report is what ends
@@ -943,8 +945,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }
     // Old queued work never replays automatically after close: a later resume reauthorizes it with fresh grants.
     for (const item of queueItems) if (item.state === "queued") { item.state = "suspended"; item.version++; record.queueVersion++; record.version++; emit({ kind: "queue-changed", queueVersion: record.queueVersion, item: structuredClone(item) }); }
-    // Hub accepts a closed session only without unfinished runs, so a command still waiting for its answer ends first.
-    withdrawExecutions();
+    // Hub accepts a closed session only without unfinished runs, so a command still waiting for its answer ends first. The card of a
+    // queued change ends with it: the change is suspended now and only its reauthorization, with a card of its own, may apply it.
+    withdrawCards();
     if (record.state !== "closed") { record.state = "closed"; state(); }
     return { status: "closed" };
   };

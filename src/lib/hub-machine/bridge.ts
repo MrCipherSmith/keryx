@@ -41,11 +41,12 @@ const knownRefusal = (command: SessionCommand, receipt: SessionHostReceipt): Fra
         return 'recovery-required';
     if (receipt.errorCode === 'busy')
         return 'session-busy';
-    // A refused answer to a card applied nothing: the card and the operation behind it stay as they were.
-    if (command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation')
+    if (refusedAnswer(command, receipt))
         return receipt.errorCode === 'policy-changed' ? 'stale-version' : receipt.errorCode === 'forbidden' ? 'scope-denied' : 'recovery-required';
     return command.kind === 'invoke-command' && isOwnedControlCommand(command.body.commandName) && receipt.errorCode === 'forbidden' ? 'scope-denied' : 'recovery-required';
 };
+/** A refused answer to a card applied nothing, whatever the reason: the card and the operation behind it stay as they were. */
+const refusedAnswer = (command: SessionCommand, receipt: SessionHostReceipt): boolean => command.kind === 'confirm-command' && 'commandName' in receipt && receipt.commandName === 'confirmation' && receipt.status !== 'applied';
 const TERMINAL_RUN_STATES = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'lost']);
 /** Local log GC cadence; the first pass runs on every (re)connect once Hub cursors are reconciled. */
 const RETENTION_INTERVAL_MS = 3600000;
@@ -878,7 +879,7 @@ export class MachineBridge {
             const rejected = applied.value.status === 'rejected' || applied.value.status === 'recovery-required';
             // An admitted when-idle close is still pending its turn boundary: it is accepted, not yet applied.
             const pending = 'kind' in applied.value && applied.value.status === 'pending';
-            const response: FrameOf<'session-command-receipt'>['payload'] = { commandId: command.commandId, hubSequence: command.hubSequence, sessionId, observedSessionVersion: actual.version, status: rejected ? 'not-applied' : pending ? 'admitted' : 'applied', receiptId: 'receiptId' in applied.value ? applied.value.receiptId : randomUUID(), errorCode: rejected ? knownRefusal(command, applied.value) : null };
+            const response: FrameOf<'session-command-receipt'>['payload'] = { commandId: command.commandId, hubSequence: command.hubSequence, sessionId, observedSessionVersion: actual.version, status: refusedAnswer(command, applied.value) ? 'rejected' : rejected ? 'not-applied' : pending ? 'admitted' : 'applied', receiptId: 'receiptId' in applied.value ? applied.value.receiptId : randomUUID(), errorCode: rejected ? knownRefusal(command, applied.value) : null };
             this.ledger!.finish(e.hubId, command.commandId, rejected ? 'rejected' : 'applied', response);
             this.send(this.envelope('session-command-receipt', response));
             // A session boundary: re-measure what Hub sees of the checkouts.

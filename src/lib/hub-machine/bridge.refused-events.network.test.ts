@@ -1,7 +1,10 @@
 import {expect,test} from 'bun:test';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {bridgeHarness,gated,wait,type Machine,type MachineOptions,type Session} from './bridge.test-support';
 import {success} from '../../hub/remote-v2/fixture.test-support';
+import {openHubStore} from '../../hub/store';
+import {expirePendingCommands} from '../../hub/remote-v2/delivery';
 import {okReply} from '../../commands/agent.test-helpers';
 import type {Control} from '../../remote-control/protocol';
 import type {NativeCommandContribution} from '../../session/commands/handlers';
@@ -23,7 +26,8 @@ let executed=0;
 const risk:NativeCommandContribution={entry:{commandName:'risk',summary:'Fixture workspace command that asks a human',handlerId:'native.fixture.risk',inputSchema:{type:'object',additionalProperties:false,properties:{},required:[]},
  resultSchema:{type:'string',maxLength:32768},mutationClass:'workspace',states:['idle'],busyPolicy:'reject',confirmation:'human',availability:'available',reason:'explicit-test-fixture'},async execute(){executed++;return 'done';}};
 /** The bridge fields these tests watch or interrupt; nothing under test is replaced. */
-type Inside={ready:boolean;connection:{socket:WebSocket;authorization(...args:unknown[]):Promise<unknown>};ledger:{appendEvent(stream:string,payload:(seq:number)=>unknown):number};flushOutbox():void};
+type CommandFrame={payload:{commandId:string;kind:string;expiresAt:string;target?:{runId?:string}}};
+type Inside={command(frame:CommandFrame):Promise<void>;ready:boolean;connection:{socket:WebSocket;authorization(...args:unknown[]):Promise<unknown>};ledger:{appendEvent(stream:string,payload:(seq:number)=>unknown):number};flushOutbox():void};
 const inside=(bridge:MachineBridge)=>bridge as unknown as Inside;
 const machine=(options:MachineOptions={})=>h.machine({base,checkouts:2,scripts:Array.from({length:8},()=>okReply),...options});
 const slot=(s:Session)=>h.hubState(db=>(JSON.parse(db.query<{body:string},[string]>('SELECT body FROM remote_session WHERE id=?').get(s.sessionId)!.body) as {pending?:{kind:string}}).pending?.kind??null);
@@ -74,6 +78,15 @@ test('a card answer the host refuses is told to the operator, and its session an
  await runTurn(s,lease,'The session still works');
  await reconnect(m.bridge);
  await runTurn(s,lease,'And after a dropped connection');await runTurn(other,await claimed(other),'So does the other session');
+});
+
+test('an answer to a session that lost its native lease applies nothing and frees the slot',async()=>{
+ const m=await machine({checkouts:1,contributions:[risk]});const s=m.session;const lease=await claimed(s);const {card}=await waitingCommand(s,lease);
+ // Another process owns the conversation now, as after a wrong takeover on the same machine.
+ const owners=[...new Bun.Glob('**/active.lease/owner.json').scanSync({cwd:m.state.root,absolute:true,dot:true})];expect(owners).toHaveLength(1);
+ const stolen=JSON.parse(readFileSync(owners[0]!,'utf8')) as Record<string,unknown>;writeFileSync(owners[0]!,JSON.stringify({...stolen,token:'11111111-1111-4111-8111-111111111111',instanceId:'22222222-2222-4222-8222-222222222222'}));
+ await answer(s,lease,card,'/commands/confirm');const [confirm]=await wait(()=>commands('confirm-command'),all=>all.some(c=>c.receipt!==undefined));
+ expect(confirm!.receipt).toMatchObject({status:'rejected',errorCode:'recovery-required'});await free(s);expect(executed).toBe(0);
 });
 
 for(const name of ['new','clear'] as const)test(`/${name} while a workspace command waits on its card ends that command and frees its slot`,async()=>{
@@ -132,4 +145,60 @@ test('a machine stuck on a closed source session comes back, and the Hub ends th
  inside(m.bridge).ledger.appendEvent(stream,seq=>({sessionId:s.sessionId,projectId:s.projectId,checkoutId:'checkout',sessionEventSeq:seq,observedAt:new Date().toISOString(),kind:'session-state',session:{...record,version:record.version+1,state:'closed',sessionEventCursor:seq}}));
  await reconnect(m.bridge);
  expect((await s.read()).state).toBe('closed');await commandEnded(m,s,runId);await runTurn(other,otherLease,'The healthy session works again');
+});
+
+/** Holds the next command that starts a run until the Hub has given it up, so that the machine refuses it for its deadline. */
+function refusedTooLate(m:Machine):Promise<void>{
+ const bridge=inside(m.bridge),original=bridge.command.bind(bridge);
+ return new Promise(resolve=>{bridge.command=async frame=>{const {payload}=frame;if(payload.kind!=='start-turn'&&!payload.target?.runId)return original(frame);
+  Reflect.deleteProperty(bridge,'command');const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_state,repo)=>{expirePendingCommands(repo,Date.parse(payload.expiresAt)+1);});}finally{store.close();}
+  // The deadline is checked before the first await, so only that check reads the later clock.
+  const real=Date.now;Date.now=()=>real()+61_000;let done:Promise<void>;try{done=original(frame);}finally{Date.now=real;}
+  void done.catch(()=>undefined).then(async()=>{await wait(h.hubCommands,all=>all.some(c=>c.envelope.commandId===payload.commandId&&c.receipt?.status==='rejected'));resolve();});return done;};});
+}
+const close=(s:Session,lease:Lease)=>settled<{operationId:string}>(async()=>s.post('/close',{expectedSessionVersion:(await s.read()).version,controller:s.binding(lease),mode:'when-idle'}));
+const unknownRuns=()=>h.hubState(db=>db.query<{n:number},[]>("SELECT count(*) n FROM remote_run WHERE json_extract(body,'$.state')='unknown'").get()!.n);
+
+for(const kind of ['message','workspace command'] as const)test(`a session whose ${kind} was refused after its deadline still closes, and its machine goes on`,async()=>{
+ const m=await machine({contributions:[risk]});const [s,other]=[m.session,m.sessions[1]!];const lease=await claimed(s);const otherLease=await claimed(other);
+ const refused=refusedTooLate(m);await settled(()=>kind==='message'?s.message(lease,'Too late'):s.invoke(lease,'risk',{},{association:adHoc}));await refused;await free(s);expect(await unknownRuns()).toBe(1);
+ const {operationId}=await close(s,lease);await wait(s.read,v=>v.state==='closed');expect(await wait(()=>s.operation<{status:string}>(operationId),v=>v.status==='applied')).toMatchObject({kind:'close-session'});
+ expect(await unknownRuns()).toBe(0);await reconnect(m.bridge);await runTurn(other,otherLease,'The healthy session goes on');expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);expect(executed).toBe(0);
+});
+
+test('releasing an expired idle session whose start was refused too late closes it, and the next controller takes over',async()=>{
+ const m=await machine();const s=m.session;const lease=(await s.claim(5)).lease;await free(s);const refused=refusedTooLate(m);await settled(()=>s.message(lease,'Too late'));await refused;await free(s);
+ const owner=await h.owner(m.state,m.bridge);await Bun.sleep(Math.max(0,Date.parse(lease.expiresAt)-Date.now()+150));
+ expect(owner.code(await owner.release('owner-release',owner.target(await owner.inspect(s.sessionId))))).toBe('applied');
+ const released=await wait(s.read,v=>v.state==='closed'&&v.controller?.state==='released');await reconnect(m.bridge);expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+ const receipt=await s.operation<Control['ControllerReceipt']>(lease.controllerLeaseId);await s.claim(60,'takeover',{previousReleaseReceiptId:receipt.receiptId});expect((await s.read()).version).toBeGreaterThan(released.version);
+});
+
+test('releasing an expired idle session whose card a person let go releases its controller too',async()=>{
+ const m=await machine({checkouts:1,contributions:[risk]});const s=m.session;const lease=(await s.claim(6)).lease;await free(s);const {runId}=await waitingCommand(s,lease);await success(await s.cancel(lease,runId));await commandEnded(m,s,runId);
+ const owner=await h.owner(m.state,m.bridge);await Bun.sleep(Math.max(0,Date.parse(lease.expiresAt)-Date.now()+150));
+ expect(owner.code(await owner.release('owner-release',owner.target(await owner.inspect(s.sessionId))))).toBe('applied');
+ await wait(s.read,v=>v.state==='closed'&&v.controller?.state==='released');expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+});
+
+/** A routing change that waited in the queue, was suspended by a takeover and asks again after its reauthorization. */
+async function reauthorizedChange(m:Machine,s:Session){
+ const first=await claimed(s);const release=gated(m.provider);const running=await settled<Control['TurnReceipt']>(()=>s.message(first,'Busy until released'));await s.waitRun(running.runId!,run=>run.state==='running');await free(s);
+ const change=await settled<{operationId:string}>(async()=>{const c=await s.read();return s.post('/config',{expectedSessionVersion:c.version,expectedConfigVersion:c.config.configVersion,controller:s.binding(first),baselineCandidateId:c.config.baselineCandidateId,reasoningEffort:c.config.reasoningEffort,...routed,busyPolicy:'queue-at-idle'},undefined,'PUT');});
+ const asked=await wait(()=>s.operation<{status:string;confirmation:Card|null}>(change.operationId),v=>v.status==='confirmation-required');await free(s);await answer(s,first,asked.confirmation!,'/config/confirm');await wait(s.queue,v=>v.items.length===1);await free(s);
+ const released=await settled<Control['ControllerReceipt']>(async()=>s.post('/controller/release',{expectedSessionVersion:(await s.read()).version,controller:s.binding(first)}));await wait(s.read,v=>v.controller?.state==='released');
+ const {lease}=await s.claim(60,'takeover',{previousReleaseReceiptId:released.receiptId});await free(s);await wait(s.queue,v=>v.items[0]?.state==='suspended');release();await wait(s.read,v=>v.state==='idle');await free(s);
+ const again=await settled<{operationId:string}>(async()=>{const page=await s.queue(),c=await s.read(),item=page.items.find(i=>i.state==='suspended')!;return s.post(`/queue/${item.queueItemId}/reauthorize`,{expectedSessionVersion:c.version,controller:s.binding(lease),expectedQueueVersion:page.queueVersion,expectedItemVersion:item.version,queueItemId:item.queueItemId,originalOperationId:item.operationId,expectedConfigVersion:c.config.configVersion,association:adHoc});});
+ const {confirmation}=await wait(()=>s.operation<{status:string;confirmation:Card|null}>(again.operationId),v=>v.status==='confirmation-required');await free(s);
+ return {lease,operationId:again.operationId,card:confirmation!};
+}
+test('the card of a queued change ends with the session, so it cannot be allowed after a resume',async()=>{
+ const m=await machine();const [s,other]=[m.session,m.sessions[1]!];const otherLease=await claimed(other);const {lease,operationId,card}=await reauthorizedChange(m,s);
+ await close(s,lease);await wait(s.read,v=>v.state==='closed');await free(s);
+ await settled(async()=>{const c=await s.read();return s.post('/resume',{expectedSessionVersion:c.version,controller:s.binding(lease),expectedHistoryVersion:c.historyVersion,expectedWorkspaceBaseline:c.workspaceBaseline});});await wait(s.read,v=>v.state==='idle');await free(s);
+ // Whether the Hub still knows the card or not, the change is not applied and not queued a second time.
+ const c=await s.read();await s.post('/config/confirm',{expectedSessionVersion:c.version,controller:s.binding(lease),confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision:'allow-once'});await free(s);
+ expect(await wait(()=>s.operation<{status:string}>(operationId),v=>v.status==='rejected')).toMatchObject({status:'rejected'});expect((await s.read()).config.routing.enabled).toBe(false);
+ expect((await s.queue()).items.filter(i=>i.operationId===operationId)).toHaveLength(1);
+ await runTurn(s,lease,'The session goes on');await reconnect(m.bridge);await runTurn(other,otherLease,'So does the other one');expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
 });

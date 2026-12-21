@@ -2,7 +2,8 @@ import { canonicalDigest, type Control, type FrameOf } from "../../remote-contro
 import { HubFailure } from "../domain";
 import { RemoteStorageFailure, type RemoteRepository } from "./storage";
 import type { MachineRecord, OperationRecord, QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
-import { iso, saveSession } from "./guards";
+import { iso, saveSession, TERMINAL_RUN } from "./guards";
+import { redact } from "./results";
 /**
  * A machine resends an event until Hub acknowledges it, and is not ready until every event is. So an event Hub answers only with an error
  * keeps the whole machine offline. That is right for an event Hub must not take from this machine: one it does not own, one that leaves a
@@ -14,6 +15,9 @@ export type EventRefusal = { runId?: string; seq: number; kind: string; code: st
 export type Ingested = { seq: number; error?: string } | { seq?: undefined; error: string };
 type Reason = Pick<EventRefusal, "code" | "message">;
 const LISTED_REFUSALS = 20;
+const REFUSED_RUN_EVENT = "refused-run-event";
+/** The run is unknown only because Hub could not follow one of its own states, so a later state of the same native run says where it is. */
+export const REFUSED_RUN_STATE = "refused-run-state";
 /** Applies in a nested transaction, so a refusal leaves nothing half-written. Overload and unexpected failures still fail the frame, which the machine resends. */
 export function refusalOf(repo: RemoteRepository, apply: () => void): Reason | undefined {
   try { repo.atomic(apply); return undefined; }
@@ -23,16 +27,24 @@ export function refusalOf(repo: RemoteRepository, apply: () => void): Reason | u
     throw error;
   }
 }
-function listRefusal(row: SessionRow, refusal: Omit<EventRefusal, "at">): void { row.refusedEvents = [...(row.refusedEvents ?? []), { ...refusal, at: iso() }].slice(-LISTED_REFUSALS); }
+/** A run of equal refusals, such as every further log chunk of a full log, is one entry: it must not push the others off the list. */
+function listRefusal(row: SessionRow, refusal: Omit<EventRefusal, "at">): void {
+  const listed = row.refusedEvents ?? [], last = listed.at(-1);
+  const repeated = last !== undefined && last.runId === refusal.runId && last.kind === refusal.kind && last.code === refusal.code && last.message === refusal.message;
+  row.refusedEvents = [...(repeated ? listed.slice(0, -1) : listed), { ...refusal, at: iso() }].slice(-LISTED_REFUSALS);
+}
 /** The operation a session event reports on, by the identity the machine used: Hub's own, or the command that delivered it. */
 function reportedOperation(repo: RemoteRepository, row: SessionRow, event: Control["SessionEvent"]): OperationRecord | undefined {
   const supplied = event.kind === "config-receipt" || event.kind === "operation-receipt" ? event.receipt.operationId : event.kind === "command-outcome" ? event.outcome.operationId
-    : event.kind === "queue-changed" ? event.item.operationId : event.kind === "controller-changed" ? row.pending?.operationId : undefined;
+    : event.kind === "queue-changed" ? event.item.operationId : event.kind === "controller-changed" && row.pendingController ? row.pending?.operationId : undefined;
   if (supplied === undefined) return undefined;
   const operation = repo.get<OperationRecord>("remote_operation", repo.get<StoredCommand>("remote_command", supplied)?.operationId ?? supplied);
   return operation?.projectId === row.record.projectId && operation.sessionId === row.record.sessionId ? operation : undefined;
 }
+/** An answer the operation already has stands: a later report Hub cannot use does not take it back. */
 function failOperation(repo: RemoteRepository, row: SessionRow, operation: OperationRecord, error: Reason): void {
+  const answered = (operation.response as { status?: string } | undefined)?.status;
+  if (answered === "applied" || answered === "rejected") return;
   operation.status = 409; operation.deliveryFailure = { error }; repo.put("remote_operation", operation.id, operation);
   // Its delivery is answered, even if not as Hub expected. A held slot would refuse every later operation as busy.
   if (row.pending?.operationId === operation.id) { delete row.pending; delete row.pendingController; }
@@ -40,9 +52,11 @@ function failOperation(repo: RemoteRepository, row: SessionRow, operation: Opera
 /** Keeps a session event Hub cannot apply. The session needs recovery until the machine's next accepted projection restates it; the list stays. */
 export function keepRefusedSessionEvent(repo: RemoteRepository, m: MachineRecord, event: Control["SessionEvent"], reason: Reason): void {
   const row = repo.get<SessionRow>("remote_session", event.sessionId)!;
-  listRefusal(row, { seq: event.sessionEventSeq, kind: event.kind, ...reason });
-  const operation = reportedOperation(repo, row, event), answered = (operation?.response as { status?: string } | undefined)?.status;
-  if (operation && answered !== "applied" && answered !== "rejected") failOperation(repo, row, operation, { code: "recovery-required", message: `The machine reported on this operation, but Hub could not record the report: ${reason.message}` });
+  const named = event.kind === "command-outcome" ? event.outcome.runId : "runId" in event ? event.runId : null, run = named ? repo.get<RunRow>("remote_run", named) : undefined;
+  const runId = run?.sessionId === event.sessionId ? run.runId : undefined;
+  listRefusal(row, { ...(runId === undefined ? {} : { runId }), seq: event.sessionEventSeq, kind: event.kind, ...reason });
+  const operation = reportedOperation(repo, row, event);
+  if (operation) failOperation(repo, row, operation, { code: "recovery-required", message: `The machine reported on this operation, but Hub could not record the report: ${reason.message}` });
   // The place of a lost message stays empty; the messages after it still have theirs.
   if (event.kind === "message") row.record.historyCursor = Math.max(row.record.historyCursor, event.message.historyCursor);
   if (event.kind === "queue-changed") {
@@ -59,14 +73,19 @@ export function storeSessionEvent(repo: RemoteRepository, m: MachineRecord, row:
   repo.put("remote_session_event", `${event.sessionId}:${event.sessionEventSeq}`, event, { projectId: event.projectId, machineId: m.machineId, sessionId: event.sessionId, seq: event.sessionEventSeq });
   row.record.sessionEventCursor = event.sessionEventSeq; saveSession(repo, row);
 }
-/** Keeps a run event Hub cannot apply. A lifecycle step Hub cannot follow leaves the run's real state unknown, which a person resolves. */
+/**
+ * Keeps a run event Hub cannot apply. A lifecycle step Hub cannot follow leaves the run's real state unknown until its next accepted
+ * state or a person settles it; an end Hub already has stands.
+ */
 export function keepRefusedRunEvent(repo: RemoteRepository, m: MachineRecord, event: FrameOf<"run-event">["payload"], reason: Reason): void {
   const run = repo.get<RunRow>("remote_run", event.runId)!, row = repo.get<SessionRow>("remote_session", event.sessionId);
-  run.incident ??= "refused-run-event";
-  if (event.kind === "state") { run.state = "unknown"; run.version++; run.observedAt = event.observedAt; }
+  // The cut text of a log is a gap the run already shows. Anything else is a fact this run's record misses.
+  if (event.kind !== "log") run.incident ??= REFUSED_RUN_EVENT;
+  if (event.kind === "state" && !TERMINAL_RUN.has(run.state)) { run.state = "unknown"; run.incident = REFUSED_RUN_STATE; run.version++; run.observedAt = event.observedAt; }
   if (event.kind === "log") run.chatUsageGap = true;
   // A log chunk Hub has no room for is a gap in the page, not a stored line.
-  storeRunEvent(repo, m, run, event.kind === "log" ? { ...event, text: "" } : event, { payloadDigest: canonicalDigest(event), retained: event.kind !== "log" });
+  const kept = event.kind === "log" ? { ...event, text: "" } : event.kind === "approval-request" ? { ...event, summary: redact(event.summary) } : event;
+  storeRunEvent(repo, m, run, kept, { payloadDigest: canonicalDigest(event), retained: event.kind !== "log" });
   if (row) { listRefusal(row, { runId: run.runId, seq: event.localSeq, kind: event.kind, ...reason }); saveSession(repo, row); }
 }
 export function storeRunEvent(repo: RemoteRepository, m: MachineRecord, run: RunRow, event: FrameOf<"run-event">["payload"], record: { payloadDigest: string; retained: boolean; logBytes?: number }): void {
@@ -75,8 +94,8 @@ export function storeRunEvent(repo: RemoteRepository, m: MachineRecord, run: Run
   run.lastLocalSeq = event.localSeq; run.notificationVersion = (run.notificationVersion ?? 0) + 1; repo.put("remote_run", run.runId, run, owner);
 }
 /**
- * The host refused an answer to a confirmation card: nothing was applied and the card stays as it was. Older hosts reported that as the
- * outcome of a command named `confirmation`, which no catalogue has.
+ * The host refused an answer to a confirmation card: nothing was applied. Hub's card stays spent, so a command that still waits is
+ * cancelled or ends with its session. Older hosts reported that as the outcome of a command named `confirmation`, which no catalogue has.
  */
 export function observeRefusedAnswer(repo: RemoteRepository, row: SessionRow, event: Extract<Control["SessionEvent"], { kind: "command-outcome" }>): boolean {
   const { commandName, status, errorCode } = event.outcome;

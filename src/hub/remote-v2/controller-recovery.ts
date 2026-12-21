@@ -19,8 +19,10 @@ function knownTerminalCessation(repo:RemoteRepository,row:SessionRow):boolean {
     }else{
       const stored=repo.terminalEvent<import("./events").StoredRunEvent>(run.runId,run.state),event=stored?.event;
       const explicitNonadmission=(command.status==="not-applied"||command.status==="rejected")&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
+      // The machine itself reported that the run was rejected before any native start, for example a command whose card nobody allowed.
+      const neverStarted=explicitNonadmission||run.state==="rejected"&&!run.nativeIdentity&&!repo.hasAdmittedTurn(run.runId);
       if(!event){if(run.state!=="rejected"||!explicitNonadmission)return false;}
-      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!explicitNonadmission)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
+      else if(event.kind!=="state"||event.state!==run.state||event.runId!==run.runId||event.sessionId!==run.sessionId||event.projectId!==run.projectId||event.checkoutId!==run.checkoutId||event.turnId!==run.turnId||event.localSeq>run.lastLocalSeq||(!run.nativeIdentity&&!neverStarted)||run.nativeIdentity&&(!event.nativeIdentity||canonicalDigest(event.nativeIdentity)!==canonicalDigest(run.nativeIdentity)))return false;
     }
     launches.add(run.commandId);
   }

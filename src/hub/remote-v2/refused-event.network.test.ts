@@ -4,7 +4,7 @@ import { openHubStore } from "../store";
 import { expirePendingCommands } from "./delivery";
 import type { StoredCommand } from "./model";
 import type { EventRefusal } from "./refused-events";
-import { admittedSession, appliedController, D, fixture, hubSessionPending, success, type Fixture } from "./fixture.test-support";
+import { admittedSession, appliedController, D, fixture, hubSessionPending, subscribeBrowser, success, type Fixture } from "./fixture.test-support";
 /**
  * A machine resends an event until Hub acknowledges it and takes no work before that. Hub therefore keeps, lists and acknowledges an owned
  * event in its exact place that it cannot apply, and leaves without acknowledgement only what must not be taken from this machine.
@@ -108,7 +108,7 @@ test("a card that arrives after its deadline is kept and cannot be answered; one
   const answered = await f.call(`${c.path}/commands/confirm`, { method: "POST", cookie: f.cookie, body: { expectedSessionVersion: 3, controller: c.controller, confirmationId: late.confirmation.confirmationId, operationDigest: late.confirmation.operationDigest, policyDigest: D, decision: "allow-once" } });
   expect({ status: answered.status, body: await answered.json() }).toMatchObject({ status: 409, body: { error: { code: "approval-expired" } } });
   expect(await c.emit({ kind: "command-outcome", outcome: { ...late.outcome, confirmationId: "far", confirmation: { ...late.confirmation, confirmationId: "far", expiresAt: soon(900_000) } } })).toMatchObject({ error: "stale-reference", acknowledged: 6 });
-  expect(await c.refused()).toMatchObject([{ kind: "command-outcome", message: "Command confirmation does not bind original invocation" }]);
+  expect(await c.refused()).toMatchObject([{ runId: late.runId, kind: "command-outcome", message: "Command confirmation does not bind original invocation" }]);
 });
 
 test("a session that closes while a command waits for its answer ends that command's run", async () => {
@@ -154,7 +154,7 @@ test("a start whose delivery time ran out goes on when the machine reports it af
 test("a run step Hub cannot follow leaves the run unknown with its reason, and a contradicted end keeps the first end", async () => {
   const c = await controlled(); const run = await c.turn();
   expect(await c.emitRun(run, { kind: "state", state: "paused", reasonCode: "none" })).toMatchObject({ error: "stale-reference", acknowledged: 1 });
-  expect(await c.run(run.runId)).toMatchObject({ state: "unknown", incident: "refused-run-event", lastLocalSeq: 1 });
+  expect(await c.run(run.runId)).toMatchObject({ state: "unknown", incident: "refused-run-state", lastLocalSeq: 1 });
   expect(await c.refused()).toMatchObject([{ runId: run.runId, seq: 1, kind: "state", code: "stale-reference" }]);
   expect(await c.emitRun(run, { kind: "approval-outcome", approvalId: "nobody-asked", decision: "deny", application: "not-applied" })).toMatchObject({ error: "stale-reference", acknowledged: 2 });
 });
@@ -166,4 +166,80 @@ test("a question with a deadline too far ahead is kept as expired, and its outco
   expect(await c.emitRun(run, question)).toMatchObject({ error: undefined, acknowledged: 4 });
   expect(await c.run(run.runId)).toMatchObject({ approvals: [{ approvalId: "far", status: "expired" }] });
   expect(await c.emitRun(run, { kind: "approval-outcome", approvalId: "far", decision: "deny", application: "not-applied" })).toMatchObject({ error: undefined, acknowledged: 5 });
+});
+
+/** Brings a run to `running` and returns how its machine reports the states after that. */
+async function running(c: Awaited<ReturnType<typeof controlled>>) {
+  const run = await c.turn(), identity = nativeIdentity(run, c.common.sessionId);
+  const state = (value: string, native: object = identity) => c.emitRun(run, { kind: "state", state: value, reasonCode: "none", nativeIdentity: native });
+  for (const step of ["received", "starting"]) await c.emitRun(run, { kind: "state", state: step, reasonCode: "none" });
+  expect(await state("running")).toMatchObject({ error: undefined }); return { ...run, identity, state };
+}
+
+test("a cancel that did not stop the run lets it go on to its question and its end", async () => {
+  const c = await controlled(); const run = await running(c);
+  for (const step of ["cancelling", "waiting-approval", "running", "succeeded"]) expect(await run.state(step)).toMatchObject({ error: undefined });
+  expect(await c.run(run.runId)).toMatchObject({ state: "succeeded" }); expect(await c.refused()).toEqual([]);
+});
+
+test("a run Hub could not follow is settled by its own later end, not by another native run's, and an end is never taken back", async () => {
+  const c = await controlled(); const run = await running(c);
+  expect(await run.state("received")).toMatchObject({ error: "stale-reference" }); expect(await c.run(run.runId)).toMatchObject({ state: "unknown", incident: "refused-run-state" });
+  expect(await run.state("succeeded", { ...run.identity, supervisorHandleId: "other" })).toMatchObject({ error: "stale-reference" }); expect(await c.run(run.runId)).toMatchObject({ state: "unknown" });
+  expect(await run.state("succeeded")).toMatchObject({ error: undefined }); const settled = await c.run(run.runId); expect(settled.state).toBe("succeeded"); expect(settled.incident).toBeUndefined();
+  // The same end from another native run is refused, and the end Hub has stands.
+  expect(await run.state("succeeded", { ...run.identity, supervisorHandleId: "other" })).toMatchObject({ error: "stale-reference", acknowledged: 7 }); expect(await c.run(run.runId)).toMatchObject({ state: "succeeded" });
+});
+
+test("a session that needs recovery can still be closed by its controller", async () => {
+  const c = await controlled(); await c.emit({ kind: "session-state", session: { ...c.session, version: 1 } }); expect(await c.read()).toMatchObject({ state: "recovery-required" });
+  expect(await c.post<object>("/close", { mode: "when-idle" })).toMatchObject({ kind: "close-session" }); expect((await c.peer.next("session-command")).payload).toMatchObject({ kind: "close-session" });
+});
+
+test("equal refusals one after another are one entry, so they do not push the others off the list", async () => {
+  const c = await controlled(); await c.emit({ kind: "message", message: { messageId: "far", sessionId: c.common.sessionId, historyCursor: 7, role: "assistant", text: "after a hole", createdAt: new Date().toISOString(), runId: null, turnId: null } }); await c.state();
+  const run = await c.turn(); for (let n = 0; n < 25; n++) await c.emitRun(run, { kind: "approval-outcome", approvalId: "nobody-asked", decision: "deny", application: "not-applied" });
+  expect((await c.refused()).map(({ kind, seq }) => `${kind} ${seq}`)).toEqual(["message 4", "approval-outcome 25"]);
+});
+
+test("a late refused answer does not take back what the operation already says", async () => {
+  const c = await controlled([risk]); const waiting = await c.waitingCommand();
+  const ended = { ...waiting.outcome, status: "rejected", errorCode: "forbidden", confirmationId: null, confirmation: null };
+  expect(await c.emit({ kind: "command-outcome", outcome: ended })).toMatchObject({ error: undefined });
+  expect(await c.emit({ kind: "command-outcome", outcome: { ...ended, commandName: "confirmation", errorCode: "policy-changed", runId: null, turnId: null } })).toMatchObject({ error: undefined });
+  expect(await c.operation(waiting.operationId)).toMatchObject({ status: 200, body: { commandName: "risk", status: "rejected" } });
+});
+
+/** The delivery time of the turn's start runs out before the machine answers it. */
+function expireDelivery(command: { expiresAt: string }) { const store = openHubStore(f.dataDir); try { store.writeTransaction((_state, repo) => expirePendingCommands(repo, Date.parse(command.expiresAt) + 1)); } finally { store.close(); } }
+
+test("a start the machine refused too late never ran, so it does not hold the session's close back", async () => {
+  const c = await controlled(); const run = await c.turn(); expireDelivery(run.command); expect(await c.run(run.runId)).toMatchObject({ state: "unknown" });
+  c.peer.send("command-receipt", { commandId: run.command.commandId, hubSequence: run.command.hubSequence, sessionId: c.common.sessionId, runId: run.runId, observedRunVersion: 1, status: "rejected", errorCode: "command-expired" });
+  expect(await c.state({ state: "closed" })).toMatchObject({ error: undefined }); expect(await c.read()).toMatchObject({ state: "closed" }); expect(await c.run(run.runId)).toMatchObject({ state: "rejected" });
+});
+
+test("a start nobody answered still holds the close back, since it may have run", async () => {
+  const c = await controlled(); const run = await c.turn(); expireDelivery(run.command);
+  expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" }); expect(await c.read()).toMatchObject({ state: "recovery-required" }); expect(await c.run(run.runId)).toMatchObject({ state: "unknown" });
+});
+
+test("a close waits for the unresolved run only, not for a command that waits on a card beside it", async () => {
+  const c = await controlled([risk]); const waiting = await c.waitingCommand(); await c.state(); const run = await c.turn(); await c.emitRun(run, { kind: "state", state: "received", reasonCode: "none" });
+  const browser = await subscribeBrowser(f);
+  try {
+    expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" });
+    // The refusal leaves nothing half-written: the command still waits.
+    expect(await c.run(waiting.runId)).toMatchObject({ state: "dispatching" }); expect(await c.operation(waiting.operationId)).toMatchObject({ body: { status: "confirmation-required" } });
+    const before = browser.frames.length; await c.emitRun(run, { kind: "state", state: "rejected", reasonCode: "none" });
+    expect(await c.read()).toMatchObject({ state: "closed" }); expect(await c.run(waiting.runId)).toMatchObject({ state: "rejected" });
+    expect(browser.frames.slice(before)).toContainEqual(expect.objectContaining({ resource: "session", resourceId: c.common.sessionId }));
+  } finally { browser.socket.close(); }
+});
+
+test("a close also settles when the start it waited for expires undelivered", async () => {
+  const c = await controlled(); const run = await c.turn(); expect(await c.state({ state: "closed" })).toMatchObject({ error: "recovery-required" });
+  const store = openHubStore(f.dataDir); store.writeTransaction((_state, repo) => { const command = repo.get<StoredCommand>("remote_command", run.command.commandId)!; delete command.deliveredAt; command.envelope.expiresAt = soon(-1); repo.put("remote_command", run.command.commandId, command); }); store.close();
+  c.peer.send("heartbeat", { daemonId: "daemon-1" }); await c.peer.next("heartbeat-ack");
+  expect(await c.run(run.runId)).toMatchObject({ state: "rejected" }); expect(await c.read()).toMatchObject({ state: "closed" });
 });

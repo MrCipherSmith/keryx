@@ -99,10 +99,10 @@ A fenced session refuses controller claims, renewals and takeovers, and refuses 
 
 A machine takes no work until Hub acknowledged every event it recorded. Hub acknowledges an event it cannot apply too, so one such event never keeps the machine or its other sessions offline. The session page then says that part of the record is missing and lists each event with its kind, code and reason; the same list is at `GET /hub/v2/projects/:p/sessions/:s/refused-events`.
 
-- The session shows `recovery-required` until the machine reports its state again, which every operation on it does. The list stays, because what those events carried is not in Hub's history.
+- The session shows `recovery-required` until the machine reports its state again. The machine does that after its next event of the session, for example the end of the current turn. If nothing runs, close the session, or let its control lease run out and release it as above; a new session on the same checkout works at once. A session that was already closed stays closed. The list stays, because what those events carried is not in Hub's history.
 - A queued item whose change Hub could not record is suspended and runs only after a person reauthorizes it.
-- A run whose state change Hub could not follow becomes `unknown`: resolve it as after a serve crash, below.
-- A session the machine closed while Hub still holds an unresolved run closes on Hub as soon as that run is resolved.
+- A run whose state change Hub could not follow becomes `unknown`. The run's next state settles it, so while `keryx serve` runs, wait for the turn to end. If `serve` crashed, resolve the run as described below.
+- A session the machine closed while Hub still holds an unresolved run closes on Hub as soon as that run is resolved or its undelivered start expires. A run whose start the machine refused never ran and does not hold the close back.
 
 A machine that an older Hub left offline this way comes back when Hub is updated; nothing on the machine has to be edited. An execution slot that an older `keryx serve` still holds for a command nobody answered is freed when keryx on that machine is updated and `serve` restarted.
 

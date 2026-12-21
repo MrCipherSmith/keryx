@@ -89,7 +89,7 @@ export default { composerKeyboardHint: "Enter to send · Shift+Enter for a new l
   sessionOpeningRejected: "The machine refused to open this session.",
 
   sessionNotOpen: "The machine has not opened this session. Return to Sessions and try creating a new session.",
-  sessionEventsRefused: "The Hub could not record some of what the machine reported about this session, so part of its history or state may be missing here. The machine and its other sessions keep working.",
+  sessionEventsRefused: "The Hub could not record some of what the machine reported about this session, so part of its history or state may be missing here. If the session is blocked, close it and start a new one; the machine's other sessions keep working.",
   sessionNeedsRecovery: "This session needs recovery on the machine before it can accept messages.",
   controlApplying: "The machine is applying your request to take control.",
   adHocUnavailable: "This machine has not reported permission for chat without a Flow.",
