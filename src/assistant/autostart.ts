@@ -8,7 +8,7 @@
 // readable by any program of this user, and a key kept only in a shell's environment is reported by name instead.
 
 import { constants } from "node:fs";
-import { access, lstat, mkdir, rm } from "node:fs/promises";
+import { access, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { keryxConfigDir, readConfigFile } from "../lib/config-dir";
 import { isNotFound, writeFileAtomic } from "../lib/fs";
@@ -211,7 +211,6 @@ export async function turnAutostartOn(options: AutostartOptions = {}): Promise<A
   const program = [invocation.execPath, ...(invocation.scriptPath === undefined ? [] : [invocation.scriptPath])];
   const contents = render(backend, [...invocationArgv(invocation), "assistant", "run"], program, kept, log);
   await unload(host, options);
-  await mkdir(path.dirname(file), { recursive: true });
   await writeFileAtomic(file, contents, { mode: 0o600 });
   if (backend === "launchd") {
     if ((await runner(host)("/bin/launchctl", ["bootstrap", launchdName(host).domain, file])).code !== 0) {
