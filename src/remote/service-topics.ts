@@ -36,8 +36,9 @@ export class ServiceTopics {
   private readonly file: string;
   private readonly byName = new Map<string, ServiceTopicRecord>();
 
-  constructor(options: { dir?: string } = {}) {
-    this.file = path.join(ensureRemoteDir(options.dir), SERVICE_TOPICS_FILE);
+  /** `file`: another integration's own store in the same format (the assistant's `topics.json`); its folder must exist. */
+  constructor(options: { dir?: string } | { file: string } = {}) {
+    this.file = "file" in options ? options.file : path.join(ensureRemoteDir(options.dir), SERVICE_TOPICS_FILE);
   }
 
   /** Read the file. A missing or unreadable one is an empty set (the topic is simply created again). */
@@ -57,7 +58,8 @@ export class ServiceTopics {
     }
   }
 
-  private save(): void {
+  /** Write the file whole. `put` and `remove` call it; a new store calls it to exist even while it is empty. */
+  save(): void {
     writeOwnerOnlyFileAtomic(this.file, `${JSON.stringify({ version: VERSION, records: [...this.byName.values()] }, null, 2)}\n`);
   }
 

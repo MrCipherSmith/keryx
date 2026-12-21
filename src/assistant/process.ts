@@ -267,7 +267,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.hostname === undefined ? {} : { hostname: options.hostname }),
       });
       if (!bot.ok) {
-        telegramBase = { state: bot.reason === "invalid" ? "invalid" : "not-configured", detail: bot.detail };
+        telegramBase = { state: bot.reason, detail: bot.detail };
         return;
       }
       const started = startTelegramPoller({

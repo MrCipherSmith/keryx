@@ -18,6 +18,7 @@ import { loadAssistantConfig } from "./config";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
 import { readServiceState, type ServiceChildState } from "./service-state";
 import type { TelegramStatus } from "./telegram-config";
+import { sameBotReason } from "../remote/bot-identity";
 import { processIsAlive } from "./telegram-runtime";
 import type { AssistantRequest } from "./types";
 
@@ -125,6 +126,7 @@ export function buildPendingView(dir?: string): PendingView[] {
 /** A configured connection that last failed keeps its classified failure (proxy-blocked, tls-untrusted, ...); no remedy text or secret travels. */
 export function telegramViewOf(telegram: TelegramStatus): TelegramView {
   if (telegram.state === "invalid") return { lastError: { kind: "config-invalid", host: TELEGRAM_HOST } };
+  if (telegram.state === "same-bot") return { lastError: { kind: "same-bot", host: TELEGRAM_HOST } };
   if (telegram.state === "configured" && telegram.lastError !== undefined) {
     return { lastError: { kind: clean(telegram.lastError.kind), host: clean(telegram.lastError.host) } };
   }
@@ -193,6 +195,13 @@ function chatServiceLine(service: ChatServiceView | null): string {
   return `Assistant chat: in the background process, ${parts.join(", ")}`;
 }
 
+function telegramErrorLine(error: { kind: string; host: string } | undefined): string {
+  if (error === undefined) return "configured";
+  if (error.kind === "same-bot") return `off. ${sameBotReason("assistant")}`;
+  if (error.kind === "config-invalid") return `configuration invalid (${error.host})`;
+  return `last delivery failed: ${error.kind} (${error.host})`;
+}
+
 /** Plain text of a status view, one line per fact. No emojis. */
 export function renderStatusText(view: AssistantStatusView): string {
   const lines: string[] = [];
@@ -202,7 +211,7 @@ export function renderStatusText(view: AssistantStatusView): string {
     lines.push(`Telegram: ${view.telegram}`);
   } else {
     const error = view.telegram.lastError;
-    lines.push(`Telegram: ${error === undefined ? "configured" : error.kind === "config-invalid" ? `configuration invalid (${error.host})` : `last delivery failed: ${error.kind} (${error.host})`}`);
+    lines.push(`Telegram: ${telegramErrorLine(error)}`);
   }
   lines.push(`Telegram chat: ${view.chatId ?? "(not set)"}`);
   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);

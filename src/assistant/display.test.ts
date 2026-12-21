@@ -19,6 +19,10 @@ describe("telegramViewOf", () => {
     expect(telegramViewOf(status)).toBe("configured");
   });
 
+  test("a bot the remote hub uses reads as same-bot", () => {
+    expect(telegramViewOf({ state: "same-bot", tokenSet: true })).toEqual({ lastError: { kind: "same-bot", host: TELEGRAM_HOST } });
+  });
+
   test("an invalid configuration reads as config-invalid on the Telegram host", () => {
     expect(telegramViewOf({ state: "invalid", tokenSet: false, detail: "bad token" })).toEqual({ lastError: { kind: "config-invalid", host: TELEGRAM_HOST } });
   });
@@ -42,6 +46,11 @@ describe("renderStatusText", () => {
   test("a configured status with a classified failure names the failure and the host", () => {
     const text = renderStatusText({ ...base, telegram: { lastError: { kind: "tls-untrusted", host: "api.telegram.org" } } });
     expect(text).toContain("Telegram: last delivery failed: tls-untrusted (api.telegram.org)");
+  });
+
+  test("a bot the remote hub uses reads as off, with what to do", () => {
+    const text = renderStatusText({ ...base, telegram: { lastError: { kind: "same-bot", host: TELEGRAM_HOST } } });
+    expect(text).toContain("Telegram: off. This bot is already used by the remote hub on this machine. Each needs its own bot");
   });
 
   test("an invalid configuration reads as a configuration problem", () => {

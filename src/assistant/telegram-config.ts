@@ -19,6 +19,7 @@ import { hostname as osHostname } from "node:os";
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { createHttpBotApi, type HttpBotApiOptions } from "../remote/bot-api-http";
 import { createAssistantFetch, createLastErrorRecorder, readTelegramLastError, type TelegramLastError } from "./telegram-proxy";
+import { checkDistinctBot, recordBotIdentity } from "../remote/bot-identity";
 import { isBotTokenShape } from "../remote/config";
 import type { BotApi } from "../remote/types";
 import { loadAssistantConfig } from "./config";
@@ -94,7 +95,7 @@ export function loadAssistantBotToken(dir?: string): LoadTokenResult {
 
 export type LoadAssistantBotResult =
   | { ok: true; bot: BotApi; telegram: AssistantTelegramConfig }
-  | { ok: false; reason: "not-configured" | "invalid"; detail: string };
+  | { ok: false; reason: "not-configured" | "invalid" | "same-bot"; detail: string };
 
 export interface LoadAssistantBotDeps {
   /** Replaces the real HTTP client; tests pass the in-process fake. The token file is then not read. */
@@ -109,7 +110,8 @@ export interface LoadAssistantBotDeps {
 /**
  * The bot and the Telegram settings of this machine's assistant. `not-configured` (no chat, no
  * allowlist or no token file) means the assistant stays idle on Telegram and says so in `status`; it
- * is not an error. `invalid` means a file exists and cannot be used, which the operator must hear about.
+ * is not an error. `invalid` means a file exists and cannot be used, which the operator must hear about. `same-bot`
+ * means the remote hub on this machine already uses this bot: polling it too would silence both (one bot, one role).
  */
 export function loadAssistantBot(dir?: string, deps: LoadAssistantBotDeps = {}): LoadAssistantBotResult {
   const config = loadAssistantConfig(dir);
@@ -123,6 +125,9 @@ export function loadAssistantBot(dir?: string, deps: LoadAssistantBotDeps = {}):
   if (!token.ok) {
     return { ok: false, reason: token.reason === "absent" ? "not-configured" : "invalid", detail: token.detail };
   }
+  const distinct = checkDistinctBot("assistant", token.value, dir);
+  if (!distinct.ok) return { ok: false, reason: "same-bot", detail: distinct.reason };
+  recordBotIdentity("assistant", token.value, dir);
   // Without an injected fetch the real one honours the machine's proxy and extra root certificate
   // settings and records a classified failure for `status` (R19).
   const fetchImpl = deps.fetchImpl ?? createAssistantFetch(deps.env ?? process.env, createLastErrorRecorder(dir));
@@ -136,7 +141,8 @@ export function loadAssistantBot(dir?: string, deps: LoadAssistantBotDeps = {}):
 
 /** What `status` shows about Telegram. No token and no user id: only whether it is set up. */
 export interface TelegramStatus {
-  state: "not-configured" | "configured" | "invalid";
+  /** `same-bot`: the remote hub on this machine already uses this bot, so the assistant does not poll it. */
+  state: "not-configured" | "configured" | "invalid" | "same-bot";
   detail?: string;
   chatId?: number;
   topicName?: string;
@@ -158,6 +164,8 @@ export function telegramStatus(dir?: string, hostname: () => string = osHostname
   const telegram = telegramFromConfig(config.config, hostname());
   if (telegram === undefined) return { state: "not-configured", tokenSet, detail: "telegram.chatId and telegram.allowedUserIds are not set in config.json" };
   if (!token.ok) return { state: token.reason === "absent" ? "not-configured" : "invalid", tokenSet, detail: token.detail };
+  const distinct = checkDistinctBot("assistant", token.value, dir);
+  if (!distinct.ok) return { state: "same-bot", tokenSet, detail: distinct.reason };
   const lastError = readTelegramLastError(dir);
   return {
     state: "configured",
@@ -172,14 +180,23 @@ export function telegramStatus(dir?: string, hostname: () => string = osHostname
 /** `stale`: a precondition found the file changed since the caller read it, so nothing was written. */
 export type SaveResult = { ok: true } | { ok: false; reason: string; stale?: true };
 
-/** Store the assistant's bot token owner-only. The reason never contains the token. */
-export function saveAssistantBotToken(token: string, dir?: string): SaveResult {
+/** `warning`: saved, but the remote hub has not said which bot it uses, so the two could not be compared. */
+export type SaveTokenResult = { ok: true; warning?: string } | { ok: false; reason: string };
+
+/**
+ * Store the assistant's bot token owner-only. The bot of this machine's remote hub is refused before anything is
+ * written. Neither the reason nor the warning contains the token.
+ */
+export function saveAssistantBotToken(token: string, dir?: string): SaveTokenResult {
   const trimmed = token.trim();
   if (!isBotTokenShape(trimmed)) return { ok: false, reason: "that is not a bot token (expected <digits>:<secret>)" };
+  const distinct = checkDistinctBot("assistant", trimmed, dir);
+  if (!distinct.ok) return { ok: false, reason: distinct.reason };
   try {
     ensureAssistantDir(dir);
     writeOwnerOnlyFileAtomic(assistantBotTokenPath(dir), `${trimmed}\n`);
-    return { ok: true };
+    recordBotIdentity("assistant", trimmed, dir);
+    return distinct.warning === undefined ? { ok: true } : { ok: true, warning: distinct.warning };
   } catch {
     return { ok: false, reason: `the bot token file ${assistantBotTokenPath(dir)} could not be written` };
   }

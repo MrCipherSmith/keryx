@@ -12,6 +12,8 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   "proxy-blocked": "A proxy blocked the connection to Telegram.",
   "tls-untrusted": "The connection to Telegram is not trusted: its certificate is not accepted on this machine.",
   "network-down": "Telegram could not be reached: the network is down.",
+  "same-bot":
+    "This bot is already used by the remote hub on this machine, so the assistant is off on Telegram. Each needs its own bot: create a second bot with BotFather and save its token here. Both bots may join the same group.",
   "config-invalid": "The assistant's settings file is invalid, so Telegram is not used.",
 };
 
