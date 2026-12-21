@@ -60,10 +60,10 @@ interface Props {
   searchFiles?: (query: string) => Promise<string[]>;
   /**
    * The assistant chat's `@` popup (ADR-0005): projects, requests waiting for the operator and live sessions. `load`
-   * reads them when the popup opens (null: nothing to offer, e.g. keryx has the address book off); a picked request is
-   * handed to `onOpenRequest` and its `@query` leaves the text.
+   * reads them when the popup opens (null: nothing to offer, e.g. keryx has the address book off) and may hand over what
+   * it already has through `onFirst`; a picked request is handed to `onOpenRequest` and its `@query` leaves the text.
    */
-  mentionSource?: { load: () => Promise<MentionData | null>; onOpenRequest: (requestId: string) => void };
+  mentionSource?: { load: (onFirst: (data: MentionData) => void) => Promise<MentionData | null>; onOpenRequest: (requestId: string) => void };
   onStop: () => void;
   onMode: (id: string) => void;
   onModel: (configId: string, value: string) => void;
@@ -297,7 +297,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       return;
     }
     let stale = false;
-    sourceRef.current?.load().then(
+    sourceRef.current?.load((data) => { if (!stale) setBookData(data); }).then(
       (data) => { if (!stale) setBookData(data); },
       () => { if (!stale) setBookData(null); },
     );
@@ -311,6 +311,15 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const active = Math.min(sel, matches.length - 1);
 
   useEffect(() => setSel(0), [text]);
+  // Rows that arrive while the popup is open (the waiting requests) must not move the highlight to another row.
+  const activeBookKey = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = bookItems.findIndex((item) => item.key === activeBookKey.current);
+    if (at >= 0) setSel(at);
+  }, [bookData]);
+  useLayoutEffect(() => {
+    activeBookKey.current = matches === bookItems ? bookItems[active]?.key : undefined;
+  });
   useEffect(() => {
     document.getElementById(`${listId}-opt-${active}`)?.scrollIntoView?.({ block: "nearest" });
   }, [active, matches, listId]);
@@ -597,8 +606,8 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
                       }}
                       onMouseMove={() => i !== active && setSel(i)}
                     >
-                      <span className="slash-name truncate" title={item.label}>{item.label}</span>
-                      <span className="slash-desc truncate">{item.detail}</span>
+                      <span className="slash-name slash-name-fit truncate" title={item.label}>{item.label}</span>
+                      <span className="slash-desc truncate" title={item.detail}>{item.detail}</span>
                     </li>
                   );
                 })}

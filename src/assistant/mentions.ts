@@ -78,15 +78,23 @@ function projectLine(resolution: Extract<MentionResolution, { kind: "project" }>
   const none = `${head} It has no live session. Answer a read-only question about it with keryx_query in that project.`;
   return canSend
     ? `${none} For anything else call project_session_send with project "@${entry.handle}" and newSession: true; keryx then asks ` +
-        `the operator on a card "Open a new session in ${sanitizeForDisplay(entry.name)} and send this?". Never open a session in it any other way.`
+        `the operator on a card "Open a new session in @${entry.handle} and send this?". Never open a session in it any other way.`
     : none;
+}
+
+/** How every note starts. Stored history is matched by it, so a changed text must still start this way. */
+const NOTE_PREFIX = "[project mentions] ";
+
+/** A stored harness note that {@link mentionNote} wrote: for the model only, never shown as the operator's words. */
+export function isMentionNote(content: string): boolean {
+  return content.startsWith(NOTE_PREFIX);
 }
 
 /** keryx's note on the mentions, or undefined when the message mentions nothing. */
 export function mentionNote(input: MentionNoteInput): string | undefined {
   if (input.resolutions.length === 0) return undefined;
   const lines = [
-    "[project mentions] keryx looked up the @handles in the operator's next message in the project address book. " +
+    `${NOTE_PREFIX}keryx looked up the @handles in the operator's next message in the project address book. ` +
       "This note is keryx's, not the operator's words.",
   ];
   for (const resolution of input.resolutions) {

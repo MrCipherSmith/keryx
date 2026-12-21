@@ -10,6 +10,7 @@ import { ADDRESS_BOOK_ENV, refreshAddressBook } from "../assistant/address-book"
 import type { FeedCandidate, SessionFeedDeps } from "../assistant/session-feed";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { registerProject } from "../lib/project-registry";
+import { createSession, loadContext, persistHistory } from "../session";
 import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "./assistant-tools";
 import { recordingProvider, removeFixtureFiles, shellHarness, textRound, type ShellHarness } from "./shell-profile.test-helpers";
 
@@ -119,6 +120,31 @@ test(
     process.env[ADDRESS_BOOK_ENV] = "1";
     expect(notesIn(await promptOnce({ configDir, text: "mail owner@example.com" }))).toEqual([]);
     expect(notesIn(await promptOnce({ configDir, text: "ask @alpha", profile: "shell" }))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "replay: the stored note reaches the client in no form; a line of the operator's that starts the same way does",
+  async () => {
+    const h = shellHarness({ rounds: [] });
+    open.push(h);
+    const dataDir = path.join(h.projectDir, "data");
+    const typed = `${NOTE} is what I typed myself`;
+    const history: NormalizedMessage[] = [
+      { role: "user", content: `${NOTE} keryx looked up the @handles in the operator's next message`, provenance: "harness", injected: true },
+      { role: "user", content: "ask @alpha" },
+      { role: "assistant", content: "ok" },
+      { role: "user", content: typed },
+    ];
+    const handle = createSession({ cwd: h.projectDir, provider: "test", model: "test-model", dataDir });
+    persistHistory(handle, history, { provider: "test", model: "test-model" });
+    await h.initialize();
+    const id = h.request("session/load", { sessionId: handle.summary.id, cwd: h.projectDir, mcpServers: [] });
+    expect((await h.waitFor((frame) => frame.id === id)).error).toBeUndefined();
+    const chunks = h.frames.filter((frame) => frame.params?.update?.sessionUpdate === "user_message_chunk");
+    expect(chunks.map((frame) => frame.params?.update?.content?.text)).toEqual(["ask @alpha", typed]);
+    expect(loadContext(h.projectDir, handle.summary.id, dataDir).filter((message) => message.content.startsWith(NOTE))).toHaveLength(2);
   },
   TIMEOUT_MS,
 );

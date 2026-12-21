@@ -56,8 +56,13 @@ named.
   The tools' project rows fold in the book (`src/acp/assistant-address-book.ts`): a matching row takes its `handle`,
   and a project only the book holds becomes its own row marked `addressBook`. `projects_list`, `project_session_send`,
   `keryx_query` and `project_session_set_model` therefore all accept `@handle`. With the flag on, a send with
-  `newSession: true` asks the operator on a card, "Open a new session in <project> and send this?", in every mode. It
+  `newSession: true` asks the operator on a card, "Open a new session in @<handle> and send this?", in every mode. It
   sends only the exact project, text and model the card showed, and only once.
+- **The session feed walks the book.** With the flag on, `listLiveSessions` (`src/assistant/session-feed.ts`) looks for
+  leases and bus presence in the registry's active projects and in the stored book's projects, each folder once. A stale
+  entry is skipped, so a hung mount is not touched. A project Desktop put in the book need not be registered. Before
+  this its live session was not seen: the note said "no live session" and offered the new-session card.
+- **The note is never shown.** Like the live turn, `session/load` sends the client nothing for the injected note.
 - **Where the files live.** The chat server uses the assistant's broker folder (`options.assistant.dir`) for
   `desktop-projects.json` and `address-book.json`, the folder the daemon shares with it. Without one it uses
   `shellConfigDir`. In the product both are `<config>/assistant/`.
@@ -111,7 +116,7 @@ named.
    - **A live session:** relay with `project_session_send`, under the chat's permission mode as today. The reply comes
      back as a project-reply turn.
    - **No live session:** never open one on its own. The chat answers read-only questions with `keryx_query` in that
-     project. For anything else it asks one card: "Open a new session in `<project>` and send this?". A yes is
+     project. For anything else it asks one card: "Open a new session in `@<handle>` and send this?". A yes is
      `project_session_send` with `newSession: true`. This follows U3: an action that changes something, or that
      costs a model session, reaches the owner as a card first.
    - **With the service on and no Desktop attached:** a send cannot happen (ADR-0002 decisions 4 and 6). The chat
@@ -183,8 +188,7 @@ named.
 - Slice 1 scenario: `test/scenarios/assistant/address-book.scenario.test.ts`. Desktop states its projects. The daemon
   rebuilds the book from the stored list on its own. The chat lists `@alpha`, `@one/app` and `@two/app`, and leaves out
   a folder that is not a keryx project. `keryx assistant projects --json` prints the same book.
-- Not verified live: a real daemon under launchd, a real Desktop sending its list, a hung network mount, and roots on
-  a large disk.
+- Not verified live: a real daemon under launchd, a hung network mount, and roots on a large disk.
 - Slice 2 unit tests:
   - `src/assistant/mentions.test.ts`: finding handles (not in an e-mail address or a path), the cap, exact, suffix,
     ambiguous and unknown resolution, and the note for a live session, no session, a client that cannot send, and
@@ -198,8 +202,6 @@ named.
 - Slice 2 scenario: `test/scenarios/assistant/project-mention.scenario.test.ts`. The owner writes `@alpha …` in
   Telegram, and the model sees keryx's note. In trust mode, the send with `newSession: true` still shows the card.
   Confirmed, Desktop gets the exact text. Declined, nothing is sent.
-- Not verified live (slice 2): a real model choosing between `keryx_query` and the card from the note, and a real
-  Desktop showing the card.
 - Slice 3 unit and wire tests:
   - `src/acp/assistant-address-book-method.server.test.ts`: over the wire, `_keryx/assistant/address_book` returns the
     stored book and the live sessions by id, project and source (no name) with the flag on; `{ enabled: false, ... }`
@@ -214,5 +216,16 @@ named.
   projects (a request by its summary, session name, project folder or handle; a session by its handle). A session whose
   project has no handle in the book is left out of "Running", because there is nothing to insert. A picked request leaves
   no `@` behind in the text. Each section shows at most eight rows.
-- Not verified live (slice 3): the real Desktop app (the popup was exercised in a DOM test only, not clicked through), a
-  real daemon's book and live sessions behind the method, and the request detail opening from the popup in the Tauri build.
+- Live check, 2026-12-21 (main at 924c579cd, Desktop 0.4.9 Tauri build, a real daemon, bot and group, one real model):
+  - Passed: Desktop's list reaching the book and qualified handles for a name clash; the popup's three sections by keyboard and
+    click, and a request's detail opening from it; `keryx_query` for a read-only question and the card for anything else, in
+    trust mode, from Desktop and Telegram, confirmed and declined; the relay to a live session; ambiguous and unknown handles.
+  - Found and fixed after it: the session feed saw only registered projects; the note was replayed in the operator's bubble;
+    projects of the same name could not be told apart in the popup; a long request label hid its detail; the card named
+    the project without its handle; the popup waited for the requests before it showed anything.
+  - Re-checked the same day on a Desktop build with the fixes, on an unregistered project: its session in the popup and in
+    `keryx assistant status`, the relay to it, the clean replay, the paths, the card's `@handle`, and a project session's long
+    request in the popup, which arrived after the projects.
+  - Known gap: only the daemon and `keryx assistant projects` write the book (the chat rebuilds it when a mention is
+    unknown). With the daemon stopped and no stored book the popup shows nothing.
+  - Not checked: a worktree or stale entry in the popup.

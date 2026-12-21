@@ -1498,6 +1498,26 @@ test("@ popup: a running session inserts its project's handle", async () => {
   expect(composer(a.el).value).toBe("@alpha ");
 });
 
+test("@ popup: projects and sessions show before the requests are read, and the late rows leave the highlight where it is", async () => {
+  const fake = new FakeAssistant();
+  fake.addressBook = { ...BOOK, projects: [BOOK.projects[0]!] };
+  let popupOpen = false;
+  let answer = (_: typeof STATUS.pending) => {};
+  const a = await mount(fake, "project-1", {
+    loadPending: () => (popupOpen ? new Promise<typeof STATUS.pending>((resolve) => { answer = resolve; }) : Promise.resolve([])),
+  });
+  await waitFor(ready(a));
+  popupOpen = true;
+  await typeRaw(a.el, "@");
+  await waitFor(() => options(a.el).length === 2);
+  await key(a.el, "ArrowDown");
+  const running = options(a.el)[1]!.textContent;
+  await React.act(async () => answer(STATUS.pending));
+  await waitFor(() => options(a.el).length === 3);
+  const selected = options(a.el).filter((o) => o.getAttribute("aria-selected") === "true");
+  expect(selected.map((o) => o.textContent)).toEqual([running]);
+});
+
 test("@ popup: a waiting request opens its detail, and the @ leaves the text", async () => {
   const fake = new FakeAssistant();
   fake.addressBook = { ...BOOK, sessions: [] };

@@ -69,3 +69,14 @@ test("buildMentionGroups: a section shows at most eight rows", () => {
   const projects = Array.from({ length: 20 }, (_, i) => ({ handle: `p${i}`, name: `p${i}`, path: `/dev/p${i}` }));
   expect(buildMentionGroups({ book: { enabled: true, projects, sessions: [] }, pending: [] }, "")[0]?.items).toHaveLength(8);
 });
+
+test("buildMentionGroups: projects of the same name show their paths; any other shows its folder once", () => {
+  const projects = [
+    { handle: "one/app", name: "app", path: "/dev/one/app" },
+    { handle: "two/app", name: "app", path: "/dev/two/app", worktree: true as const },
+    { handle: "goodea/keryx", name: "keryx", path: "/dev/keryx" },
+    { handle: "beta", name: "Beta app", path: "/dev/beta", stale: true as const },
+  ];
+  const [group] = buildMentionGroups({ book: { enabled: true, projects, sessions: [] }, pending: [] }, "");
+  expect(group?.items.map((i) => i.detail)).toEqual(["/dev/one/app", "worktree · /dev/two/app", "keryx", "Beta app · beta · not answering"]);
+});

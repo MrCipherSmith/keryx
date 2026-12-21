@@ -1,6 +1,6 @@
 // Scenario (ADR-0005, slice 2): the owner mentions a project as @alpha in Telegram. keryx resolves the handle against the
 // address book and tells the model, in its own note, that alpha has no live session; the model sends with
-// newSession: true, and keryx asks the owner on a card "Open a new session in alpha and send this?" even in trust mode.
+// newSession: true, and keryx asks the owner on a card "Open a new session in @alpha and send this?" even in trust mode.
 // Confirmed, Desktop opens the session with the exact text; declined, nothing is sent.
 
 import { afterEach, expect, test } from "bun:test";
@@ -58,7 +58,7 @@ test("a mention of a project with no live session opens one only on the owner's 
   expect(firstRequest).toContain("newSession: true");
 
   const shown = JSON.stringify(card.params);
-  expect(shown).toContain("Open a new session in alpha and send this?");
+  expect(shown).toContain("Open a new session in @alpha and send this?");
   expect(shown).toContain("run the tests and tell me what fails");
   expect(chat.frames.some((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantSendToProject)).toBe(false);
 
