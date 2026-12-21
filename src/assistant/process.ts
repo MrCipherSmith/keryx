@@ -22,7 +22,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { linkSync, renameSync, statSync, unlinkSync } from "node:fs";
+import { closeSync, linkSync, openSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { SAFE_BUN_SPAWN_ARGS } from "../lib/safe-exec";
 import type { BotApi } from "../remote/types";
@@ -39,6 +39,7 @@ import type { VoiceDeps } from "./voice";
 import { escalatePending, type EscalationReport } from "./escalation";
 import { resolveAssistantModel, type AssistantModelDeps, type AssistantModelResolution } from "./model-tier";
 import { assistantLockPath, assistantPidPath, ensureAssistantDir } from "./paths";
+import { openAssistantLog } from "./log-file";
 import { dropOrphaned, isOrphaned } from "./stale";
 import { listLiveSessions, type FeedRow, type FeedSource, type FeedSourceReport, type SessionFeedDeps } from "./session-feed";
 import { loadAssistantBot, telegramStatus, type TelegramStatus } from "./telegram-config";
@@ -500,7 +501,7 @@ export interface SpawnedChild {
   unref(): void;
 }
 
-export type SpawnFn = (command: string, args: readonly string[], options: { detached: boolean; stdio: "ignore"; env: NodeJS.ProcessEnv }) => SpawnedChild;
+export type SpawnFn = (command: string, args: readonly string[], options: { detached: boolean; stdio: "ignore" | ["ignore", "ignore", number]; env: NodeJS.ProcessEnv }) => SpawnedChild;
 
 const defaultSpawn: SpawnFn = (command, args, options) => nodeSpawn(command, [...args], options);
 
@@ -512,6 +513,8 @@ export interface StartAssistantOptions {
   entry?: string;
   /** Wait this long for the child to write its pid file. 0 (default) returns as soon as it is spawned. */
   readyTimeoutMs?: number;
+  /** Start it through the system instead (autostart). Resolves false when that does not apply, and the child is spawned. */
+  startElsewhere?: () => Promise<boolean>;
 }
 
 export type StartAssistantResult =
@@ -519,21 +522,45 @@ export type StartAssistantResult =
   | { ok: false; reason: "already-running"; pid: number }
   | { ok: false; reason: "spawn-failed" | "not-ready"; detail?: string; pid?: number };
 
+/** The pid of the running assistant, waiting up to `waitMs` for one to come up; null when none did. */
+export async function waitForAssistant(dir: string | undefined, waitMs: number, isAlive: (pid: number) => boolean = assistantProcessIsAlive): Promise<number | null> {
+  const endsAt = Date.now() + waitMs;
+  for (;;) {
+    const pid = runningPid(dir, isAlive);
+    if (pid !== null || Date.now() >= endsAt) return pid;
+    await sleep(50, undefined);
+  }
+}
+
 /** Start the assistant as a detached child. Refuses when one is already running for this directory. */
 export async function startAssistant(options: StartAssistantOptions = {}): Promise<StartAssistantResult> {
   const isAlive = options.isAlive ?? assistantProcessIsAlive;
   const existing = runningPid(options.dir, isAlive);
   if (existing !== null) return { ok: false, reason: "already-running", pid: existing };
 
+  if (await options.startElsewhere?.()) {
+    const pid = await waitForAssistant(options.dir, options.readyTimeoutMs ?? 0, isAlive);
+    return pid === null ? { ok: false, reason: "not-ready" } : { ok: true, pid };
+  }
+
   const entry = options.entry ?? process.argv[1];
   // Without the safe flags the child re-execs itself (src/lib/safe-exec.ts), and the process that writes the
   // pid file is then not the one spawned here. A compiled binary gets neither the flags nor an entry.
   const args = [...selfEntryArgs(entry, SAFE_BUN_SPAWN_ARGS), "assistant", "run", ...(options.dir === undefined ? [] : ["--dir", options.dir])];
+  // What it writes to standard error goes to its log; with no log it still starts.
+  let log: number | undefined;
+  try {
+    log = openSync(openAssistantLog(options.dir), "a");
+  } catch {
+    log = undefined;
+  }
   let child: SpawnedChild;
   try {
-    child = (options.spawn ?? defaultSpawn)(process.execPath, args, { detached: true, stdio: "ignore", env: process.env });
+    child = (options.spawn ?? defaultSpawn)(process.execPath, args, { detached: true, stdio: log === undefined ? "ignore" : ["ignore", "ignore", log], env: process.env });
   } catch (error) {
     return { ok: false, reason: "spawn-failed", detail: error instanceof Error ? error.message : String(error) };
+  } finally {
+    if (log !== undefined) closeSync(log);
   }
   child.unref();
   const pid = child.pid;

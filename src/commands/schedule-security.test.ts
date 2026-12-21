@@ -609,6 +609,8 @@ describe("N1 (probe p4): quoting, escapes and wrappers do not hide scheduler con
     'env -u KERYX_TOOL_CALL keryx "schedule" add --name x --yes',
     "keryx sched''ule add --name x --yes",
     "keryx sch\\edule add --name x --yes",
+    "keryx assistant autostart on",
+    "keryx 'assistant' auto''start off",
     "sys''temctl --user enable x.timer",
     "cron''tab -l",
     "/usr/bin/crontab -l",

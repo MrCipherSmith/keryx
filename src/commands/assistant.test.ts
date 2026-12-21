@@ -82,6 +82,7 @@ describe("help and usage errors", () => {
       "pending",
       "revoke",
       "audit",
+      "autostart",
       "capabilities",
       "telegram set-token",
       "telegram set-chat",
@@ -1175,5 +1176,31 @@ describe("projects (the address book, ADR-0005)", () => {
 
   test("an unknown flag is refused", async () => {
     await expect(assistantCommand(["projects", "--dir", dir, "--all"])).rejects.toThrow();
+  });
+});
+
+describe("autostart", () => {
+  const host = (dir: string, code = 0) => ({
+    platform: "darwin",
+    uid: 501,
+    launchAgentsDir: path.join(dir, "agents"),
+    invocation: { execPath: process.execPath },
+    run: async () => ({ code, stdout: "", stderr: "" }),
+  });
+
+  test("status says off without a unit, and a wrong verb changes nothing", async () => {
+    const base = mkdtempSync(path.join(tmpdir(), "keryx-autostart-cmd-"));
+    try {
+      await assistantCommand(["autostart", "status"], { scheduleHost: host(base) });
+      expect(printed()).toContain("Autostart is off");
+      await assistantCommand(["autostart", "off"], { scheduleHost: host(base) });
+      expect(printed()).toContain("Autostart is already off.");
+      await assistantCommand(["autostart", "yes"], { scheduleHost: host(base) });
+      expect(process.exitCode).toBe(1);
+      expect(existsSync(path.join(base, "agents"))).toBe(false);
+    } finally {
+      process.exitCode = 0;
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });

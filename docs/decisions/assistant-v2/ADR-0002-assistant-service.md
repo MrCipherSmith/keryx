@@ -151,3 +151,18 @@ polling down with it.
   defects found and fixed: a crash lost the session (the lease, above), an attached Desktop showed an empty chat
   and "New chat" repeated its replies (decision 5), and the crash scenario had killed only an outer process, so it missed the first one.
 - Not verified: an installed daemon under launchd or systemd, voice messages through the service, and a 24-hour run.
+
+## Slice 4: start at login
+
+- `keryx assistant autostart on` installs one unit per user: the LaunchAgent `com.keryx.assistant` on macOS, the user
+  service `keryx-assistant.service` on Linux. The system runs `keryx assistant run` directly, so it is the process it
+  watches, and starts it again after a failure (about 10 s apart).
+- `stop` ends the process with exit code 0, which both systems take as "leave it stopped" until the next login. `start`
+  goes through the system while autostart is on for the same data folder, so a restart after a failure still works.
+- The unit keeps the assistant's switches, `PATH` and the data folders from the shell that ran `on`. Keys and tokens are
+  never written; `on` names those it left out.
+- An agent's `shell_exec` of `autostart on|off` asks the operator in every mode, like the other scheduler commands.
+- The assistant's standard error goes to `assistant/assistant.log`, also when it is started by hand; it was discarded
+  before. The log is cut to its end when the assistant starts, not while it runs.
+- Desktop's "Start the assistant when Keryx Desktop opens" stays as it is: it runs `assistant start`, which finds the running
+  assistant.

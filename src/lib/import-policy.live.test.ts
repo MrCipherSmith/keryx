@@ -255,8 +255,11 @@ const AVOIDABLE_SLACK = 15;
  *
  * `intake` joined in flow 403 with only unavoidable edges: it reuses the granted-tool
  * runner and binary pinning from `src/trigger/`, which has no `service.ts`.
+ *
+ * `assistant` joined with only unavoidable edges: starting it at login reuses the launchd and
+ * systemd host, and the way keryx is launched, from `src/trigger/`, which has no `service.ts`.
  */
-const BYPASSING_ZONES = ["bus", "cli-registry.ts", "commands", "harness", "intake", "mcp", "scheduler", "session", "tui"];
+const BYPASSING_ZONES = ["assistant", "bus", "cli-registry.ts", "commands", "harness", "intake", "mcp", "scheduler", "session", "tui"];
 
 let cached: Awaited<ReturnType<typeof checkImportPolicy>> | undefined;
 async function report() {

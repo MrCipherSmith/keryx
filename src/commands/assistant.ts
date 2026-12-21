@@ -40,7 +40,10 @@ import { assistantConfigPath, assistantRightsPath } from "../assistant/paths";
 import { loadRights, type Rights } from "../assistant/rights";
 import { replaceRightsFile } from "../assistant/rights-write";
 import { FLOOR_CLASSES, type AssistantConfig } from "../assistant/types";
-import { runAssistant, startAssistant, stopAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+import { runAssistant, startAssistant, stopAssistant, waitForAssistant, type RunAssistantOptions, type RunAssistantResult } from "../assistant/process";
+import { autostartState, startThroughAutostart, turnAutostartOff, turnAutostartOn } from "../assistant/autostart";
+import { assistantLogPath, trimAssistantLog } from "../assistant/log-file";
+import type { ScheduleHost } from "../trigger/install";
 import { assistantServiceEnabled, serviceSocketPath } from "../assistant/service-state";
 import { existsSync } from "node:fs";
 import { createConnection } from "node:net";
@@ -77,6 +80,8 @@ export interface AssistantCommandDeps {
   isTerminal?: boolean;
   /** The environment `answer` reads its caller from. Default: `process.env`. */
   env?: Readonly<Record<string, string | undefined>>;
+  /** The launchd or systemd `autostart` talks to. Default: this machine's. */
+  scheduleHost?: ScheduleHost;
 }
 
 /**
@@ -155,7 +160,8 @@ async function runProjects(args: string[]): Promise<void> {
 async function runStart(args: string[]): Promise<void> {
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant start", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
-  const result = await startAssistant({ ...(dir === undefined ? {} : { dir }), readyTimeoutMs: START_READY_MS });
+  // With autostart on, launchd or systemd starts it, and so also restarts it after a failure.
+  const result = await startAssistant({ ...(dir === undefined ? { startElsewhere: () => startThroughAutostart() } : { dir }), readyTimeoutMs: START_READY_MS });
   if (result.ok) {
     console.log(`Assistant started (pid ${result.pid}).`);
     return;
@@ -169,6 +175,58 @@ async function runStart(args: string[]): Promise<void> {
     return;
   }
   fail(`Assistant could not be started${result.detail === undefined ? "" : `: ${result.detail}`}.`);
+}
+
+/**
+ * `keryx assistant autostart on|off|status`: whether the system starts the assistant at login. `on` replaces an
+ * assistant started by hand, so there is one, and it is the one the system watches.
+ */
+async function runAutostart(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  rejectUnknownFlags(args, ["--json"], "assistant autostart");
+  const [verb, ...extra] = positionals(args, []);
+  if ((verb !== "on" && verb !== "off" && verb !== "status") || extra.length > 0) {
+    fail("Usage: keryx assistant autostart on|off|status [--json]");
+    return;
+  }
+  const options = { ...(deps.scheduleHost === undefined ? {} : { host: deps.scheduleHost }), ...(deps.env === undefined ? {} : { env: deps.env }) };
+  const json = args.includes("--json");
+  try {
+    if (verb === "status") {
+      const state = await autostartState(options);
+      if (json) return console.log(JSON.stringify(state, null, 2));
+      if (!state.installed) return console.log("Autostart is off: the assistant starts when you start it.");
+      console.log(`Autostart is on (${state.backend}): ${state.file}`);
+      if (!state.loaded) console.log("The system has not loaded it. Turn it on again: keryx assistant autostart on");
+      if (!state.programFound) console.log("The keryx it runs is gone. Turn it on again from the keryx you use now: keryx assistant autostart on");
+      return;
+    }
+    if (verb === "off") {
+      const removed = await turnAutostartOff(options);
+      if (json) return console.log(JSON.stringify(await autostartState(options), null, 2));
+      return console.log(removed ? "Autostart is off, and the assistant it ran is stopped. Start it by hand with keryx assistant start." : "Autostart is already off.");
+    }
+    const config = loadAssistantConfig();
+    if (!config.ok) return fail(`The assistant config is invalid, so autostart stays as it was: ${config.reason}`);
+    const byHand = await stopAssistant();
+    if (!byHand.ok) return fail(`The running assistant (pid ${byHand.pid}) did not stop, so autostart stays as it was.`);
+    let on;
+    try {
+      on = await turnAutostartOn(options);
+    } catch (error) {
+      const again = byHand.stopped ? await startAssistant({ readyTimeoutMs: START_READY_MS }) : undefined;
+      throw new Error(`${error instanceof Error ? error.message : String(error)}${again === undefined ? "" : again.ok ? " The assistant runs again, started by hand." : " The assistant is stopped now; start it with keryx assistant start."}`, { cause: error });
+    }
+    const pid = await waitForAssistant(undefined, START_READY_MS);
+    if (json) return console.log(JSON.stringify({ ...on.state, pid, switches: on.switches, leftOutKeys: on.leftOutKeys, ...(on.linger === undefined ? {} : { linger: on.linger }) }, null, 2));
+    console.log(`Autostart is on (${on.state.backend}): ${on.state.file}`);
+    console.log(`Switches kept: ${on.switches.length === 0 ? "none" : on.switches.join(" ")}`);
+    if (on.leftOutKeys.length > 0) console.log(`Not kept, because the file holds no keys: ${on.leftOutKeys.join(", ")}. The assistant needs them saved in keryx to use them.`);
+    if (on.linger === "no") console.log("It runs while you are logged in. To keep it after logout: loginctl enable-linger");
+    if (pid === null) return fail(`The assistant has not come up yet. See ${assistantLogPath()}`);
+    console.log(`Assistant running (pid ${pid}). Log: ${assistantLogPath()}`);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
 }
 
 async function runStop(args: string[]): Promise<void> {
@@ -809,7 +867,7 @@ async function runRights(args: string[], deps: AssistantCommandDeps): Promise<vo
 export function assistantServiceHost(
   dir: string | undefined,
   env: Readonly<Record<string, string | undefined>>,
-  logError: (line: string) => void = (line) => process.stderr.write(`${line}\n`),
+  logError: (line: string) => void = (line) => process.stderr.write(`${new Date().toISOString()} ${line}\n`),
 ): RunAssistantOptions["chatHost"] {
   if (!assistantServiceEnabled(env)) return undefined;
   const childEnv: Record<string, string | undefined> = { ...env };
@@ -893,6 +951,7 @@ async function runAttach(args: string[]): Promise<void> {
 async function runForeground(args: string[], deps: AssistantCommandDeps): Promise<void> {
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
+  trimAssistantLog(dir);
   const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
@@ -921,6 +980,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "start") return runStart(rest);
   if (command === "stop") return runStop(rest);
   if (command === "status") return runStatus(rest);
+  if (command === "autostart") return runAutostart(rest, deps);
   if (command === "pending") return runPending(rest);
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
@@ -950,6 +1010,7 @@ Usage:
   keryx assistant start
   keryx assistant stop
   keryx assistant status [--json]
+  keryx assistant autostart on|off|status [--json]
   keryx assistant pending [--json]
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
@@ -981,6 +1042,11 @@ by force. status shows whether it runs, whether its Telegram bot is set up and t
 set to, which session sources it covers, the sessions it sees and what is pending. pending lists the requests
 waiting for an answer. --json prints exactly what the Shell /assistant command and the
 Desktop panel read.
+
+autostart on makes the system (launchd on macOS, systemd on Linux) start the assistant at login and
+again after a failure, starting now; an assistant started by hand is replaced. It keeps the assistant's
+KERYX_* switches and the PATH of this shell, never a key or a token. stop still stops it, until the next
+login or start. autostart off stops it and removes the service. Its log is <config dir>/assistant/assistant.log.
 
 history lists the last requests the assistant relayed, newest first: project, what was asked,
 how it ended and where it was answered.
