@@ -9,3 +9,4 @@
 - 2026-12-21T12:12:57.276Z - task-done: T2: Implement per plan
 - 2026-12-21T12:12:57.723Z - task-attempt: T3: started (attempt 1) — work on branch feat-/hub-event-wedge-2c9f47
 - 2026-12-21T12:12:58.202Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-21T12:17:29.379Z - implemented: draft PR: https://github.com/MrCipherSmith/keryx/pull/1687 (warning: PR is not a draft)

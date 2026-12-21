@@ -28,10 +28,11 @@
 // compat account against its own endpoint when the caller passes no `baseUrl`.
 import { providerByName, resolveCompatReasoningPreset, resolveProviderBaseUrl } from "../../commands/providers";
 import { extraRequestHeaders } from "../../lib/oauth/catalog";
+import { liveLoginAccess } from "../../lib/oauth/live-access";
 import { ensureOpenAiCodexGrant } from "../../lib/oauth/openai-subscription";
 import { accountCredentialEnv, providerTypeOf } from "../../lib/provider-accounts";
 import { AnthropicProvider } from "./anthropic/anthropic-provider";
-import { OpenAiCompatEngine } from "./compat/openai-compat-provider";
+import { OpenAiCompatEngine, type OpenAiCompatCapabilityGrant } from "./compat/openai-compat-provider";
 import { FakeProvider } from "./fake-provider";
 import { GeminiProvider } from "./gemini/gemini-provider";
 import { OllamaProvider } from "./ollama/ollama-provider";
@@ -202,6 +203,15 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
     if (needsKey && (apiKey === undefined || apiKey.length === 0)) {
       return new FakeProvider([]);
     }
+    // A saved login's token expires while the provider lives, so it is asked for again before every request. In a child
+    // scope this adds no authority: it only renews the login whose token the scope was granted.
+    const currentApiKey = compat.apiKey !== undefined || apiKey === undefined ? undefined : liveLoginAccess({
+      account: name,
+      envKey: compat.envKey,
+      credential: apiKey,
+      fetch: (url, init) => opts.fetch(url, init),
+      ...(opts.configDir === undefined ? {} : { configDir: opts.configDir }),
+    });
     const extraHeaders = extraRequestHeaders(type);
     const accountBaseUrl = opts.baseUrl === undefined && name !== type ? providerByName(name, opts.configDir, env)?.baseUrl : undefined;
     const resolvedBaseUrl = opts.baseUrl ?? accountBaseUrl ?? resolveProviderBaseUrl(compat, env);
@@ -216,6 +226,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       allowPrivateLan?: true;
       chatPath?: string;
       apiKey?: string;
+      currentApiKey?: NonNullable<OpenAiCompatCapabilityGrant["currentApiKey"]>;
       streamUsage?: true;
       headers?: Readonly<Record<string, string>>;
       reasoning?: {
@@ -236,6 +247,7 @@ function makeKeyedProvider(name: string, type: string, env: Record<string, strin
       ...(compat.allowPrivateLan === true ? { allowPrivateLan: true } : {}),
       ...(compat.chatPath !== undefined ? { chatPath: compat.chatPath } : {}),
       ...(apiKey !== undefined ? { apiKey } : {}),
+      ...(currentApiKey !== undefined ? { currentApiKey } : {}),
       ...(extraHeaders !== undefined ? { headers: extraHeaders } : {}),
       ...(reasoning !== undefined ? { reasoning } : {}),
     };

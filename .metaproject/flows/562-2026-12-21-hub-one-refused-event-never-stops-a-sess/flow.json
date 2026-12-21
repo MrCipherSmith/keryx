@@ -9,9 +9,9 @@
   "id": "562",
   "slug": "hub-one-refused-event-never-stops-a-sess",
   "title": "Hub: one refused event never stops a session's stream or the machine",
-  "status": "in-progress",
+  "status": "implemented",
   "createdAt": "2026-12-21T10:16:41.390Z",
-  "updatedAt": "2026-12-21T12:12:58.202Z",
+  "updatedAt": "2026-12-21T12:17:29.379Z",
   "source": {
     "type": "description",
     "ref": null
@@ -19,7 +19,7 @@
   "acChecksum": "sha256:8d8438e85a51be7dae53ae7a3703b284c26be32eed4089bb9f8228a26a37d006",
   "acConfirmed": {},
   "pr": {
-    "url": null
+    "url": "https://github.com/MrCipherSmith/keryx/pull/1687"
   },
   "baseBranch": "main",
   "outcomeAuthor": "agent",
@@ -149,6 +149,11 @@
       "at": "2026-12-21T12:12:58.202Z",
       "event": "task-done",
       "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-21T12:17:29.379Z",
+      "event": "implemented",
+      "detail": "draft PR: https://github.com/MrCipherSmith/keryx/pull/1687 (warning: PR is not a draft)"
     }
   ],
   "acKinds": {
