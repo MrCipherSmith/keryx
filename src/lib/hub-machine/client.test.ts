@@ -176,3 +176,14 @@ test('fresh authorization waits for a slightly future server timestamp and still
         server.stop(true);
     }
 });
+test('a Flow read says what kept it from the Hub: a passing cause by its status or as a transport failure, a denial as one',async()=>{
+ const {readScopedHubFlows}=await import('./client');const {refusalBeforeStart}=await import('./refusal-code');let status=503;const server=Bun.serve({hostname:'127.0.0.1',port:0,fetch:()=>new Response('{}',{status})});const hubUrl=`http://127.0.0.1:${server.port}`;
+ const code=async()=>((await readScopedHubFlows({hubUrl,secret:'isolated',projectId:'p',flowId:'f'}).catch((cause:unknown)=>cause)) as {code?:string}).code!;
+ try{
+  for(const [answer,named,run] of [[503,'machine-http-503','machine-offline'],[409,'machine-http-409','machine-offline'],[404,'machine-http-404','internal-error'],[403,'scope-denied','scope-denied']] as const){status=answer;expect(await code()).toBe(named);expect(refusalBeforeStart(named,false).run).toBe(run);}
+ }finally{await server.stop(true);}
+ expect(await code()).toBe('machine-request-failed');
+});
+test('a request that ran into its own deadline is a request without an answer, not a generic state failure',async()=>{
+ const{machineNoticeCode}=await import('./errors');expect(machineNoticeCode(new DOMException('The operation timed out.','TimeoutError'),false)).toBe('machine-request-aborted');
+});

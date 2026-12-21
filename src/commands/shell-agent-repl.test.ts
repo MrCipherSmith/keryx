@@ -1,11 +1,13 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { makeProvider } from "../harness/provider/make-provider";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { busLeasesFromClient, readlineAgentHelpText, runAgentRepl } from "./shell";
 import { waitForRecovery, type AgentDeps, type InteractiveRecovery } from "./agent";
-import { scriptedProvider as recoveryProvider } from "./agent.test-helpers";
+import { makeDeps, okReply, scriptedProvider as recoveryProvider } from "./agent.test-helpers";
 import type { ShellEvent, ShellEventSink } from "./shell-events";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import type { ShellSessionOpts } from "./shell-types";
@@ -1293,6 +1295,93 @@ describe("/reasoning (flow 268 T16/T26, was a source-text audit)", () => {
     expect(output).toContain("Unknown reasoning effort 'nonsense'");
     // The refusal must not have half-applied: the effort is still the default.
     expect(output).toContain("Reasoning effort: off (default)");
+  });
+
+  // Flow 550 (AC7): after a level is set, the line says what the current model gets — asked of the provider the
+  // session's turns go through (`deps.provider`), so it is what that provider puts in the request body
+  // (`src/harness/provider/reasoning-effort-sent.test.ts` pins provider answer == body).
+  describe("what the current model gets (flow 550)", () => {
+    const ENV = { DEEPSEEK_API_KEY: "test-placeholder", XAI_API_KEY: "test-placeholder", ANTHROPIC_API_KEY: "test-placeholder" };
+    const neverFetch = (() => {
+      throw new Error("a slash command must not reach the network");
+    }) as unknown as typeof fetch;
+    const onModel = (providerId: string, modelId: string): { deps: AgentDeps } => {
+      const configDir = path.join(root, "config");
+      return {
+        deps: fakeDeps({
+          providerId,
+          modelId,
+          modelProfileDir: configDir,
+          provider: makeProvider(providerId, modelId, { fetch: neverFetch, configDir, env: ENV }),
+        }),
+      };
+    };
+
+    test("a compat model that clamps the level says what it gets, what was asked and what it accepts", async () => {
+      const output = await repl(["/reasoning medium", "/exit"], onModel("deepseek", "deepseek-v4-pro"));
+      expect(output).toContain("deepseek/deepseek-v4-pro gets high (asked medium; accepts low, high, max)");
+      expect(output).not.toContain("llm-providers.json");
+    });
+
+    test("a model with no known effort field says nothing is sent, and why", async () => {
+      const output = await repl(["/reasoning high", "/exit"], onModel("grok", "grok-4.7"));
+      expect(output).toContain("grok/grok-4.7: no effort is sent \u2014 keryx knows no effort field for this model on its API");
+    });
+
+    test("a native model reports the level its adapter sends", async () => {
+      const output = await repl(["/reasoning high", "/exit"], onModel("anthropic", "claude-opus-4-5"));
+      expect(output).toContain("anthropic/claude-opus-4-5 gets high\n");
+    });
+
+    test("a custom provider at api.minimax.io gets the level its requests carry (review F-001)", async () => {
+      const configDir = path.join(root, "config");
+      mkdirSync(configDir, { recursive: true });
+      writeFileSync(
+        path.join(configDir, "llm-providers.json"),
+        JSON.stringify({ schemaVersion: 1, providers: { mm: { name: "my-minimax", label: "my-minimax", baseUrl: "https://api.minimax.io/v1", models: ["MiniMax-M4"], requiresApiKey: false } } }),
+      );
+      const output = await repl(["/reasoning high", "/exit"], onModel("my-minimax", "MiniMax-M4"));
+      expect(output).toContain("my-minimax/MiniMax-M4 gets high");
+      expect(output).not.toContain("no effort is sent");
+    });
+
+    test("a provider that cannot say what it sends gets no line", async () => {
+      const output = await repl(["/reasoning high", "/exit"], { deps: fakeDeps({ providerId: "scripted", modelId: "m", modelProfileDir: path.join(root, "config") }) });
+      expect(output).toContain("Reasoning effort: high\n");
+      expect(output).not.toContain("scripted/m");
+    });
+
+    test("with no argument the support line follows the effective level", async () => {
+      const output = await repl(["/reasoning", "/exit"], onModel("deepseek", "deepseek-v4-pro"));
+      expect(output).toMatch(/Reasoning effort: off \(default\)\s+deepseek\/deepseek-v4-pro: no effort is sent \u2014 reasoning effort is off/);
+    });
+
+    test("a model's own default is the model tier, and a level set over it is said to be replaced after a restart", async () => {
+      const configDir = path.join(root, "config");
+      await setModelCapabilityField("anthropic", "claude-opus-4-5", { path: "reasoning.defaultEffort", value: "low" }, configDir);
+      const output = await repl(["/reasoning", "/reasoning high", "/exit"], onModel("anthropic", "claude-opus-4-5"));
+      expect(output).toContain("Reasoning effort: low (model)");
+      expect(output).toContain("saved as the global default; after a restart this model's own default (low) applies");
+    });
+  });
+
+  // Flow 550 (review regression RR-002, testing-practices F-002): `/settings` names the level the next turn sends,
+  // and `/reasoning <level>` marks it as the session's own, so the next request carries it over the model's default.
+  test("the settings row shows the model's own default the turn sends, and /reasoning low outranks it on the wire", async () => {
+    const configDir = path.join(root, "config");
+    await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+    const scripted = recoveryProvider([okReply, okReply]);
+    const deps = makeDeps(scripted.provider, { modelProfileDir: configDir, reasoningEffort: "low", reasoningEffortSource: "global" });
+    const before = process.env.KERYX_REASONING_EFFORT;
+    delete process.env.KERYX_REASONING_EFFORT;
+    try {
+      const output = await repl(["/settings", "hello", "/reasoning low", "again", "/exit"], { deps, configDir });
+      expect(output.split("\n").find((line) => line.includes("Reasoning effort"))).toMatch(/Reasoning effort\s+high\s+\[session\].*this model's own default/);
+      expect(scripted.requests.map((request) => request.options?.reasoning)).toEqual(["high", "low"]);
+    } finally {
+      if (before === undefined) delete process.env.KERYX_REASONING_EFFORT;
+      else process.env.KERYX_REASONING_EFFORT = before;
+    }
   });
 
   test("BOUNDARY — a valid level and an invalid one take different paths", async () => {

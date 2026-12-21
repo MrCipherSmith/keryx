@@ -1,0 +1,81 @@
+{
+  "contract_version": "1.0.0",
+  "run_id": "550",
+  "dispatch_id": "550-T5",
+  "orchestrator": "flow-orchestrator",
+  "target_skill": "task-implementer",
+  "task": {
+    "title": "Vocabulary leaf in src/lib and effort precedence resolved in the agent loop (AC1, AC2)",
+    "description": "Plan sections 1 and 2. (a) Create src/lib/reasoning-effort.ts (a leaf: no imports from src/commands or src/harness) holding REASONING_EFFORT_LEVELS, ReasoningEffortLevel and isReasoningEffortLevel, moved from src/commands/agent.ts; agent.ts re-exports them so no caller changes. src/harness/routing/model-capability.ts and model-capability-resolve.ts import the type/value from the leaf, not from commands/agent; CAPABILITY_EFFORT_LEVELS becomes the leaf constant (keep the export name). Add src/lib/reasoning-effort.test.ts. (b) Owner decision 1 precedence: session /reasoning > the model's own reasoning.defaultEffort (any non-global layer of its resolved profile) > KERYX_REASONING_EFFORT > ShellConfig.reasoningEffort > off. Add AgentDeps.reasoningEffortSource?: 'session'|'env'|'global'|'default' (the ReasoningEffortSource type agent.ts already has). Add a pure resolveTurnReasoningEffort({ effort, source, profile }) in src/harness/routing/reasoning-effort-turn.ts: a 'session' effort is returned as is; otherwise the profile's reasoning.defaultEffort when its source is not 'unknown' (the profile is loaded WITHOUT globalEffort, so it only holds the model's own default); otherwise the given effort. Use it at the three buildRequestOptions call sites in agent.ts (~4270, ~5890, ~5990) with the profile the round already resolves through resolveSessionCapability (P2) \u2014 read how the loop obtains it; when the profile is undefined keep today's value. Hosts that set the effort from a /reasoning command mark source 'session': src/commands/shell.ts (/reasoning handler ~3398 sets deps.reasoningEffort; the resolveReasoningEffort sites ~4643 and ~5246 should set the source from describeReasoningEffortSource with the same inputs), src/tui/tui-shell.ts (/reasoning ~9539 and wherever its deps effort is built), src/acp/server.ts (reasoningOverrides via reasoningFor ~2662: an override is 'session'). describeReasoningEffortSource gains an optional modelDefault input and a 'model' tier placed after session, so `/reasoning` with no argument can name it (callers pass the current model's default where they already know provider/model; wiring the printed text belongs to T7, do not rewrite /reasoning output text here). Tests: src/harness/routing/reasoning-effort-turn.test.ts covering every precedence step, a model switch (two profiles), an unknown profile, and that a global/env effort never overrides a model default.",
+    "intent": "implement"
+  },
+  "acceptance_criteria": [
+    "AC1: `REASONING_EFFORT_LEVELS`, `ReasoningEffortLevel` and `isReasoningEffortLevel` are defined in `src/lib/reasoning-effort.ts`; `src/commands/agent.ts` re-exports them, and no file under `src/harness/routing/` imports `commands/agent`. [verify: exec `bun test src/lib/reasoning-effort.test.ts src/harness/routing/model-capability-resolve.test.ts`]",
+    "AC2: A round requests effort in the order of owner decision 1: a session `/reasoning` level, else the model's own `reasoning.defaultEffort` from its resolved profile (operator, measured, reported or curated layer), else `KERYX_REASONING_EFFORT`, else `ShellConfig.reasoningEffort`, else off; after a model switch the new model's default applies. [verify: exec `bun test src/harness/routing/reasoning-effort-turn.test.ts`]"
+  ],
+  "context_refs": [
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/context.md",
+      "kind": "context",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/plan.md",
+      "kind": "plan",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/acceptance-criteria.md",
+      "kind": "custom",
+      "exists": true
+    },
+    {
+      "path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T5.implement.json",
+      "kind": "custom",
+      "exists": true
+    }
+  ],
+  "files_to_read": [
+    "src/commands/agent.ts",
+    "src/harness/routing/model-capability.ts",
+    "src/harness/routing/model-capability-resolve.ts",
+    "src/harness/routing/session-capability.ts",
+    "src/commands/shell.ts",
+    "src/tui/tui-shell.ts",
+    "src/tui/settings-state.ts",
+    "src/acp/server.ts",
+    "src/commands/acp.ts"
+  ],
+  "constraints": [
+    "Never edit flow.json.",
+    "Never edit frozen acceptance criteria.",
+    "resolved_context_file: .metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/resolved/T5.implement.json \u2014 read its must_read entries and cite each in project_context_applied; an entry promoted by a condition also needs its anchor and a summary.",
+    "Return a subagent-result; first line must be STATUS:.",
+    "Agent conduct (mandatory): (1) No AI attribution: no `Co-Authored-By:` trailer or \"Generated by/with \u2026\" line naming an AI model, agent or tool in commit messages, PR or ticket descriptions, or comments. A human co-author, a code-generator note and a model name as technical provenance are allowed. (2) No commit, push, merge or release without an explicit ask. Invoking an orchestrator is the ask for its own task-boundary commits; merge and release always need their own ask. (3) Never destroy others' work: no `git stash` in a dirty tree, no blanket `git add -A` while parallel lanes share a checkout, no force-push to a shared branch. (4) No secrets or personal data in output, logs or commits. (5) Report honestly: name what failed, what was skipped and what was not verified.",
+    "Follow rules/process/git-concurrency.mdc: never git stash; never git add -A.",
+    "Root: /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts. Before the first write run `cd /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts && pwd && git branch --show-current` (expect feat-/model-profile-p3-effort); run every git command as `git -C /Users/Goodea/goodea/keryx/.claude/worktrees/openai-model-facts`.",
+    "Auto-commit is off (automation.auto_commit: false): do not commit; list every path you changed in changed_files. flow-orchestrator commits them at the task boundary.",
+    "Other workers edit other files of this same checkout in parallel: touch only the files your task names; do not reformat or revert files you did not change.",
+    "Code search goes through `keryx ctx rg`, never bare rg/grep (a hook refuses them). Long command output through `keryx ctx run -- <cmd>`.",
+    "Run tests with an empty git template: `GIT_TEMPLATE_DIR=$(mktemp -d) bun test <files>`. Run only the tests related to your files, not the full suite.",
+    "Do not touch src/harness/provider/** or model-capability-curated.ts (T6 owns them), CHANGELOG.md or docs/ (T8).",
+    "agent.ts is ~7100 lines: read it in ranges around the named lines; keep requests byte-identical when no model default exists (existing agent tests must pass)."
+  ],
+  "allowed_actions": [
+    "read",
+    "write",
+    "run-command",
+    "git"
+  ],
+  "output_contract": {
+    "schema": "subagent-result",
+    "artifact_path": ".metaproject/flows/550-2026-12-20-model-capability-profile-p3-effort/journal.md"
+  },
+  "budget": {
+    "max_output_tokens": null
+  },
+  "provenance": {
+    "created_at": "2026-12-20T09:26:39Z",
+    "created_by": "flow-orchestrator"
+  }
+}

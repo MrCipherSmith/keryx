@@ -11,6 +11,7 @@ import {
 import { bundledSkillMarkdownPath } from "../../gdskills/catalog";
 import type { InteractiveTool } from "../../harness/tool/builtin/interactive-tools";
 import type { NormalizedMessage, ProviderPort } from "../../harness/provider/types";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import type {
   ReviewAgentAdapter,
   ReviewAgentAdapterContext,
@@ -59,6 +60,8 @@ export interface ReviewAgentNativeAdapterOptions {
   readonly nowMs?: () => number;
   /** How long cancel waits for the in-process turn to actually settle before failing unconfirmed. */
   readonly cancellationGraceMs?: number;
+  /** Test seam: the agent loop a dispatch runs its turn on (`runAgentTurn` by default). */
+  readonly runTurn?: typeof runAgentTurn;
 }
 
 export class ReviewAgentNativeAdapterError extends Error {
@@ -158,7 +161,7 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
             : { requestApproval: (tool, input, meta) => options.requestApproval!(request, tool, input, meta) }),
           ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
         };
-        const countedProvider: ProviderPort = {
+        const countedProvider: ProviderPort = withReasoningEffortSentOf(binding.provider, {
           describe: () => binding.provider.describe(),
           async *stream(providerRequest, streamOptions) {
             modelRounds += 1;
@@ -174,9 +177,9 @@ export function createReviewAgentNativeAdapter(options: ReviewAgentNativeAdapter
               lastProviderAttemptCompleted = sawModelEnd && !sawProviderError;
             }
           },
-        };
+        });
         const history: NormalizedMessage[] = [];
-        const outcome = await runAgentTurn(
+        const outcome = await (options.runTurn ?? runAgentTurn)(
           io,
           {
             cwd: options.cwd,

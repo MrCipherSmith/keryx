@@ -1,4 +1,5 @@
 import type { NormalizedError, NormalizedEvent, NormalizedRequest, NormalizedUsage, ProviderDescription, ProviderPort, StreamOptions } from "../provider/types";
+import { withReasoningEffortSentOf } from "../../lib/forward-reasoning-effort";
 import type { NormalizedRoutingConfig } from "./config";
 import type { RoutingReason } from "./decision";
 import type { ModelRef } from "./model-class";
@@ -126,7 +127,13 @@ function abortWait(signal: AbortSignal): Promise<never> {
   });
 }
 
-/** ProviderPort boundary that safely hides rejected pre-output attempts from existing agent loops. */
+/**
+ * ProviderPort boundary that safely hides rejected pre-output attempts from existing agent loops.
+ *
+ * It has no `reasoningEffortSent` (flow 550): the provider a request goes to is picked per request, by
+ * `routeFor` and fallback, after the request exists, so no single inner provider can say what the next one
+ * puts on the wire. A host's `/reasoning` then reports no wire line instead of naming one candidate's.
+ */
 export function createRoutingExecutionProvider(options: RoutingExecutionProviderOptions): ProviderPort {
   const failureRegistry = options.failureRegistry ?? new RoutingFailureRegistry();
   return {
@@ -162,7 +169,8 @@ export function createRoutingExecutionProvider(options: RoutingExecutionProvider
 /** Fixed-target boundary for consumers that cannot safely switch durable model identity yet. */
 export function createMeteredRoutingProvider(options: MeteredRoutingProviderOptions): ProviderPort {
   let attemptNumber = 0;
-  return {
+  // Every request goes to `options.target`, so the inner provider is asked about that model.
+  return withReasoningEffortSentOf(options.provider, {
     describe: () => options.provider.describe(),
     async *stream(request: NormalizedRequest, streamOptions: StreamOptions): AsyncIterable<NormalizedEvent> {
       const signal = streamOptions.signal ?? request.signal;
@@ -237,7 +245,7 @@ export function createMeteredRoutingProvider(options: MeteredRoutingProviderOpti
         });
       }
     },
-  };
+  }, { modelId: options.target.modelId });
 }
 
 async function* executeProviderRoute(

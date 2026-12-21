@@ -11,7 +11,7 @@
 //
 // No runtime import of `./model-profile.ts` here (type-only), so that module can
 // import the sanitizer without a cycle.
-import type { ReasoningEffortLevel } from "../../commands/agent";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { ProfileSource } from "./model-profile";
 
 export type ModelApi = "chat-completions" | "responses" | "anthropic-messages" | "gemini" | "ollama";
@@ -149,9 +149,8 @@ export interface ModelCapabilityProfile {
 // ---------------------------------------------------------------------------
 
 const MODEL_APIS: ReadonlySet<string> = new Set(["chat-completions", "responses", "anthropic-messages", "gemini", "ollama"]);
-// Mirrors `REASONING_EFFORT_LEVELS` (`src/commands/agent.ts`); a test pins the
-// two equal. A value import would pull the whole agent loop into this module.
-export const CAPABILITY_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+// The effort vocabulary, from the leaf `src/lib/reasoning-effort.ts`.
+export const CAPABILITY_EFFORT_LEVELS: readonly ReasoningEffortLevel[] = REASONING_EFFORT_LEVELS;
 const REPLAY_MODES: ReadonlySet<string> = new Set(["none", "encrypted-item", "reasoning-content", "split"]);
 const CACHE_MODES: ReadonlySet<string> = new Set(["auto-prefix", "key", "breakpoints", "none"]);
 const STORED_SOURCES: ReadonlySet<string> = new Set(["operator", "measured", "reported"]);

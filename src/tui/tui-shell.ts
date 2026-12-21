@@ -378,6 +378,7 @@ import {
 } from "../commands/providers";
 import { loadSessionLimits } from "../commands/model-limits";
 import { withContextWindow } from "../harness/routing/session-capability";
+import { reasoningCommandModelOf, reasoningCommandReport } from "../commands/reasoning-report";
 import { loadModelProfileStatusRows } from "../commands/model-probe-hint";
 import {
   describeCatalogStatus,
@@ -9542,13 +9543,18 @@ export async function launchTuiAgentShell(opts: {
       }
     };
     const runReasoningCommand = (wanted: string): void => {
+      // Flow 550: the model, store and provider the next turn uses (`deps` is rebuilt on `/model` and `/connect`).
+      const report = reasoningCommandReport(reasoningCommandModelOf(deps));
       if (wanted.length === 0) {
         const described = describeReasoningEffortSource({
           sessionOverride: reasoningOverride,
           globalEffort: loadShellConfig().reasoningEffort,
+          modelDefault: report.ownDefault(),
         });
+        const support = report.supportLine(described.effort);
         io.onSystem?.(
           `Reasoning effort: ${described.effort} (${described.source})\n` +
+            (support !== undefined ? `${support}\n` : "") +
             `Usage: /reasoning <${REASONING_EFFORT_LEVELS.join("|")}>\n`,
         );
       } else if (!isReasoningEffortLevel(wanted)) {
@@ -9558,16 +9564,11 @@ export async function launchTuiAgentShell(opts: {
           reasoningOverride = effort;
           opts.setReasoningOverride?.(effort);
           deps.reasoningEffort = effort;
+          deps.reasoningEffortSource = "session";
           saveShellConfig({ reasoningEffort: effort });
         } });
         io.onSystem?.(`Reasoning effort: ${wanted}\n`);
-        const compatProvider = providerByName(currentSel.provider);
-        if (currentSel.provider !== "openai" && compatProvider !== undefined && compatProvider.reasoning === undefined) {
-          io.onSystem?.(
-            `Note: ${currentSel.provider} is OpenAI-compatible with no "reasoning" entry — its reasoning ` +
-              "is configured per-provider in llm-providers.json (reasoning.requestParams); this setting has no effect for it.\n",
-          );
-        }
+        for (const line of report.setLines(wanted, { saved: true })) io.onSystem?.(`${line}\n`);
       }
     };
     const applyTheme = (id: ThemeId): void => {
@@ -9597,6 +9598,8 @@ export async function launchTuiAgentShell(opts: {
           routing: routingEnabled,
           thinkDisplay: thinkDisplayMode,
           reasoningOverride,
+          // Flow 550: the row shows what the next turn sends, the model's own default included.
+          reasoningModel: reasoningCommandModelOf(deps),
           ...(() => {
             const running = runningTelegramPolicy();
             const inForce = telegramModeInForce();

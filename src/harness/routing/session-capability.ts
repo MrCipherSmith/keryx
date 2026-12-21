@@ -7,6 +7,8 @@ import { DEFAULT_COMPACT_AT } from "../provider/context-guard";
 import type { ModelCapabilityProfile } from "./model-capability";
 import { loadModelCapabilityProfile } from "./model-capability-resolve";
 import { modelProfilesFilePath } from "./model-profile";
+import { modelOwnDefaultEffort } from "./reasoning-effort-turn";
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 
 export interface SessionCapabilityInput {
   readonly providerId: string;
@@ -30,8 +32,11 @@ export interface SessionCapability {
 // store file included: `keryx routing profile set` may write it mid-session.
 const cache = new WeakMap<object, { readonly key: string; readonly value: SessionCapability }>();
 
-/** Modification time and size of `model-profiles.json`; `null` when it cannot be read, missing included. */
-function storeStamp(dir: string | undefined): readonly [number, number] | null {
+/**
+ * Modification time and size of `model-profiles.json`; `null` when it cannot be read,
+ * missing included. A cache of a profile keys on it, so a mid-session write is read.
+ */
+export function modelProfilesStoreStamp(dir: string | undefined): readonly [number, number] | null {
   try {
     const stat = statSync(modelProfilesFilePath(dir), { throwIfNoEntry: false });
     return stat === undefined ? null : [stat.mtimeMs, stat.size];
@@ -46,7 +51,7 @@ export function resolveSessionCapability(
   load: typeof loadModelCapabilityProfile = loadModelCapabilityProfile,
 ): SessionCapability {
   const { providerId, modelId, liveWindow, dir } = input;
-  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null, storeStamp(dir)]);
+  const key = JSON.stringify([providerId, modelId, dir ?? null, liveWindow ?? null, modelProfilesStoreStamp(dir)]);
   const cached = cache.get(owner);
   if (cached?.key === key) return cached.value;
 
@@ -67,6 +72,24 @@ export function resolveSessionCapability(
   }
   cache.set(owner, { key, value });
   return value;
+}
+
+/**
+ * Flow 550 (review r4 architecture F-002): the one reader of a model's own `reasoning.defaultEffort` that a host keeps for the
+ * life of its sessions. It reads the store at `dir` (the one the host's turns read) through {@link resolveSessionCapability}'s
+ * stamp-keyed cache, with one owner per model, so a read costs a stat of `model-profiles.json` while the store is unchanged,
+ * not a load of it. The native runtime and ACP each build one; `load` is a test seam.
+ */
+export function createModelDefaultEffortReader(
+  options: { readonly dir?: string | undefined; readonly load?: typeof loadModelCapabilityProfile | undefined } = {},
+): (providerId: string, modelId: string) => ReasoningEffortLevel | undefined {
+  const owners = new Map<string, object>();
+  return (providerId, modelId) => {
+    const key = JSON.stringify([providerId, modelId]);
+    let owner = owners.get(key);
+    if (owner === undefined) { owner = {}; owners.set(key, owner); }
+    return modelOwnDefaultEffort(resolveSessionCapability(owner, { providerId, modelId, dir: options.dir }, options.load).profile);
+  };
 }
 
 type WindowLimits = { contextWindow?: number; contextSource?: unknown };

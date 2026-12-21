@@ -19,3 +19,10 @@ test('client refuses unsafe parent permissions and symlink endpoints without inv
 test('a separate owner process accepts only bounded local requests and drains its own socket',async()=>{
  const api=await import('./local-control');const dir=root();const script=`import {startLocalOwnerControl} from ${JSON.stringify(path.join(import.meta.dir,'local-control.ts'))};const server=await startLocalOwnerControl({configDir:${JSON.stringify(dir)},handle:async()=>({ok:true,value:${JSON.stringify(inspected)}})});console.log('ready');process.on('SIGTERM',async()=>{await server.stop();process.exit(0);});await new Promise(()=>{});`;const child=Bun.spawn([process.execPath,'--no-env-file','--config=/dev/null','--eval',script],{stdout:'pipe',stderr:'pipe'});try{const reader=child.stdout.getReader();const ready=await reader.read();expect(new TextDecoder().decode(ready.value)).toContain('ready');expect(await api.requestLocalOwnerControl(dir,inspect)).toEqual({ok:true,value:inspected});expect((await api.requestLocalOwnerControl(dir,{...inspect,requestId:'x'.repeat(20000)})).ok).toBe(false);}finally{child.kill('SIGTERM');await child.exited;rmSync(dir,{recursive:true,force:true});}
 });
+test('a crashed-command settlement names the cause of a recorded refusal, and a code that is no refusal never reaches the operator (review r7)',async()=>{
+ const api=await import('./local-control');const dir=root();let code='stale-version';
+ const value=()=>({kind:'settled-crashed-command',commandId:'command-1',sessionId:'session-1',command:'submit-message',outcome:'not-applied',receipt:{status:'not-applied',errorCode:code},resubmit:'yes'});
+ try{const server=await api.startLocalOwnerControl({configDir:dir,handle:async()=>({ok:true,value:value()}) as never});const ask=()=>api.requestLocalOwnerControl(dir,{...inspect,operation:'settle-crashed-command',target:{commandId:'command-1'}});
+  try{expect(await ask()).toEqual({ok:true,value:value()} as never);code='recovery-required';expect((await ask()).ok).toBe(true);code='made-up';expect(await ask().then(result=>result.ok,()=>false)).toBe(false);}finally{await server.stop();}
+ }finally{rmSync(dir,{recursive:true,force:true});}
+});

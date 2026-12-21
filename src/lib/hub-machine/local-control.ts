@@ -4,6 +4,7 @@ import path from 'node:path';
 import {StringDecoder} from 'node:string_decoder';
 import {randomBytes} from 'node:crypto';
 import {parseClosedJson,validateControl,type Control,type ProtocolResult} from '../../remote-control/protocol';
+import {isRefusalCode,type ReceiptErrorCode} from '../../session/refusal';
 import {ensurePrivateDirectory} from './secure-state';
 import {MachineError,machineFailure} from './errors';
 
@@ -27,7 +28,7 @@ export type LocalOwnerValue=
  |{kind:'run-absence-confirmed';runId:string;sessionId:string;reconciliationId:string;expectedRunVersion:number;receivedAt:string}
  |{kind:'released-resolved-run';runId:string;sessionId:string;reconciliationId:string;capacityReleased:boolean;checkoutLeaseReleased:boolean}
  /** `receipt`: the final machine receipt sent to Hub for the command. `resubmit`: whether the human has to send the command again. */
- |{kind:'settled-crashed-command';commandId:string;sessionId:string;command:string;outcome:CrashedCommandOutcome;receipt:{status:'applied'|'admitted'|'not-applied'|'rejected';errorCode:'recovery-required'|null};resubmit:'no'|'yes'|'if-absent'};
+ |{kind:'settled-crashed-command';commandId:string;sessionId:string;command:string;outcome:CrashedCommandOutcome;receipt:{status:'applied'|'admitted'|'not-applied'|'rejected';errorCode:ReceiptErrorCode};resubmit:'no'|'yes'|'if-absent'};
 export type LocalOwnerResult=ProtocolResult<LocalOwnerValue>;
 /** A local recovery may wait out a full owned-process stop (TERM, then KILL after five seconds) plus its bounded finalizers. */
 const REQUEST_BYTES=16384,REPLY_BYTES=65536,DEADLINE_MS=15000;
@@ -61,7 +62,7 @@ function validValue(value:unknown):value is LocalOwnerValue{
  if(value.kind==='settled-crashed-command'){
   const receipt=value.receipt;
   return exact(value,['kind','commandId','sessionId','command','outcome','receipt','resubmit'])&&id(value.commandId)&&id(value.sessionId)&&typeof value.command==='string'&&/^[a-z][a-z-]{0,63}$/.test(value.command)&&['applied','not-applied','unknown'].includes(String(value.outcome))
-   &&obj(receipt)&&exact(receipt,['status','errorCode'])&&['applied','admitted','not-applied','rejected'].includes(String(receipt.status))&&(receipt.errorCode===null||receipt.errorCode==='recovery-required')&&['no','yes','if-absent'].includes(String(value.resubmit));
+   &&obj(receipt)&&exact(receipt,['status','errorCode'])&&['applied','admitted','not-applied','rejected'].includes(String(receipt.status))&&(receipt.errorCode===null||receipt.errorCode==='recovery-required'||isRefusalCode(receipt.errorCode))&&['no','yes','if-absent'].includes(String(value.resubmit));
  }
  return value.kind==='inspection'&&exact(value,['kind','hubId','machineId','ledgerId','daemonId','sessions','unresolved','recoveryClaims','uncertainRuns','truncated'])&&Array.isArray(value.uncertainRuns)&&value.uncertainRuns.length<=1000&&value.uncertainRuns.every(item=>obj(item)&&exact(item,['runId','daemonId'])&&id(item.runId)&&id(item.daemonId))&&digest(value.hubId)&&id(value.machineId)&&id(value.ledgerId)&&id(value.daemonId)&&typeof value.truncated==='boolean'&&Array.isArray(value.sessions)&&value.sessions.length<=100&&value.sessions.every(item=>obj(item)&&exact(item,['session','nativeSessionId','checkoutOwned'])&&validateControl('SessionRecord',item.session).ok&&id(item.nativeSessionId)&&typeof item.checkoutOwned==='boolean')&&Array.isArray(value.recoveryClaims)&&value.recoveryClaims.length<=1000&&value.recoveryClaims.every(item=>obj(item)&&exact(item,['requestId','sessionId','state'])&&id(item.requestId)&&id(item.sessionId)&&['unknown','complete'].includes(String(item.state)))&&Array.isArray(value.unresolved)&&value.unresolved.length<=1000&&value.unresolved.every(item=>obj(item)&&exact(item,['commandId','runId','checkoutId','phase'])&&id(item.commandId)&&(item.runId===null||id(item.runId))&&id(item.checkoutId)&&['received','unknown'].includes(String(item.phase)));
 }

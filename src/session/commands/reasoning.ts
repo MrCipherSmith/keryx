@@ -27,7 +27,9 @@ export function reasoningCommands(): NativeCommandContribution[] {
     mutationClass: "read", states: ["idle", "busy", "paused"], busyPolicy: "read-only", confirmation: "none", availability: "available", reason: "shared-reasoning-operation" },
   structuredResult: true,
   async execute(context) {
-    const shown = executeReasoningCommand("", { current: context.record.config.reasoningEffort, commit() { throw new Error("reasoning-show-is-read-only"); } });
+    // Flow 550: the level a turn sends, which is the model's own default unless the session's `reasoning` command chose one.
+    const { effort } = context.runtime.reasoningEffort(context.record.config);
+    const shown = executeReasoningCommand("", { current: effort === "off" ? "none" : effort, commit() { throw new Error("reasoning-show-is-read-only"); } });
     if (!shown.ok) throw new Error("reasoning-show-refused");
     return { effort: shown.effort, configVersion: context.record.config.configVersion };
   } }];

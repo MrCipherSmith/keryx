@@ -6,13 +6,16 @@ import type { Control } from "../../api/remote";
 import type { HubFlow } from "../../api/types";
 import { messageDeliveriesKey, type CommandOutcomeListener } from "./session-timeline";
 import type { MessageDeliveries } from "../../../../../src/remote-control/message-delivery";
+import { queueItemRemovable } from "../../../../../src/remote-control/queue-item";
 import { ApiError, errorMessage, getClientScope, getJson } from "../../api/client";
 import {NativeAttemptPicker,useNativeWorkSelection} from "../managed-work/native-selection";
 import { remoteGet, remoteProject } from "../../api/remote";
 import {
   sessionPath,
+  useAppliedReceipt,
   useRemoteAction,
   useRemoteQuery,
+  useSessionSlot,
 } from "../../api/remote-hooks";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useHub } from "../../app/hub-context";
@@ -653,6 +656,8 @@ export function QueueControls({
     ["queue", record.sessionId],
     path + "/queue",
   );
+  // One slot for the whole session: a request of one item's row holds the other rows too.
+  const slotHeld = useSessionSlot(record);
   return (
     <Panel title={t("queue")}>
       <Feedback query={query} />
@@ -664,6 +669,7 @@ export function QueueControls({
           record={record}
           control={control}
           queueVersion={query.data!.queueVersion}
+          slotHeld={slotHeld}
         />
       ))}
     </Panel>
@@ -674,11 +680,13 @@ function QueueRow({
   record,
   control,
   queueVersion,
+  slotHeld,
 }: {
   item: Control["QueueItem"];
   record: Control["SessionRecord"];
   control: Controller;
   queueVersion: number;
+  slotHeld: boolean;
 }) {
   const { t } = useTranslation("remote");
   const hub = useHub();
@@ -691,7 +699,10 @@ function QueueRow({
       queueVersion,
     },
   );
-  const action = useRemoteAction();
+  const action = useRemoteAction<Control["SessionOperationReceipt"]>({ slotOf: record.sessionId });
+  // The Hub records the request and answers `pending`; the operation itself says whether the machine applied or refused it.
+  const followed = useAppliedReceipt(record, action.data, receipt => receipt.status !== "pending");
+  const receipt = followed.error ? undefined : followed.data ?? action.data;
   const [association, setAssociation] = useState<
     Control["FlowAssociation"] | null
   >(null);
@@ -703,8 +714,9 @@ function QueueRow({
     sessionPath(record.projectId, record.sessionId) +
     "/queue/" +
     encodeURIComponent(item.queueItemId);
-  const allowed =
-    control.active && item.state === "queued" && !stale && !action.isPending;
+  const ready = control.active && !stale && !slotHeld;
+  const editable = ready && item.state === "queued";
+  const removable = ready && queueItemRemovable(item);
   const base = () =>
     control.binding
       ? {
@@ -732,7 +744,7 @@ function QueueRow({
       <div className="flex flex-wrap gap-2">
         {item.kind === "message" && (
           <Button
-            disabled={!allowed}
+            disabled={!editable}
             onClick={() => {
               const b = base();
               if (b)
@@ -751,7 +763,7 @@ function QueueRow({
         )}
         <Button
           variant="danger"
-          disabled={!allowed}
+          disabled={!removable}
           onClick={() => {
             const b = base();
             if (b)
@@ -793,9 +805,7 @@ function QueueRow({
             onChange={setAssociation}
           />
           <Button
-            disabled={
-              !control.active || stale || !association || action.isPending
-            }
+            disabled={!ready || !association}
             onClick={() => {
               const b = base();
               if (b && association)
@@ -814,7 +824,7 @@ function QueueRow({
           </Button>
         </fieldset>
       )}
-      <ActionFeedback action={action} />
+      <ActionFeedback action={{ ...action, data: receipt, error: action.error ?? followed.error }} />
     </article>
   );
 }

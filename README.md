@@ -414,14 +414,19 @@ What is in it today:
   denied regardless.
 - **Reasoning effort, provider-neutral.** `/reasoning
   [off|minimal|low|medium|high|xhigh|max]` sets the session's thinking effort
-  for the main turn (no argument shows the resolved level and its source);
-  `KERYX_REASONING_EFFORT` and a persisted shell-config setting sit below it
-  in precedence, defaulting to `off`. Anthropic, OpenAI and Gemini each map
-  the level onto their own reasoning knob, clamping a level a model does not
-  support rather than sending it unrecognized. A custom OpenAI-compatible
-  provider ignores this control — its reasoning shape (inline `<think>` tags,
-  an out-of-band field, a gateway-specific request flag) is configured
-  per-provider in `llm-providers.json` instead. Reasoning streams live into
+  for the main turn (no argument shows the resolved level, its source and
+  what the current model gets). Below it in precedence: the model's own
+  default effort (`keryx routing profile set --effort-default`), then
+  `KERYX_REASONING_EFFORT`, then a persisted shell-config setting, defaulting
+  to `off`. Anthropic, OpenAI and Gemini each map the level onto their own
+  reasoning knob, clamping a level a model does not support rather than
+  sending it unrecognized. An OpenAI-compatible provider gets the level when
+  the model's capability profile names its request field — built in for
+  DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax and OpenRouter, or
+  stored by `keryx model probe` / `keryx routing profile set`; otherwise
+  nothing is sent and `/reasoning` says so. Other reasoning shapes (inline
+  `<think>` tags, an out-of-band field, a gateway-specific request flag) are
+  still configured per-provider in `llm-providers.json`. Reasoning streams live into
   the shell and collapses to a `◆ thought for 12s · 1.8k tokens` block;
   `/think auto|expand|hide` chooses how it is shown. See [the CLI
   reference](docs/docs/cli-reference.md#reasoning-effort-and-output-budget).

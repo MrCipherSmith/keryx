@@ -86,7 +86,9 @@
 //     `functionCall` part) on the next request — see
 //     `GeminiThoughtSignatureReplayData` and `toGeminiContents` below.
 
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
 import { isPrivateEgressHost } from "../../mutation/guard";
+import { sentReasoningEffort, type ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
 // A-6 (flow 356): the shared wrapper, not a local copy — see `provider-port.ts`'s doc comment.
 import { isTransportFailure, retryableFor, withRetryAfter } from "../provider-port";
 import { linkToolCalls } from "../tool-call-linking";
@@ -291,16 +293,31 @@ function buildThinkingConfig(modelId: string, effort: string | undefined): Recor
   if (effort === undefined || effort === "off") {
     return undefined;
   }
-  const clampedEffort = clampGeminiEffort(effort);
+  const level = geminiReasoningEffortLevel(modelId, effort);
   if (usesThinkingLevel(modelId)) {
-    // Only "low"/"high" are confirmed for `thinkingLevel` — "medium" (and any
-    // unrecognized value) maps to "high" rather than sending an unconfirmed
-    // "medium" the API might reject.
-    const level = clampedEffort === "low" ? "low" : "high";
     return { includeThoughts: true, thinkingLevel: level };
   }
-  const budget = THINKING_BUDGET_BY_EFFORT[clampedEffort] ?? THINKING_BUDGET_BY_EFFORT.medium;
+  const budget = THINKING_BUDGET_BY_EFFORT[level] ?? THINKING_BUDGET_BY_EFFORT.medium;
   return { includeThoughts: true, thinkingBudget: budget };
+}
+
+/**
+ * The level this adapter sends for `effort` on `modelId`: {@link clampGeminiEffort}'s,
+ * and on a `thinkingLevel` model only "low" or "high" — "medium" (and any unrecognized
+ * value) maps to "high" rather than sending an unconfirmed "medium" the API might
+ * reject. Exported so the request builder and `reasoningEffortSent` share one clamp.
+ */
+export function geminiReasoningEffortLevel(modelId: string, effort: string): "low" | "medium" | "high" {
+  const clamped = clampGeminiEffort(effort);
+  if (!usesThinkingLevel(modelId)) return clamped;
+  return clamped === "low" ? "low" : "high";
+}
+
+/** What this adapter sends for `requested` on `modelId` (flow 550): nothing for `off`, else {@link geminiReasoningEffortLevel}'s level. */
+export function geminiReasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+  if (requested === "off") return { kind: "not-sent", reason: "off" };
+  const accepted: readonly ReasoningEffortLevel[] = usesThinkingLevel(modelId) ? ["low", "high"] : ["low", "medium", "high"];
+  return sentReasoningEffort(requested, geminiReasoningEffortLevel(modelId, requested), accepted);
 }
 
 /**
@@ -597,6 +614,11 @@ export class GeminiProvider implements ProviderPort {
 
   constructor(deps: GeminiProviderDeps) {
     this.deps = deps;
+  }
+
+  /** See {@link geminiReasoningEffortSent}: the level `stream`'s `thinkingConfig` is built from. */
+  reasoningEffortSent(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return geminiReasoningEffortSent(modelId, requested);
   }
 
   describe(): ProviderDescription {

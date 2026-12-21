@@ -4,9 +4,10 @@ import { inspectLegacyFlowPins } from "../legacy-flow-pins";
 import { assertLegacyFlowWritable, fail } from "../domain";
 import type { HubState } from "../store";
 import type { RemoteRepository } from "./storage";
-import type { HumanAuthority, Projection, QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
+import type { HumanAuthority, Projection, RunRow, SessionRow, StoredCommand } from "./model";
 import { control, held, id, idleFence, iso, machine, projectionKey, saveSession, version } from "./guards";
 import { runCommand, sessionCommand } from "./commands";
+import { queueBacklog, requireQueueRoom } from "./queue-request";
 export type SessionDependencies = { online(machineId: string): boolean; checkoutShared?(machineId: string, projectId: string, checkoutId: string): boolean; authorityValid(auth: HumanAuthority,projectId?:string): boolean; beforeAdmission?(auth:HumanAuthority,row:SessionRow,operationId:string,state:HubState):void; admitted?(run:RunRow,operationId:string,state:HubState):void };
 export function completeProjection(repo: RemoteRepository, row: SessionRow): Projection {
   const p = repo.get<Projection>("remote_projection", projectionKey(row.record.machineId, row.record.projectId, row.record.checkoutId, row.record.agentProfileId));
@@ -86,10 +87,10 @@ export function submitMessage(state: HubState, repo: RemoteRepository, deps: Ses
   if (Buffer.byteLength(body.text) > 32768) fail(413, "quota-exceeded", "Message exceeds byte quota");
   if (!deps.online(row.record.machineId)) fail(409, "machine-offline", "No offline execution queue");
   completeProjection(repo, row); checkAssociation(state, body.association, row.record.projectId);
-  const queued = repo.all<QueueRow>("remote_queue", { sessionId: row.record.sessionId }).filter((q) => q.item.state === "queued");
-  if (row.record.activeRunId || queued.length) {
+  const backlog = queueBacklog(repo, row.record.sessionId);
+  if (row.record.activeRunId || backlog.some((q) => q.item.state === "queued")) {
     if (body.busyPolicy !== "enqueue") fail(409, "session-busy", "Session has active or queued work");
-    if (queued.length >= 100) fail(413, "quota-exceeded", "Session queue is full");
+    requireQueueRoom(backlog);
     sessionCommand(repo, machine(repo, row.record.machineId), row, auth, operationId, "submit-message", body);
     return { operationId, messageId: id(), sessionId: row.record.sessionId, sessionVersion: row.record.version, queueItemId: null, status: "queued", runId: null, turnId: null, turnOrdinal: null };
   }

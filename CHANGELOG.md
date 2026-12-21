@@ -23,12 +23,18 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Changed
 
+- `/reasoning` now reaches OpenAI-compatible providers whose docs define it (DeepSeek, Z.AI, Moonshot K3, Groq, Cerebras, MiniMax, OpenRouter via the vendor family), says what the current model gets or that nothing is sent, and a model's own default effort (set by the operator) outranks the global setting; grok waits for the Responses API. A reasoning level saved before this release now reaches those providers too, where they used their own default before.
+- Hub panel, session settings: a changed reasoning level is saved as the `/reasoning` command, and the level in force is read only when asked for. The controls follow the session's slot as the Hub reports it. An answer whose reply was lost reads as unknown, not as refused.
+- Hub: `model`, `reasoning` and routing commands can no longer be queued for the idle boundary (409); a configuration change still can. A suspended configuration change can be removed from the queue, from the panel and with `/queue remove`; suspended items now count towards the queue limit.
 - The assistant address book is on by default: the chat knows every keryx project on the machine and `@` names one. With it on, the chat asks on a card before it opens a new session in a project, in every permission mode.
 - One Telegram bot, one role. The assistant and the remote hub (`/channels`, `keryx serve`) refuse each other's bot when it is configured and when they start; the same bot in both made them stop each other. The refusal says to create a second bot with BotFather; both bots may join the same group.
 - The assistant keeps its topic in its own file (`assistant/topics.json`); the topic itself stays the same, also when the machine's name changes with the network (before, each name got a topic of its own). It no longer answers with a "write to it in" hint in the remote hub's session topics, and the hub refuses service topics named like the assistant's (`... assistant`).
 
 ### Fixed
 
+- Hub sessions no longer stay busy after a refusal that changed nothing: the machine says why it refused, and the Hub frees the session for every kind of operation except a close and a resume. Update the machine's `keryx` as well: an older one does not send the cause, and there only a refused queue removal is freed.
+- Hub queue: an item whose start was refused is sent again when the cause passes, ends with its cause, or waits for you and says so. Editing a refused queued message sends it again.
+- A confirmation card that goes away without an answer (a new controller, a closed session, a changed mode, a refused answer, a failed disk write) ends the operation it asked about.
 - A session on a saved Grok or GitHub Copilot login no longer stops with HTTP 403 when its access token expires (after some hours): keryx renews the login before a request, not only at start. If it cannot, the error names the command that signs in again. Applies to the shell, Keryx Desktop, the assistant and subagents.
 - Keryx Desktop: when a network refused Kesha's downloads over its certificate, pause detection is now fetched through the local mirror like every other model; the separate download from github.com was for Kesha before 2.10 (#1683).
 - Assistant service (behind `KERYX_ASSISTANT_SERVICE=1`), found in a live check: a crash of the chat process no longer loses the conversation (the next one waits for the old session lease to lapse, and says so in Telegram if it has to start over); Keryx Desktop attached to the service shows the conversation instead of an empty chat, and "New chat" says there is one chat instead of clearing it.

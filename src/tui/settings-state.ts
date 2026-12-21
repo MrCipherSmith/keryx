@@ -8,6 +8,8 @@
 
 import { resolveExternalAgentsCapability } from "../capability/external-agents";
 import { describeReasoningEffortSource } from "../commands/agent";
+import type { ReasoningCommandModel } from "../commands/reasoning-report";
+import { loadModelOwnDefaultEffort } from "../harness/routing/reasoning-effort-turn";
 import type { PermissionMode } from "../commands/permission-mode";
 import { loadProjectContextStatus } from "../gdskills/project-context-status";
 import { loadPosture,type PolicyPosture } from "../commands/remote-policy-command";
@@ -32,17 +34,31 @@ export interface LiveSettings {
   thinkDisplay?: ThinkDisplayMode;
   reasoningOverride?: string | undefined;
   /**
+   * Flow 550: the model the session's turns run. Its own `reasoning.defaultEffort` outranks
+   * KERYX_REASONING_EFFORT and the saved effort in a turn's request, so the row shows it when it wins.
+   */
+  reasoningModel?: ReasoningCommandModel | undefined;
+  /** A host that resolves the effort its turns send itself (the native session): shown as given. */
+  reasoning?: SettingsSnapshot["reasoning"] | undefined;
+  /**
    * What the running shell holds for a Telegram-started turn, when remote control is on. Absent: the
    * saved config is read instead, and a shell with no config shows Telegram as not connected.
    */
   telegram?: { defaultMode: "ask" | "trust"; runTimeoutMs: number; approvalTimeoutMs: number; inForce?: string };
 }
 
-function readReasoning(sessionOverride: string | undefined, globalEffort: string | undefined): SettingsSnapshot["reasoning"] {
-  const resolved = describeReasoningEffortSource({ sessionOverride, globalEffort });
-  // Without the session override, who wins next start: the variable, or the saved value?
-  const afterRestart = describeReasoningEffortSource({ globalEffort });
-  return resolved.source === "session" && afterRestart.source === "env" ? { ...resolved, envWinsOnRestart: true } : resolved;
+function readReasoning(live: LiveSettings, globalEffort: string | undefined): SettingsSnapshot["reasoning"] {
+  if (live.reasoning !== undefined) return live.reasoning;
+  const sessionOverride = live.reasoningOverride;
+  // `describeReasoningEffortSource` places the model's own default by the rule a turn's request goes by.
+  const modelDefault = live.reasoningModel === undefined ? undefined : loadModelOwnDefaultEffort(live.reasoningModel);
+  const resolved = describeReasoningEffortSource({ sessionOverride, globalEffort, modelDefault });
+  if (resolved.source !== "session") return resolved;
+  // Without the session override, who wins next start: the model's default, the variable, or the saved value?
+  const afterRestart = describeReasoningEffortSource({ globalEffort, modelDefault });
+  if (afterRestart.source === "env") return { ...resolved, envWinsOnRestart: true };
+  if (afterRestart.source === "model") return { ...resolved, modelWinsOnRestart: true };
+  return resolved;
 }
 
 function readRendering(dir: string | undefined): SettingsSnapshot["rendering"] {
@@ -109,7 +125,7 @@ export async function loadSettingsSnapshot(cwd: string, live: LiveSettings, conf
     projectContext,
     routing: live.routing ?? saved.routingClassifier?.enabled === true,
     externalPrivacy,
-    reasoning: readReasoning(live.reasoningOverride, saved.reasoningEffort),
+    reasoning: readReasoning(live, saved.reasoningEffort),
     thinkDisplay: live.thinkDisplay ?? resolveThinkDisplayMode(saved.thinkDisplay),
     theme: getThemeId(),
     jevProfile: {

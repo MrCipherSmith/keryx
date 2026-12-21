@@ -67,6 +67,12 @@ export function createRemoteReader(store: HubStore, deps: SessionDependencies, c
       return json({ errorCode: operation?.deliveryFailure?.error.code ?? null });
     }
     if (suffix === "chat-consent" && !p[5]) return json({ profileConsentVersion: chatConsent(row.record) });
+    // Who holds the session's one pending slot: the field `idleFence` (guards.ts) refuses on, so "held" here is "session-busy" there. The
+    // session record does not carry it: machines send that contract too. A closing session is not in the answer. A close moves the slot into
+    // `pendingClosure` at once (lifecycle.ts); the queue work, commands and changes it then refuses are refused session-closed, while a
+    // read, a denial and a queue removal are still taken, so a slot called held would be wrong for those. The command id stays out: only
+    // the machine has a use for it; the operation is one the reader can already read.
+    if (suffix === "slot" && !p[5]) return json({ slot: row.pending ? { operationId: row.pending.operationId, kind: row.pending.kind } : null });
     if (suffix === "config") return json(row.record.config);
     if (suffix === "commands") { const projection = completeProjection(store.remote, row); return json(control("CommandCatalogue", { catalogueVersion: projection.catalogueVersion, catalogueDigest: projection.catalogueDigest, capabilityDigest: projection.capabilityDigest, entries: projection.catalogue })); }
     if (suffix === "routing") { const projection = completeProjection(store.remote, row); return json(control("RoutingAvailability", { version: projection.projectionVersion, policyDigest: projection.policyDigest, capabilityDigest: projection.capabilityDigest, candidates: projection.candidates, profileIds: projection.profileIds })); }

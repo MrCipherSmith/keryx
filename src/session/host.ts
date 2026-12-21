@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalDigest, LIMITS, validateArguments, validateControl, type Control } from "../remote-control/protocol";
-import { ensureKeryxSubdir, isDefiniteAbsence, keryxConfigDir, readTranscriptFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
+import { isDefiniteAbsence, keryxConfigDir, readTranscriptFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { redactSensitiveText } from "../security/service";
 import { openLeasedSession, releaseSessionLease, type SessionLeaseOwner } from "./lease";
 import { persistHistory, forkSession, loadArchive, loadContext } from "./store";
@@ -16,19 +16,29 @@ import { deliverableCommandOutcome, executeSessionCommand } from "./commands/han
 import type { SessionCommandContext } from "./commands/handlers";
 import type { SessionCommandEffect, SessionCommandInspection } from "./commands/effects";
 import { executePlanCommand, sessionRestrictionDigest, type SessionRestriction } from "./commands/plan";
-import { sessionConfigProposal, sessionConfigCommandResult } from "./commands/session-settings";
+import { CONFIG_LOWERED_COMMANDS, sessionConfigProposal, sessionConfigCommandResult } from "./commands/session-settings";
 import { requestSessionInterrupt } from "./commands/session-control";
 import { executeReasoningCommand } from "./commands/reasoning";
 import { createTurnObservationLog, utf8Bounded } from "./host-turn-log";
 import { fetchBoundedAnalysis } from "./native-analysis-transport";
 import { OWNED_CONTROL_COMMANDS, type OwnedControlCommand } from "../remote-control/owned-controls";
+import { entryAdmitsBusyPolicy } from "../remote-control/busy-policy";
+import { queueItemRemovable } from "../remote-control/queue-item";
 import { lifecycleCommands, lifecycleMutationCommands, type SessionLifecycleInput } from "./host-lifecycle";
+import { ensureHostStateDir, hostStatePath } from "./host-state";
 import { createSessionUserQuestions } from "./user-questions";
 import { createNativeQuestionJournal } from "./question-journal";
 import { hiddenInCard } from "../lib/card-safe";
+import { guardRefusalCode, isRefusalCode, provenRefusal, refusalErrorCode, refusedBeforeEffect, type RefusalCode } from "./refusal";
 import { createSessionApprovalService, type SessionApprovalQuestion, type SessionApprovalOutcome } from "./question-service";
 import type { NativeCheckObservation, NativeTurnObservation, NativeTurnObservationPayload, QueuedAdmissionAuthority, SessionHostOptions, SessionHostOperation, SessionHostPort, SessionHostReceipt, SessionOwnedResource, SessionPageQuery } from "./host-types";
 export type * from "./host-types";
+/**
+ * The error code of a command lowered to a config change: the mapping opReceipt uses for every refusal (refusalErrorCode), so the panel
+ * reads one set of codes. Whether the bridge settles Hub's pending operation on it is knownRefusal's decision (refusal.ts).
+ */
+const loweredCommandErrorCode = (receipt: Control["ConfigReceipt"]): Control["CommandOutcome"]["errorCode"] =>
+  receipt.status !== "rejected" ? null : refusalErrorCode(receipt.reason);
 
 export class SessionHostError extends Error { constructor(readonly code: string, options?: ErrorOptions) { super(code, options); this.name = "SessionHostError"; } }
 function checked<K extends keyof Control>(name: K, value: unknown): Control[K] {
@@ -52,6 +62,8 @@ const SETTLE_BOUND_MS = 2000;
 const SERVICE_CLOSE_BOUND_MS = 6000;
 /** The frozen native decision window: an approval or confirmation card stays answerable for 120 s. */
 const DECISION_TTL_MS = 120_000;
+/** How long a card whose end could not be written waits before the next attempt. */
+const CARD_END_RETRY_MS = 1000;
 /** Shown when the decision journal could not record a question; the question itself went on, exactly as without the journal. */
 const DECISION_JOURNAL_NOTE = "The decision journal could not record this question; it was asked without a journal record.";
 /** The human step after a turn stopped for a changed pinned Flow (frozen spec: drift is visible and the original pins stay). */
@@ -69,15 +81,16 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   if (!Number.isSafeInteger(decisionTtlMs) || decisionTtlMs <= 0 || decisionTtlMs > DECISION_TTL_MS) throw new SessionHostError("invalid-decision-ttl");
   // The private record sits below the shared config root (or the per-Hub control dir), owner-only at every level, written atomically and
   // read through the bounded content reader: it carries the session's public history, so it is content, not a few-hundred-byte config.
-  const dir = ensureKeryxSubdir(["remote-sessions"], options.controlDir ?? options.dataDir);
-  const statePath = join(dir, `${options.record.sessionId}.json`);
+  ensureHostStateDir(options.controlDir ?? options.dataDir);
+  const statePath = hostStatePath(options.controlDir ?? options.dataDir, options.record.sessionId);
   let record = checked("SessionRecord", options.record);
   let nativeId: string | undefined = options.nativeSessionId;
   let historySeedDigest: string | undefined;
   const contextResets: NativeContextReset[] = [];
   let rewindPending = false;
   const nativeBoundaries = new Map<number, number>([[0, 0]]);
-  const receipts = new Map<string, { digest: string; receipt: SessionHostReceipt }>();
+  /** `refusal`: the code a refusal that provably changed nothing was given where it was refused (refusal.ts); it outlives a restart with its receipt. */
+  const receipts = new Map<string, { digest: string; receipt: SessionHostReceipt; refusal?: RefusalCode }>();
   const eventLog: Control["SessionEvent"][] = [];
   const publicHistory: Control["SessionMessage"][] = [];
   const queueItems: Control["QueueItem"][] = [];
@@ -97,6 +110,18 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     throw new SessionHostError("restriction-version-unavailable");
   };
   const configCommandNames = new Map<string, string>();
+  /**
+   * A reauthorized queued config change runs under a new operation id, yet it is still the command it replaces. Its name,
+   * read only by the reasoning choice rule: the replacement is still answered with a config receipt, as the Hub expects.
+   */
+  const reauthorizedCommandNames = new Map<string, string>();
+  const configCommandNameOf = (operationId: string) => configCommandNames.get(operationId) ?? reauthorizedCommandNames.get(operationId);
+  /**
+   * Flow 550 (owner decision "only explicit"): the config's reasoning level was set by the session's `reasoning`
+   * command, or changed by a config change. Only then does it outrank the model's own default; the level a
+   * session starts with does not. Persisted, so a restart keeps the choice.
+   */
+  let reasoningChosen = false;
   const confirmedConfigurations = new Set<string>();
   const controllerClaims = new Map<string, { commandDigest: string; receipt: Control["ControllerReceipt"] }>();
   /** The run a serve crash left in flight, once a human resolved it lost; persisted until an explicit resume clears it. */
@@ -148,9 +173,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       restrictions.set(Number(value.configVersion), { enabled: value.enabled, configVersion: Number(value.configVersion), effectiveFromTurnOrdinal: Number(value.effectiveFromTurnOrdinal), restrictionDigest: String(value.restrictionDigest),
         ...(value.approvalMode === "ask" ? { approvalMode: "ask" as const } : {}) });
     }
-    if (Array.isArray(saved.configCommandNames)) for (const value of saved.configCommandNames) {
-      if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || !["reasoning", "model", "connect.select", "route.set", "routing.configure"].includes(value[1])) throw new SessionHostError("invalid-local-config-command");
-      configCommandNames.set(value[0], value[1]);
+    if (saved.reasoningChosen !== undefined && typeof saved.reasoningChosen !== "boolean") throw new SessionHostError("invalid-local-reasoning-choice");
+    reasoningChosen = saved.reasoningChosen === true;
+    for (const [field, names] of [["configCommandNames", configCommandNames], ["reauthorizedCommandNames", reauthorizedCommandNames]] as const) {
+      const values = saved[field];
+      if (Array.isArray(values)) for (const value of values) {
+        if (!Array.isArray(value) || value.length !== 2 || typeof value[0] !== "string" || typeof value[1] !== "string" || !CONFIG_LOWERED_COMMANDS.has(value[1])) throw new SessionHostError("invalid-local-config-command");
+        names.set(value[0], value[1]);
+      }
     }
     if (Array.isArray(saved.queue)) queueItems.push(...saved.queue.map((item) => checked("QueueItem", item)));
     if (Array.isArray(saved.queuedConfigurations)) for (const value of saved.queuedConfigurations) {
@@ -184,7 +214,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const operation = validateControl("SessionOperationReceipt", value.receipt);
       const receipt = validated.ok ? validated.value : command.ok ? command.value : config.ok ? config.value : operation.ok ? operation.value : undefined;
       if (receipt === undefined) throw new SessionHostError("invalid-local-receipt");
-      receipts.set(value.id, { digest: value.digest, receipt });
+      receipts.set(value.id, { digest: value.digest, receipt, ...(isRefusalCode(value.refusal) ? { refusal: value.refusal } : {}) });
     }
   }
   if (!restrictions.has(record.config.configVersion)) {
@@ -217,6 +247,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   let archiveCursor = history.length;
   options.runtime.bindSessionDir(handle.dir);
   options.runtime.bindRestrictions((version) => restriction(version).enabled, (version) => restriction(version).approvalMode === "ask");
+  options.runtime.bindReasoningChoice(() => reasoningChosen);
   options.runtime.bindWorkspace(options.workspace);
   options.runtime.bindProjectContext(options.projectContext, options.inspectionMode ?? "hub-remote");
   const routing = options.runtime.routing(record.config);
@@ -269,7 +300,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   let unwatchLease = opened.lease.onLost(onLeaseLost);
   const persist = () => {
-    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
+    const body = { record, nativeId, contextResets, rewindPending, lostRun, selectionDecisions: [...selectionDecisions].map(([operationId, value]) => ({ operationId, ...value })), selection: selecting === undefined ? undefined : { operationId: selecting.operationId, payloadDigest: selecting.payloadDigest, runId: selecting.runId, turnId: selecting.turnId }, historySeedDigest, restrictions: [...restrictions.values()], configCommandNames: [...configCommandNames], reauthorizedCommandNames: [...reauthorizedCommandNames], reasoningChosen, queuedCommands: [...queuedCommands].map(([queueItemId, request]) => ({ queueItemId, request })), nativeBoundaries: [...nativeBoundaries], publicHistory, queue: queueItems, queuedConfigurations: [...queuedConfigurations].map(([queueItemId, request]) => ({ queueItemId, request })),
       queuedMessages: [...queuedMessages].map(([queueItemId, request]) => ({ queueItemId, request })),
       controllerClaims: [...controllerClaims].map(([commandId, value]) => ({ commandId, ...value })),
       events: eventLog, receipts: [...receipts].map(([id, value]) => ({ id, ...value })) };
@@ -286,13 +317,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     archiveCursor = history.length;
     handle = persistHistory(handle, history, { archive }); persist();
   });
-  const emit = (body: object) => {
+  const logEvent = (body: object): Control["SessionEvent"] => {
     const event = checked("SessionEvent", { sessionId: record.sessionId, projectId: record.projectId, checkoutId: record.checkoutId,
       sessionEventSeq: ++record.sessionEventCursor, observedAt: new Date(now()).toISOString(), ...body });
     eventLog.push(event); if (eventLog.length > 2000) eventLog.splice(0, eventLog.length - 2000);
-    persist();
-    for (const sink of listeners) { try { sink(structuredClone(event)); } catch { listeners.delete(sink); } }
+    return event;
   };
+  const sendEvent = (event: Control["SessionEvent"]) => { for (const sink of listeners) { try { sink(structuredClone(event)); } catch { listeners.delete(sink); } } };
+  const emit = (body: object) => { const event = logEvent(body); persist(); sendEvent(event); };
   const state = () => { record.version++; emit({ kind: "session-state", session: structuredClone(record) }); };
   const publishMessage = (role: Control["SessionMessage"]["role"], text: string, runId: string | null, turnId: string | null) => {
     const message = checked("SessionMessage", { messageId: randomUUID(), sessionId: record.sessionId, historyCursor: ++record.historyCursor,
@@ -300,6 +332,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     nativeBoundaries.set(message.historyCursor, archive.length + history.length - archiveCursor);
     record.historyVersion++; publicHistory.push(message); emit({ kind: "message", message });
   };
+  const configRefusal = (reason: Control["SessionOperationReceipt"]["reason"]) => ["busy", "stale-version", "policy-changed"].includes(reason) ? reason : "policy-changed";
   const opReceipt = (operation: SessionHostOperation, status: "applied" | "rejected" | "recovery-required", reason: Control["SessionOperationReceipt"]["reason"] = "none"): SessionHostReceipt => {
     if (operation.kind === "message" || operation.kind === "submit-message") return checked("TurnReceipt", { operationId: operation.operationId,
       messageId: operation.kind === "message" ? operation.request.messageId : operation.operationId, sessionId: record.sessionId, sessionVersion: record.version,
@@ -307,15 +340,35 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (operation.kind === "command" || operation.kind === "confirm-command" || operation.kind === "cancel") return checked("CommandOutcome", { operationId: operation.operationId,
       sessionId: record.sessionId, commandName: operation.kind === "command" ? operation.request.commandName : operation.kind === "cancel" ? "interrupt" : "confirmation",
       status, sessionVersion: record.version, result: status === "applied" && operation.kind === "cancel" ? { status: "stopped" } : null, confirmationId: null,
-      errorCode: status === "applied" ? null : reason === "busy" ? "busy" : reason === "stale-version" || reason === "policy-changed" ? "policy-changed" : "forbidden", confirmation: null, runId: null, turnId: null });
+      errorCode: status === "applied" ? null : refusalErrorCode(reason), confirmation: null, runId: null, turnId: null });
     if (operation.kind === "config") return checked("ConfigReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       sessionVersion: record.version, status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null,
-      reason: ["busy", "stale-version", "policy-changed"].includes(reason) ? reason : "policy-changed", confirmation: null });
+      reason: configRefusal(reason), confirmation: null });
     return checked("SessionOperationReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       kind: operation.kind, status, observedSessionVersion: record.version, session: structuredClone(record), reason });
   };
   const remember = (operation: SessionHostOperation, receipt: SessionHostReceipt) => {
-    receipts.set(operation.operationId, { digest: operation.payloadDigest, receipt }); persist(); return structuredClone(receipt);
+    const refusal = provenRefusal(receipt);
+    receipts.set(operation.operationId, { digest: operation.payloadDigest, receipt, ...(refusal === undefined ? {} : { refusal }) }); persist(); return replayed(operation.operationId);
+  };
+  const replayed = (operationId: string): SessionHostReceipt => {
+    const { receipt, refusal } = receipts.get(operationId)!; const copy = structuredClone(receipt);
+    return refusal === undefined ? copy : refusedBeforeEffect(copy, refusal);
+  };
+  /**
+   * Review r7: the refusal of a guard, decided before the operation touched anything, with the code of its cause. Every guard of `apply`
+   * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close and a resume do not use it: their
+   * refusal carries no code, so Hub's fence stays. For a close that is enough, since Hub takes it out of the session's pending slot and
+   * settles it by its own receipt, and its refusal can follow a stop. For a resume it is not: Hub settles only an applied one, so a refused
+   * resume holds the slot, even one refused before it re-acquired the checkout. That is as on main and is left as it is here.
+   *
+   * Review r8: Hub took the answer of a card once and takes no other, so the refusal of an answer ends the card it answers (answeredCard)
+   * and the card's own refused receipt is the answer's, as for a Deny.
+   */
+  const refuse = (operation: SessionHostOperation, reason: Control["SessionOperationReceipt"]["reason"], code: RefusalCode = guardRefusalCode(reason)): SessionHostReceipt => {
+    const card = operation.kind === "confirm-command" ? answeredCard(operation) : undefined;
+    const receipt = card === undefined ? opReceipt(operation, "rejected", reason) : endCardFirst(card.confirmationId, Date.parse(card.expiresAt) <= now() ? "expired" : { reason, code });
+    return remember(operation, refusedBeforeEffect(receipt, code));
   };
   const authorized = (operation: { actorId: string; expiresAt?: string; request: { controller: Control["ControllerBinding"]; expectedSessionVersion: number } }) => {
     const controller = record.controller; const binding = operation.request.controller;
@@ -323,6 +376,18 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       && Date.parse(controller.expiresAt) > now() && binding.controllerLeaseId === controller.controllerLeaseId
       && binding.expectedControllerVersion === controller.version && operation.request.expectedSessionVersion === record.version
       && (operation.expiresAt === undefined || Date.parse(operation.expiresAt) > now());
+  };
+  /** Why `authorized` refused: the first pin that does not hold, the moved session version last, since only it clears by itself. */
+  const authorityRefusal = (operation: Parameters<typeof authorized>[0]): RefusalCode => {
+    const controller = record.controller; const binding = operation.request.controller;
+    if (operation.expiresAt !== undefined && Date.parse(operation.expiresAt) <= now()) return "command-expired";
+    if (controller === null || controller.state !== "held" || controller.actorId !== operation.actorId || binding.controllerLeaseId !== controller.controllerLeaseId
+      || binding.expectedControllerVersion !== controller.version) return "controller-conflict";
+    if (Date.parse(controller.expiresAt) <= now()) return "controller-expired";
+    if (disposed) return "session-closed";
+    // The machine lost its Hub connection in between: this clears by itself, like a running turn.
+    if (!connected) return "session-busy";
+    return operation.request.expectedSessionVersion !== record.version ? "stale-version" : "scope-denied";
   };
   const controllerUsable = () => record.controller !== null && record.controller.state === "held" && Date.parse(record.controller.expiresAt) > now();
   const beforeAction = async (action: { kind: "model" | "tool"; toolName?: string; signal?: AbortSignal }) => {
@@ -350,10 +415,40 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (opened.lease.checkLost() || disposed) { options.runtime.detachSession(); throw new SessionHostError("native-lease-lost"); }
     if (active !== undefined && record.state === "paused") { record.state = "busy"; state(); }
   };
+  /** Drops what the host kept to run a queue item. The name maps go too: a finished item's operation is never lowered again. */
+  const forgetQueued = (item: Control["QueueItem"]) => {
+    queuedOperations.delete(item.operationId); queuedConfigurations.delete(item.queueItemId); queuedCommands.delete(item.queueItemId); queuedMessages.delete(item.queueItemId);
+    configCommandNames.delete(item.operationId); reauthorizedCommandNames.delete(item.operationId);
+  };
+  /**
+   * Review r7: a queued operation refused for good at its admission (a final refusal, a denied or an expired card) ends its queue item as
+   * `rejected`, so Hub never delivers the same refused change again and the next item runs. The caller emits the item after the receipt.
+   */
+  const rejectQueued = (operationId: string): Control["QueueItem"] | undefined => {
+    const item = queueItems.find((entry) => entry.operationId === operationId && entry.state === "queued"); if (item === undefined) return undefined;
+    item.state = "rejected"; item.version++; record.queueVersion++; record.version++; return item;
+  };
+  const emitRejected = (item: Control["QueueItem"] | undefined) => {
+    if (item !== undefined) { forgetQueued(item); emit({ kind: "queue-changed", queueVersion: record.queueVersion, item }); }
+    emit({ kind: "session-state", session: structuredClone(record) });
+  };
+  /**
+   * A turn or a workspace command refused before it started, on the run Hub reserved for it. The outcome names that run, so the machine
+   * ends the run and frees its capacity (bridge persistSession), and the queue item it came from ends with it.
+   */
+  const refuseStart = (operation: Extract<SessionHostOperation, { kind: "message" | "command" }>, reason: Control["SessionOperationReceipt"]["reason"], errorCode?: Control["CommandOutcome"]["errorCode"],
+    code: RefusalCode = guardRefusalCode(reason)): SessionHostReceipt => {
+    const item = rejectQueued(operation.operationId); const plain = opReceipt(operation, "rejected", reason);
+    const receipt = "commandName" in plain ? checked("CommandOutcome", { ...plain, errorCode: errorCode ?? plain.errorCode, runId: operation.runId ?? null, turnId: operation.turnId ?? null }) : plain;
+    const refused = remember(operation, refusedBeforeEffect(receipt, code));
+    if ("commandName" in receipt) emit({ kind: "command-outcome", outcome: receipt });
+    if (item !== undefined || "commandName" in receipt) emitRejected(item);
+    return refused;
+  };
   const launchStart = async (operation: Extract<SessionHostOperation, { kind: "message" | "command" }> & { runId: string; turnId: string }, text: string, request: Control["StartTurnRequest"],
     command?: Control["CommandInvoke"], selectedSnapshot?: Control["ConfigSnapshot"], admissionGuard?: () => boolean) => {
     const workspace = await options.workspace.verify(record.workspaceBaseline);
-    if (!workspace.ok || !routing.validate(record.config)) return remember(operation, opReceipt(operation, "rejected", workspace.ok ? "policy-changed" : "workspace-conflict"));
+    if (!workspace.ok || !routing.validate(record.config)) return refuseStart(operation, workspace.ok ? "policy-changed" : "workspace-conflict");
     if (admissionGuard !== undefined && !admissionGuard()) throw new SessionHostError("selection-final-guard-refused");
     const snapshot = selectedSnapshot ?? (command === undefined ? await routing.select(text, record.config) : checked("ConfigSnapshot", { config: structuredClone(record.config), configDigest: canonicalDigest(record.config),
       effectiveCandidateId: record.config.baselineCandidateId, routingDecision: "baseline", fallbackReason: "none", selectionReceiptId: randomUUID() }));
@@ -544,7 +639,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const start = async (operation: Extract<SessionHostOperation, { kind: "message" | "command" }> & { runId: string; turnId: string }, text: string, request: Control["StartTurnRequest"],
     command?: Control["CommandInvoke"], releaseMutation: () => void = () => {}, originalRequest: Control["StartTurnRequest"] | Control["MessageSubmit"] | Control["CommandInvoke"] = operation.request): Promise<SessionHostReceipt> => {
     if (!record.config.routing.enabled || command !== undefined) return launchStart(operation, text, request, command);
-    if (selecting !== undefined) return selecting.operationId === operation.operationId && selecting.payloadDigest === operation.payloadDigest ? selecting.done : opReceipt(operation, "rejected", "busy");
+    if (selecting !== undefined) return selecting.operationId === operation.operationId && selecting.payloadDigest === operation.payloadDigest ? selecting.done : refusedBeforeEffect(opReceipt(operation, "rejected", "busy"), "session-busy");
     const config = structuredClone(record.config); const abort = new AbortController(); const expiresAt = Math.min(now() + 5000, operation.expiresAt === undefined ? Infinity : Date.parse(operation.expiresAt));
     const pins = () => canonicalDigest({ version: record.version, config: record.config, historyVersion: record.historyVersion, historyCursor: record.historyCursor, workspaceBaseline: record.workspaceBaseline,
       controller: record.controller, state: record.state });
@@ -646,25 +741,65 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     const request = operation.request;
     let status: Control["ConfigReceipt"]["status"] = "applied"; let reason: Control["ConfigReceipt"]["reason"] = "none";
     let queuedItem: Control["QueueItem"] | undefined;
+    // Flow 550 («Командой reasoning»): only the session's `reasoning` command chooses the level, whether it comes from the CLI,
+    // the TUI or the Hub's command invocation; the host never infers a choice from the level a change carries. Every other
+    // change (a direct ConfigChange from the Hub panel or header, the model and routing commands) never chooses. It keeps the
+    // stored level unless the changed candidates do not publish it: the forced level below, which a direct ConfigChange alone
+    // may carry and which is stored without becoming the session's choice.
+    const commandName = configCommandNameOf(operation.operationId);
+    const choosesReasoning = commandName === "reasoning";
+    // «Только свежий ConfigChange» (review r4 root 5): the forced level is taken only from a direct ConfigChange as the operator
+    // sent it. A reauthorized replay (its queue item replaces another) and a change lowered from the `model`, `connect.select`,
+    // `route.set` or `routing.configure` command keep the stored level, so routing.validate refuses them (`candidate-unavailable`)
+    // when the changed candidates do not publish it, as before flow 550; the operator re-issues the change from the panel.
+    // Every lowered body copies the stored level today, so the command-name term decides nothing yet (review r5 mutant M5-HOST-3,
+    // equivalent); it keeps a future command whose lowered body carries a level of its own from forcing it.
+    const replayed = queueItems.some((item) => item.operationId === operation.operationId && item.replacesOperationId !== null);
+    const direct = commandName === undefined && !replayed;
     const proposed = { ...record.config, ...request, configVersion: record.config.configVersion + 1 };
-    const config = checked("SessionConfig", { configVersion: proposed.configVersion, baselineCandidateId: proposed.baselineCandidateId,
-      reasoningEffort: proposed.reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    const withLevel = (reasoningEffort: Control["SessionConfig"]["reasoningEffort"]) => checked("SessionConfig", { configVersion: proposed.configVersion,
+      baselineCandidateId: proposed.baselineCandidateId, reasoningEffort, routing: proposed.routing, policyDigest: record.config.policyDigest, capabilityDigest: record.config.capabilityDigest });
+    // «Вынужденная смена»: whether the changed candidates publish the stored level is decided by routing.validate, the same check
+    // that refuses a config (review r4 architecture F-001), so «forced» and «refused» cannot drift apart.
+    const keepingStored = withLevel(record.config.reasoningEffort);
+    // `direct` excludes every command, `reasoning` included, so a forced level never comes from a command.
+    const forced = direct && !routing.validate(keepingStored);
+    const config = choosesReasoning || forced ? withLevel(proposed.reasoningEffort) : keepingStored;
+    const switchesModelOrRouting = config.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(config.routing) !== canonicalDigest(record.config.routing);
+    // «Отклонять» (review r4 root 6): a change of the level alone, with baseline and routing as they are, is not a choice, and keeping
+    // the stored level would answer `applied` for a change that did nothing. It is refused with `policy-changed`: setting a level is
+    // now the `reasoning` command's, a policy an older Hub panel does not know. No config version moves and no queued item is touched.
+    const levelOnly = !choosesReasoning && !switchesModelOrRouting && request.reasoningEffort !== record.config.reasoningEffort;
+    // The metered gate (review r3 security F-001): the level a turn sends on any metered candidate the session can run, compared
+    // under the current config and under the changed one. It is asked only when the change keeps the baseline and the routing
+    // (a switch always asks), so the candidates the session can run are the same before and after (review r4 testing F-005).
+    const meteredLevelChanges = () => {
+      const after = reasoningChosen || choosesReasoning;
+      const reachable = new Set([record.config.baselineCandidateId, ...record.config.routing.candidateIds]);
+      return routing.availability().candidates.some((candidate) => candidate.costClass === "metered" && reachable.has(candidate.candidateId)
+        && options.runtime.reasoningEffort(record.config, candidate.candidateId, reasoningChosen).effort !== options.runtime.reasoningEffort(config, candidate.candidateId, after).effort);
+    };
     if (request.expectedConfigVersion !== record.config.configVersion) { status = "rejected"; reason = "stale-version"; }
+    else if (levelOnly) { status = "rejected"; reason = "policy-changed"; }
     else if (!routing.validate(config)) { status = "rejected"; reason = "candidate-unavailable"; }
     else if (!queued && request.busyPolicy === "queue-at-idle" && pendingQueueCount() >= LIMITS.pendingSessionItems) { status = "rejected"; reason = "busy"; publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null); }
-    else if (!confirmedConfigurations.has(operation.operationId) && (request.baselineCandidateId !== record.config.baselineCandidateId || canonicalDigest(request.routing) !== canonicalDigest(record.config.routing)
-      || (request.reasoningEffort !== record.config.reasoningEffort && routing.availability().candidates.some((candidate) => config.routing.candidateIds.includes(candidate.candidateId) && candidate.costClass === "metered")))) {
+    else if (!confirmedConfigurations.has(operation.operationId) && (switchesModelOrRouting || meteredLevelChanges())) {
       status = "confirmation-required"; reason = "confirmation-required";
     } else if ((active !== undefined || pendingQueueCount() > 0) && !queued) {
       if (request.busyPolicy === "queue-at-idle") { status = "queued"; queuedItem = addQueue(operation, "config", null, null); record.version++; }
       else { status = "rejected"; reason = "busy"; }
     } else {
-      if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
-      const inheritedRestriction = restriction();
-      const effort = executeReasoningCommand(config.reasoningEffort === "none" ? "off" : config.reasoningEffort, { current: record.config.reasoningEffort,
-        commit: () => { record.config = config; } });
-      if (!effort.ok) { status = "rejected"; reason = "policy-changed"; }
-      else { record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal }); }
+      // The level is validated before the manual model is committed, so every refusal of this function precedes an effect: the
+      // bridge reports a rejected ConfigReceipt as a known non-application (refusal.ts), which commitManualModel would make false.
+      const wantedEffort = config.reasoningEffort === "none" ? "off" : config.reasoningEffort;
+      const commitLevel = () => { record.config = config; if (choosesReasoning) reasoningChosen = true; };
+      if (!executeReasoningCommand(wantedEffort, { current: record.config.reasoningEffort, commit: () => {} }).ok) { status = "rejected"; reason = "policy-changed"; }
+      else {
+        if (config.baselineCandidateId !== record.config.baselineCandidateId) await options.runtime.commitManualModel(config, history, syncHistory);
+        const inheritedRestriction = restriction();
+        executeReasoningCommand(wantedEffort, { current: record.config.reasoningEffort, commit: commitLevel });
+        record.config = config; record.version++; restrictions.set(config.configVersion, { ...inheritedRestriction, configVersion: config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal });
+      }
     }
     let confirmation: Control["CommandConfirmationRequest"] | null = null;
     if (status === "confirmation-required") {
@@ -674,7 +809,11 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         expiresAt: new Date(now() + decisionTtlMs).toISOString(), summary: "Change the session model, reasoning effort or routing for subsequent turns" + (config.routing.enabled && options.runtime.routingPolicy().configured ? ". Native routing adds at most one permitted classifier request: 16 output tokens and a 2000-character classifier preview; 2.5 s service plus at most 0.5 s cleanup (3 s total), within the original work grant. The original user input remains complete. Jev classification is disabled by this local profile." : ""),
         costEffect: "Subsequent admitted turns may use the selected locally permitted metered candidates", privacyEffect: "Subsequent admitted turns may send context to the selected locally permitted providers" });
       pendingConfigurations.set(confirmation.confirmationId, { operation, confirmation });
+      if (queued) armCard(confirmation);
     }
+    // A queued change is refused only for good here: the refusals that clear by themselves are the guards of admitQueued, and `busy` above
+    // is asked of an unqueued change alone.
+    const refusedItem = queued && status === "rejected" ? rejectQueued(operation.operationId) : undefined;
     const receipt = checked("ConfigReceipt", { receiptId: randomUUID(), operationId: operation.operationId, sessionId: record.sessionId,
       sessionVersion: record.version, status, configVersion: status === "applied" ? record.config.configVersion : null,
       effectiveFromTurnOrdinal: status === "applied" ? record.nextTurnOrdinal : null, reason, confirmation });
@@ -690,14 +829,97 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (configCommandName === undefined) emit({ kind: "config-receipt", receipt });
     else {
       const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: configCommandName, status: receipt.status,
-        sessionVersion: record.version, result: receipt.status === "applied" ? sessionConfigCommandResult(configCommandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: receipt.confirmation?.confirmationId ?? null, errorCode: receipt.status === "rejected" ? "forbidden" : null,
+        sessionVersion: record.version, result: receipt.status === "applied" ? sessionConfigCommandResult(configCommandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: receipt.confirmation?.confirmationId ?? null, errorCode: loweredCommandErrorCode(receipt),
         confirmation: receipt.confirmation, runId: null, turnId: null });
       remember(operation, outcome); emit({ kind: "command-outcome", outcome });
     }
     for (const item of changedQueue) emit({ kind: "queue-changed", queueVersion: record.queueVersion, item });
     if (queuedItem !== undefined) emit({ kind: "queue-changed", queueVersion: record.queueVersion, item: queuedItem });
-    emit({ kind: "session-state", session: structuredClone(record) });
+    emitRejected(refusedItem);
     return receipt;
+  };
+  /** Cards of queued or run-reserving work: one nobody answers would hold its queue item, or its run, for good, so its deadline ends it. */
+  const cardTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const cardOf = (confirmationId: string) => pendingConfigurations.get(confirmationId) ?? pendingExecutions.get(confirmationId) ?? pendingPlans.get(confirmationId);
+  type CardAnswer = Extract<SessionHostOperation, { kind: "confirm-command" }>;
+  /** Whether the answer names exactly this card: its operation, policy, holder and actor. */
+  const answersCard = (card: Control["CommandConfirmationRequest"], { actorId, request }: CardAnswer) => card.operationDigest === request.operationDigest && card.policyDigest === request.policyDigest
+    && card.actorId === actorId && canonicalDigest(card.controller) === canonicalDigest(request.controller);
+  /** The card an answer names, while this host still holds it and it is not a queue item's: that one's deadline ends the card with its item. */
+  const answeredCard = (operation: CardAnswer): Control["CommandConfirmationRequest"] | undefined => {
+    const card = cardOf(operation.request.confirmationId); if (card === undefined || !answersCard(card.confirmation, operation)) return undefined;
+    return queueItems.some((item) => item.operationId === card.operation.operationId) ? undefined : card.confirmation;
+  };
+  const dropCard = (confirmationId: string) => {
+    clearTimeout(cardTimers.get(confirmationId)); cardTimers.delete(confirmationId);
+    pendingConfigurations.delete(confirmationId); pendingExecutions.delete(confirmationId); pendingPlans.delete(confirmationId);
+  };
+  /** A workspace command still waiting on its card has a run reserved in Hub. When its card goes for another reason than an answer, the run ends too. */
+  const withdrawExecutions = () => { for (const confirmationId of [...pendingExecutions.keys()]) endCard(confirmationId, "withdrawn"); };
+  /** Every open card goes with the holder or the configuration it was bound to, and each one's operation is reported refused. */
+  const withdrawCards = () => { withdrawExecutions(); for (const confirmationId of [...pendingConfigurations.keys(), ...pendingPlans.keys()]) endCard(confirmationId, "withdrawn"); };
+  /**
+   * Review r8: an end that could not be written (a full disk, an unwritable directory) left the card as it was (endCard), so it is tried
+   * again until the write works. A when-idle close that fails fences the session instead (settlePendingClose), because what it stopped is
+   * then unproven; here nothing was started and nothing is in doubt, and a fence would stop the session for an answer nobody gave.
+   */
+  const armCard = (confirmation: Control["CommandConfirmationRequest"], delay = Date.parse(confirmation.expiresAt) - now()) => {
+    const { confirmationId } = confirmation;
+    const timer = setTimeout(() => { void serialized(async () => {
+      if (disposed || cardTimers.get(confirmationId) !== timer) return;
+      if (Date.parse(confirmation.expiresAt) > now()) armCard(confirmation);
+      else if (record.state === "closed" || record.state === "recovery-required") dropCard(confirmationId);
+      else endCard(confirmationId, "expired");
+    }).catch(() => { if (!disposed && cardTimers.get(confirmationId) === timer) armCard(confirmation, CARD_END_RETRY_MS); }); }, Math.max(1, delay));
+    timer.unref(); cardTimers.set(confirmationId, timer);
+  };
+  /**
+   * Ends a card that will not be allowed: denied, expired without an answer, withdrawn, or its answer refused for `reason`. The original
+   * operation is refused with that cause, a run it reserved ends with it (the outcome names the run), and unless the card is withdrawn its
+   * queue item ends `rejected`. Nothing the card asked about was ever applied.
+   *
+   * One step: one write carries every change and event, and only then the card goes and the events are sent. A write that fails is thrown
+   * and leaves the card, its queue item, its deadline and the event log as they were.
+   */
+  const endCard = (confirmationId: string, cause: "denied" | "expired" | "withdrawn" | { reason: Control["SessionOperationReceipt"]["reason"]; code: RefusalCode }): SessionHostReceipt => {
+    const original = cardOf(confirmationId)!.operation; const { operationId } = original;
+    const { version, queueVersion, sessionEventCursor } = record; const log = [...eventLog]; const known = receipts.get(operationId);
+    const queued = cause === "withdrawn" ? undefined : queueItems.find((entry) => entry.operationId === operationId && entry.state === "queued"); const queuedAs = { ...queued };
+    try {
+      const item = queued === undefined ? undefined : rejectQueued(operationId);
+      const refused = typeof cause === "string" ? undefined : cause; const commandName = original.kind === "command" ? original.request.commandName : configCommandNames.get(operationId);
+      const receipt: SessionHostReceipt = commandName !== undefined
+        ? checked("CommandOutcome", { operationId, sessionId: record.sessionId, commandName, status: "rejected", sessionVersion: record.version, result: null, confirmationId: null,
+          errorCode: cause === "expired" ? "confirmation-expired" : refused === undefined ? "forbidden" : refusalErrorCode(refused.reason), confirmation: null,
+          runId: original.kind === "command" ? original.runId ?? null : null, turnId: original.kind === "command" ? original.turnId ?? null : null })
+        : checked("ConfigReceipt", { receiptId: randomUUID(), operationId, sessionId: record.sessionId, sessionVersion: record.version,
+          status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null, reason: refused === undefined ? "confirmation-required" : configRefusal(refused.reason), confirmation: null });
+      receipts.set(operationId, { digest: original.payloadDigest, receipt, refusal: refused?.code ?? (commandName === undefined ? "confirmation-required" : "scope-denied") });
+      const events = [logEvent("commandName" in receipt ? { kind: "command-outcome", outcome: receipt } : { kind: "config-receipt", receipt })];
+      if (item !== undefined) events.push(logEvent({ kind: "queue-changed", queueVersion: record.queueVersion, item: structuredClone(item) }));
+      if (cause !== "withdrawn") events.push(logEvent({ kind: "session-state", session: structuredClone(record) }));
+      persist(); dropCard(confirmationId); if (item !== undefined) forgetQueued(item);
+      for (const event of events) sendEvent(event);
+      return replayed(operationId);
+    } catch (failure) {
+      Object.assign(record, { version, queueVersion, sessionEventCursor }); eventLog.splice(0, eventLog.length, ...log);
+      if (known === undefined) receipts.delete(operationId); else receipts.set(operationId, known);
+      if (queued !== undefined) Object.assign(queued, queuedAs);
+      throw failure;
+    }
+  };
+  /**
+   * The end of a card as the first effect of an answer or a Remove. When it cannot be written nothing has changed, so `apply` refuses the
+   * operation as busy instead of leaving Hub with an unknown outcome that would hold the session's slot. The card keeps its deadline; one
+   * that had none (a direct configuration or plan card) gets it now, because Hub takes no second answer to it.
+   */
+  class CardNotEnded extends Error {}
+  const endCardFirst = (confirmationId: string, cause: Parameters<typeof endCard>[1]): SessionHostReceipt => {
+    try { return endCard(confirmationId, cause); }
+    catch (failure) {
+      if (!cardTimers.has(confirmationId)) armCard(cardOf(confirmationId)!.confirmation);
+      throw new CardNotEnded("card-not-ended", { cause: failure });
+    }
   };
   const addQueue = (operation: SessionHostOperation, kind: Control["QueueItem"]["kind"], text: string | null, commandName: string | null) => {
     if (pendingQueueCount() >= LIMITS.pendingSessionItems) throw new SessionHostError("queue-full");
@@ -800,7 +1022,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   const admitCommand = (operation: Extract<SessionHostOperation, { kind: "command" }>) => {
     const request = operation.request;
-    if (active !== undefined || operation.runId === undefined || operation.turnId === undefined || operation.association === undefined) return Promise.resolve(remember(operation, opReceipt(operation, "rejected", active === undefined ? "forbidden" : "busy")));
+    if (active !== undefined || operation.runId === undefined || operation.turnId === undefined || operation.association === undefined) return Promise.resolve(refuseStart(operation, active === undefined ? "forbidden" : "busy"));
     return start({ ...operation, runId: operation.runId, turnId: operation.turnId }, `/${request.commandName}`, { sessionId: record.sessionId,
       expectedSessionVersion: record.version, controller: request.controller, expectedConfigVersion: record.config.configVersion, expectedHistoryVersion: record.historyVersion,
       expectedWorkspaceBaseline: record.workspaceBaseline, association: operation.association, messageId: operation.operationId, text: `/${request.commandName}` }, request);
@@ -811,7 +1033,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       proposedConfigDigest: canonicalDigest(record.config), controller: operation.request.controller, actorId: operation.actorId, expiresAt: new Date(now() + decisionTtlMs).toISOString(),
       summary: `Execute /${operation.request.commandName} with the current local policy and run association`, costEffect: "This command may consume the explicitly configured local analysis budget",
       privacyEffect: "The selected locally permitted service may receive bounded project context" });
-    pendingExecutions.set(confirmation.confirmationId, { operation, confirmation });
+    pendingExecutions.set(confirmation.confirmationId, { operation, confirmation }); armCard(confirmation);
     const outcome = checked("CommandOutcome", { operationId: operation.operationId, sessionId: record.sessionId, commandName: operation.request.commandName,
       status: "confirmation-required", sessionVersion: record.version, result: null, confirmationId: confirmation.confirmationId,
       errorCode: null, confirmation, runId: operation.runId ?? null, turnId: operation.turnId ?? null });
@@ -880,7 +1102,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.config = { ...record.config, configVersion: record.config.configVersion + 1 }; record.version++;
       restrictions.set(record.config.configVersion, { enabled: applied.enabled, configVersion: record.config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal,
         ...(approvalMode === undefined ? {} : { approvalMode }), restrictionDigest: sessionRestrictionDigest({ enabled: applied.enabled, approvalMode }, record.config.policyDigest) });
-      pendingConfigurations.clear(); pendingExecutions.clear(); pendingPlans.clear();
+      withdrawCards();
     }
     const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: "plan.set", status, sessionVersion: record.version,
       result: status === "applied" ? restriction() : null, confirmationId: card?.confirmationId ?? null, errorCode: status === "rejected" ? "busy" : null, confirmation: card, runId: null, turnId: null });
@@ -897,7 +1119,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.config = { ...record.config, configVersion: record.config.configVersion + 1 }; record.version++;
       restrictions.set(record.config.configVersion, { enabled, configVersion: record.config.configVersion, effectiveFromTurnOrdinal: record.nextTurnOrdinal, approvalMode: "ask",
         restrictionDigest: sessionRestrictionDigest({ enabled, approvalMode: "ask" }, record.config.policyDigest) });
-      pendingConfigurations.clear(); pendingExecutions.clear(); pendingPlans.clear();
+      withdrawCards();
     }
     const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: "mode.ask", status: busy ? "rejected" : "applied", sessionVersion: record.version,
       result: busy ? null : restriction(), confirmationId: null, errorCode: busy ? "busy" : null, confirmation: null, runId: null, turnId: null });
@@ -922,6 +1144,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       record.state = "recovery-required"; state(); fenceLease();
       return { status: "recovery-required" };
     }
+    withdrawExecutions();
     // Old queued work never replays automatically after close: a later resume reauthorizes it with fresh grants.
     for (const item of queueItems) if (item.state === "queued") { item.state = "suspended"; item.version++; record.queueVersion++; record.version++; emit({ kind: "queue-changed", queueVersion: record.queueVersion, item: structuredClone(item) }); }
     if (record.state !== "closed") { record.state = "closed"; state(); }
@@ -955,12 +1178,18 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /** The shared `exit` handler only reports a proven close; an unproven one is a typed refusal and the session stays fenced. */
   const closeForCommand = async (): Promise<{ status: "closed" }> => { const closed = await closeOwnedIdleSession(); if (closed.status !== "closed") throw new SessionHostError("recovery-required"); return { status: "closed" }; };
+  const keepsFence = (operation: SessionHostOperation) => operation.kind === "close-session" || operation.kind === "resume-session";
+  /** Another payload under an operation id already taken: refused, and not remembered, since the id's own receipt stands. */
+  const mismatched = (operation: SessionHostOperation) => { const receipt = opReceipt(operation, "rejected", "stale-version"); return keepsFence(operation) ? receipt : refusedBeforeEffect(receipt, "payload-conflict"); };
   const apply = async (operation: SessionHostOperation, releaseMutation: () => void = () => {}): Promise<SessionHostReceipt> => {
     const prior = receipts.get(operation.operationId);
-    if (prior !== undefined) return prior.digest === operation.payloadDigest ? structuredClone(prior.receipt) : opReceipt(operation, "rejected", "stale-version");
-    if (selecting?.operationId === operation.operationId) { releaseMutation(); return selecting.payloadDigest === operation.payloadDigest ? selecting.done : opReceipt(operation, "rejected", "stale-version"); }
-    if (!authorized(operation)) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
-    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return remember(operation, opReceipt(operation, "rejected", "busy"));
+    if (prior !== undefined) return prior.digest === operation.payloadDigest ? replayed(operation.operationId) : mismatched(operation);
+    if (selecting?.operationId === operation.operationId) { releaseMutation(); return selecting.payloadDigest === operation.payloadDigest ? selecting.done : mismatched(operation); }
+    if (!authorized(operation)) {
+      if (keepsFence(operation)) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+      const code = authorityRefusal(operation); return refuse(operation, code === "stale-version" ? "stale-version" : "forbidden", code);
+    }
+    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return keepsFence(operation) ? remember(operation, opReceipt(operation, "rejected", "busy")) : refuse(operation, "busy");
     if (opened.lease.checkLost()) { options.runtime.detachSession(); record.state = "recovery-required"; lostResumable = false; state(); }
     if (record.state === "recovery-required" && !(lostResumable && operation.kind === "resume-session")) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
     if (operation.kind === "close-session") {
@@ -983,16 +1212,14 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       return remember(operation, opReceipt(operation, "applied"));
     }
 
-    if (record.state === "closed" && !(operation.kind === "command" && operation.request.commandName === "sessions.resume")) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
-    if (sealedByPendingClose(operation)) return remember(operation, opReceipt(operation, "rejected", "busy"));
+    if (record.state === "closed" && !(operation.kind === "command" && operation.request.commandName === "sessions.resume")) return refuse(operation, "forbidden", "session-closed");
+    if (sealedByPendingClose(operation)) return refuse(operation, "busy");
     if (operation.kind === "submit-message") {
       const request = checked("MessageSubmit", operation.request);
-      if (request.expectedConfigVersion !== record.config.configVersion || (active !== undefined && request.busyPolicy === "reject")) return remember(operation, opReceipt(operation, "rejected", active === undefined ? "stale-version" : "busy"));
+      if (request.expectedConfigVersion !== record.config.configVersion || (active !== undefined && request.busyPolicy === "reject")) return refuse(operation, active === undefined ? "stale-version" : "busy");
       if (pendingQueueCount() >= LIMITS.pendingSessionItems) {
         publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null);
-        const receipt = checked("TurnReceipt", { operationId: operation.operationId, messageId: operation.operationId, sessionId: record.sessionId,
-          sessionVersion: record.version, queueItemId: null, status: "rejected", runId: null, turnId: null, turnOrdinal: null });
-        remember(operation, receipt); emit({ kind: "session-state", session: structuredClone(record) }); return receipt;
+        const receipt = refuse(operation, "busy"); emit({ kind: "session-state", session: structuredClone(record) }); return receipt;
       }
       const item = addQueue(operation, "message", request.text, null); record.version++;
       const receipt = checked("TurnReceipt", { operationId: operation.operationId, messageId: operation.operationId, sessionId: record.sessionId, sessionVersion: record.version,
@@ -1002,12 +1229,11 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (operation.kind === "message") {
       const request = checked("StartTurnRequest", operation.request);
       if (request.sessionId !== record.sessionId || request.expectedConfigVersion !== record.config.configVersion || request.expectedHistoryVersion !== record.historyVersion
-        || request.expectedWorkspaceBaseline !== record.workspaceBaseline) return remember(operation, opReceipt(operation, "rejected", "stale-version"));
+        || request.expectedWorkspaceBaseline !== record.workspaceBaseline) return refuse(operation, "stale-version");
       if (active !== undefined) {
         if (pendingQueueCount() >= LIMITS.pendingSessionItems) {
           publishMessage("system-receipt", "Queue limit reached: 100 pending items.", null, null);
-          return remember(operation, checked("TurnReceipt", { operationId: operation.operationId, messageId: request.messageId, sessionId: record.sessionId,
-            sessionVersion: record.version, queueItemId: null, status: "rejected", runId: null, turnId: null, turnOrdinal: null }));
+          return refuse(operation, "busy");
         }
         const item = addQueue(operation, "message", request.text, null);
         record.version++;
@@ -1017,7 +1243,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       }
       // Still-queued work goes first (FIFO). A suspended item is not authorization (protocol: new admitted work follows FIFO among still-authorized
       // items), so it holds back no new turn Hub admitted, exactly as Hub's own admission treats it; only its explicit reauthorization runs it.
-      if (queueItems.some((item) => item.state === "queued")) return remember(operation, opReceipt(operation, "rejected", "busy"));
+      if (queueItems.some((item) => item.state === "queued")) return refuse(operation, "busy");
       return start(operation, request.text, request, undefined, releaseMutation);
     }
     if (operation.kind === "config") return applyConfig(operation);
@@ -1025,36 +1251,21 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const request = checked("CommandConfirmation", operation.request);
       const execution = pendingExecutions.get(request.confirmationId);
       const plan = pendingPlans.get(request.confirmationId);
-      const pending = pendingConfigurations.get(request.confirmationId) ?? execution ?? plan;
-      if (pending === undefined || pending.confirmation.operationDigest !== request.operationDigest
-        || pending.confirmation.policyDigest !== request.policyDigest || pending.confirmation.policyDigest !== record.config.policyDigest
-        || pending.confirmation.actorId !== operation.actorId || pending.confirmation.expectedConfigVersion !== record.config.configVersion
-        || canonicalDigest(pending.confirmation.controller) !== canonicalDigest(request.controller) || Date.parse(pending.confirmation.expiresAt) <= now()) {
-        return remember(operation, opReceipt(operation, "rejected", "policy-changed"));
+      const pending = cardOf(request.confirmationId);
+      if (pending === undefined || !answersCard(pending.confirmation, operation) || pending.confirmation.policyDigest !== record.config.policyDigest
+        || pending.confirmation.expectedConfigVersion !== record.config.configVersion || Date.parse(pending.confirmation.expiresAt) <= now()) {
+        // Its deadline passed before the answer arrived: the card's own work ends now, not when the deadline's timer gets its turn.
+        if (pending !== undefined && cardTimers.has(request.confirmationId) && Date.parse(pending.confirmation.expiresAt) <= now() && answeredCard(operation) === undefined) endCardFirst(request.confirmationId, "expired");
+        return refuse(operation, "policy-changed");
       }
-      if (request.decision === "deny") {
-        pendingPlans.delete(request.confirmationId); pendingConfigurations.delete(request.confirmationId); pendingExecutions.delete(request.confirmationId);
-        const original = pending.operation; const commandName = original.kind === "command" ? original.request.commandName : configCommandNames.get(original.operationId);
-        let rejected: SessionHostReceipt;
-        if (commandName !== undefined) {
-          const outcome = checked("CommandOutcome", { operationId: original.operationId, sessionId: record.sessionId, commandName, status: "rejected", sessionVersion: record.version,
-            result: null, confirmationId: null, errorCode: "forbidden", confirmation: null, runId: original.kind === "command" ? original.runId ?? null : null, turnId: original.kind === "command" ? original.turnId ?? null : null });
-          rejected = remember(original, outcome); emit({ kind: "command-outcome", outcome });
-        } else {
-          const receipt = checked("ConfigReceipt", { receiptId: randomUUID(), operationId: original.operationId, sessionId: record.sessionId, sessionVersion: record.version,
-            status: "rejected", configVersion: null, effectiveFromTurnOrdinal: null, reason: "confirmation-required", confirmation: null });
-          rejected = remember(original, receipt); emit({ kind: "config-receipt", receipt });
-        }
-        emit({ kind: "session-state", session: structuredClone(record) }); return remember(operation, rejected);
-      }
-      if (plan !== undefined) { pendingPlans.delete(request.confirmationId); return remember(operation, applyPlan(plan.operation, plan.enabled, true)); }
-      pendingConfigurations.delete(request.confirmationId);
-      pendingExecutions.delete(request.confirmationId);
-      if (execution !== undefined) { confirmedExecutionDigests.set(execution.operation.operationId, execution.operation.payloadDigest); return remember(operation, await admitCommand(execution.operation)); }
-      confirmedConfigurations.add(pending.operation.operationId);
-      if (pending.operation.kind !== "config") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+      if (request.decision === "deny") return remember(operation, endCardFirst(request.confirmationId, "denied"));
+      if (plan !== undefined) { dropCard(request.confirmationId); return remember(operation, applyPlan(plan.operation, plan.enabled, true)); }
+      if (execution !== undefined) { dropCard(request.confirmationId); confirmedExecutionDigests.set(execution.operation.operationId, execution.operation.payloadDigest); return remember(operation, await admitCommand(execution.operation)); }
+      if (pending.operation.kind !== "config") return refuse(operation, "forbidden");
       const queuedItem = queueItems.find((item) => item.operationId === pending.operation.operationId && item.state === "queued");
-      if (queuedItem !== undefined && (active !== undefined || queueItems.filter((item) => item.state === "queued" || item.state === "suspended").sort((a, b) => a.position - b.position)[0] !== queuedItem)) return remember(operation, opReceipt(operation, "rejected", "busy"));
+      if (queuedItem !== undefined && (active !== undefined || queueItems.filter((item) => item.state === "queued" || item.state === "suspended").sort((a, b) => a.position - b.position)[0] !== queuedItem)) return refuse(operation, "busy");
+      // The card goes only with an answer that is carried out: a refused one leaves it to its deadline, which ends the queue item.
+      dropCard(request.confirmationId); confirmedConfigurations.add(pending.operation.operationId);
       const receipt = await applyConfig(pending.operation, queuedItem !== undefined);
       return remember(operation, receipt);
     }
@@ -1062,23 +1273,32 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const request = operation.request;
       const item = queueItems.find((entry) => entry.queueItemId === request.queueItemId);
       if (item === undefined || !["queued", "suspended"].includes(item.state) || request.expectedQueueVersion !== record.queueVersion
-        || request.expectedItemVersion !== item.version) return remember(operation, opReceipt(operation, "rejected", "stale-version"));
+        || request.expectedItemVersion !== item.version) return refuse(operation, "stale-version");
       if (operation.kind === "edit-queue") {
         checked("QueueEdit", request);
-        if (item.kind !== "message" || item.state !== "queued") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+        if (item.kind !== "message" || item.state !== "queued") return refuse(operation, "forbidden", item.kind !== "message" ? "invalid-arguments" : "stale-version");
         item.text = operation.request.text; item.version++;
       } else if (operation.kind === "remove-queue") {
-        checked("QueueRemove", request); if (item.state !== "queued") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
-        item.state = "removed"; item.version++; queuedOperations.delete(item.operationId);
+        checked("QueueRemove", request);
+        // Review r6 root F, r7: a suspended configuration change goes too, misfiled or not: one that cannot be reauthorized would fence the
+        // queue for good.
+        if (!queueItemRemovable(item)) return refuse(operation, "forbidden", "stale-version");
+        // An item waiting on its card takes the card with it, and the run a workspace command reserved.
+        const card = [...pendingConfigurations.values(), ...pendingExecutions.values()].find((entry) => entry.operation.operationId === item.operationId);
+        if (card !== undefined) endCardFirst(card.confirmation.confirmationId, "withdrawn");
+        item.state = "removed"; item.version++; forgetQueued(item);
       } else {
         checked("QueueReauthorize", request);
         if (item.state !== "suspended" || operation.request.originalOperationId !== item.operationId || operation.operationId === item.operationId
-          || operation.request.expectedConfigVersion !== record.config.configVersion) return remember(operation, opReceipt(operation, "rejected", "stale-version"));
+          || operation.request.expectedConfigVersion !== record.config.configVersion) return refuse(operation, "stale-version");
         const replacement = checked("QueueItem", { ...item, queueItemId: randomUUID(), version: 1, operationId: operation.operationId, state: "queued",
           expectedConfigVersion: record.config.configVersion, replacesOperationId: item.operationId });
         if (item.kind === "config") {
           const original = queuedConfigurations.get(item.queueItemId);
           if (original === undefined) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
+          // The replacement runs under the new operation id: it is still the command it was (a queued `reasoning` still chooses).
+          const commandName = configCommandNameOf(item.operationId);
+          if (commandName !== undefined) reauthorizedCommandNames.set(operation.operationId, commandName);
           queuedConfigurations.set(replacement.queueItemId, checked("ConfigChange", { ...original, expectedSessionVersion: record.version + 1,
             controller: operation.request.controller, expectedConfigVersion: record.config.configVersion, busyPolicy: "queue-at-idle" }));
         } else if (item.kind === "message" && item.text !== null) {
@@ -1089,7 +1309,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
           if (original === undefined) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
           queuedCommands.set(replacement.queueItemId, checked("CommandInvoke", { ...original, expectedSessionVersion: record.version + 1,
             controller: operation.request.controller, expectedConfigVersion: record.config.configVersion }));
-        } else return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+        } else return refuse(operation, "forbidden", "invalid-arguments");
         item.state = "removed"; item.version++; queueItems.push(replacement); queuedOperations.delete(item.operationId); queuedOperations.set(operation.operationId, operation);
         record.queueVersion++; record.version++;
         // Both sides of the replacement are durable before either projection event is emitted.
@@ -1107,6 +1327,10 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     if (operation.kind === "command") {
       const request = checked("CommandInvoke", operation.request);
       const entry = catalogue().entries.find((item) => item.commandName === request.commandName);
+      // Review r4 RR-201: a command waits for the idle boundary only when its catalogue entry says it may (`queue-at-idle`,
+      // today only `goal` and contributed workspace commands). Any other entry is refused here, busy or idle, so no client can
+      // queue a `reasoning`, `model` or routing command as a config item. The Hub's invoke route applies the same rule.
+      if (entry !== undefined && !entryAdmitsBusyPolicy(entry, request.busyPolicy)) return refuse(operation, "busy");
       const lifecycleInput: SessionLifecycleInput = { operationId: operation.operationId, payloadDigest: operation.payloadDigest, actorId: operation.actorId, command: request,
         source: structuredClone(record), readonlyRestriction: restriction(),
         resumeSource: async () => {
@@ -1147,7 +1371,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         }, sourceNativeSessionId: handle.summary.id, sourceCwd: options.cwd, ...(options.dataDir === undefined ? {} : { sourceDataDir: options.dataDir }) };
       if (lifecycleMutationCommands.has(request.commandName) && entry?.availability === "available" && request.catalogueDigest === catalogue().catalogueDigest
         && request.expectedConfigVersion === record.config.configVersion && canonicalDigest(request) === operation.payloadDigest && validateArguments(entry.inputSchema, request.arguments).ok) {
-        if (active !== undefined || options.lifecycle === undefined) return remember(operation, opReceipt(operation, "rejected", "busy"));
+        if (active !== undefined || options.lifecycle === undefined) return refuse(operation, "busy");
         if (!opened.lease.released) syncHistory();
         const applied = await options.lifecycle.apply(lifecycleInput);
         if (!applied.ok) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
@@ -1172,20 +1396,20 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
           routing: proposedConfig?.routing ?? record.config.routing, busyPolicy: request.busyPolicy === "queue-at-idle" ? "queue-at-idle" : "reject" } });
         const outcome = sendable({ operationId: operation.operationId, sessionId: record.sessionId, commandName: request.commandName,
           status: configReceipt.status, sessionVersion: record.version, result: configReceipt.status === "applied" ? sessionConfigCommandResult(request.commandName, record.config, routing.availability().candidates, record.nextTurnOrdinal) : null, confirmationId: configReceipt.confirmation?.confirmationId ?? null,
-          errorCode: configReceipt.status === "rejected" ? "forbidden" : null, confirmation: configReceipt.confirmation, runId: null, turnId: null });
+          errorCode: loweredCommandErrorCode(configReceipt), confirmation: configReceipt.confirmation, runId: null, turnId: null });
         return outcome;
       }
       if (entry?.mutationClass === "workspace" && entry.availability === "available" && request.catalogueDigest === catalogue().catalogueDigest
         && request.expectedConfigVersion === record.config.configVersion && validateArguments(entry.inputSchema, request.arguments).ok) {
         if (active !== undefined || pendingQueueCount() > 0 || operation.runId === undefined || operation.turnId === undefined) {
-          if (request.busyPolicy !== "queue-at-idle" || entry.busyPolicy !== "queue-at-idle" || pendingQueueCount() >= LIMITS.pendingSessionItems) return remember(operation, opReceipt(operation, "rejected", "busy"));
+          // The entry's leave to wait was decided with every command above (entryAdmitsBusyPolicy); here only the request asks.
+          if (request.busyPolicy !== "queue-at-idle" || pendingQueueCount() >= LIMITS.pendingSessionItems) return refuse(operation, "busy");
           const item = addQueue(operation, "command", null, request.commandName); record.version++;
           const outcome = checked("CommandOutcome", { operationId: operation.operationId, sessionId: record.sessionId, commandName: request.commandName, status: "queued", sessionVersion: record.version,
             result: null, confirmationId: null, errorCode: null, confirmation: null, runId: null, turnId: null });
           remember(operation, outcome); emit({ kind: "queue-changed", queueVersion: record.queueVersion, item }); emit({ kind: "command-outcome", outcome }); emit({ kind: "session-state", session: structuredClone(record) }); return outcome;
         }
         if (entry.confirmation === "human") {
-          if (active !== undefined) return remember(operation, opReceipt(operation, "rejected", "busy"));
           return executionConfirmation(operation);
         }
         return admitCommand(operation);
@@ -1212,41 +1436,49 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       return outcome;
     }
     if (operation.kind === "cancel") {
-      if (active === undefined) return remember(operation, opReceipt(operation, "rejected", "busy"));
+      if (active === undefined) return refuse(operation, "busy");
       const stop = await stopCurrentTurn();
       return remember(operation, opReceipt(operation, stop === "stopped" ? "applied" : "recovery-required", stop === "stopped" ? "none" : "recovery-required"));
     }
-    return remember(operation, opReceipt(operation, "rejected", "busy"));
+    return refuse(operation, "busy");
   };
   const admitQueued = async (operationId: string, payloadDigest: string, authority: QueuedAdmissionAuthority, releaseMutation: () => void = () => {}): Promise<SessionHostReceipt> => {
     const prior = receipts.get(operationId);
     const item = queueItems.find((entry) => entry.operationId === operationId);
     const original = item?.kind === "config" ? queuedConfigurations.get(item.queueItemId) : item?.kind === "message" ? queuedMessages.get(item.queueItemId) : item?.kind === "command" ? queuedCommands.get(item.queueItemId) : undefined;
-    const rejected = (): Control["SessionOperationReceipt"] => checked("SessionOperationReceipt", { receiptId: randomUUID(), operationId, sessionId: record.sessionId,
-      kind: "reauthorize-queue", status: "rejected", observedSessionVersion: record.version, session: structuredClone(record), reason: "forbidden" });
-    if (prior === undefined || prior.digest !== payloadDigest || original === undefined || item === undefined) return rejected();
+    // A refused attempt, not a refused operation: nothing was started and the item is as it was. It is never remembered under the operation,
+    // and its code tells Hub whether to deliver the item again (queue-retry.ts).
+    const rejected = (code: RefusalCode): Control["SessionOperationReceipt"] => refusedBeforeEffect(checked("SessionOperationReceipt", { receiptId: randomUUID(), operationId, sessionId: record.sessionId,
+      kind: "reauthorize-queue", status: "rejected", observedSessionVersion: record.version, session: structuredClone(record), reason: "forbidden" }), code);
+    if (prior === undefined || prior.digest !== payloadDigest || item === undefined) return rejected("payload-conflict");
     const replacementAwaitingAdmission = item.state === "queued" && "kind" in prior.receipt && prior.receipt.kind === "reauthorize-queue" && prior.receipt.status === "applied";
-    if (prior.receipt.status !== "queued" && !replacementAwaitingAdmission) return structuredClone(prior.receipt);
-    if (item.state !== "queued" || pendingClose !== undefined || active !== undefined || selecting !== undefined || queueItems.filter((entry) => entry.state === "queued" || entry.state === "suspended").sort((left, right) => left.position - right.position)[0] !== item
-      || authority.expectedSessionVersion !== record.version || authority.expectedConfigVersion !== record.config.configVersion || item.expectedConfigVersion !== record.config.configVersion
-      || canonicalDigest(original.controller) !== canonicalDigest(authority.controller) || !authorized({ actorId: authority.actorId, expiresAt: authority.expiresAt,
-        request: { expectedSessionVersion: authority.expectedSessionVersion, controller: authority.controller } })
-      || options.authorizeQueued === undefined || !(await options.authorizeQueued(operationId, payloadDigest, authority)) || record.version !== authority.expectedSessionVersion) return rejected();
+    if (prior.receipt.status !== "queued" && !replacementAwaitingAdmission) return replayed(operationId);
+    if (original === undefined || item.state !== "queued") return rejected("stale-version");
+    if (pendingClose !== undefined || active !== undefined || selecting !== undefined || queueItems.filter((entry) => entry.state === "queued" || entry.state === "suspended").sort((left, right) => left.position - right.position)[0] !== item) return rejected("session-busy");
+    const holder = { actorId: authority.actorId, expiresAt: authority.expiresAt, request: { expectedSessionVersion: authority.expectedSessionVersion, controller: authority.controller } };
+    if (canonicalDigest(original.controller) !== canonicalDigest(authority.controller)) return rejected("controller-conflict");
+    if (!authorized(holder)) return rejected(authorityRefusal(holder));
+    if (authority.expectedConfigVersion !== record.config.configVersion || item.expectedConfigVersion !== record.config.configVersion) return rejected("stale-version");
+    if (options.authorizeQueued === undefined || !(await options.authorizeQueued(operationId, payloadDigest, authority))) return rejected("scope-denied");
+    if (record.version !== authority.expectedSessionVersion) return rejected("stale-version");
     let receipt: SessionHostReceipt;
     if (item.kind === "config") {
       const config = queuedConfigurations.get(item.queueItemId);
-      if (config === undefined) return rejected();
+      if (config === undefined) return rejected("stale-version");
       receipt = await applyConfig({ kind: "config", operationId, payloadDigest, actorId: authority.actorId, request: config }, true);
     } else if (item.kind === "command") {
       const command = queuedCommands.get(item.queueItemId); const entry = catalogue().entries.find((entry) => entry.commandName === command?.commandName);
-      if (command === undefined || authority.runId === undefined || authority.turnId === undefined || authority.association === undefined || entry?.availability !== "available"
-        || entry.busyPolicy !== "queue-at-idle" || command.catalogueDigest !== catalogue().catalogueDigest || !validateArguments(entry.inputSchema, command.arguments).ok) return rejected();
+      if (command === undefined || authority.runId === undefined || authority.turnId === undefined || authority.association === undefined) return rejected("invalid-arguments");
       const operation: Extract<SessionHostOperation, { kind: "command" }> = { kind: "command", operationId, payloadDigest, actorId: authority.actorId, request: command,
         runId: authority.runId, turnId: authority.turnId, association: authority.association };
+      // A queued command is waiting for the idle boundary, whatever it was sent with: its entry must still let it wait. A catalogue that no
+      // longer offers the command as it was queued never offers it again to this item, so the item ends with the refusal.
+      if (entry?.availability !== "available" || !entryAdmitsBusyPolicy(entry, "queue-at-idle") || command.catalogueDigest !== catalogue().catalogueDigest
+        || !validateArguments(entry.inputSchema, command.arguments).ok) return refuseStart(operation, "policy-changed", "stale-catalogue", "stale-catalogue");
       receipt = entry.confirmation === "human" ? executionConfirmation(operation) : await admitCommand(operation);
     } else {
       const message = queuedMessages.get(item.queueItemId);
-      if (message === undefined || item.text === null || authority.runId === undefined || authority.turnId === undefined) return rejected();
+      if (message === undefined || item.text === null || authority.runId === undefined || authority.turnId === undefined) return rejected("invalid-arguments");
       receipt = await start({ kind: "message", operationId, payloadDigest, actorId: authority.actorId, runId: authority.runId, turnId: authority.turnId,
         request: { sessionId: record.sessionId, expectedSessionVersion: record.version, controller: authority.controller, expectedConfigVersion: record.config.configVersion,
           expectedHistoryVersion: record.historyVersion, expectedWorkspaceBaseline: record.workspaceBaseline, association: message.association, messageId: operationId, text: item.text } },
@@ -1320,7 +1552,15 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     catalogue: async () => catalogue(), routingAvailability: async () => routing.availability(),
     async queue(query) { const result = page(queueItems, query); return { items: structuredClone(result.values), queueVersion: record.queueVersion, cursor: result.cursor, hasMore: result.hasMore }; },
     apply(operation) { const result = serialized(async (releaseMutation) => {
-      const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor; const receipt = await apply(operation, releaseMutation);
+      const prior = receipts.has(operation.operationId) || selecting?.operationId === operation.operationId; const cursor = record.sessionEventCursor;
+      let receipt: SessionHostReceipt;
+      try { receipt = await apply(operation, releaseMutation); }
+      catch (failure) {
+        if (!(failure instanceof CardNotEnded)) throw failure;
+        // Kept in memory only, and no event: neither could be written now. The next write saves it.
+        receipts.set(operation.operationId, { digest: operation.payloadDigest, receipt: opReceipt(operation, "rejected", "busy"), refusal: "session-busy" });
+        return replayed(operation.operationId);
+      }
       if (!prior) {
         const recent = eventLog.filter((event) => event.sessionEventSeq > cursor);
         let projected = false;
@@ -1353,11 +1593,12 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         const servicesClosed = stopped.status === "stopped" && settled && await closeSessionServices();
         if (!servicesClosed || disposed || active !== undefined || opened.lease.checkLost()) { record.state = "recovery-required"; state(); fenceLease(); return refused("recovery-required"); }
         syncHistory(); await options.runtime.preserveSession(); releaseSessionLease(opened.lease);
+        // Before the closed state: Hub refuses it while a run a card reserved is unresolved.
+        withdrawCards();
         // The closed snapshot keeps the lapsed lease unchanged; the release follows as the very next event, with no human operation or run.
         record.state = "closed"; state(); const closed = structuredClone(record);
         const receipt = checked("ControllerReceipt", { receiptId: randomUUID(), sessionVersion: record.version + 1, lease: { ...controller, version: controller.version + 1, state: "released" } });
         record.controller = structuredClone(receipt.lease); record.version = receipt.sessionVersion;
-        pendingConfigurations.clear(); pendingExecutions.clear(); pendingPlans.clear();
         emit({ kind: "controller-changed", receipt });
         return { ok: true as const, value: { stopped: true as const, session: closed, controller: structuredClone(receipt) } };
       } catch {
@@ -1394,8 +1635,8 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       const suspended = generationChanged ? queueItems.filter((item) => item.state === "queued") : [];
       if (suspended.length > 0) { record.queueVersion++; for (const item of suspended) { item.state = "suspended"; item.version++; } }
       controllerClaims.set(authority.commandId, { commandDigest: authority.commandDigest, receipt: parsed.value });
-      if (generationChanged) { pendingConfigurations.clear(); pendingExecutions.clear(); pendingPlans.clear(); }
       emit({ kind: "controller-changed", receipt: parsed.value });
+      if (generationChanged) withdrawCards();
       for (const item of suspended) emit({ kind: "queue-changed", queueVersion: record.queueVersion, item });
       emit({ kind: "session-state", session: structuredClone(record) });
       for (const resume of [...reconnectWaiters]) resume();
@@ -1437,6 +1678,6 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
       if (!confirmed) { lostResumable = false; if (record.state !== "recovery-required") { record.state = "recovery-required"; state(); } fenceLease(); }
       if (!opened.lease.checkLost() && !opened.lease.released) { syncHistory(); await options.runtime.preserveSession(); }
       else options.runtime.detachSession();
-      disposed = true; unwatchLease(); if (confirmed) releaseSessionLease(opened.lease); listeners.clear(); approvalListeners.clear(); approvalOutcomeListeners.clear(); },
+      disposed = true; for (const timer of cardTimers.values()) clearTimeout(timer); unwatchLease(); if (confirmed) releaseSessionLease(opened.lease); listeners.clear(); approvalListeners.clear(); approvalOutcomeListeners.clear(); },
   };
 }

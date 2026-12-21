@@ -6,6 +6,8 @@
 // OpenAI-compatible, Google, or any other) is imported here. A provider adapter
 // maps its wire protocol onto these neutral shapes; unknown provider fields are
 // preserved (namespaced/redacted) in `unknownExtensions` rather than discarded.
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
+import type { ReasoningEffortSupport } from "../routing/reasoning-effort-support";
 
 /**
  * The 8 documented normalized event kinds (`provider-protocol.md` -> "Normalized
@@ -520,4 +522,12 @@ export interface ProviderPort {
    * `opts.attemptId`; `opts.signal` cancels the in-flight request.
    */
   stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent>;
+  /**
+   * What a request for `modelId` whose `options.reasoning` is `requested` puts on the
+   * wire as its reasoning effort (flow 550), decided by the same code `stream` builds
+   * the request with, so `/reasoning` reports what is sent instead of a second guess.
+   * Absent on a provider that cannot say (a test double, the offline stand-in): a
+   * host then reports nothing.
+   */
+  reasoningEffortSent?(modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport;
 }

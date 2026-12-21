@@ -51,10 +51,13 @@ export function Panel({
 export function Field({
   label,
   hint,
+  live = false,
   children,
 }: {
   label: ReactNode;
   hint?: ReactNode;
+  /** Announce hint changes politely (WCAG 4.1.3), for a hint that reports a status the operator asked for. */
+  live?: boolean;
   children: ReactNode;
 }) {
   const generatedId = useId();
@@ -78,7 +81,7 @@ export function Field({
         ? cloneElement(control, { id, "aria-describedby": description })
         : children}
       {hint && (
-        <p id={hintId} className="text-xs leading-relaxed text-slate-500">
+        <p id={hintId} aria-live={live ? "polite" : undefined} className="text-xs leading-relaxed text-slate-500">
           {hint}
         </p>
       )}

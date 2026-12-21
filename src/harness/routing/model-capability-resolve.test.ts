@@ -264,6 +264,14 @@ describe("gateway models", () => {
     "reasoning.wire",
     "reasoning.replay",
   ];
+  // The shipped OpenRouter row gives every gateway model the Chat Completions effort wire (flow 550); the
+  // other reasoning fields come from the vendor family only.
+  const GATEWAY_WIRE = { value: { kind: "field", path: "reasoning.effort" }, source: "curated", pattern: "openrouter/*" } as const;
+  const FAMILY_REASONING = REASONING.filter((dotted) => dotted !== "reasoning.wire");
+  function expectNoFamilyReasoning(profile: ModelCapabilityProfile, modelId?: string): void {
+    for (const dotted of [...FAMILY_REASONING, "quirks"] as const) expect({ modelId, dotted, field: fieldAt(profile, dotted) }).toEqual({ modelId, dotted, field: UNKNOWN });
+    expect(profile.reasoning.wire).toEqual(GATEWAY_WIRE);
+  }
 
   function expectGatewayOwnedFieldsUnknown(profile: ModelCapabilityProfile): void {
     for (const dotted of NOT_INHERITED) expect({ dotted, field: fieldAt(profile, dotted) }).toEqual({ dotted, field: UNKNOWN });
@@ -318,7 +326,7 @@ describe("gateway models", () => {
   test("a vendor's models outside its family inherit nothing", () => {
     for (const modelId of ["google/gemma-3-27b-it", "openai/gpt-oss-120b", "openai/gpt-4o", "openai/gpt-4o-mini"]) {
       const profile = openrouter(modelId);
-      for (const dotted of [...REASONING, "quirks"] as const) expect({ modelId, dotted, field: fieldAt(profile, dotted) }).toEqual({ modelId, dotted, field: UNKNOWN });
+      expectNoFamilyReasoning(profile, modelId);
     }
   });
 
@@ -330,22 +338,16 @@ describe("gateway models", () => {
 
   test("with the shipped rows x-ai has no reasoning fact to inherit", () => {
     const profile = openrouter("x-ai/grok-4.7");
-    for (const dotted of REASONING) expect(fieldAt(profile, dotted)).toEqual(UNKNOWN);
+    expectNoFamilyReasoning(profile);
     expect(profile.api).toEqual({ value: "chat-completions", source: "curated", pattern: "openrouter/*" });
     expectGatewayOwnedFieldsUnknown(profile);
   });
 
   test("a dotted anthropic id gets the budget family", () => {
     const profile = openrouter("anthropic/claude-sonnet-4.5");
-    expect(profile.reasoning.wire).toEqual({
-      value: {
-        kind: "budget",
-        path: "thinking.budget_tokens",
-        tokens: { low: 2048, medium: 4096, high: 8192, xhigh: 16000, max: 16000 },
-      },
-      source: "curated",
-      pattern: "anthropic/*",
-    });
+    // The gateway's own wire wins over the family's budget wire; the family still supplies the levels.
+    expect(profile.reasoning.wire).toEqual(GATEWAY_WIRE);
+    expect(profile.reasoning.levels).toEqual({ value: ["low", "medium", "high", "xhigh", "max"], source: "curated", pattern: "anthropic/*" });
     expect(profile.reasoning.replay).toEqual({ value: "encrypted-item", source: "curated", pattern: "anthropic/*" });
     expect(profile.api).toEqual({ value: "chat-completions", source: "curated", pattern: "openrouter/*" });
     expect(profile.context.compactAt).toEqual({ value: 0.85, source: "curated", pattern: "*/*" });
@@ -385,8 +387,7 @@ describe("gateway models", () => {
 
   test("an unknown vendor inherits nothing", () => {
     for (const modelId of ["mystery/claude-sonnet-4.5", "constructor/claude-sonnet-4.5", "claude-sonnet-4.5", "/claude-sonnet-4.5"]) {
-      const profile = openrouter(modelId);
-      for (const dotted of [...REASONING, "quirks"] as const) expect(fieldAt(profile, dotted)).toEqual(UNKNOWN);
+      expectNoFamilyReasoning(openrouter(modelId), modelId);
     }
   });
 });

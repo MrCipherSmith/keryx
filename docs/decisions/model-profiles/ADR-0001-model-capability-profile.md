@@ -210,6 +210,28 @@ which the tests pin.
 P0 and P1 are independent. P2 to P4 depend on P1. P6 depends on P5's
 measurement and may be dropped.
 
+## Rollout status
+
+| Flow | Status |
+|---|---|
+| P0 | Merged: [#1656](https://github.com/MrCipherSmith/keryx/pull/1656) (`edc699665`) |
+| P1 | Merged: [#1653](https://github.com/MrCipherSmith/keryx/pull/1653) (`d15ca33d3`) |
+| P2 | Merged: [#1660](https://github.com/MrCipherSmith/keryx/pull/1660) (`95cc005d6`) |
+| P2b (OpenAI model facts) | Merged: [#1661](https://github.com/MrCipherSmith/keryx/pull/1661) (`444f39543`) |
+| P3 | Flow 550: [#1685](https://github.com/MrCipherSmith/keryx/pull/1685) |
+| P4 | Not started |
+| P5 | Merged: [#1662](https://github.com/MrCipherSmith/keryx/pull/1662) (`792e97a96`) |
+| P6 | Not started |
+
+The sources behind the provider wire facts are in
+[provider-capability-sources-2026-12-19.md](provider-capability-sources-2026-12-19.md).
+
+P3 scope as built:
+
+- Native adapters keep their own clamps; moving them to the profile is part of P4.
+- grok has no Chat Completions effort wire until P6, because xAI documents effort on the Responses API only.
+- No model has a curated `reasoning.defaultEffort`; a default comes only from the operator.
+
 ## Owner decisions (2026-12-19)
 
 1. **Effort default.** A model's own default effort wins. The global setting
