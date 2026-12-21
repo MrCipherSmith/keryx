@@ -611,10 +611,6 @@ button { font: inherit; }
 .usage-meter > span { display: block; height: 100%; background: var(--fg-subtle); }
 
 /* ---------------- approvals ---------------- */
-.overlay.permission-overlay { z-index: 75; animation: none; }
-.permission-overlay .dialog { max-height: calc(100dvh - 2 * var(--sp-5)); animation: none; }
-.permission-overlay .dialog-body { min-height: 0; overscroll-behavior: contain; }
-.permission-overlay .dialog-head, .permission-overlay .dialog-foot { flex: none; }
 .approval-tool { display: flex; align-items: center; gap: var(--sp-2); margin-bottom: var(--sp-3); min-width: 0; }
 .approval-title { font-weight: 600; overflow-wrap: anywhere; }
 .approval-what { display: grid; gap: 4px; margin-bottom: var(--sp-3); }
@@ -865,3 +861,12 @@ button { font: inherit; }
 .side-questions summary { cursor: pointer; }
 .side-question { padding: var(--sp-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .side-question-head { justify-content: space-between; }
+
+/* A permission request docked like a question; its border carries the tone the dialog head used to. */
+.permission-card { border-color: var(--warn); outline: none; }
+.permission-card.tone-danger { border-color: var(--danger); }
+.permission-card:focus-visible { box-shadow: 0 0 0 2px var(--focus); }
+.permission-card-head { min-width: 0; }
+.permission-card-title { margin: 0; font-size: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.permission-card-body { margin-top: var(--sp-2); max-height: min(45vh, 28rem); overflow: auto; overscroll-behavior: contain; }
+.permission-card-foot { margin-top: var(--sp-2); }

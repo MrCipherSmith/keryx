@@ -55,7 +55,7 @@ function pretty(v: unknown): string {
 
 /**
  * Common prefix/suffix trimmed, with two lines of context: a readable change without a diff library.
- * The approval dialog passes `bodyRef` to measure the scroll box, `expanded` to lift its height cap,
+ * The approval card passes `bodyRef` to measure the scroll box, `expanded` to lift its height cap,
  * and `faithful` to escape the path and every line like a call's input and keep them left to right;
  * the read-only transcript shows the text as it is.
  */
