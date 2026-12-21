@@ -309,3 +309,55 @@ test('AC5 a Hub that does not answer costs the inspection its list of held comma
  const connection=inner(m).connection as unknown as {request(path:string):Promise<unknown>},request=connection.request.bind(connection);connection.request=path=>path.endsWith('/hold')?new Promise(()=>{}):request(path);
  expect(await listed()).toMatchObject({sessions:[{}],unresolved:[],truncated:true});
 });
+
+const hubEpoch=(m:Machine)=>h.hubState(db=>(JSON.parse(db.query<{body:string},[string]>('SELECT body FROM remote_machine WHERE id=?').get(m.state.machine.machineId)!.body) as {epoch:number}).epoch);
+test('a refused start whose run ended by its own events, only its receipt lost: Hub still asks, and the session works on',async()=>{
+ const {m,s,lease}=await start();const host=hostOf(m,s),apply=host.apply.bind(host);let first=true;
+ host.apply=async operation=>{if(operation.kind!=='message'||!first)return apply(operation);first=false;return apply({...operation,request:{...operation.request,expectedSessionVersion:99}});};
+ const {id}=await loses(m,s,lease,'start-turn','receipt');expect(await wait(runStates,v=>v[0]!=='dispatching')).not.toContain('unknown');expect(await held(s)).toBe(true);
+ await expire(m,id);expect((await command(id)).status).toBe('unknown');expect(await held(s)).toBe(true);
+ await back(m);await free(s);expect((await command(id)).status).toMatch(/^(rejected|not-applied)$/);expect(m.provider.requests).toHaveLength(0);await runs(s,lease,'After the refused start');
+},30_000);
+
+test('a cancel whose receipt was lost after it ended the run is asked about, and nothing of the session stays open',async()=>{
+ const {m,s,lease}=await start();const open=gated(m.provider);const turn=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cancelled')));await s.waitRun(turn.runId!,v=>v.state==='running');await free(s);
+ const lost=lose(m,'cancel-run','receipt',await known());expect((await s.cancel(lease,turn.runId!)).status).toBe(200);const id=await lost;open();
+ // The run's own end reaches Hub on a connection whose answers are lost too.
+ const i=inner(m),send=i.send.bind(i);i.send=f=>{if(f.type!=='command-receipt')send(f);};await back(m);await s.waitRun(turn.runId!,v=>v.state==='cancelled');away(m);Reflect.deleteProperty(i,'send');
+ await expire(m,id);expect((await command(id)).status).toBe('expired-unconfirmed');stored(id,c=>{c.deliveredAt=new Date(0).toISOString();});await back(m);const answered=await wait(()=>command(id),v=>v.receipt!==undefined);expect(answered.status).toBe(answered.receipt!.status);expect(['applied','not-applied']).toContain(answered.status);
+},30_000);
+
+test('AC3 an allowed approval that never reached the machine reads as not applied once the machine has said so',async()=>{
+ const m=await h.machine({scripts:[callRound('patch','apply_patch',newFilePatch('never.txt','no')),okReply]});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+ const turn=await s.turn(lease,'Create a file after approval');const question=await s.approval(turn.runId!);const lost=lose(m,'answer-approval','command',await known());
+ expect((await s.answer(lease,turn.runId!,question,'allow-once')).status).toBe(200);const id=await lost;await expire(m,id);const {operationId}=await command(id);expect(await shown(s,operationId)).toMatchObject({http:409,code:'recovery-required'});
+ await back(m);await wait(()=>command(id),v=>v.status==='rejected');expect(await shown(s,operationId)).toMatchObject({http:409,code:'command-expired'});
+},30_000);
+
+test('a serve crash after a start took its capacity and before it began keeps the run open for the documented steps, and those free the capacity and the session',async()=>{
+ const m=await h.machine({scripts:[okReply],base});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+ const connection=inner(m).connection as unknown as {authorization(...args:unknown[]):Promise<unknown>};let waiting=false,refuse=()=>{};
+ connection.authorization=()=>new Promise((_resolve,reject)=>{waiting=true;refuse=()=>{reject(new MachineError('machine-offline'));};});
+ const {runId}=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Cut off before it began')));await wait(async()=>waiting,v=>v);const id=(await h.hubCommands() as unknown as Command[]).find(c=>c.envelope.kind==='start-turn')!.envelope.commandId;
+ // What the crash leaves: the ledger's `received` row, the reservation, and a daemon that is gone.
+ const ledger=h.ledgerFile(m.state),daemon=await h.sqlite(ledger,db=>db.query<Record<string,string|number>,[]>('SELECT * FROM machine_daemons').get()!),pool=`${m.state.configDir}/hub-machines/executions.sqlite`,reservation=await h.sqlite(pool,db=>db.query<{hubId:string;runId:string;daemonId:string;nonce:string},[]>('SELECT * FROM execution_pool').get()!);expect(reservation.runId).toBe(runId!);
+ away(m);refuse();await m.bridge.stop();const gone=Bun.spawn(['true']);await gone.exited;
+ const db=new Database(ledger);try{db.query("UPDATE machine_commands SET phase='received',receipt=NULL WHERE id=?").run(id);db.query('INSERT OR REPLACE INTO machine_daemons(daemonId,lockNonce,pid,pgid,startedAt) VALUES(?,?,?,?,?)').run(daemon.daemonId!,daemon.lockNonce!,gone.pid,gone.pid,'gone');}finally{db.close();}
+ const slots=new Database(pool);try{slots.query('INSERT INTO execution_pool VALUES(?,?,?,?)').run(reservation.hubId,reservation.runId,reservation.daemonId,reservation.nonce);}finally{slots.close();}
+ const {bridge}=await m.restartBridge();await online({bridge});await Bun.sleep(200);await expire({bridge},id);away({bridge});await back({bridge});await Bun.sleep(200);
+ expect(await runStates()).toEqual(['unknown']);expect(await h.poolRows(m.state)).toBe(1);expect(bridge.connected).toBe(true);
+ const owner=await h.owner(m.state,bridge);const confirmed=await owner.ask({v:1,requestId:'absent',hubId:m.state.hubId,operation:'confirm-run-absence',target:{runId:runId!}});if(!confirmed.ok||confirmed.value.kind!=='run-absence-confirmed')throw new Error(JSON.stringify(confirmed));
+ const {reconciliationId,expectedRunVersion}=confirmed.value;await success(await h.post(`/hub/v2/machines/${m.state.machine.machineId}/resolve-run`,{runId,expectedRunVersion,localReconciliationId:reconciliationId,decision:'lost',reason:'The crashed daemon is gone'}));
+ expect(await owner.ask({v:1,requestId:'release',hubId:m.state.hubId,operation:'release-resolved-run',target:{runId:runId!,reconciliationId}})).toMatchObject({ok:true,value:{capacityReleased:true}});
+ expect(await h.poolRows(m.state)).toBe(0);expect(await held(s)).toBe(false);
+},30_000);
+
+test('the refusal of a command that never arrived waits behind the events before it, so Hub accepts it on the same connection',async()=>{
+ const {m,s,lease}=await start();const open=gated(m.provider);const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);
+ const {id}=await loses(m,s,lease,'tasks.kill','command');await expire(m,id);
+ // A slow link: the event does not fit the send buffer at first, a small answer would.
+ const i=inner(m),send=i.send.bind(i);let refusals=0,full=false;i.send=f=>{if(f.type==='session-event'&&full)throw new MachineError('quota-exceeded');if(f.type==='session-command-receipt')refusals++;send(f);};
+ const inbound=i.receive.bind(i);let reached=false;i.receive=async f=>{if(f.payload.commandId===id){full=true;open();await wait(()=>hostOf(m,s).inspect(),v=>v.state==='idle');reached=true;}return inbound(f);};
+ await back(m);await wait(async()=>reached,v=>v);await Bun.sleep(300);expect(refusals).toBe(0);const epoch=await hubEpoch(m);full=false;
+ await free(s);expect(refusals).toBe(1);expect(await hubEpoch(m)).toBe(epoch);expect((await command(id)).status).toBe('rejected');
+},30_000);
