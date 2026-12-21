@@ -8,16 +8,17 @@
 // - The level in force is read only when the operator asks (`reasoning.show` takes the session's single pending slot on
 //   the Hub), and Save waits while that read holds the slot.
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
-import { beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test } from 'vitest';
 import i18n from '../src/i18n';
 import type { Control } from '../src/api/remote';
 import { sessionFixture } from './remote-fixtures';
 import {
-  advanced, availability, baseline, calls, candidate, catalogueWith, chainedSave, claimReady, client, confirms, gets, held, hub, hubEvent, idle, installHub,
-  invokes, machineApplies, machineQueues, options, outcome, pickLevel, puts, record, renderPanel, save, selector, show, whenBusy,
+  advance, advanced, availability, baseline, calls, candidate, catalogueWith, chainedSave, claimReady, client, confirms, fakeClock, gets, held, hub, hubEvent, idle,
+  installHub, invokes, machineApplies, machineQueues, options, outcome, pickLevel, puts, record, renderPanel, restoreClock, save, selector, show, whenBusy,
 } from './remote-settings-hub';
 
 beforeEach(installHub);
+afterEach(restoreClock);
 
 test('mounting the panel, claiming control and a config-version bump send no session command', async () => {
   renderPanel();
@@ -108,15 +109,15 @@ test('a denied configuration card leaves the level unsent, says so, and frees Sa
 
 test('a configuration card that expires unanswered ends the wait, names it, and frees Save and the read', async () => {
   // Review r5 (testing-practices F-001): the card's deadline passes on a faked clock.
-  vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  fakeClock();
   try {
     renderPanel();
     await claimReady();
     await chainedSave();
     expect(await screen.findByText('Change the session model')).toBeVisible();
-    await act(async () => { vi.advanceTimersByTime(59_000); });
+    await advance(59_000);
     expect(screen.getByText('Sent once the configuration change applies.')).toBeVisible();
-    await act(async () => { vi.advanceTimersByTime(2_000); });
+    await advance(2_000);
     expect(await screen.findByText('Not sent: the configuration change was not confirmed before its card expired.')).toBeVisible();
     expect(screen.queryByText('Sent once the configuration change applies.')).toBeNull();
     expect(save()).toBeEnabled();
@@ -126,7 +127,7 @@ test('a configuration card that expires unanswered ends the wait, names it, and 
     expect(screen.getByRole('button', { name: 'Show level in force' })).toBeEnabled();
     await idle();
     expect(invokes()).toEqual([]);
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('a card answer the Hub refuses (409 approval-expired) ends the wait and frees Save', async () => {
@@ -250,8 +251,7 @@ test('a touched level alone goes as the reasoning command, with no configuration
   expect(puts()).toEqual([]);
 });
 
-test('the level goes with the reasoning command\'s own busy policy, never the draft\'s "Apply at idle", and a refusal on a busy session says why', async () => {
-  hub.level = () => outcome('level-op', 'reasoning', 'rejected', null, 'forbidden');
+test('the level goes with the reasoning command\'s own busy policy, never the draft\'s "Apply at idle"', async () => {
   renderPanel({ ...record, state: 'busy' });
   await claimReady();
   fireEvent.change(screen.getByLabelText('When busy'), { target: { value: 'queue-at-idle' } });
@@ -259,9 +259,28 @@ test('the level goes with the reasoning command\'s own busy policy, never the dr
   fireEvent.click(save());
   await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
   expect(invokes('reasoning')[0]!.body).toMatchObject({ arguments: { effort: 'low' }, busyPolicy: 'reject' });
-  expect(await screen.findByText('The session did not take the level. A session running a turn refuses it; request it again once the session is idle.')).toBeVisible();
   expect(puts()).toEqual([]);
 });
+
+// Review r6 (architecture F-001): the cause is the host's errorCode of the outcome, never a guess from the session's state.
+const BUSY_REFUSAL = 'The session did not take the level. A session running a turn refuses it; request it again once the session is idle.';
+for (const [name, state, errorCode, copy] of [
+  ['busy on an idle session (a queue head is in the way)', 'idle', 'busy', BUSY_REFUSAL],
+  ['busy on a busy session', 'busy', 'busy', BUSY_REFUSAL],
+  ['forbidden on a busy session', 'busy', 'forbidden', 'The session did not take the level.'],
+  ['forbidden on an idle session', 'idle', 'forbidden', 'The session did not take the level.'],
+  ['policy-changed on a busy session', 'busy', 'policy-changed', 'The session did not take the level: its configuration or policy changed meanwhile. Use current versions, pick the level again and request it.'],
+] as const) {
+  test(`a level refused ${name} says what the host reported`, async () => {
+    hub.level = () => outcome('level-op', 'reasoning', 'rejected', null, errorCode);
+    renderPanel({ ...record, state });
+    await claimReady();
+    pickLevel('low');
+    fireEvent.click(save());
+    expect(await screen.findByText(copy)).toBeVisible();
+    if (copy !== BUSY_REFUSAL) expect(screen.queryByText(BUSY_REFUSAL)).toBeNull();
+  });
+}
 
 test('picking the stored level over a different level in force still sends it as the session\'s choice', async () => {
   renderPanel();
@@ -311,7 +330,7 @@ test('a configuration change that applies with a refused level names both outcom
   await waitFor(() => expect(confirms()).toHaveLength(1));
   await machineApplies();
   show(advanced(record, { baselineCandidateId: 'other' }));
-  expect(await screen.findByText(/The configuration change applied, the level change did not/)).toBeVisible();
+  expect(await screen.findByText('The configuration change applied, the level change did not. A session running a turn refuses it. Use current versions, pick the level again and request it once the session is idle.')).toBeVisible();
   expect(screen.getByText('Applied by the local executor')).toBeVisible();
   expect(screen.getByText('Rejected; no application confirmed')).toBeVisible();
   // The pick survives the refusal until the operator rebases the draft, and a rebase does not carry it across.
@@ -376,7 +395,7 @@ test('a draft baseline is offered only the levels its routing candidates also pu
 test('an unknown routing candidate offers nothing, as on the host, and the panel names it instead of the levels', async () => {
   renderPanel({ ...record, config: { ...record.config, routing: { ...record.config.routing, candidateIds: ['local', 'gone'] } } });
   fireEvent.click(screen.getByRole('button', { name: 'claim' }));
-  expect(await screen.findByText('The model gone cannot be used now (unlisted). Choose available models to save.')).toBeVisible();
+  expect(await screen.findByText('The model gone cannot be used now (no longer listed). Choose available models to save.')).toBeVisible();
   expect(options()).toEqual(['']);
   expect(selector()).toHaveAccessibleDescription('Levels are offered once the configuration can be saved.');
   expect(save()).toBeDisabled();

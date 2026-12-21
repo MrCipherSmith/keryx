@@ -16,19 +16,31 @@ import { historyQueryKey,latestHistoryCursor,type CommandOutcomeListener } from 
 import { useReasoningInForce,type Effort,type LevelInForce } from './reasoning-in-force';
 import { ApiError, errorMessage } from '../../api/client';
 /**
- * `onAnswered` hears the Hub accept an answer. `onRefused` hears the Hub refuse one (an HTTP error), which leaves the
- * original operation where it was. Either way the Hub does not move the original operation: only the machine's receipt does.
+ * `onSent` hears this panel's answer leave, before the request goes. `onAnswered` hears the Hub accept it, `onRefused` hears
+ * the Hub refuse it (an HTTP error), which leaves the original operation where it was. Either way the Hub does not move the
+ * original operation: only the machine's receipt does. `answered`: the card's answer was sent from this panel and not refused;
+ * the card is then not offered again and does not claim to have expired while its change can still apply.
  */
-export function Confirmation({card,record,control,kind,onAnswered,onRefused}:{card:Control['CommandConfirmationRequest'];record:Control['SessionRecord'];control:Controller;kind:'config'|'commands';onAnswered?:(decision:'allow-once'|'deny')=>void;onRefused?:(error:unknown)=>void}){const{t}=useTranslation('remote');const action=useRemoteAction();const expired=Date.parse(card.expiresAt)<=Date.now();const allowed=control.active&&control.binding?.controllerLeaseId===card.controller.controllerLeaseId&&control.binding.expectedControllerVersion===card.controller.expectedControllerVersion&&!expired&&card.expectedConfigVersion===record.config.configVersion;
- function answer(decision:'allow-once'|'deny'){if(!allowed||!control.binding||Date.parse(card.expiresAt)<=Date.now())return;action.mutate({path:sessionPath(record.projectId,record.sessionId)+'/'+kind+'/confirm',body:{expectedSessionVersion:control.advanceVersion(record.version),controller:control.binding,confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision} satisfies Control['CommandConfirmation']},{onSuccess:()=>onAnswered?.(decision),onError:error=>onRefused?.(error)});}
- return <Panel title={t('confirmation')}><p className="break-words">{card.summary}</p><p>{t('cost')}: {card.costEffect}</p><p>{t('privacy')}: {card.privacyEffect}</p><code className="block break-all text-xs">{card.operationDigest}</code><p className="text-sm">{card.expiresAt}</p>{expired&&<Notice tone="error">{t('expired')}</Notice>}<div className="flex flex-wrap gap-2"><Button disabled={!allowed||action.isPending} onClick={()=>answer('allow-once')}>{t('allowOnce')}</Button><Button variant="danger" disabled={!allowed||action.isPending} onClick={()=>answer('deny')}>{t('deny')}</Button></div><ActionFeedback action={action}/></Panel>;
+export function Confirmation({card,record,control,kind,answered=false,onSent,onAnswered,onRefused}:{card:Control['CommandConfirmationRequest'];record:Control['SessionRecord'];control:Controller;kind:'config'|'commands';answered?:boolean;onSent?:()=>void;onAnswered?:(decision:'allow-once'|'deny')=>void;onRefused?:(error:unknown)=>void}){
+ const{t}=useTranslation('remote');const action=useRemoteAction();const now=Date.now();
+ const expired=Date.parse(card.expiresAt)<=now;
+ // An accepted answer is as final as one still on its way: the card is not answered twice.
+ const recorded=answered||action.isSuccess;
+ const awaitingSession=recorded&&now<cardEndsAt(card.expiresAt,true);
+ const allowed=control.active&&control.binding?.controllerLeaseId===card.controller.controllerLeaseId&&control.binding.expectedControllerVersion===card.controller.expectedControllerVersion&&!expired&&!recorded&&card.expectedConfigVersion===record.config.configVersion;
+ function answer(decision:'allow-once'|'deny'){if(!allowed||!control.binding||Date.parse(card.expiresAt)<=Date.now())return;onSent?.();action.mutate({path:sessionPath(record.projectId,record.sessionId)+'/'+kind+'/confirm',body:{expectedSessionVersion:control.advanceVersion(record.version),controller:control.binding,confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision} satisfies Control['CommandConfirmation']},{onSuccess:()=>onAnswered?.(decision),onError:error=>onRefused?.(error)});}
+ return <Panel title={t('confirmation')}><p className="break-words">{card.summary}</p><p>{t('cost')}: {card.costEffect}</p><p>{t('privacy')}: {card.privacyEffect}</p><code className="block break-all text-xs">{card.operationDigest}</code><p className="text-sm">{card.expiresAt}</p>{awaitingSession?<Notice>{t('answerAwaiting')}</Notice>:expired&&<Notice tone="error">{t('expired')}</Notice>}<div className="flex flex-wrap gap-2"><Button disabled={!allowed||action.isPending} onClick={()=>answer('allow-once')}>{t('allowOnce')}</Button><Button variant="danger" disabled={!allowed||action.isPending} onClick={()=>answer('deny')}>{t('deny')}</Button></div><ActionFeedback action={action}/></Panel>;
 }
 type SettingsDraft = { sessionVersion: number; configVersion: number; baselineCandidateId: string; reasoningEffort: Effort | null;
   routing: Control['SessionConfig']['routing']; busyPolicy: 'reject' | 'queue-at-idle' };
 /** Why a level that waited on the configuration change was not sent. Each one ends the wait and is shown to the operator. */
 type ChainEnd = 'config-failed' | 'config-expired' | 'confirm-lapsed' | 'confirm-refused' | 'superseded' | 'suspended' | 'removed' | 'follow-failed' | 'no-control' | 'not-sent';
-/** What the panel knows about why the session did not take a level it sent. */
-type LevelCause = 'denied' | 'busy' | 'unknown';
+/**
+ * Why the session did not take a level it sent, as the host reported it: `busy` (a run or a queue head is in the way) and
+ * `policy-changed` (the configuration or the policy moved) are the host's `errorCode`s; `denied` is this operator's own Deny.
+ * Every other refusal (`forbidden`, a refusal of the request itself) gives no cause.
+ */
+type LevelCause = 'denied' | 'busy' | 'changed' | 'unknown';
 /**
  * One save is up to two operations. The configuration change carries the stored level, which the host keeps; the level
  * the operator picked travels as the `reasoning` command, the only operation that makes it the session's choice. When the
@@ -37,24 +49,30 @@ type LevelCause = 'denied' | 'busy' | 'unknown';
  * With both, the level waits until the configuration change has applied and this panel holds the record it produced (the
  * Hub admits one pending operation per session). The wait ends, with the outcome named (`ChainEnd`), on exactly these:
  * - the Hub refuses the change or the host rejects it (`config-failed`, also a queue item the host rejected);
- * - its card expires unanswered (`config-expired`), or this panel's answer was accepted and the change is still carded a
- *   grace period after the card's deadline (`confirm-lapsed`);
+ * - its card expires unanswered (`config-expired`), or this panel sent an answer (accepted, or still on its way) and the
+ *   change is still carded a grace period after the card's deadline (`confirm-lapsed`);
  * - the Hub refuses this panel's answer with a refusal that proves the card dead (`confirm-refused`, CARD_ENDING_REFUSALS);
  * - another change applied first while this one had not (`superseded`), or the session's queue shows this change
  *   suspended or removed (`suspended`, `removed`);
  * - the change can no longer be read (`follow-failed`), this panel lost control (`no-control`), or the level command could
  *   not be sent (`not-sent`).
  * A delivered change the machine never answers keeps the wait: nothing on the Hub moves it.
- * `answered` is the card this panel's answer was accepted for. `sentVersion`, `retried`: the session version the level was
- * sent under, and whether it was sent again after a transient refusal. `denied`: this panel denied the level's own card.
+ * `sentVersion`, `retried`: the session version the level was sent under, and whether it was sent again after a transient
+ * refusal. `denied`: this panel denied the level's own card.
  */
 type SaveChain = { id: number; level: Effort; afterConfig: boolean; configVersion: number; phase: 'waiting' | 'sent' | 'skipped'; end?: ChainEnd;
-  answered?: string; sentVersion?: number; retried?: boolean; denied?: boolean; cause?: LevelCause };
+  sentVersion?: number; retried?: boolean; denied?: boolean };
 const CHAIN_END_COPY: Record<ChainEnd, string> = { 'config-failed': 'levelSkipped', 'config-expired': 'levelSkippedExpired', 'confirm-lapsed': 'levelSkippedConfirmLapsed',
   'confirm-refused': 'levelSkippedConfirmRefused', superseded: 'levelSkippedSuperseded', suspended: 'levelSkippedSuspended', removed: 'levelSkippedRemoved',
   'follow-failed': 'levelSkippedFollowFailed', 'no-control': 'levelSkippedNoControl', 'not-sent': 'levelSkippedNotSent' };
 const LEVEL_FAILURE_COPY: Record<LevelCause, [levelOnly: string, afterConfig: string]> = { denied: ['levelDenied', 'levelDeniedAfterConfig'],
-  busy: ['levelRefused', 'levelFailedAfterConfig'], unknown: ['levelRefusedUnknown', 'levelFailedAfterConfigUnknown'] };
+  busy: ['levelRefused', 'levelFailedAfterConfig'], changed: ['levelRefusedChanged', 'levelFailedAfterConfigChanged'], unknown: ['levelRefusedUnknown', 'levelFailedAfterConfigUnknown'] };
+/** The cause a refused level reports: the host's own `errorCode` of the outcome, and nothing guessed from the session's state. */
+const levelCauseOf = (denied: boolean, outcome: Control['CommandOutcome'] | undefined): LevelCause =>
+  denied ? 'denied' : outcome?.errorCode === 'busy' ? 'busy' : outcome?.errorCode === 'policy-changed' ? 'changed' : 'unknown';
+/** The words for the reason a routing candidate cannot be used: the candidate's own reasons and the two the shared rule adds. */
+const FAULT_REASON_COPY: ReadonlyMap<string, string> = new Map([['not-connected', 'configFaultReasonNotConnected'], ['local-policy', 'configFaultReasonLocalPolicy'],
+  ['budget', 'configFaultReasonBudget'], ['consent-required', 'configFaultReasonConsent'], ['unlisted', 'configFaultReasonUnlisted'], ['unavailable', 'configFaultReasonUnavailable']]);
 /** The longest delay a browser timer keeps; a later deadline would fire at once. */
 const MAX_TIMER_MS = 0x7fffffff;
 /**
@@ -97,17 +115,32 @@ const endsCard = (error: unknown) => error instanceof ApiError && CARD_ENDING_RE
 const answeredBefore = (error: unknown) => error instanceof ApiError && error.code === 'payload-conflict';
 /** Refusals of the level command that clear on their own: the session's slot is taken, or its version moved. */
 const LEVEL_RETRY_REFUSALS: ReadonlySet<string> = new Set(['session-busy', 'stale-version']);
-/** Whether a card can still be answered: it exists, its deadline has not passed and the config version it is pinned to holds. */
-const cardAnswerable = (card: Control['CommandConfirmationRequest'] | null, record: Control['SessionRecord']) => card !== null
-  && Date.parse(card.expiresAt) > Date.now() && card.expectedConfigVersion === record.config.configVersion;
+/**
+ * When a card stops counting as live: its deadline, or a grace period past it once this panel sent an answer. The Hub
+ * delivers no answer after the deadline, so an answer sent in time applies, if it does, within the grace. One rule for
+ * both cards the panel follows (a configuration change's and a level change's).
+ */
+const cardEndsAt = (expiresAt: string, answered: boolean) => Date.parse(expiresAt) + (answered ? ANSWER_GRACE_MS : 0);
+/**
+ * Whether a card is still worth following. An unanswered card needs its deadline ahead and the config version it is pinned
+ * to unchanged. An answered one waits for the machine's receipt, which carries the outcome whatever moved since.
+ */
+const cardLive = (card: Control['CommandConfirmationRequest'] | null, record: Control['SessionRecord'], answered: boolean) => card !== null
+  && Date.now() < cardEndsAt(card.expiresAt, answered) && (answered || card.expectedConfigVersion === record.config.configVersion);
 export function Settings({ record, control }: { record: Control['SessionRecord']; control: Controller }) {
   const hub = useHub(); const { t } = useTranslation('remote'); const path = sessionPath(record.projectId, record.sessionId);
   const routing = useRemoteQuery<Control['RoutingAvailability']>(['routing', record.sessionId], path + '/routing');
   const catalogue = useRemoteQuery<Control['CommandCatalogue']>(['catalogue', record.sessionId], path + '/commands');
   const action = useRemoteAction<Control['ConfigReceipt']>(); const observed = useAppliedReceipt(record, action.data); const receipt = observed.data ?? action.data;
-  // Review r5 (performance F-001): a level card that can no longer be answered settles the follow, as a final outcome does.
+  // The cards this panel sent an answer for, from before the request leaves until the Hub refuses it. The Hub keeps an
+  // answered operation carded until the machine's receipt, so an answered card is followed past its deadline (cardLive).
+  const [answered, setAnswered] = useState<readonly string[]>([]);
+  const answerSent = (confirmationId: string) => setAnswered(current => current.includes(confirmationId) ? current : [...current, confirmationId]);
+  // A refusal leaves the card unanswered, except a conflict over an answer already given: that card was answered, here or elsewhere.
+  const answerRefused = (confirmationId: string, error: unknown) => { if (!answeredBefore(error)) setAnswered(current => current.filter(id => id !== confirmationId)); };
+  // Review r5 (performance F-001): a level card that is no longer live settles the follow, as a final outcome does.
   const levelSettled = (outcome: Control['CommandOutcome']) => outcome.status === 'applied' || outcome.status === 'rejected' || outcome.status === 'recovery-required'
-    || (outcome.status === 'confirmation-required' && !cardAnswerable(outcome.confirmation, record));
+    || (outcome.status === 'confirmation-required' && !cardLive(outcome.confirmation, record, outcome.confirmation !== null && answered.includes(outcome.confirmation.confirmationId)));
   const level = useRemoteAction<Control['CommandOutcome']>(); const levelObserved = useAppliedReceipt(record, level.data, levelSettled); const levelReceipt = levelObserved.data ?? level.data;
   const [chain, setChain] = useState<SaveChain | null>(null);
   const chainIds = useRef(0);
@@ -151,6 +184,15 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
   const reading = inForce.level.state === 'reading';
   // Review r5 (highload F-002): so does a level invoke the Hub queued, until the machine answers it.
   const levelHolds = chain?.phase === 'sent' && levelReceipt?.status === 'queued' && !levelObserved.error;
+  const waiting = chain?.phase === 'waiting' && chain.afterConfig ? chain : null; const waitingId = waiting?.id ?? null;
+  const configStatus = receipt?.status; const appliedConfig = receipt?.configVersion ?? null;
+  // Review r5 (root C): a change the host queued can be suspended or removed with no config version moving (restart,
+  // close, a re-claim, an admission refusal). The Hub projects the queue item's state, which the panel reads while the change is queued.
+  const queueWatched = waiting !== null && configStatus === 'queued';
+  const queue = useRemoteQuery<Control['QueuePage']>(['queue', record.sessionId], path + '/queue', queueWatched);
+  const queueItems = queue.data?.items;
+  const queuedItem = queueWatched && Array.isArray(queueItems) ? queueItems.find(item => item.operationId === receipt?.operationId) : undefined;
+  const queueEnd: ChainEnd | null = queuedItem?.state === 'suspended' ? 'suspended' : queuedItem?.state === 'removed' ? 'removed' : queuedItem?.state === 'rejected' ? 'config-failed' : null;
   const retryPending = chain?.phase === 'sent' && chain.afterConfig && chain.retried !== true && level.error instanceof ApiError && LEVEL_RETRY_REFUSALS.has(level.error.code);
   const sending = action.isPending || level.isPending || chain?.phase === 'waiting' || levelHolds || retryPending;
   const saving = sending || reading;
@@ -163,7 +205,6 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
     return true;
   }
   const endChain = (id: number, end: ChainEnd) => setChain(current => current?.id === id && current.phase === 'waiting' ? { ...current, phase: 'skipped', end } : current);
-  const markAnswered = (id: number, confirmationId: string) => setChain(current => current?.id === id && current.phase === 'waiting' ? { ...current, answered: confirmationId } : current);
   function save() {
     if (!control.binding || saving || blocked) return;
     const id = ++chainIds.current;
@@ -179,18 +220,9 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
       busyPolicy: draft.busyPolicy } satisfies Control['ConfigChange'] });
   }
   // The level follows once the configuration change has applied and this panel holds the record it produced.
-  const configStatus = receipt?.status; const appliedConfig = receipt?.configVersion ?? null;
   const configFailed = action.isError || configStatus === 'rejected';
-  const waiting = chain?.phase === 'waiting' && chain.afterConfig ? chain : null; const waitingId = waiting?.id ?? null;
   // Review r5 (architecture F-003): lease liveness is the controller hook's; a renewal is not a loss.
   const leaseLost = waiting !== null && control.lost;
-  // Review r5 (root C): a change the host queued can be suspended or removed with no config version moving (restart,
-  // close, a re-claim, an admission refusal). The Hub projects the queue item's state, which the panel reads while it waits.
-  const queueWatched = waiting !== null && configStatus === 'queued';
-  const queue = useRemoteQuery<Control['QueuePage']>(['queue', record.sessionId], path + '/queue', queueWatched);
-  const queueItems = queue.data?.items;
-  const queuedItem = queueWatched && Array.isArray(queueItems) ? queueItems.find(item => item.operationId === receipt?.operationId) : undefined;
-  const queueEnd: ChainEnd | null = queuedItem?.state === 'suspended' ? 'suspended' : queuedItem?.state === 'removed' ? 'removed' : queuedItem?.state === 'rejected' ? 'config-failed' : null;
   const ready = control.active && configStatus === 'applied' && appliedConfig !== null && record.config.configVersion >= appliedConfig && !catalogue.isFetching;
   const followUp = useRef(sendLevel); followUp.current = sendLevel;
   const end = useRef(endChain); end.current = endChain;
@@ -206,14 +238,15 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
     setChain(current => current?.id === waiting.id && current.phase === 'waiting'
       ? { ...current, phase: sent ? 'sent' : 'skipped', ...(sent ? { sentVersion: record.version } : { end: 'not-sent' as const }) } : current);
   }, [waiting, configFailed, observed.error, configStatus, queueEnd, leaseLost, ready, record.version, record.config.configVersion]);
-  // Review r5 (root A2): the Hub keeps the change carded after an accepted answer until the machine's receipt, so an
-  // unanswered card ends the wait at its deadline, and an answered one only when it is still carded a grace period later.
+  // Review r5 (root A2), r6 (root E): the Hub keeps the change carded after an accepted answer until the machine's receipt,
+  // so an unanswered card ends the wait at its deadline, and one this panel sent an answer for (accepted, or still on its
+  // way, or its refetch still pending) only when it is still carded a grace period later (cardEndsAt).
   const card = configStatus === 'confirmation-required' ? receipt?.confirmation ?? null : null;
   const cardExpiresAt = card?.expiresAt;
-  const cardAnswered = card !== null && waiting?.answered === card.confirmationId;
+  const cardAnswered = card !== null && answered.includes(card.confirmationId);
   useEffect(() => {
     if (waitingId === null || cardExpiresAt === undefined) return;
-    const delay = Math.max(0, Date.parse(cardExpiresAt) + (cardAnswered ? ANSWER_GRACE_MS : 0) - Date.now());
+    const delay = Math.max(0, cardEndsAt(cardExpiresAt, cardAnswered) - Date.now());
     if (delay > MAX_TIMER_MS) return;
     let live = true;
     const timer = setTimeout(() => {
@@ -253,27 +286,23 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
   const clearPick = useRef(setDraft); clearPick.current = setDraft;
   useEffect(() => { if (levelStatus === 'applied') clearPick.current(current => ({ ...current, reasoningEffort: null })); }, [levelStatus, levelOperation]);
   const levelFailed = (level.isError && !retryPending) || levelStatus === 'rejected' || levelStatus === 'recovery-required';
-  // Review r5 (UX-203): the refusal names a running turn only when the session was running one when the refusal arrived, and
-  // the operator's own Deny as such; otherwise it gives no cause. The cause is kept as first seen.
-  const seenCause: LevelCause = chain?.denied === true ? 'denied' : level.isError ? 'unknown' : record.state === 'busy' ? 'busy' : 'unknown';
-  useEffect(() => {
-    if (chain === null || chain.phase !== 'sent' || !levelFailed || chain.cause !== undefined) return;
-    const id = chain.id;
-    setChain(current => current?.id === id && current.cause === undefined ? { ...current, cause: seenCause } : current);
-  }, [chain, levelFailed, seenCause]);
-  const levelCause = chain?.cause ?? seenCause;
+  // Review r5 (UX-203), r6 (architecture F-001): the refusal names the cause the host reported in the outcome's errorCode (a
+  // final outcome does not change), and the operator's own Deny as such. The session's state at the time says nothing of it.
+  const levelCause = levelCauseOf(chain?.denied === true, levelReceipt);
   const readFailure = inForce.level.state === 'failed' ? inForce.level : null;
   const showRead = reasoningEntry !== undefined && pick === null && !switching && !(inForce.level.state === 'known' && inForce.level.source === 'config');
   const again = inForce.level.state === 'failed' || inForce.level.state === 'outdated' || inForce.level.state === 'known';
   const noSharedLevel = mustPick && routing.data !== undefined && offered.length === 0;
+  // Review r6 (UX-302): a pick on a session that takes no `reasoning` command, with the forced state lifted, has nowhere to go.
+  const pickHasNoCommand = pick !== null && sendsLevel && noCommand && !pickUnavailable;
   // Review r5 (UX-202): one alert for the level field, naming the empty option as it is labelled in that state.
   const levelAlert = mustPick
     ? noSharedLevel ? t('noSharedLevel') : pickUnavailable ? t('reasoningPickUnavailableForced', { level: pick, stored }) : t('storedLevelUnpublished', { level: stored })
-    : pickUnavailable ? t('reasoningPickUnavailable', { level: pick }) : null;
+    : pickUnavailable ? t('reasoningPickUnavailable', { level: pick }) : pickHasNoCommand ? t('reasoningPickNoCommand') : null;
   const candidateLabel = (id: string) => { const listed = routing.data?.candidates.find(c => c.candidateId === id); return listed ? listed.providerId + '/' + listed.modelId : id; };
   const faultCopy = (value: ConfigurationFault) => value.kind === 'digest' ? t('configFaultDigest')
     : value.kind === 'profile' ? t('configFaultProfile', { profile: value.profileId })
-    : value.kind === 'candidate' ? t('configFaultCandidate', { candidate: candidateLabel(value.candidateId), reason: value.reason })
+    : value.kind === 'candidate' ? t('configFaultCandidate', { candidate: candidateLabel(value.candidateId), reason: t(FAULT_REASON_COPY.get(value.reason) ?? 'configFaultReasonOther') })
     : t('configFaultFallback', { candidate: candidateLabel(value.candidateId) });
   return <Panel title={t('settings')}>
     <Feedback query={routing} />
@@ -281,7 +310,7 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
       <Select value={draft.baselineCandidateId} onChange={event => setDraft({ ...draft, baselineCandidateId: event.target.value })}>
         {routing.data?.candidates.map(option => (
           <option key={option.candidateId} value={option.candidateId} disabled={!option.available}>
-            {option.providerId}/{option.modelId}{!option.available && ' · ' + option.reason}
+            {option.providerId}/{option.modelId}{!option.available && ' · ' + t(FAULT_REASON_COPY.get(option.reason) ?? 'configFaultReasonOther')}
           </option>
         ))}
       </Select>
@@ -310,12 +339,11 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
     <Button disabled={!control.active || stale || saving || !candidate?.available || draft.routing.candidateIds.length === 0 || blocked} onClick={save}>{t('saveConfig')}</Button>
     {chain?.afterConfig && <p className="text-sm font-medium">{t('configStep')}</p>}
     <ActionFeedback action={{ ...action, data: receipt, error: action.error ?? observed.error }} />
-    {receipt?.confirmation && <Confirmation card={receipt.confirmation} record={record} control={control} kind="config"
-      onAnswered={() => { if (waitingId !== null && card !== null) markAnswered(waitingId, card.confirmationId); }}
+    {receipt?.confirmation && <Confirmation key={receipt.confirmation.confirmationId} card={receipt.confirmation} record={record} control={control} kind="config"
+      answered={answered.includes(receipt.confirmation.confirmationId)} onSent={() => answerSent(receipt.confirmation!.confirmationId)}
       onRefused={error => {
-        if (waitingId === null) return;
-        if (endsCard(error)) endChain(waitingId, 'confirm-refused');
-        else if (answeredBefore(error) && card !== null) markAnswered(waitingId, card.confirmationId);
+        answerRefused(receipt.confirmation!.confirmationId, error);
+        if (waitingId !== null && endsCard(error)) endChain(waitingId, 'confirm-refused');
       }} />}
     {chain && <>
       <p className="text-sm font-medium">{t('levelStep', { level: chain.level })}</p>
@@ -324,6 +352,8 @@ export function Settings({ record, control }: { record: Control['SessionRecord']
       {chain.phase === 'sent' && <ActionFeedback action={{ ...level, data: levelReceipt, error: retryPending ? null : level.error ?? levelObserved.error }} />}
       {chain.phase === 'sent' && levelFailed && <Notice tone="error">{t(LEVEL_FAILURE_COPY[levelCause][chain.afterConfig ? 1 : 0])}</Notice>}
       {chain.phase === 'sent' && levelReceipt?.confirmation && <Confirmation key={levelReceipt.confirmation.confirmationId} card={levelReceipt.confirmation} record={record} control={control} kind="commands"
+        answered={answered.includes(levelReceipt.confirmation.confirmationId)} onSent={() => answerSent(levelReceipt.confirmation!.confirmationId)}
+        onRefused={error => answerRefused(levelReceipt.confirmation!.confirmationId, error)}
         onAnswered={decision => { if (decision === 'deny') { const id = chain.id; setChain(current => current?.id === id ? { ...current, denied: true } : current); } }} />}
     </>}
   </Panel>;

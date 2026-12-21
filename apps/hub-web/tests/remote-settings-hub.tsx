@@ -3,6 +3,7 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { expect, vi } from 'vitest';
+import { notifyManager } from '@tanstack/react-query';
 import { HubContext, type HubContextValue } from '../src/app/hub-context';
 import { Settings } from '../src/features/remote/settings';
 import { useController } from '../src/features/remote/shared';
@@ -41,7 +42,7 @@ export const configReceipt = (status: Control['ConfigReceipt']['status'], config
   ({ receiptId: 'receipt', operationId: 'config-op', sessionId: 's', sessionVersion: 4, status, configVersion, effectiveFromTurnOrdinal: configVersion === null ? null : 2,
     reason: status === 'rejected' ? 'candidate-unavailable' : 'none', confirmation: null });
 export const inAMinute = () => new Date(Date.now() + 60_000).toISOString();
-const configCard = (expiresAt: string): Control['CommandConfirmationRequest'] => ({ confirmationId: 'cfg-card', sessionId: 's', operationId: 'config-op', operationDigest: 'a'.repeat(64),
+const configCard = (expiresAt: string, confirmationId: string): Control['CommandConfirmationRequest'] => ({ confirmationId, sessionId: 's', operationId: 'config-op', operationDigest: 'a'.repeat(64),
   policyDigest: 'a'.repeat(64), expectedConfigVersion: 1, proposedConfigDigest: 'b'.repeat(64), controller: { controllerLeaseId: 'lease', expectedControllerVersion: 1 }, actorId: 'human:test',
   expiresAt, summary: 'Change the session model', costEffect: 'none', privacyEffect: 'none' });
 /** A card the `reasoning` command asks for on a metered session, pinned to config version 1. */
@@ -53,6 +54,9 @@ export const levelCarded = (expiresAt: string): Control['CommandOutcome'] => ({ 
 /** A refusal as the Hub sends it. */
 export const refusal = (status: number, code: string) => Response.json({ error: { code, message: code } }, { status });
 export type Body = Record<string, unknown>;
+/** Every configuration change's card has its own id, as on the Hub; the first of a case is `cfg-card`. */
+let cards = 0;
+const cardId = () => (++cards === 1 ? 'cfg-card' : `cfg-card-${cards}`);
 export const calls: { path: string; method: string; body: Body }[] = [];
 export const gets: string[] = [];
 /**
@@ -62,13 +66,13 @@ export const gets: string[] = [];
  * machine's next receipt moves it, to `applied` (machineApplies), to `queued` for a change queued at idle on a busy
  * session (machineQueues), or to `rejected` for a denied card. A second answer is refused 409 payload-conflict.
  */
-export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; answered: boolean };
+export type ConfigOperation = { request: Body; state: 'queued' | 'card' | 'applied' | 'rejected'; expiresAt: string; answered: boolean; cardId: string };
 /** What the mock Hub holds now. */
 export const held: { configOp: ConfigOperation | undefined; current: Control['SessionRecord']; levelNow: Control['CommandOutcome'] | undefined; showNow: unknown; queue: Control['QueueItem'][] } =
   { configOp: undefined, current: record, levelNow: undefined, showNow: undefined, queue: [] };
 const switches = (request: Body) => request.baselineCandidateId !== held.current.config.baselineCandidateId || JSON.stringify(request.routing) !== JSON.stringify(held.current.config.routing);
 const receiptOf = (operation: ConfigOperation): Control['ConfigReceipt'] => operation.state === 'card'
-  ? { ...configReceipt('confirmation-required'), reason: 'confirmation-required', confirmation: configCard(operation.expiresAt) }
+  ? { ...configReceipt('confirmation-required'), reason: 'confirmation-required', confirmation: configCard(operation.expiresAt, operation.cardId) }
   : operation.state === 'applied' ? configReceipt('applied', Number(operation.request.expectedConfigVersion) + 1) : configReceipt(operation.state);
 /** What the Hub answers. Each test replaces the parts it drives; the GET of an operation answers what the operation holds now. */
 export type MockHub = {
@@ -76,6 +80,7 @@ export type MockHub = {
   machine: (request: Body) => ConfigOperation['state']; cardExpiresAt: () => string; put: (body: Body) => Response | Promise<Response>; operation: (operation: ConfigOperation) => Response;
   confirm: (body: Body) => Response | Promise<Response>; catalogue: () => Response | Promise<Response>; routing: () => Control['RoutingAvailability'];
   levelConfirm: (body: Body) => Response; renew: () => Response; routingAnswer: () => Response | Promise<Response>;
+  claim: () => Response; claimVerified: () => Response;
 };
 export const hub = {} as MockHub;
 /** The real Hub's answer to a configuration card (config.ts `configConfirm`). */
@@ -154,7 +159,7 @@ export const switched = () => advanced(record, { baselineCandidateId: 'other' })
 
 /** Resets the mock Hub; call it from each case file's beforeEach. */
 export async function installHub() {
-  calls.length = 0; gets.length = 0; held.levelNow = undefined; held.showNow = undefined; held.configOp = undefined; held.queue = [];
+  cards = 0; calls.length = 0; gets.length = 0; held.levelNow = undefined; held.showNow = undefined; held.configOp = undefined; held.queue = [];
   useDraftStore.getState().clearAll(); await i18n.changeLanguage('en');
   Object.assign(hub, {
     show: (body) => Response.json(outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: Number(body.expectedConfigVersion) })),
@@ -164,6 +169,7 @@ export async function installHub() {
     put: () => Response.json(configReceipt('queued')), operation: (operation) => Response.json(receiptOf(operation)),
     // A renewal keeps the lease and its version and moves the session version (sessions.ts `controllerMutation`).
     confirm: hubConfirm, levelConfirm: () => Response.json(configReceipt('queued')),
+    claim: () => Response.json({ receiptId: 'claim', sessionVersion: 3, lease: sessionFixture.controller }), claimVerified: () => Response.json({ applied: true }),
     renew: () => Response.json({ receiptId: 'renew', sessionVersion: held.current.version + 1, lease: held.current.controller ?? sessionFixture.controller }),
     catalogue: () => Response.json(catalogueWith('c'.repeat(64))), routing: () => routingAvailability, routingAnswer: () => Response.json(hub.routing()),
   } satisfies MockHub);
@@ -171,7 +177,8 @@ export async function installHub() {
     const path = String(url); const method = init?.method ?? 'GET';
     const body = method === 'GET' ? {} : JSON.parse(String(init?.body)) as Body;
     if (method === 'GET') gets.push(path); else calls.push({ path, method, body });
-    if (path.endsWith('/controller/claim')) return Response.json({ receiptId: 'claim', sessionVersion: 3, lease: sessionFixture.controller });
+    if (path.endsWith('/controller/claim')) return hub.claim();
+    if (path.includes('/controller-claims/')) return hub.claimVerified();
     if (path.endsWith('/controller/renew')) return hub.renew();
     if (path.endsWith('/routing')) return hub.routingAnswer();
     if (path.endsWith('/commands')) return hub.catalogue();
@@ -186,9 +193,44 @@ export async function installHub() {
     if (path.endsWith('/operations/level-op')) return Response.json(held.levelNow);
     if (path.endsWith('/operations/show')) return hub.showOperation();
     if (path.endsWith('/config/confirm')) return hub.confirm(body);
-    if (path.endsWith('/config') && method === 'PUT') { held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), answered: false }; return hub.put(body); }
+    if (path.endsWith('/config') && method === 'PUT') { held.configOp = { request: body, state: hub.machine(body), expiresAt: hub.cardExpiresAt(), answered: false, cardId: cardId() }; return hub.put(body); }
     if (path.endsWith('/operations/config-op')) return hub.operation(held.configOp!);
     if (path.endsWith('/queue')) return Response.json({ items: held.queue, queueVersion: 1, cursor: 0, hasMore: false } satisfies Control['QueuePage']);
     return Response.json({});
   });
 }
+
+/**
+ * The panel's clock for a case that moves time. `Date` and every timer with a delay are held by the case: they move only when
+ * `advance` moves them, never with real elapsed time, so no assertion depends on how long the machine takes between two
+ * steps. A timer with no delay (the scheduler of Testing Library and of the query cache) stays real, so awaiting the page
+ * still works. Pair it with `restoreClock` in afterEach.
+ */
+type HeldTimer = { at: number; run: () => void };
+let held_: HeldTimer[] = []; let realTimers: { set: typeof setTimeout; clear: typeof clearTimeout } | undefined;
+export const fakeClock = () => {
+  realTimers = { set: globalThis.setTimeout, clear: globalThis.clearTimeout }; held_ = [];
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const real = realTimers;
+  globalThis.setTimeout = ((handler: (...args: unknown[]) => void, delay?: number, ...args: unknown[]) => {
+    if ((delay ?? 0) <= 0) return real.set(handler, delay, ...args);
+    const timer: HeldTimer = { at: Date.now() + delay!, run: () => handler(...args) }; held_.push(timer); return timer as unknown as ReturnType<typeof setTimeout>;
+  }) as typeof setTimeout;
+  globalThis.clearTimeout = ((timer?: ReturnType<typeof setTimeout>) => {
+    if (typeof timer === 'object' && timer !== null && 'at' in timer) held_ = held_.filter(entry => entry !== (timer as unknown as HeldTimer)); else real.clear(timer);
+  }) as typeof clearTimeout;
+};
+export const restoreClock = () => {
+  if (realTimers) { globalThis.setTimeout = realTimers.set; globalThis.clearTimeout = realTimers.clear; realTimers = undefined; }
+  held_ = []; vi.useRealTimers();
+};
+/** Moves the clock forward by `ms`, running the timers that fall due, in order, with the clock at each one's moment. */
+export const advance = (ms: number) => act(async () => {
+  const target = Date.now() + ms;
+  for (;;) {
+    const next = held_.filter(entry => entry.at <= target).sort((a, b) => a.at - b.at)[0];
+    if (next === undefined) break;
+    held_ = held_.filter(entry => entry !== next); vi.setSystemTime(next.at); next.run(); await Promise.resolve();
+  }
+  vi.setSystemTime(target);
+});

@@ -8,17 +8,18 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Control } from '../src/api/remote';
 import { ANSWER_GRACE_MS, LEVEL_RETRY_MS } from '../src/features/remote/settings';
 import { READ_ANSWER_MS } from '../src/features/remote/reasoning-in-force';
+import i18n from '../src/i18n';
 import { useDraftStore } from '../src/state/drafts';
 import { sessionFixture } from './remote-fixtures';
 import {
-  advanced, availability, baseline, candidate, catalogueWith, chainedSave, claimReady, client, confirms, fallback, gets, held, hub, hubConfirm, hubEvent, idle,
-  installHub, invokes, levelCarded, levelConfirms, machineApplies, machineQueues, options, outcome, pickLevel, puts, queueItemBecomes, record, refusal,
-  renderPanel, routingAvailability, save, selectCandidates, selector, show, switched, whenBusy, withController, type Body,
+  advance, advanced, availability, baseline, candidate, catalogueWith, chainedSave, claimReady, client, configReceipt, confirms, fakeClock, fallback, gets, held, hub, hubConfirm,
+  hubEvent, idle, installHub, invokes, levelCarded, levelConfirms, machineApplies, machineQueues, options, outcome, pickLevel, puts, queueItemBecomes, record,
+  refusal, renderPanel, restoreClock, routingAvailability, save, selectCandidates, selector, show, switched, whenBusy, withController, type Body,
 } from './remote-settings-hub';
 
 beforeEach(installHub);
 // A case that times out never reaches its own `finally`: the real clock comes back here too.
-afterEach(() => { vi.useRealTimers(); });
+afterEach(restoreClock);
 
 const WAITING = 'Sent once the configuration change applies.';
 const NO_SHARED = 'The selected models share no reasoning level. Change the baseline model or the routing candidates to save.';
@@ -26,9 +27,6 @@ const CONFIG_FAULT_HINT = 'Levels are offered once the configuration can be save
 const BUSY_REFUSAL = 'The session did not take the level. A session running a turn refuses it; request it again once the session is idle.';
 const BUSY_AFTER_CONFIG = 'The configuration change applied, the level change did not. A session running a turn refuses it. Use current versions, pick the level again and request it once the session is idle.';
 const allowOnce = () => fireEvent.click(screen.getByRole('button', { name: 'Allow once' }));
-/** The panel's timers and clock run on a faked clock that the test moves; other time still passes. */
-const fakeClock = () => vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-const advance = (ms: number) => act(async () => { vi.advanceTimersByTime(ms); });
 /** The Hub refuses the first answer with `response`, then answers as the real Hub does. */
 const refuseFirst = (response: Response) => { let refused = false; return (body: Body) => { if (refused) return hubConfirm(body); refused = true; return response; }; };
 /** A chained save whose card this panel answered Allow once, and the Hub accepted. */
@@ -120,7 +118,7 @@ test('an answer accepted just before the deadline keeps the wait past it, and th
     show(switched());
     await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
     expect(screen.queryByText(/^Not sent/)).toBeNull();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('an answered change still carded a grace period past its deadline ends the wait as lapsed', async () => {
@@ -137,7 +135,7 @@ test('an answered change still carded a grace period past its deadline ends the 
     expect(save()).toBeEnabled();
     await idle();
     expect(invokes()).toEqual([]);
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('a change that applied by the end of the grace period, before its record arrived, is not called lapsed', async () => {
@@ -154,7 +152,7 @@ test('a change that applied by the end of the grace period, before its record ar
     expect(screen.queryByText(/^Not sent/)).toBeNull();
     show(switched());
     await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('a card answered from another tab (payload-conflict) waits out the grace period, not just the deadline', async () => {
@@ -168,7 +166,7 @@ test('a card answered from another tab (payload-conflict) waits out the grace pe
     await advance(6_000);
     expect(screen.queryByText(/^Not sent/)).toBeNull();
     expect(screen.getByText(WAITING)).toBeVisible();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('a card whose deadline is beyond what a browser timer holds does not end the wait at once', async () => {
@@ -182,7 +180,7 @@ test('a card whose deadline is beyond what a browser timer holds does not end th
     await advance(1_000);
     expect(screen.getByText(WAITING)).toBeVisible();
     expect(screen.queryByText(/^Not sent/)).toBeNull();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 // ---- Root C: a suspension or removal the session's queue shows, with no config version moving ----
@@ -255,30 +253,10 @@ test('a failed read after the change applied does not drop the level: it follows
   await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
 });
 
-test('a late refusal of an earlier save\'s card answer does not end the save that replaced it', async () => {
-  let refuse: (response: Response) => void = () => undefined;
-  hub.confirm = () => new Promise<Response>((resolve) => { refuse = resolve; });
-  renderPanel();
-  await claimReady();
-  await chainedSave();
-  allowOnce();
-  await waitFor(() => expect(confirms()).toHaveLength(1));
-  // Another change applies first: this save ends, and the operator saves again on the current versions.
-  show(advanced(record));
-  expect(await screen.findByText('Not sent: another configuration change applied first, so this one will not apply.')).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Use current versions' }));
-  hub.confirm = hubConfirm;
-  baseline('other');
-  pickLevel('high');
-  fireEvent.click(save());
-  await waitFor(() => expect(puts()).toHaveLength(2));
-  expect(await screen.findByText(WAITING)).toBeVisible();
-  // Only now does the Hub refuse the first save's answer.
-  await act(async () => { refuse(refusal(409, 'approval-expired')); });
-  await idle();
-  expect(screen.getByText(WAITING)).toBeVisible();
-  expect(screen.queryByText(/^Not sent/)).toBeNull();
-});
+// Review r6 (frontend FE6-003): a late refusal of an earlier save's answer cannot reach the save that replaced it. The
+// replacing save resets the configuration action, the earlier card unmounts with it, and TanStack Query drops the per-call
+// callbacks of an unmounted observer, so the refusal reaches nothing. A case for that could not fail; the guard that matters
+// (a refusal after the wait ended) is the case below.
 
 test('a late refusal of the answer to a card whose wait already ended does not rename how it ended', async () => {
   let refuse: (response: Response) => void = () => undefined;
@@ -364,7 +342,7 @@ test('a renewal the Hub refuses ends the wait as lost control', async () => {
     expect(screen.getByText(WAITING)).toBeVisible();
     await advance(21_000);
     expect(await screen.findByText('Not sent: this panel lost control of the session.')).toBeVisible();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 // ---- The level step after the change applied ----
@@ -403,7 +381,7 @@ test('a level refused twice for a transient reason is reported with no cause gue
     await waitFor(() => expect(invokes('reasoning')).toHaveLength(2));
     expect(await screen.findByText('The configuration change applied, the level change did not. Use current versions, pick the level again and request it.')).toBeVisible();
     expect(screen.queryByText(BUSY_AFTER_CONFIG)).toBeNull();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('after a level-only save the Hub queued, Save waits until the machine answers the level', async () => {
@@ -458,7 +436,7 @@ test('a level card that can no longer be answered is not read again on later Hub
     await hubEvent();
     await idle();
     expect(gets.filter((path) => path.endsWith('/operations/level-op'))).toHaveLength(reads);
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
 });
 
 test('the operator\'s own Deny of the level card is named as such, not blamed on a running turn', async () => {
@@ -528,7 +506,7 @@ const routedRecord = (routing: Partial<Control['SessionConfig']['routing']>): Co
   ({ ...record, config: { ...record.config, routing: { ...record.config.routing, enabled: true, candidateIds: ['local', 'other'], fallbackCandidateId: 'local', ...routing } } });
 const faults: [string, () => Control['RoutingAvailability'], Control['SessionRecord'], string][] = [
   ['a routing candidate with a reason against it', () => availability([candidate('local', ['none', 'low', 'high']), candidate('other', ['none', 'medium', 'high'], { reason: 'budget' })]),
-    routedRecord({}), 'The model local/other cannot be used now (budget). Choose available models to save.'],
+    routedRecord({}), 'The model local/other cannot be used now (over budget). Choose available models to save.'],
   ['a routing candidate that is not available', () => availability([candidate('local', ['none', 'low', 'high']), candidate('other', ['none', 'medium', 'high'], { available: false })]),
     routedRecord({}), 'The model local/other cannot be used now (unavailable). Choose available models to save.'],
   ['a policy digest the models were published under that differs', () => ({ ...routingAvailability, policyDigest: 'b'.repeat(64) }), record,
@@ -631,5 +609,336 @@ test('a read the machine never answers stops holding the panel once the Hub\'s d
     held.showNow = outcome('show', 'reasoning.show', 'applied', { effort: 'high', configVersion: 1 });
     await hubEvent();
     expect(await screen.findByText('Level in force: high.')).toBeVisible();
-  } finally { vi.useRealTimers(); }
+  } finally { restoreClock(); }
+});
+
+// ---- Review r6, root E: a card this panel sent an answer for stays live until the machine reports, bounded by a grace ----
+// The Hub keeps an answered operation carded until the machine's receipt (config.ts, session-operations.ts), so a deadline
+// that passes while this panel's answer is sent, accepted or being refetched is not the end of the change.
+
+const cardAt = (ms: number) => () => new Date(Date.now() + ms).toISOString();
+const levelReads = () => gets.filter((path) => path.endsWith('/operations/level-op')).length;
+const NOT_CONFIRMED = 'Not sent: the configuration change was not confirmed before its card expired.';
+const AWAITING = 'Your answer was sent. Waiting for the session to act on it.';
+/** A level-only save whose card (5 s) this panel answered Allow once, accepted by the Hub. */
+async function answeredLevelCard() {
+  hub.level = () => levelCarded(new Date(Date.now() + 5_000).toISOString());
+  renderPanel();
+  await claimReady();
+  pickLevel('high');
+  fireEvent.click(save());
+  expect(await screen.findByText('Raise the metered level')).toBeVisible();
+  allowOnce();
+  await waitFor(() => expect(levelConfirms()).toHaveLength(1));
+  await idle();
+}
+
+test('site a: a level card answered Allow once is followed past its deadline, and the pick clears when the level applies', async () => {
+  fakeClock();
+  await answeredLevelCard();
+  await advance(6_000);
+  await hubEvent();
+  await idle();
+  const reads = levelReads();
+  held.levelNow = outcome('level-op', 'reasoning', 'applied', 'reasoning high');
+  await hubEvent();
+  await waitFor(() => expect(selector()).toHaveValue(''));
+  expect(levelReads()).toBeGreaterThan(reads);
+  expect(save()).toBeEnabled();
+});
+
+test('site a: the answered card says it waits for the session, offers no second answer, and does not claim to have expired', async () => {
+  fakeClock();
+  await answeredLevelCard();
+  expect(screen.getByText(AWAITING)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+  await advance(6_000);
+  show({ ...held.current });
+  await idle();
+  expect(screen.queryByText('Expired')).toBeNull();
+  expect(screen.getByText(AWAITING)).toBeVisible();
+});
+
+test('site a: an answered card the machine never reports stops being followed a grace period past its deadline, and then says Expired', async () => {
+  fakeClock();
+  await answeredLevelCard();
+  await advance(5_000 + ANSWER_GRACE_MS - 1_000);
+  await hubEvent();
+  await idle();
+  const within = levelReads();
+  await advance(2_000);
+  await hubEvent();
+  await idle();
+  const reads = levelReads();
+  await hubEvent();
+  await hubEvent();
+  await idle();
+  expect(within).toBeGreaterThan(0);
+  expect(levelReads()).toBe(reads);
+  show({ ...held.current });
+  expect(await screen.findByText('Expired')).toBeVisible();
+  expect(screen.queryByText(AWAITING)).toBeNull();
+});
+
+test('site a: a level card answered with a refusal that leaves it answerable is a card nobody answered: it stops being followed at its deadline', async () => {
+  fakeClock();
+  hub.levelConfirm = () => refusal(500, 'internal');
+  hub.level = () => levelCarded(new Date(Date.now() + 5_000).toISOString());
+  renderPanel();
+  await claimReady();
+  pickLevel('high');
+  fireEvent.click(save());
+  expect(await screen.findByText('Raise the metered level')).toBeVisible();
+  allowOnce();
+  await waitFor(() => expect(levelConfirms()).toHaveLength(1));
+  await idle();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+  await advance(6_000);
+  await hubEvent();
+  await idle();
+  const reads = levelReads();
+  await hubEvent();
+  await idle();
+  expect(levelReads()).toBe(reads);
+});
+
+test('a level card pinned to an older config version is not followed, answered or not', async () => {
+  hub.level = () => levelCarded('2099-01-01T00:00:00Z');
+  renderPanel(advanced(record));
+  await claimReady();
+  pickLevel('high');
+  fireEvent.click(save());
+  expect(await screen.findByText('Raise the metered level')).toBeVisible();
+  await hubEvent();
+  await idle();
+  expect(levelReads()).toBe(0);
+});
+
+test('site b: a card answer in flight at the deadline does not end the wait, and the level follows the change applied after it', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  let release: () => void = () => undefined;
+  hub.confirm = (body) => { const answer = hubConfirm(body); return new Promise<Response>((resolve) => { release = () => resolve(answer); }); };
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  allowOnce();
+  await waitFor(() => expect(confirms()).toHaveLength(1));
+  await advance(6_000);
+  expect(screen.queryByText(/^Not sent/)).toBeNull();
+  expect(screen.getByText(WAITING)).toBeVisible();
+  expect(save()).toBeDisabled();
+  await act(async () => { release(); });
+  await idle();
+  await machineApplies();
+  show(switched());
+  await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
+  expect(screen.queryByText(/^Not sent/)).toBeNull();
+});
+
+test('site b: an accepted answer whose refetch is still awaited at the deadline does not end the wait', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  let release: () => void = () => undefined; let holdNext = false;
+  const original = hub.operation;
+  hub.confirm = (body) => { holdNext = true; return hubConfirm(body); };
+  hub.operation = (operation) => {
+    if (!holdNext) return original(operation);
+    holdNext = false;
+    const answer = original(operation);
+    return new Promise<Response>((resolve) => { release = () => resolve(answer); }) as unknown as Response;
+  };
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  allowOnce();
+  await waitFor(() => expect(confirms()).toHaveLength(1));
+  await waitFor(() => expect(client.isFetching()).toBeGreaterThan(0));
+  await advance(6_000);
+  expect(screen.queryByText(/^Not sent/)).toBeNull();
+  await act(async () => { release(); });
+  await idle();
+  await machineApplies();
+  show(switched());
+  await waitFor(() => expect(invokes('reasoning')).toHaveLength(1));
+  expect(screen.queryByText(/^Not sent/)).toBeNull();
+});
+
+test('site b: an answer in flight at the deadline that the Hub then refuses falls back to the refusal rules: the wait ends as expired', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  let release: () => void = () => undefined;
+  hub.confirm = () => new Promise<Response>((resolve) => { release = () => resolve(refusal(500, 'internal')); });
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  allowOnce();
+  await waitFor(() => expect(confirms()).toHaveLength(1));
+  await advance(6_000);
+  expect(screen.getByText(WAITING)).toBeVisible();
+  await act(async () => { release(); });
+  expect(await screen.findByText(NOT_CONFIRMED)).toBeVisible();
+  expect(save()).toBeEnabled();
+});
+
+test('the answered card of an earlier save does not keep a later save\'s unanswered card past its deadline', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  renderPanel();
+  await claimReady();
+  await answeredSave();
+  show(advanced(record));
+  expect(await screen.findByText('Not sent: another configuration change applied first, so this one will not apply.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Use current versions' }));
+  baseline('other');
+  pickLevel('high');
+  fireEvent.click(save());
+  await waitFor(() => expect(puts()).toHaveLength(2));
+  expect(await screen.findByText(WAITING)).toBeVisible();
+  await advance(6_000);
+  expect(await screen.findByText(NOT_CONFIRMED)).toBeVisible();
+});
+
+test('an accepted answer whose grace ends while the change cannot be read names the failed read, not a lapsed card', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  renderPanel();
+  await claimReady();
+  await answeredSave();
+  hub.operation = () => refusal(500, 'internal');
+  await advance(5_000 + ANSWER_GRACE_MS + 1_000);
+  expect(await screen.findByText('Not sent: the state of the configuration change could not be read.')).toBeVisible();
+  expect(screen.queryByText(/^Not sent: the configuration card was answered/)).toBeNull();
+});
+
+test('the card of a configuration change answered Allow once is not offered again, says what it waits for, and keeps no Expired alert', async () => {
+  fakeClock();
+  hub.cardExpiresAt = cardAt(5_000);
+  renderPanel();
+  await claimReady();
+  await answeredSave();
+  expect(screen.getByText(AWAITING)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Deny' })).toBeDisabled();
+  await advance(6_000);
+  show({ ...held.current });
+  await idle();
+  expect(screen.queryByText('Expired')).toBeNull();
+  expect(screen.getByText(WAITING)).toBeVisible();
+});
+
+test('a refused answer that leaves the card answerable offers the card again', async () => {
+  hub.confirm = refuseFirst(refusal(500, 'internal'));
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  allowOnce();
+  await waitFor(() => expect(confirms()).toHaveLength(1));
+  await idle();
+  expect(screen.queryByText(AWAITING)).toBeNull();
+  expect(screen.getByRole('button', { name: 'Allow once' })).toBeEnabled();
+});
+
+// ---- Root C and the queue, killed mutants ----
+
+test('the session\'s queue is not read while the change waits on its card', async () => {
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  expect(await screen.findByText('Change the session model')).toBeVisible();
+  await idle();
+  const reads = gets.filter((path) => path.endsWith('/queue')).length;
+  await hubEvent();
+  await hubEvent();
+  await idle();
+  expect(gets.filter((path) => path.endsWith('/queue'))).toHaveLength(reads);
+});
+
+test('a queued change whose item the host rejected ends the wait as not applied', async () => {
+  renderPanel();
+  await claimReady();
+  await queuedSave();
+  await queueItemBecomes('rejected');
+  expect(await screen.findByText('Not sent: the configuration change did not apply.')).toBeVisible();
+  expect(save()).toBeEnabled();
+});
+
+test('another operation\'s queue item does not end this change\'s wait', async () => {
+  renderPanel();
+  await claimReady();
+  await queuedSave();
+  held.queue = [{ ...held.queue[0]!, queueItemId: 'other', operationId: 'other-op', state: 'removed' }, ...held.queue];
+  await hubEvent();
+  await idle();
+  expect(screen.queryByText(/^Not sent/)).toBeNull();
+  expect(screen.getByText(WAITING)).toBeVisible();
+});
+
+test('a level-only save refused session-busy is reported at once and not sent again', async () => {
+  fakeClock();
+  hub.level = () => refusal(409, 'session-busy');
+  renderPanel();
+  await claimReady();
+  pickLevel('low');
+  fireEvent.click(save());
+  expect(await screen.findByText('The session did not take the level.')).toBeVisible();
+  await advance(LEVEL_RETRY_MS + 500);
+  await idle();
+  expect(invokes('reasoning')).toHaveLength(1);
+});
+
+test('a claim being verified is not a lost lease: the level keeps waiting', async () => {
+  renderPanel();
+  await claimReady();
+  await chainedSave();
+  hub.claim = () => Response.json({ receiptId: 'claim-2', sessionVersion: 4, lease: { ...sessionFixture.controller!, controllerLeaseId: 'lease-2' } });
+  hub.claimVerified = () => Response.json({ applied: false });
+  fireEvent.click(screen.getByRole('button', { name: 'claim' }));
+  await waitFor(() => expect(gets.some((path) => path.includes('/controller-claims/'))).toBe(true));
+  expect(screen.queryByText('Not sent: this panel lost control of the session.')).toBeNull();
+  expect(screen.getByText(WAITING)).toBeVisible();
+});
+
+// ---- Review r6, the selector, the read and the copy ----
+
+test('a pick on a session without a reasoning command, once the forced state lifts, is named and Keep current frees Save (UX-302)', async () => {
+  hub.catalogue = () => Response.json(catalogueWith('c'.repeat(64), { reasoning: false }));
+  hub.machine = () => 'card';
+  const onOther: Control['SessionRecord'] = { ...sessionFixture, config: { ...sessionFixture.config, baselineCandidateId: 'other', reasoningEffort: 'medium',
+    routing: { ...sessionFixture.config.routing, candidateIds: ['other'], fallbackCandidateId: 'other' } } };
+  renderPanel(onOther);
+  await claimReady();
+  baseline('local');
+  pickLevel('high');
+  expect(save()).toBeEnabled();
+  baseline('other');
+  expect(save()).toBeDisabled();
+  expect(screen.getByRole('alert')).toHaveTextContent('This session takes no reasoning command, so the level cannot be sent with this change. Choose Keep current to save.');
+  pickLevel('');
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(save()).toBeEnabled();
+});
+
+test('a model the session cannot use is named in words in both locales, and an unknown reason has a neutral text', async () => {
+  hub.routing = () => availability([candidate('local', ['none', 'low', 'high']), candidate('other', ['none', 'medium', 'high'], { available: false, reason: 'surprise' as never })]);
+  renderPanel({ ...record, config: { ...record.config, routing: { ...record.config.routing, enabled: true, candidateIds: ['local', 'other'], fallbackCandidateId: 'local' } } });
+  fireEvent.click(screen.getByRole('button', { name: 'claim' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The model local/other cannot be used now (unavailable for another reason).');
+  expect(screen.getByRole('option', { name: 'local/other · unavailable for another reason' })).toBeDisabled();
+  await act(() => i18n.changeLanguage('ru'));
+  expect(screen.getByRole('alert')).toHaveTextContent('Модель local/other сейчас недоступна (недоступна по другой причине).');
+});
+
+test('a second read after the first went unanswered is on its way, not unanswered', async () => {
+  fakeClock();
+  hub.show = () => Response.json(outcome('show', 'reasoning.show', 'queued'));
+  renderPanel();
+  await claimReady();
+  fireEvent.click(screen.getByRole('button', { name: 'Show level in force' }));
+  expect(await screen.findByText('Reading the level in force…')).toBeVisible();
+  await advance(READ_ANSWER_MS + 1_000);
+  fireEvent.click(await screen.findByRole('button', { name: 'Read again' }));
+  expect(await screen.findByText('Reading the level in force…')).toBeVisible();
+  expect(screen.queryByText(/has not answered the read/)).toBeNull();
 });
