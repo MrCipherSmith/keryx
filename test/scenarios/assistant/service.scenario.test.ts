@@ -14,6 +14,7 @@ import { PassThrough } from "node:stream";
 import { type AssistantService, interruptedNote, type ServiceFrame, spawnChatChild, startAssistantService } from "../../../src/acp/assistant-service";
 import { attachToService } from "../../../src/commands/assistant";
 import { ACP_CLI } from "../../../src/acp/process-client.test-helpers";
+import { SAFE_BUN_SPAWN_ARGS } from "../../../src/lib/safe-exec";
 import { textRound, toolRound, type Round } from "../../../src/acp/shell-profile.test-helpers";
 import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
 import { runAssistant } from "../../../src/assistant/process";
@@ -75,9 +76,11 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
           const fixture = path.join(machine.base, `child-${index}.json`);
           writeFileSync(fixture, JSON.stringify({ turns: children[index] ?? [] }), "utf8");
           return spawnChatChild({
-            argv: [process.execPath, ACP_CLI, "acp", "--profile", "assistant", "--fixture", fixture, "--data-dir", machine.dataDir],
+            // As the daemon starts it (`assistantServiceHost`): without these flags the CLI runs itself again, and a kill
+            // reaches only the outer process while the chat ends cleanly and gives its session back.
+            argv: [process.execPath, ...SAFE_BUN_SPAWN_ARGS, ACP_CLI, "acp", "--profile", "assistant", "--fixture", fixture, "--data-dir", machine.dataDir],
             cwd: machine.base,
-            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec },
+            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec, KERYX_SESSION_LEASE_STALE_MS: "4000" },
           });
         },
       });
@@ -152,14 +155,16 @@ function desktopApp(machine: Machine) {
     await until(() => received.some((f) => f.id === id && f.method === undefined), `the answer to ${method}`, 20_000);
     return received.find((f) => f.id === id && f.method === undefined) as ServiceFrame;
   };
-  /** Opens the chat as Desktop does: initialize, its stored id (unknown to the service), then "a new" session. */
+  /** Opens the chat as Desktop does: initialize, its stored id (unknown to the service), "a new" session, which names the hosted one, and its load. */
   const open = async (): Promise<string> => {
     await request("initialize", { protocolVersion: 1, clientCapabilities: { _meta: { keryx: { askUser: true, operatorCards: true, assistantIncoming: true } } } });
     const stale = await request("session/load", { sessionId: "desktop-own-session", cwd: "~/.keryx/assistant", mcpServers: [] });
     expect(stale.error?.code).toBe(-32002);
     const opened = await request("session/new", { cwd: "~/.keryx/assistant", mcpServers: [] });
     expect(opened.error).toBeUndefined();
-    return (opened.result as { sessionId: string }).sessionId;
+    const sessionId = (opened.result as { sessionId: string }).sessionId;
+    expect((await request("session/load", { sessionId, cwd: "~/.keryx/assistant", mcpServers: [] })).error).toBeUndefined();
+    return sessionId;
   };
   const texts = (kind: string): string =>
     received

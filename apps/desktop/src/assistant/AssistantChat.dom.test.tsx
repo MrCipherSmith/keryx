@@ -53,6 +53,8 @@ class FakeAssistant {
   /** keryx's stored sessions: their history, replayed by session/load. */
   sessions = new Map<string, Update[]>();
   storedId: string | null = null;
+  /** The assistant service runs the chat: `session/new` opens this one session (ADR-0002, slice 2). */
+  hostedId: string | null = null;
   loads: string[] = [];
   news = 0;
   /** Unanswered agent → client requests, handed to a new owner. */
@@ -295,6 +297,8 @@ class FakeAssistant {
         this.afterInitialize?.();
         return this.reply(msg.id, { protocolVersion: 1, agentInfo: { version: "0.6.0" }, _meta: { keryx: { profile: "assistant" } } });
       case "session/new": {
+        // As the service does: it names its one chat and replays nothing.
+        if (this.hostedId) return this.reply(msg.id, { sessionId: this.hostedId, _meta: { keryx: { hostedChat: true } } });
         this.news += 1;
         const sessionId = `chat-${this.news}`;
         this.sessions.set(sessionId, []);
@@ -1569,4 +1573,25 @@ test("@ popup: an empty book and no requests show nothing", async () => {
   await waitFor(() => fake.addressBookCalls > 0);
   await settle();
   expect(options(a.el)).toHaveLength(0);
+});
+
+// Found live, 2026-12-21: Desktop attached to the assistant service showed an empty chat, and New chat repeated the
+// replies of the service's one chat.
+test("P3: attached to the assistant service with an older stored chat, the hosted chat's history shows once; New chat keeps it", async () => {
+  const fake = new FakeAssistant();
+  fake.storedId = "an-old-desktop-chat";
+  fake.hostedId = "hosted";
+  fake.sessions.set("hosted", [
+    { sessionUpdate: "user_message_chunk", content: { type: "text", text: "asked from Telegram" } },
+    { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "answered in Telegram" } },
+  ]);
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  await waitFor(() => text(a.el).includes("answered in Telegram"));
+  expect(text(a.el).split("asked from Telegram")).toHaveLength(2);
+  expect(fake.storedId).toBe("hosted");
+  await newChatConfirmed(a.el);
+  await waitFor(() => text(a.el).includes("this is still the same chat"));
+  expect(text(a.el).split("answered in Telegram")).toHaveLength(2);
+  expect(fake.loads.filter((id) => id === "hosted")).toHaveLength(1);
 });

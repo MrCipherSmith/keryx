@@ -483,3 +483,11 @@ test("AV-0.3: the panel reads again when the chat beside it hears something, and
   await mount(load, LONG, false, { refreshSignal: "3:false" });
   expect(calls).toBe(first + 1);
 });
+
+test("P3: a chat the background process hosts shows its state and attached apps; without one there is no row", async () => {
+  await mount(async () => ({ ...status, chatService: { state: "running", restarts: 1, lastExit: "SIGKILL", attached: 2 } }));
+  expect(host.textContent).toContain("Runs in the background, also with Keryx closed. Open in 2 apps. Restarted 1 time, last exit: SIGKILL.");
+  await React.act(() => root.render(null));
+  await mount(async () => ({ ...status, chatService: null }));
+  expect(host.textContent).not.toContain("Assistant chat");
+});

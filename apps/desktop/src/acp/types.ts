@@ -494,6 +494,8 @@ export interface ChildEnvelope {
 }
 
 export interface NewSessionResult {
+  /** `hostedChat`: the assistant service opened its one existing chat instead of a new session; load it to see it. */
+  _meta?: { keryx?: { hostedChat?: boolean } };
   sessionId: string;
   modes?: SessionModeState | null;
   configOptions?: ConfigOption[] | null;

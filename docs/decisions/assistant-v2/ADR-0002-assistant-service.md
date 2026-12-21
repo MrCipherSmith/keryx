@@ -38,6 +38,9 @@ polling down with it.
   restarts after 1 s again.
 - The chat's questions and approvals use the existing relay leg (`assistant-leg.ts`). With no Desktop attached, the
   service leaves them open, so the Telegram card is the one that answers them.
+- A crashed child leaves its session lease behind, and the lease reads as held until its last heartbeat is 15 s old.
+  The next child retries the load every second for up to 30 s. A session still held after that, or one that cannot be
+  loaded, is replaced by a new one and the owner is told in Telegram that the chat starts over.
 - History and model survive a restart because `session/load` replays the stored session and restores its recorded
   model.
 
@@ -89,8 +92,9 @@ polling down with it.
 
 ### Provisional decisions for slice 2
 
-5. **There is one chat.** `session/new` from an attached app opens the hosted session, so Desktop's "New chat" does
-   not start another session while the service is on.
+5. **There is one chat.** `session/new` from an attached app only names the hosted session, with
+   `_meta.keryx.hostedChat`, and replays nothing; the app then opens it with `session/load`. Desktop's "New chat" does
+   not start another session while the service is on: it leaves the chat on screen and says why.
 6. **The service offers the chat its own capability set,** as in slice 1. Desktop's own capabilities (file reads,
    operator cards, send to project) are not passed to the child, so a project send from the attached Desktop is not
    available yet. It comes with project work (decision 4).
@@ -115,7 +119,8 @@ polling down with it.
   false because there is no `service.json`.
 - With the flag on in the daemon but not in Desktop's login environment, Desktop starts its own chat, which refuses to
   open a session (decision 3) and tells the owner to start Desktop with the flag.
-- `keryx assistant status` does not show the service or its attached apps yet; `service.json` has them.
+- `keryx assistant status` and Desktop's Status panel show the hosted chat: its state, restarts and attached apps
+  (`chatService`, read from `service.json`; null when the pid in it is gone).
 - `keryx assistant run --dir <dir>` works with the service only when the folder is named `keryx`: the child finds its
   configuration through `XDG_DATA_HOME`, which is set to the folder's parent. Any other `--dir` logs why and keeps
   the chat in Desktop.
@@ -140,5 +145,9 @@ polling down with it.
 - Slice 2 scenarios, in the same file, attach over the socket through `attachToService` to a real child: attach during
   a Telegram turn's question and answer it from the app (the Telegram card closes), answer from Telegram while the app
   shows the same card (the app's card is withdrawn), and attach and detach between Telegram turns.
-- Not verified: live Telegram, a real installed daemon under launchd, voice messages through the service, and a real
-  Keryx Desktop attached through `keryx assistant attach` and clicked through.
+- Live, 2026-12-21, on macOS with real Telegram and a real model: with Desktop closed a message was answered in 9 s, a
+  question was answered from its Telegram buttons, a daemon restart kept the session, and a chat process killed with
+  SIGKILL came back in 12 s on the same session. Keryx Desktop attached and showed the Telegram conversation. Three
+  defects found and fixed: a crash lost the session (the lease, above), an attached Desktop showed an empty chat
+  and "New chat" repeated its replies (decision 5), and the crash scenario had killed only an outer process, so it missed the first one.
+- Not verified: an installed daemon under launchd or systemd, voice messages through the service, and a 24-hour run.

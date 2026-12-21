@@ -29,9 +29,18 @@ export interface AssistantSessionView {
   pendingCount: number;
 }
 export type AssistantTelegramView = "not-configured" | "configured" | { lastError?: { kind: string; host: string } };
+/** The assistant chat the background process hosts (`KERYX_ASSISTANT_SERVICE=1`). */
+export interface ChatServiceView {
+  state: "starting" | "running" | "restarting" | "waiting-for-desktop-chat" | "stopped";
+  restarts: number;
+  lastExit?: string;
+  attached: number;
+}
 export interface AssistantStatusView {
   running: boolean;
   pid: number | null;
+  /** Null when Desktop runs the chat itself; absent from a keryx that does not report it. */
+  chatService?: ChatServiceView | null;
   telegram: AssistantTelegramView;
   /** The Telegram chat id the assistant uses; null when none is set. Absent from a keryx older than review r1. */
   chatId?: number | null;

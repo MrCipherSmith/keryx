@@ -67,7 +67,7 @@ function printed(): string {
   return out.join("\n");
 }
 
-const STATUS_KEYS = ["chatId", "pending", "pid", "projects", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
+const STATUS_KEYS = ["chatId", "chatService", "pending", "pid", "projects", "running", "sessions", "sourcesCovered", "telegram", "tokenSet"];
 // The request itself travels too (owner decision 2026-12-18): Desktop's Status panel shows and answers it.
 const PENDING_KEYS = ["class", "detail", "id", "kind", "project", "raisedAt", "requestKind", "sessionId", "status", "summary", "tool", "verbs"];
 
