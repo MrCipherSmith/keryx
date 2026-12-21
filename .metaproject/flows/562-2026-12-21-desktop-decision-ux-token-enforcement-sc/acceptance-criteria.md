@@ -1,0 +1,28 @@
+# Acceptance Criteria
+
+Rules:
+
+- Criteria lines use the exact format `- ACn: <criterion>`.
+- Every criterion ends with [verify: exec `<command>`],
+  [verify: invariant `<command>`], [verify: judged] or
+  [verify: none — <reason>].
+- After `flow freeze` this file is checksum-protected: any edit outside
+  `keryx flow ac update` fails every gate and status transition.
+- Completion requires every ACn to be confirmed via
+  `keryx flow ac confirm <id> <ACn>`.
+
+## Criteria
+
+- AC1: (A) A toast can carry one action and its own lifetime; an undo toast lasts 10 s, at most one undo toast is shown (a new one replaces the old, whose decision stands), and dismissing a review finding or moving an issue offers Undo that restores the previous state. [verify: exec `cd apps/desktop && bun test src/components src/reviews src/issues`]
+- AC2: (B) `stateActions` marks exactly one enabled action as primary, chosen by the same rule as `nextStepHint`, or none when nothing is pending; FlowDetail renders only that one as a filled button. [verify: exec `cd apps/desktop && bun test src/flows`]
+- AC3: (B) The Blocked badge on a flow card is a button; it opens a popover that shows the block reason and one Unblock action wired to the existing unblock command. [verify: exec `cd apps/desktop && bun test src/flows`]
+- AC4: (C) A test fails when a Desktop CSS or TSX file outside the token allowlist contains a raw colour literal (hex, rgb/rgba, hsl/hsla, oklch), when a used `var(--x)` is not defined, or when the light and dark token sets define different keys; it passes on the branch after the stray literals are moved to tokens. · sensitive: mutation [verify: exec `cd apps/desktop && bun test src/styles`]
+- AC5: (D) A reversible ask-user question opens with no option checked, the Recommended badge still shown; Enter with nothing checked sends no answer; irreversible questions behave as before. [verify: exec `cd apps/desktop && bun test src/session`]
+- AC6: (E) The turn guard reports a new deterministic contradiction when the final message claims an action (created, wrote, ran, pushed, deleted, …) that no tool call in the turn performed; negated or future phrasing ("I did not…", "I will…") raises nothing; it stays advisory. · sensitive: mutation [verify: exec `bun test src/review/turn-guard`]
+- AC7: (F) An `agent-task` schedule may name a gate command; the gate is part of the confirmed/signed schedule hash, so editing it after confirmation refuses the run; it runs with a timeout and an output cap; empty output records a "skipped, no work" outcome and starts no model turn; item lines are passed to the turn. [verify: exec `bun test src/trigger src/commands/trigger`]
+- AC8: (F) Gate failures are classified: exit code, timeout and output-pattern failures fall back to a full run at most once per configured interval; network/credential failures (401/403/ECONN-like) are recorded as `unreachable` and start no full run. Failure scenario: a gate that times out twice in a row starts at most one full run. [verify: exec `bun test src/trigger`]
+- AC9: (G) The Desktop shows one plain-words line of what waits for the user across flows, reviews and sessions; each clause navigates to its filtered view; a failed source is omitted, never shown as 0; FlowsBoard shows a "Needs you" list. [verify: exec `cd apps/desktop && bun test src/shell src/flows`]
+- AC10: (H) An external `claude` agent-task run is given a run-report schema; `did_work`, `blocked` and `notify` are stored in the trigger record; a notification is sent once per distinct block (same block key twice → one notification), redacted and rate-limited. [verify: exec `bun test src/trigger src/scheduler src/commands/trigger`]
+- AC11: (I) `.metaproject/rules/stacks/desktop-ui.mdc` states the Desktop UI rules (tokens only, one primary action per view, reduced motion respected) and points to `apps/desktop/src/design/canon.md`; each canon snippet has a DOM test that renders it from the real components. [verify: exec `cd apps/desktop && bun test src/design`]
+- AC12: Every lane PR that changes user-visible behaviour carries its `CHANGELOG.md` `[Unreleased]` line and guide update, or says in its body why none is needed. [verify: judged]
+- AC13: CI is green on the final head of the PR into `main`. [verify: judged]
