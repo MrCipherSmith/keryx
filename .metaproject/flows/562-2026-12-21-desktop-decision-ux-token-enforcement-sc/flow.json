@@ -11,12 +11,12 @@
   "title": "Desktop decision UX, token enforcement, schedule gate and run report",
   "status": "in-progress",
   "createdAt": "2026-12-21T12:18:41.283Z",
-  "updatedAt": "2026-12-21T16:32:33.386Z",
+  "updatedAt": "2026-12-21T17:38:28.799Z",
   "source": {
     "type": "description",
     "ref": null
   },
-  "acChecksum": "sha256:5acd9e4654ad9fdf4550b038bc7c049569f1d900a93892c6ebb0478c1ea9bb40",
+  "acChecksum": "sha256:dba4044b4c1ac65bcee3eaf4ffd4f78672b6fa84da3aa39136d78016043f7f17",
   "acConfirmed": {},
   "pr": {
     "url": null
@@ -308,7 +308,7 @@
       "id": "T14",
       "title": "Verify: CHANGELOG/docs consistency across lanes (AC12)",
       "kind": "verify",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [
         "T5",
         "T6",
@@ -326,7 +326,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T15",
@@ -558,6 +559,21 @@
       "at": "2026-12-21T16:32:33.386Z",
       "event": "task-done",
       "detail": "T12: Lane H: structured run report, notify once per block (AC10)"
+    },
+    {
+      "at": "2026-12-21T16:35:24.599Z",
+      "event": "task-done",
+      "detail": "T14: Verify: CHANGELOG/docs consistency across lanes (AC12)"
+    },
+    {
+      "at": "2026-12-21T17:38:28.536Z",
+      "event": "ac-updated",
+      "detail": "AC1: \"(A) A toast can carry one action and its own lifetime; an undo toast lasts 10 s, at most one undo toast is shown (a new one replaces the old, whose decision stands), and moving an issue on the Issues board offers Undo that restores the previous status through the same move request. [verify: exec `cd apps/desktop && bun test src/components src/issues`]\" -> \"(A) A toast can carry one action and its own lifetime; an undo toast lasts 10 s of time it is neither hovered nor focused (the timer pauses on hover/focus), at most one undo toast is shown (a new one replaces the old, whose decision stands), and moving an issue on the Issues board offers Undo that restores the previous status through the same move request — an Undo that cannot run is reported, never dropped silently. [verify: exec `cd apps/desktop && bun test src/components src/issues`]\" (Owner decision 2026-12-21 (review round 1 of PR #1702, review-frontend-w2:F-001 upheld): pause on hover/focus for WCAG 2.2.1; Undo must not be dropped (review-highload-w2:F-001).)"
+    },
+    {
+      "at": "2026-12-21T17:38:28.799Z",
+      "event": "ac-updated",
+      "detail": "AC10: \"(H) Every agent-task turn is asked to end with a run report {did_work, summary, blocked, block_reason?, notify?}, parsed strictly and stored in the trigger record (a missing or malformed report is recorded as absent and never changes the outcome); a notification is produced once per distinct block (same block key twice → one notification), redacted, capped and rate-limited; it is sent directly when the run has a delivery sink, queued for the keryx serve ticker to send when the run has none but the project has a delivery target configured, and recorded as undelivered only when no delivery target exists. [verify: exec `bun test src/trigger src/scheduler src/commands/trigger`]\" -> \"(H) Every agent-task turn is asked to end with a run report {did_work, summary, blocked, block_reason?, notify?}, parsed and stored in the trigger record including the sanitised, capped summary (a missing or malformed report is recorded as absent and never changes the outcome); a notification is produced once per distinct block, a block that clears (a later report not blocked) resets its key so the same block recurring notifies again; notifications are redacted, capped and rate-limited, queued for the keryx serve ticker when a delivery target is configured, never recorded as queued unless the enqueue succeeded, and recorded as undelivered when no delivery target exists. [verify: exec `bun test src/trigger src/scheduler src/commands/trigger`]\" (Owner decisions 2026-12-21 (review round 1 of PR #1702): dedupe resets on recovery (review-logic-w3:F-002 upheld), summary stored (review-logic-w1:F-001 upheld); production has no direct-send path, delivery is queue-only (review-testing-practices-w2:F-103); enqueue failures must not be recorded queued (review-highload-w3:F-002).)"
     }
   ],
   "acKinds": {
