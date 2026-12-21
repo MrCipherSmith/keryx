@@ -1,5 +1,6 @@
 import { observeMessageDelivery } from "./message-delivery";
 import {commandRunId,saveSession} from './guards';
+import {endRefusedResume} from './closure';
 import {requeueUndelivered} from './queue-retry';
 import type {RemoteRepository} from "./storage";
 import type {OperationRecord,RunRow,SessionRow,StoredCommand} from "./model";
@@ -22,6 +23,7 @@ export function expirePendingCommands(repo:RemoteRepository,now=Date.now()):{pro
   if(row&&control&&!uncertain&&row.pendingClosure?.commandId===envelope.commandId){delete row.pendingClosure;row.closing=false;}
   if(row&&!uncertain&&!control)requeueUndelivered(repo,row,command);
   if(row){if(row.pending?.commandId===envelope.commandId){if(uncertain&&!control)row.baselineVerified=false;else{delete row.pending;delete row.pendingController;}}saveSession(repo,row);}
+  if(!uncertain)endRefusedResume(repo,command);
   const runId=commandRunId(envelope);
   changes.push({projectId:command.projectId,sessionId,...(runId?{runId}:{})});
   const run=runId&&repo.get<RunRow>("remote_run",runId);

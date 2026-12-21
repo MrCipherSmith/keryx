@@ -39,6 +39,14 @@ const loweredCommandErrorCode = (receipt: Control["ConfigReceipt"]): Control["Co
   receipt.status !== "rejected" ? null : refusalErrorCode(receipt.reason);
 
 export class SessionHostError extends Error { constructor(readonly code: string, options?: ErrorOptions) { super(code, options); this.name = "SessionHostError"; } }
+/** A resume that stopped before it reopened the native session: the session is exactly as it was, so its refusal names the cause. */
+class ResumeRefused extends SessionHostError {
+  readonly reason: "stale-version" | "workspace-conflict" | "busy";
+  constructor(cause: unknown) {
+    const code = cause instanceof SessionHostError ? cause.code : "resume-refused"; super(code, { cause });
+    this.reason = code === "stale-resume-pins" ? "stale-version" : code === "workspace-conflict" ? "workspace-conflict" : "busy";
+  }
+}
 function checked<K extends keyof Control>(name: K, value: unknown): Control[K] {
   const result = validateControl(name, value);
   if (!result.ok) throw new SessionHostError(`invalid-${name}`);
@@ -351,8 +359,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /**
    * Review r7: the refusal of a guard, decided before the operation touched anything, with the code of its cause. Every guard of `apply`
-   * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close and a resume keep Hub's fence
-   * (their refusal can follow a stop or a re-acquired checkout, and Hub settles them by their own receipt), so they do not use it.
+   * and `admitQueued` answers through it, so the bridge never guesses from the operation's kind. A close does not use it: its refusal can
+   * follow a stop, and Hub settles it by its own receipt (closure.ts). Hub settles a resume only by a refusal that names its cause, so a
+   * resume uses it up to the moment it reopens the native session; a failure after that keeps Hub's fence.
    */
   const refuse = (operation: SessionHostOperation, reason: Control["SessionOperationReceipt"]["reason"], code: RefusalCode = guardRefusalCode(reason)): SessionHostReceipt =>
     remember(operation, refusedBeforeEffect(opReceipt(operation, "rejected", reason), code));
@@ -998,24 +1007,27 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   const resumeOwnedSession = async (request: Control["SessionResume"]): Promise<Control["SessionRecord"]> => {
     // A same-process re-open receives this process's own retained lease handle (lease.ts); unproven cessation stays fenced until explicit recovery.
     // The one exception is a re-hosted crash whose in-flight run a human resolved lost: its owned baseline is re-verified below.
-    if ((record.state === "recovery-required" && !lostResumable) || recovering) throw new SessionHostError("recovery-required");
-    if (active !== undefined || request.expectedSessionVersion !== record.version
-      || request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) throw new SessionHostError("stale-resume-pins");
-    const reacquired = options.workspace.checkoutLease?.reacquire();
+    let reacquired: boolean | undefined;
+    // An open that throws gave back the native lease it took (lease.ts openLeasedSession), so it still precedes every effect.
+    let reopened: ReturnType<typeof openLeasedSession> | undefined;
     try {
+      if ((record.state === "recovery-required" && !lostResumable) || recovering) throw new SessionHostError("recovery-required");
+      if (active !== undefined || request.expectedSessionVersion !== record.version
+        || request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) throw new SessionHostError("stale-resume-pins");
+      reacquired = options.workspace.checkoutLease?.reacquire();
       const verified = await options.workspace.verify(record.workspaceBaseline); if (!verified.ok) throw new SessionHostError("workspace-conflict");
       if (opened.lease.checkLost()) throw new SessionHostError("native-lease-lost");
-      if (opened.lease.released) {
-        const reopened = openLeasedSession({ cwd: options.cwd, resumeId: nativeId, ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }) });
-        unwatchLease(); opened = reopened; handle = reopened.handle; options.onNativeLease?.({ token: opened.lease.owner.token, nativeSessionId: handle.summary.id });
-        history.splice(0, history.length, ...reopened.history); archive.splice(0, archive.length, ...reopened.archive); archiveCursor = history.length;
-        options.runtime.bindSessionDir(handle.dir); unwatchLease = opened.lease.onLost(onLeaseLost);
-        // Close finalized the session services; the resumed owner binds fresh ones, or stays fenced.
-        try { await attachSessionServices(); } catch { lostResumable = false; record.state = "recovery-required"; state(); throw new SessionHostError("recovery-required"); }
-      }
+      if (opened.lease.released) reopened = openLeasedSession({ cwd: options.cwd, resumeId: nativeId, ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }) });
     } catch (cause) {
       if (reacquired && opened.lease.released) options.workspace.checkoutLease?.release();
-      throw cause;
+      throw new ResumeRefused(cause);
+    }
+    if (reopened !== undefined) {
+      unwatchLease(); opened = reopened; handle = reopened.handle; options.onNativeLease?.({ token: opened.lease.owner.token, nativeSessionId: handle.summary.id });
+      history.splice(0, history.length, ...reopened.history); archive.splice(0, archive.length, ...reopened.archive); archiveCursor = history.length;
+      options.runtime.bindSessionDir(handle.dir); unwatchLease = opened.lease.onLost(onLeaseLost);
+      // Close finalized the session services; the resumed owner binds fresh ones, or stays fenced.
+      try { await attachSessionServices(); } catch { lostResumable = false; record.state = "recovery-required"; state(); throw new SessionHostError("recovery-required"); }
     }
     // The lost run is passed for good: it stays lost in history and the session continues from its re-verified baseline.
     lostRun = undefined; lostResumable = false;
@@ -1119,18 +1131,17 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
   };
   /** The shared `exit` handler only reports a proven close; an unproven one is a typed refusal and the session stays fenced. */
   const closeForCommand = async (): Promise<{ status: "closed" }> => { const closed = await closeOwnedIdleSession(); if (closed.status !== "closed") throw new SessionHostError("recovery-required"); return { status: "closed" }; };
-  const keepsFence = (operation: SessionHostOperation) => operation.kind === "close-session" || operation.kind === "resume-session";
   /** Another payload under an operation id already taken: refused, and not remembered, since the id's own receipt stands. */
-  const mismatched = (operation: SessionHostOperation) => { const receipt = opReceipt(operation, "rejected", "stale-version"); return keepsFence(operation) ? receipt : refusedBeforeEffect(receipt, "payload-conflict"); };
+  const mismatched = (operation: SessionHostOperation) => { const receipt = opReceipt(operation, "rejected", "stale-version"); return operation.kind === "close-session" ? receipt : refusedBeforeEffect(receipt, "payload-conflict"); };
   const apply = async (operation: SessionHostOperation, releaseMutation: () => void = () => {}): Promise<SessionHostReceipt> => {
     const prior = receipts.get(operation.operationId);
     if (prior !== undefined) return prior.digest === operation.payloadDigest ? replayed(operation.operationId) : mismatched(operation);
     if (selecting?.operationId === operation.operationId) { releaseMutation(); return selecting.payloadDigest === operation.payloadDigest ? selecting.done : mismatched(operation); }
     if (!authorized(operation)) {
-      if (keepsFence(operation)) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+      if (operation.kind === "close-session") return remember(operation, opReceipt(operation, "rejected", "forbidden"));
       const code = authorityRefusal(operation); return refuse(operation, code === "stale-version" ? "stale-version" : "forbidden", code);
     }
-    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return keepsFence(operation) ? remember(operation, opReceipt(operation, "rejected", "busy")) : refuse(operation, "busy");
+    if (selecting !== undefined && !(operation.kind === "command" && catalogue().entries.find((entry) => entry.commandName === operation.request.commandName)?.mutationClass === "read")) return operation.kind === "close-session" ? remember(operation, opReceipt(operation, "rejected", "busy")) : refuse(operation, "busy");
     if (opened.lease.checkLost()) { options.runtime.detachSession(); record.state = "recovery-required"; lostResumable = false; state(); }
     if (record.state === "recovery-required" && !(lostResumable && operation.kind === "resume-session")) return remember(operation, opReceipt(operation, "recovery-required", "recovery-required"));
     if (operation.kind === "close-session") {
@@ -1147,9 +1158,9 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
     }
     if (operation.kind === "resume-session") {
       const request = checked("SessionResume", operation.request);
-      if (active !== undefined) return remember(operation, opReceipt(operation, "rejected", "busy"));
-      if (request.expectedHistoryVersion !== record.historyVersion || request.expectedWorkspaceBaseline !== record.workspaceBaseline) return remember(operation, opReceipt(operation, "rejected", "stale-version"));
-      try { await resumeOwnedSession(request); } catch { return remember(operation, opReceipt(operation, "rejected", "busy")); }
+      if (active !== undefined) return refuse(operation, "busy");
+      try { await resumeOwnedSession(request); }
+      catch (cause) { return cause instanceof ResumeRefused ? refuse(operation, cause.reason) : remember(operation, opReceipt(operation, "recovery-required", "recovery-required")); }
       return remember(operation, opReceipt(operation, "applied"));
     }
 
@@ -1317,7 +1328,7 @@ export async function createSessionHost(options: SessionHostOptions): Promise<Se
         if (active !== undefined || options.lifecycle === undefined) return refuse(operation, "busy");
         if (!opened.lease.released) syncHistory();
         const applied = await options.lifecycle.apply(lifecycleInput);
-        if (!applied.ok) return remember(operation, opReceipt(operation, "rejected", "forbidden"));
+        if (!applied.ok) return applied.refusal === undefined ? remember(operation, opReceipt(operation, "rejected", "forbidden")) : refuse(operation, "forbidden", applied.refusal);
         const receipt = checked("SessionOperationReceipt", applied.value);
         const expectedKind = request.commandName === "sessions.fork" ? "fork-session" : request.commandName === "sessions.resume" ? "resume-session" : "create-session";
         if (receipt.operationId !== operation.operationId || receipt.kind !== expectedKind || receipt.sessionId !== receipt.session?.sessionId

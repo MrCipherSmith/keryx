@@ -25,7 +25,7 @@ import { validLocalOwnerResult, type CrashedCommandOutcome, type LocalCrashedCom
 import { currentProcessIdentity, processPresence, readProcessIdentity, type ProcessPresence } from './process-identity';
 import type { DaemonRecord } from './ledger';
 import type { NativeOwnedProcessEvent } from '../../session/native-runtime';
-import { knownRefusal, savedRefusal, type ReceiptErrorCode } from '../../session/refusal';
+import { knownRefusal, provenRefusal, savedRefusal, type ReceiptErrorCode } from '../../session/refusal';
 const ownerRefusal = (code: string): LocalOwnerResult => ({ ok: false, error: { code, message: code } });
 /** C0 controls and DEL, checked by code point so the pattern needs no control-character regex. */
 const hasControlCharacter = (value: string): boolean => Array.from(value).some(char => { const code = char.charCodeAt(0); return code < 32 || code === 127; });
@@ -1030,7 +1030,8 @@ export class MachineBridge {
                 const request = validateControl('SessionResume', Object.fromEntries(Object.entries(args).filter(([key]) => key !== 'sessionId')));
                 if (!request.ok || !verifyBaseline(mapping.cwd, hosted.workspace.baseline()))
                     throw new MachineError('workspace-conflict');
-                if (hosted.lease.released && source !== hosted && source.mapping.cwd === mapping.cwd && !source.lease.released) {
+                const releasesSource = hosted.lease.released && source !== hosted && source.mapping.cwd === mapping.cwd && !source.lease.released;
+                if (releasesSource) {
                     const closed = await input.releaseSource();
                     if (closed.state !== 'closed')
                         throw new MachineError('recovery-required');
@@ -1042,6 +1043,10 @@ export class MachineBridge {
                     actual = await input.resumeSource();
                 else {
                     const result = await hosted.host.apply({ kind: 'resume-session', operationId: input.operationId, payloadDigest: input.payloadDigest, actorId: input.actorId, request: request.value, expiresAt: context.application.grant.expiresAt });
+                    // The target's own refusal changed nothing, so with the source still open the whole command changed nothing.
+                    const refusal = releasesSource ? undefined : provenRefusal(result);
+                    if (refusal !== undefined)
+                        return { ok: false as const, error: { code: refusal, message: refusal }, refusal };
                     if (result.status !== 'applied')
                         throw new MachineError('recovery-required');
                     actual = await hosted.host.inspect();

@@ -1,5 +1,5 @@
 import { confirmMessageDelivery, observeMessageDelivery } from "./message-delivery";
-import {observeClosureReceipt,settleClosure} from './closure';
+import {endRefusedResume,observeClosureReceipt,settleClosure} from './closure';
 import {applicationObserved} from './application-proof';
 import {releaseQueuedAttempt} from './queue-retry';
 import { misfiledQueueRow, parseQueueRequest } from "./queue-request";
@@ -366,6 +366,7 @@ export function commandReceipt(repo: RemoteRepository, machine: MachineRecord, f
         || (frame.type === "session-command-receipt" && frame.payload.observedSessionVersion > row.record.version)) fail(409, "stale-reference", "Rejection is ahead of the applied session projection");
       delete row.pending; delete row.pendingController; settleExpiredRefusal(repo, row, command, p); saveSession(repo, row);
       if (frame.type === "session-command-receipt" && !stillQueued) failRejectedDelivery(repo, command, frame.payload);
+      endRefusedResume(repo, command);
     }
   }
   const waiting = repo.get<SessionRow>("remote_session", targetSession); if (waiting) settleRefusedRemoval(repo, waiting, command, p);

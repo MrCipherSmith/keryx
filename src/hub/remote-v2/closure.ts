@@ -1,5 +1,6 @@
 import {validateControl,type Control} from '../../remote-control/protocol';
 import {fail} from '../domain';
+import {saveSession} from './guards';
 import type {RemoteRepository} from './storage';
 import type {SessionRow,StoredCommand,OperationRecord} from './model';
 /** A close intent stays distinct from an ordinary CAS delivery or its projection. */
@@ -30,6 +31,15 @@ export function settleClosure(repo:RemoteRepository,row:SessionRow):void{
   const operation=repo.get<OperationRecord>('remote_operation',row.resumingOperationId);const receipt=validateControl('SessionOperationReceipt',operation?.response);
   if(receipt.ok&&receipt.value.kind==='resume-session'&&receipt.value.status==='applied'&&receipt.value.sessionId===row.record.sessionId&&receipt.value.observedSessionVersion<=row.record.version){row.closing=false;delete row.resumingOperationId;}
  }
+}
+/** A resume that is known not to have applied no longer marks its target as resuming: a shared shell may use the checkout again. */
+export function endRefusedResume(repo:RemoteRepository,command:StoredCommand):void{
+ const envelope=command.envelope;if(!('target' in envelope))return;
+ const args=envelope.kind==='invoke-command'&&envelope.body.commandName==='sessions.resume'?envelope.body.arguments:undefined;
+ const targetId=envelope.kind==='resume-session'?envelope.target.sessionId:args&&typeof args==='object'&&!Array.isArray(args)?args.sessionId:undefined;
+ const target=typeof targetId==='string'?repo.get<SessionRow>('remote_session',targetId):undefined;
+ if(target?.resumingOperationId!==command.operationId)return;
+ delete target.resumingOperationId;saveSession(repo,target);
 }
 export function resumeProved(repo:RemoteRepository,row:SessionRow):void{
  if(row.record.state==='closed'&&(!row.closedProof||row.pendingClosure||repo.unresolvedSessionRuns(row.record.sessionId)>0))fail(409,'recovery-required','Closed conversation needs actual prior cessation and current native reconciliation');

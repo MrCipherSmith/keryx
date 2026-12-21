@@ -2485,7 +2485,7 @@ const stateFile = (root: string) => join(root, "state", "remote-sessions", "sess
 const savedState = (root: string) => JSON.parse(readFileSync(stateFile(root), "utf8")) as Record<string, unknown>;
 const routingOn: Control["SessionConfig"]["routing"] = { enabled: true, profileId: "local", candidateIds: ["scripted:m"], fallbackCandidateId: "scripted:m" };
 
-test("review r7: every guard that refuses before an effect names its cause; a refused close or resume does not", async () => {
+test("review r7: every guard that refuses before an effect names its cause, a resume included; a refused close does not", async () => {
   const { host, provider } = await fixture([okReply]); const release = holdTurns(provider);
   try {
     const codeOf = async (...sent: Parameters<typeof sendsTo> extends [unknown, ...infer Rest] ? Rest : never) => { const receipt = await sendsTo(host, ...sent); expect(receipt.status).toBe("rejected"); return provenRefusal(receipt); };
@@ -2503,7 +2503,8 @@ test("review r7: every guard that refuses before an effect names its cause; a re
     expect(await codeOf("remove-queue", "moved-item", waiting)).toBe("payload-conflict");
     host.setConnected(false); expect(await codeOf("remove-queue", "disconnected", waiting)).toBe("session-busy"); host.setConnected(true);
     expect(await codeOf("close-session", "stale-close", { ...stale, mode: "when-idle" })).toBeUndefined();
-    expect(await codeOf("resume-session", "stale-resume", { expectedHistoryVersion: 99, expectedWorkspaceBaseline: digest })).toBeUndefined();
+    expect(await codeOf("resume-session", "stale-resume", { expectedHistoryVersion: 99, expectedWorkspaceBaseline: digest })).toBe("stale-version");
+    expect(await codeOf("resume-session", "moved-resume", { ...stale, expectedHistoryVersion: 1, expectedWorkspaceBaseline: digest })).toBe("stale-version");
     // Nothing above touched the queue.
     expect((await host.queue()).items.map((item) => [item.state, item.version, item.text])).toEqual([["queued", 1, "queued text"]]);
   } finally { release(); await host.dispose("test"); }
