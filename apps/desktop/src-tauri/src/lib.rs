@@ -295,6 +295,7 @@ pub fn run() {
             voice::voice_install_status,
             voice::voice_install,
             voice::voice_install_cancel,
+            voice::voice_latest_version,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the Keryx app");
