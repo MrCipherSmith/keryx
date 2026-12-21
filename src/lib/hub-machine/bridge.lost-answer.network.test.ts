@@ -6,7 +6,9 @@ import {okReply} from '../../commands/agent.test-helpers';
 import {success} from '../../hub/remote-v2/fixture.test-support';
 import {openHubStore} from '../../hub/store';
 import {expirePendingCommands} from '../../hub/remote-v2/delivery';
+import type {QueueRow} from '../../hub/remote-v2/model';
 import type {Control} from '../../remote-control/protocol';
+import type {NativeCommandContribution} from '../../session/commands/handlers';
 import type {SessionHostPort,SessionHostReceipt} from '../../session/host-types';
 
 /**
@@ -134,3 +136,33 @@ for(const how of ['threw','answered','crashed'] as const)
   else {const next=await success<{operationId:string}>(await settled(()=>s.invoke(lease,'reasoning',{effort:'none'})));await wait(()=>shown(s,next.operationId),v=>v.http===409);await free(s);const refused=await h.hub().call(`${s.path}/operations/${next.operationId}`,{cookie:h.hub().cookie});expect((await refused.json() as {error:unknown}).error).toMatchObject({message:expect.stringContaining('nothing was applied')});}
   expect(attempts).toBeLessThanOrEqual(2);expect(bridge.connected).toBe(true);
  });
+
+let executed=0;
+const risk:NativeCommandContribution={entry:{commandName:'risk',summary:'Fixture',handlerId:'native.fixture.risk',inputSchema:{type:'object',additionalProperties:false,properties:{},required:[]},resultSchema:{type:'string',maxLength:32768},mutationClass:'workspace',states:['idle'],busyPolicy:'reject',confirmation:'none',availability:'available',reason:'explicit-test-fixture'},async execute(){executed++;return {actual:true};}};
+const runStates=()=>h.hubState(db=>db.query<{body:string},[]>('SELECT body FROM remote_run').all().map(r=>(JSON.parse(r.body) as {state:string}).state));
+const closes=async(s:Session,lease:Lease)=>{await success(await settled(()=>post['close-session']!(s,lease)));await wait(s.read,v=>v.state==='closed');await free(s);};
+for(const what of ['start-turn','risk'] as const)
+ test(`AC6 ${what} refused after its deadline: its run ends as rejected, nothing ran, and the session works on and closes`,async()=>{
+  executed=0;const m=await h.machine({contributions:[risk],scripts:[okReply,okReply]});const s=m.session;const lease=(await s.claim()).lease;await free(s);
+  const lost=lose(m,what==='risk'?'invoke-command':what,'command',await known());await success(await settled(()=>what==='risk'?s.invoke(lease,'risk',{},{association:{mode:'ad-hoc',profileConsentVersion:1}}):s.message(lease,'Lost on the way')));
+  await expire(m,await lost);expect(await runStates()).toEqual(['unknown']);
+  await back(m);await free(s);expect(await wait(runStates,v=>v[0]!=='unknown')).toEqual(['rejected']);expect(m.provider.requests).toHaveLength(0);expect(executed).toBe(0);
+  await runs(s,lease,'After the refusal');await closes(s,lease);away(m);await back(m);
+ });
+
+test('AC6 a queued message whose admission expired on the way stays queued, goes out again and runs once',async()=>{
+ const m=await h.machine({scripts:[okReply,okReply,okReply]});const s=m.session;const lease=(await s.claim()).lease;await free(s);const open=gated(m.provider);
+ const busy=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Busy')));await s.waitRun(busy.runId!,v=>v.state==='running');await free(s);await success(await settled(()=>s.message(lease,'Queued literal message')));await wait(()=>s.queue(),v=>v.items.length===1);await free(s);
+ const lost=lose(m,'start-turn','command',await known());open();await expire(m,await lost);expect(await runStates()).toContain('unknown');
+ await back(m);await free(s);expect(await wait(runStates,v=>!v.includes('unknown'))).toContain('rejected');expect((await s.queue()).items).toMatchObject([{state:'queued'}]);expect(asked(m,'Queued literal message')).toBe(0);
+ // The item waits out its pause and for the session to change before it goes out again (queue-retry.ts); the pause is skipped here.
+ const store=openHubStore(h.hub().dataDir);try{store.writeTransaction((_s,repo)=>{for(const queued of repo.all<QueueRow>('remote_queue',{sessionId:s.sessionId}))if(queued.retryAfter!==undefined)repo.put('remote_queue',queued.item.queueItemId,{...queued,retryAfter:0},{sessionId:queued.sessionId,projectId:queued.projectId,machineId:queued.machineId,seq:queued.item.position});});}finally{store.close();}
+ await success(await settled(()=>s.message(lease,'Behind it')));await wait(async()=>asked(m,'Behind it'),v=>v>0,1500);await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await free(s);
+ expect((await runStates()).sort()).toEqual(['rejected','succeeded','succeeded','succeeded']);expect(m.provider.requests).toHaveLength(3);
+},30_000);
+
+test('AC6 a message that did start while every answer was lost keeps its own run, and that run finishes',async()=>{
+ const {m,s,lease}=await start();const open=gated(m.provider);const lost=lose(m,'start-turn','everything',await known());const turn=await success<Control['TurnReceipt']>(await settled(()=>s.message(lease,'Started unseen')));
+ await expire(m,await lost);expect(await runStates()).toEqual(['unknown']);await back(m);open();
+ await s.waitRun(turn.runId!,v=>v.state==='succeeded');await free(s);expect(asked(m,'Started unseen')).toBe(1);await wait(s.read,v=>v.state==='idle'&&v.activeRunId===null);await runs(s,lease,'After the unseen start');
+});

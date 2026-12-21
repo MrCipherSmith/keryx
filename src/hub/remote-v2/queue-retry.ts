@@ -1,7 +1,7 @@
 import {canonicalDigest,type FrameOf} from '../../remote-control/protocol';
 import type {RemoteRepository} from './storage';
 import type {StoredCommand,QueueRow,SessionRow,RunRow,OperationRecord} from './model';
-import {saveSession} from './guards';
+import {saveSession,trustBaseline,unreportedRun} from './guards';
 const knownRefusals=new Set(['command-expired','machine-offline','stale-reference','unauthorized','forbidden','scope-denied','stale-version','controller-conflict','controller-expired','setup-required','checkout-dirty','machine-busy','workspace-conflict','stale-catalogue','invalid-arguments','unknown-command','ad-hoc-forbidden','session-busy','session-closed','payload-conflict']);
 /** Refusals that clear by themselves: the same item is delivered again. Any other one needs a person, or a change of the item. */
 const passing=new Set(['command-expired','machine-offline','stale-reference','stale-version','session-busy']);
@@ -52,7 +52,7 @@ export function releaseQueuedAttempt(repo:RemoteRepository,command:StoredCommand
  if(!runId)return releaseQueuedConfig(repo,command,receipt.errorCode,currentAuthority);
  const row=repo.get<SessionRow>('remote_session',sessionId),run=repo.get<RunRow>('remote_run',runId);
  const queued=repo.all<QueueRow>('remote_queue',{sessionId}).find(q=>q.admissionCommandId===envelope.commandId);
- if(!row||!run||!queued||!['queued','suspended'].includes(queued.item.state)||queued.item.operationId!==command.operationId||queued.machineId!==command.machineId||queued.projectId!==command.projectId||run.commandId!==envelope.commandId||run.nativeIdentity||row.record.activeRunId===runId||repo.hasAdmittedTurn(runId)||!['dispatching','received','starting','rejected','failed'].includes(run.state)||queued.admissionReceipt===undefined)return false;
+ if(!row||!run||!queued||!['queued','suspended'].includes(queued.item.state)||queued.item.operationId!==command.operationId||queued.machineId!==command.machineId||queued.projectId!==command.projectId||run.commandId!==envelope.commandId||run.nativeIdentity||row.record.activeRunId===runId||repo.hasAdmittedTurn(runId)||!(unreportedRun(run)||['received','starting','rejected','failed'].includes(run.state))||queued.admissionReceipt===undefined)return false;
  const operation=repo.get<OperationRecord>('remote_operation',command.operationId);
  if(!operation||operation.payloadDigest!==queued.payloadDigest)return false;
  // Starting included real preparation/classifier activity. Preserve that fact
@@ -69,6 +69,6 @@ export function releaseQueuedAttempt(repo:RemoteRepository,command:StoredCommand
  if(logicalStillQueued&&currentAuthority&&passing.has(receipt.errorCode)&&stillDeliverable(row,command,queued,expectedController))requeue(repo,row,queued,receipt.errorCode!=='session-busy'&&pinned===row.record.version);
  // A nonretryable holder/policy/role refusal retains the queue fence until an
  // actual suspended event and an explicit new human reauthorization.
- if(row.pending?.commandId===envelope.commandId){delete row.pending;delete row.pendingController;}
+ if(row.pending?.commandId===envelope.commandId){delete row.pending;delete row.pendingController;if(command.status==='unknown')trustBaseline(row);}
  saveSession(repo,row);return true;
 }

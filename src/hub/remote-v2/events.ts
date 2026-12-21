@@ -9,7 +9,7 @@ import { LIMITS, canonicalDigest, parseMachineFrame, runCommandDigest, sessionCo
 import { fail } from "../domain";
 import type { RemoteRepository } from "./storage";
 import type { ApprovalRow, MachineRecord, OperationRecord, Projection, QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
-import { commandRunId, control, endRun, projectionKey, saveSession } from "./guards";
+import { commandRunId, control, endRun, projectionKey, saveSession, trustBaseline, unreportedRun } from "./guards";
 import { redact } from "./results";
 import { addReportedUsage } from "./chat-usage";
 import type { ConfirmationRow, CommandConfirmationRow } from "./config";
@@ -226,7 +226,7 @@ export function ingestRunEvent(repo: RemoteRepository, m: MachineRecord, raw: Fr
   if (event.kind === "log-gap") run.chatUsageGap = true;
   if (event.kind === "state") {
     if (terminal.has(run.state) && event.state !== run.state) return terminalConflict(repo,m,run,raw);
-    if (event.state !== run.state && !transitions[run.state].has(event.state)) fail(409, "stale-reference", "Run transition needs actual lifecycle evidence");
+    if (event.state !== run.state && !transitions[unreportedRun(run) ? "dispatching" : run.state].has(event.state)) fail(409, "stale-reference", "Run transition needs actual lifecycle evidence");
     if (run.nativeIdentity && canonicalDigest(event.nativeIdentity) !== canonicalDigest(run.nativeIdentity)) fail(409, "stale-reference", "Native owner identity changed or disappeared");
     if (event.nativeIdentity) { if (event.nativeIdentity.sessionId !== run.sessionId || event.nativeIdentity.turnId !== run.turnId) fail(409, "stale-reference", "Native identity mismatch"); run.nativeIdentity = event.nativeIdentity; }
     run.state = event.state; run.version++; run.observedAt = event.observedAt;
@@ -291,7 +291,7 @@ function settleRefusedRemoval(repo: RemoteRepository, row: SessionRow, command: 
 /** A delivered command that expired unanswered left its operation and the session's measured baseline in doubt; its late refusal ends both doubts. */
 function settleExpiredRefusal(repo: RemoteRepository, row: SessionRow, command: StoredCommand, p: ReceiptPayload): void {
   if (command.status !== "unknown") return;
-  if (row.lostRecovery === undefined) row.baselineVerified = row.record.state !== "opening";
+  trustBaseline(row);
   const operation = repo.get<OperationRecord>("remote_operation", command.operationId);
   if (operation?.deliveryFailure?.error.code !== "recovery-required" || p.errorCode === null) return;
   operation.deliveryFailure = { error: { code: p.errorCode, message: "The machine refused this operation; nothing was applied" } };
@@ -317,7 +317,7 @@ function failRejectedDelivery(repo: RemoteRepository, command: StoredCommand, p:
 function settleUnknownOutcome(repo: RemoteRepository, command: StoredCommand): void {
   const { commandId } = command.envelope, row = "target" in command.envelope ? repo.get<SessionRow>("remote_session", command.envelope.target.sessionId) : undefined;
   if (!row || (row.pending?.commandId !== commandId && row.pendingClosure?.commandId !== commandId)) return;
-  if (row.pending?.commandId === commandId) { delete row.pending; delete row.pendingController; if (row.lostRecovery === undefined) row.baselineVerified = row.record.state !== "opening"; }
+  if (row.pending?.commandId === commandId) { delete row.pending; delete row.pendingController; trustBaseline(row); }
   else { delete row.pendingClosure; row.closing = false; }
   saveSession(repo, row); endRefusedResume(repo, command);
   const operation = repo.get<OperationRecord>("remote_operation", command.operationId);
@@ -328,13 +328,13 @@ function settleUnknownOutcome(repo: RemoteRepository, command: StoredCommand): v
 /**
  * A run whose command the machine refused before starting it never ran, and the machine sends no run-event for it: Hub ends it
  * here, frees its run capacity and fails its operation. A queued admission is ended by releaseQueuedAttempt first, so it is
- * past `dispatching` by now.
+ * past `dispatching` by now. A refusal that comes after the delivery expired ends the run just the same.
  */
 function endRefusedRun(repo: RemoteRepository, command: StoredCommand, p: ReceiptPayload): void {
   if (p.status !== "rejected") return;
   const runId = commandRunId(command.envelope);
   const run = runId ? repo.get<RunRow>("remote_run", runId) : undefined;
-  if (!run || run.commandId !== command.envelope.commandId || run.state !== "dispatching") return;
+  if (!run || run.commandId !== command.envelope.commandId || !unreportedRun(run)) return;
   endRun(repo, run, "rejected"); command.capacityReleased = true;
   failRejectedDelivery(repo, command, p);
 }
