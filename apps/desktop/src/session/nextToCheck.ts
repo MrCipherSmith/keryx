@@ -89,7 +89,7 @@ export function isUnknownSession(error: unknown): boolean {
 
 interface OpenDeps {
   /** Bring the Sessions view forward. */
-  reveal: () => void;
+  reveal: (sessionId: string) => void;
   /** session/load; `onGone` runs only when keryx answers unknown session. */
   load: (sessionId: string, options: { onGone: () => void }) => Promise<boolean>;
   /** Drops the host's Not viewed mark; defaults to the host command. */
@@ -102,7 +102,7 @@ interface OpenDeps {
  * transient error) keeps the mark: the session still exists and its finished turn was never looked at.
  */
 export function openNextToCheck(sessionId: string, deps: OpenDeps): void {
-  deps.reveal();
+  deps.reveal(sessionId);
   const forget = deps.forget ?? sessionForgotten;
   void deps.load(sessionId, { onGone: () => { void forget(sessionId).catch(() => {}); } });
 }
@@ -112,7 +112,7 @@ export function openNextToCheck(sessionId: string, deps: OpenDeps): void {
  * window holds it, else load it like the same-window path. "Not held" is not "gone".
  */
 export function openNativeSession(sessionId: string, deps: OpenDeps & { showHeld: (sessionId: string) => boolean }): void {
-  if (deps.showHeld(sessionId)) deps.reveal();
+  if (deps.showHeld(sessionId)) deps.reveal(sessionId);
   else openNextToCheck(sessionId, deps);
 }
 

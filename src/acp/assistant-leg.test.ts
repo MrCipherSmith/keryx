@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listPending, requestStatus, resolveRequest } from "../assistant/broker";
+import { listPending, requestStatus, resolveRequest, submitRequest } from "../assistant/broker";
 import { createCallbackHandler } from "../assistant/callbacks";
 import { escalatePending, readEscalation, type CallbackVerb } from "../assistant/escalation";
 import { listDecisions } from "../assistant/journal";
@@ -16,7 +16,7 @@ import { ASK_USER_CANCEL, type AskUserRequest } from "../lib/ask-user-contract";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { OWNER_ID } from "../remote/remote.test-helpers";
 import type { AcpClientRequestOutcome } from "./client-requests";
-import { assistantOptedIn, createAssistantSeam, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, stateRefOf } from "./assistant-leg";
+import { assistantOptedIn, createAssistantSeam, permissionWaitMsOf, permissionWaitText, raceWithAssistant, raceWithPermissionWait, requestIdFrom, stateRefOf } from "./assistant-leg";
 import { desktopAskAnswered } from "./ask-user";
 import { raceProjectedApproval } from "./telegram-approval";
 
@@ -66,6 +66,34 @@ describe("opt-in", () => {
     const seam = createAssistantSeam({ env: {}, dir });
     expect(seam).toBeUndefined();
     expect(existsSync(assistantDirPath(dir))).toBe(false);
+  });
+});
+
+describe("request ids", () => {
+  // Random bytes whose hex reads as a card number: before the fix that was the id, and the inbox refused the request.
+  const CARD_LIKE = Uint8Array.from(Buffer.from("324986226524733ebe5b554b2ee484", "hex"));
+  const row = (id: string) => ({ id, sessionId: "s1", project: "/work/app", class: "project-shell" as const, kind: "execute" as const, tool: "shell_exec", args: "bun test", reason: "run", raisedAt: "2026-12-21T00:00:00.000Z", sessionStateRef: "s1:turn-1" });
+
+  test("bytes whose hex reads as a card number still give an id the inbox accepts", () => {
+    // The gate is not weakened: the hex id is still refused.
+    expect(submitRequest(row(`ast${Buffer.from(CARD_LIKE).toString("hex")}`), dir)).toEqual({ ok: false, reason: "secret-in-request" });
+    const id = requestIdFrom(CARD_LIKE);
+    expect(submitRequest(row(id), dir)).toEqual({ ok: true });
+    expect(listPending(dir).map((pending) => pending.id)).toEqual([id]);
+  });
+
+  test("an id holds no digit and keeps every bit of the bytes", () => {
+    expect(requestIdFrom(Uint8Array.from([0x00, 0x0f, 0xf0, 0x9a]))).toBe("astaaappajk");
+    expect(requestIdFrom(CARD_LIKE)).toMatch(/^ast[a-p]{30}$/);
+  });
+
+  test("the leg raises its request under such an id", async () => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected the seam");
+    const turn = new AbortController();
+    seam.approvalLeg({ sessionId: "s1", project: "/work/app", tool: "shell_exec", input: "bun test", reason: "run", stateRef: "s1:turn-1" })(turn.signal, () => true);
+    expect((await waitFor(() => listPending(dir)[0])).id).toMatch(/^ast[a-p]{30}$/);
+    turn.abort();
   });
 });
 

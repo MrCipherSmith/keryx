@@ -102,11 +102,16 @@ function formOpen(): boolean {
   return typeof document !== "undefined" && document.querySelector(".review-mode .changes-comment") !== null;
 }
 
-/** What a key press does to the view: ⌘⇧D toggles it, Esc closes it (not out of a text field). */
+/** An approval card docked under the view: Esc in it rejects the request, it does not close the view. */
+function inPermissionCard(target: EventTarget | null): boolean {
+  return typeof Element !== "undefined" && target instanceof Element && target.closest("[data-permission-card]") !== null;
+}
+
+/** What a key press does to the view: ⌘⇧D toggles it, Esc closes it (not out of a text field or an approval card). */
 export function reviewKeyAction(e: KeyEvent, target: EventTarget | null, open: boolean): "toggle" | "close" | null {
   if (inTerminal(target)) return null;
   if (e.code === "KeyD" && e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey) return "toggle";
-  if (open && e.code === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.defaultPrevented && !inTextField(target) && !formOpen()) return "close";
+  if (open && e.code === "Escape" && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && !e.defaultPrevented && !inTextField(target) && !inPermissionCard(target) && !formOpen()) return "close";
   return null;
 }
 

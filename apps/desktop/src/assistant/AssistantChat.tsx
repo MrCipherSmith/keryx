@@ -5,7 +5,7 @@ import { Banner } from "../components/Status";
 import { Spinner } from "../components/ui";
 import { MOD, usePrefs } from "../lib/prefs";
 import { modelOption } from "../acp/types";
-import { AskUserCard, AskUserDialog, PermissionDialog } from "../session/Approvals";
+import { AskUserCard, AskUserDialog, PermissionCard } from "../session/Approvals";
 import { Composer, type ComposerHandle } from "../session/Composer";
 import { QueuePanel } from "../session/QueuePanel";
 import { Transcript } from "../session/Transcript";
@@ -137,6 +137,8 @@ export function AssistantChat({ chat, visible, loadPending = assistantPending, o
         ) : null}
       />
       <div className="composer-dock">
+        {permission ? <PermissionCard key={permission.id} pending={permission} modeId={state.modes?.currentModeId ?? null}
+          queued={chat.permissions.length - 1} onAnswer={chat.answerPermission} /> : null}
         {inlineAsk ? <AskUserCard key={inlineAsk.id} pending={inlineAsk} queued={chat.asks.length - 1} onAnswer={chat.answerAsk} /> : null}
         {/* The project sessions' queue: Enter while the assistant answers queues the message here; it goes when the turn ends. */}
         <QueuePanel queue={state.queue} busy={state.busy} paused={state.queuePaused} onResume={chat.resumeQueue}
@@ -163,10 +165,6 @@ export function AssistantChat({ chat, visible, loadPending = assistantPending, o
           onModel={(configId, value) => void chat.setModel(configId, value)}
         />
       </div>
-      {permission ? (
-        <PermissionDialog key={permission.id} pending={permission} modeId={state.modes?.currentModeId ?? null}
-          queued={chat.permissions.length - 1} onAnswer={chat.answerPermission} />
-      ) : null}
       {modalAsk ? <AskUserDialog key={modalAsk.id} pending={modalAsk} onAnswer={chat.answerAsk} /> : null}
     </section>
   );

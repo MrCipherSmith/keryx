@@ -315,9 +315,18 @@ function relayedArgs(context: ApprovalLegContext): string {
   return [...card, "", `Call: ${context.tool} ${context.input}`].join("\n");
 }
 
-/** Ids are at most 40 bytes of `[A-Za-z0-9_-]` (store.ts). */
+/**
+ * A request id from random bytes: `ast` and two letters (a-p) per byte, at most 40 bytes of `[A-Za-z0-9_-]` (store.ts).
+ * It holds no digit: about one hex id in 8,000 read as a card number, so the inbox refused the whole request
+ * (`secret-in-request`) and it never reached the operator.
+ */
+export function requestIdFrom(bytes: Uint8Array): string {
+  const letter = (nibble: number): string => String.fromCharCode(97 + nibble);
+  return `ast${Array.from(bytes, (byte) => letter(byte >> 4) + letter(byte & 15)).join("")}`;
+}
+
 function newRequestId(): string {
-  return `ast${randomBytes(15).toString("hex")}`;
+  return requestIdFrom(randomBytes(15));
 }
 
 function clip(text: string, max: number): string {

@@ -13,7 +13,7 @@ let act: (fn: () => void | Promise<void>) => Promise<void>;
 let React: typeof import("react");
 let ActivityPanel: typeof import("./ActivityPanel").ActivityPanel;
 let SessionSidebar: typeof import("./SessionSidebar").SessionSidebar;
-let PermissionDialog: typeof import("./Approvals").PermissionDialog;
+let PermissionCard: typeof import("./Approvals").PermissionCard;
 
 beforeAll(async () => {
   registerDom();
@@ -22,7 +22,7 @@ beforeAll(async () => {
   act = React.act as unknown as typeof act;
   ActivityPanel = (await import("./ActivityPanel")).ActivityPanel;
   SessionSidebar = (await import("./SessionSidebar")).SessionSidebar;
-  PermissionDialog = (await import("./Approvals")).PermissionDialog;
+  PermissionCard = (await import("./Approvals")).PermissionCard;
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -201,7 +201,7 @@ test("the session tree shows the child's name, tier and branch state", async () 
 test("a child's permission request is shown with the child's name and its own request", async () => {
   const answers: PermissionOutcome[] = [];
   await act(() =>
-    root.render(React.createElement(PermissionDialog, {
+    root.render(React.createElement(PermissionCard, {
       pending: { id: 1, sessionId: "s1", req: CHILD_PERMISSION, resolve: () => {} },
       modeId: "trust", queued: 0, onAnswer: (_p, o) => void answers.push(o),
     })),
