@@ -11,7 +11,7 @@
   "title": "Hub: one refused event never stops a session's stream or the machine",
   "status": "in-progress",
   "createdAt": "2026-12-21T10:16:41.390Z",
-  "updatedAt": "2026-12-21T10:18:33.662Z",
+  "updatedAt": "2026-12-21T12:12:58.202Z",
   "source": {
     "type": "description",
     "ref": null
@@ -29,45 +29,66 @@
       "title": "Collect remaining context",
       "kind": "context",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T12:12:55.939Z",
+            "outcome": "started",
+            "detail": "work on branch feat-/hub-event-wedge-2c9f47"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T2",
       "title": "Implement per plan",
       "kind": "implement",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T12:12:56.837Z",
+            "outcome": "started",
+            "detail": "work on branch feat-/hub-event-wedge-2c9f47"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T3",
       "title": "Add/adjust tests and make them pass",
       "kind": "test",
       "origin": "scaffold",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-21T12:12:57.723Z",
+            "outcome": "started",
+            "detail": "work on branch feat-/hub-event-wedge-2c9f47"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T4",
@@ -98,6 +119,36 @@
     {
       "at": "2026-12-21T10:18:33.662Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-21T12:12:55.939Z",
+      "event": "task-attempt",
+      "detail": "T1: started (attempt 1) — work on branch feat-/hub-event-wedge-2c9f47"
+    },
+    {
+      "at": "2026-12-21T12:12:56.386Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-21T12:12:56.837Z",
+      "event": "task-attempt",
+      "detail": "T2: started (attempt 1) — work on branch feat-/hub-event-wedge-2c9f47"
+    },
+    {
+      "at": "2026-12-21T12:12:57.276Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-21T12:12:57.723Z",
+      "event": "task-attempt",
+      "detail": "T3: started (attempt 1) — work on branch feat-/hub-event-wedge-2c9f47"
+    },
+    {
+      "at": "2026-12-21T12:12:58.202Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
     }
   ],
   "acKinds": {
