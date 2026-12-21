@@ -196,7 +196,8 @@ The shell does this for you; the files are the same. All three inputs are needed
 `remote/`.
 
 1. **A separate bot.** Make a new bot with BotFather, not one you already use for
-   something else. Put its token on one line in `remote/bot-token` and run
+   something else. The assistant's bot (Settings → Assistant) is refused here, and
+   this bot is refused there; both may join the same group. Put its token on one line in `remote/bot-token` and run
    `chmod 600` on it. A token file readable by anyone else, or one that does not
    look like a token, is refused, and the message names the file, never the token.
 2. **The allowlist.** `remote/config.json` holds the Telegram user ids whose

@@ -18,7 +18,7 @@ The hook layer is `useAcpSession.ts`. It holds the `AcpClient` for the connectio
 
 The state layer is `reducer.ts`: a `reducer` over the `Action` union. Its `WindowState` keeps one `ConvState` per held session in `convs`, sessions still loading in `loading`, and the shown session id. Helpers in the same file (`pendingQueueSend`, `sessionMarks`, `shownView`) derive what the views need. Plain modules hold the rest: `activity.ts` for subagent lists, `terminalRuns.ts` for Run buttons, `pendingTurn.ts` for turns in flight, and `children.ts` for managed child helpers.
 
-The view layer is `SessionView.tsx`. It receives the hook's result as the `s` prop and calls its actions, such as `s.sendPrompt`, `s.runCommand` and `s.notify`. It composes `Composer.tsx`, `Transcript.tsx`, `ActivityPanel.tsx`, `QueuePanel.tsx`, `SessionSidebar.tsx` and `SessionInfoPanel.tsx`. `Approvals.tsx` supplies `PermissionDialog` and `AskUserDialog`.
+The view layer is `SessionView.tsx`. It receives the hook's result as the `s` prop and calls its actions, such as `s.sendPrompt`, `s.runCommand` and `s.notify`. It composes `Composer.tsx`, `Transcript.tsx`, `ActivityPanel.tsx`, `QueuePanel.tsx`, `SessionSidebar.tsx` and `SessionInfoPanel.tsx`. `Approvals.tsx` supplies `PermissionCard` and `AskUserCard`, docked above the composer (`../assistant/AssistantChat.tsx` uses both too), and `AskUserDialog`, which `../App.tsx` opens only for a question marked irreversible.
 
 ## Key concepts
 

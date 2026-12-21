@@ -517,9 +517,9 @@ test("AC9: opening the view again (from the rail) takes the chat back; a hidden 
   fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
     options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
   await settle();
-  expect(document.body.querySelector(".permission-overlay")).toBeNull();
+  expect(document.body.querySelector(".permission-card")).toBeNull();
   await a.render(true);
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
 });
 
 test("AC9: a project view brought to the front takes the chat back by itself; a hidden assistant view does not", async () => {
@@ -550,7 +550,7 @@ test("AC9: an approval card shows in the chat and its answer goes to keryx; a ca
   await waitFor(ready(a));
   fake.request("session/request_permission", { sessionId: "chat-1", toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
     options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }] });
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
 
   // Another view takes the chat before the operator answers: this view answers nothing (no "cancelled" goes out).
   const b = await mount(fake, "project-2");
@@ -562,12 +562,24 @@ test("AC9: an approval card shows in the chat and its answer goes to keryx; a ca
   expect(fake.attempts.filter((x) => x.label === "project-1" && !x.owned)).toEqual([]);
   expect(fake.attempts.filter((x) => x.label === "project-1" && x.kind === "response")).toEqual([]);
   // The new owner raises the same card from the start answer, and its answer resolves the request once.
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
-  const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
+  const allow = Array.from(document.body.querySelectorAll(".permission-card button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
   await React.act(async () => allow.click());
   await waitFor(() => fake.answers.length === 1);
   expect(fake.answers[0]).toMatchObject({ id: "100", result: { outcome: { outcome: "selected", optionId: "allow" } } });
   expect(fake.pending.size).toBe(0);
+});
+
+test("an approval is a card above the chat's message box, not a dialog, and leaves focus alone", async () => {
+  const fake = new FakeAssistant();
+  const a = await mount(fake, "project-1");
+  await waitFor(ready(a));
+  const field = a.el.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+  field.focus();
+  fake.request("session/request_permission", permissionParams("chat-1"));
+  await waitFor(() => a.el.querySelector(".composer-dock .permission-card") !== null);
+  expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+  expect(document.activeElement).toBe(field);
 });
 
 test("a question keryx closed elsewhere (its wait ran out) drops its card from the chat; the only word back is a cancel", async () => {
@@ -575,9 +587,9 @@ test("a question keryx closed elsewhere (its wait ran out) drops its card from t
   const a = await mount(fake, "project-1");
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
   fake.closeDecision("chat-1", id);
-  await waitFor(() => document.body.querySelector(".permission-overlay") === null);
+  await waitFor(() => document.body.querySelector(".permission-card") === null);
   await settle();
   // Like a `$/cancel_request` drop: never an option the operator did not pick (keryx drops the crossing word).
   expect(fake.answers).toHaveLength(1);
@@ -608,8 +620,8 @@ test("registry: an answered event after the operator answered changes nothing", 
   const a = await mount(fake, "project-1");
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
-  const allow = Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
+  const allow = Array.from(document.body.querySelectorAll(".permission-card button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
   await React.act(async () => allow.click());
   await waitFor(() => fake.answers.length === 1);
   fake.settleRequest("chat-1", id, "answered");
@@ -624,7 +636,7 @@ test("slice 5: a card handed to the next view for a request keryx settled while 
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
   fake.registryStates.set(id, "open");
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
 
   // Another view takes the chat. The host hands it the request from its snapshot, but keryx settled the request (Telegram
   // allowed it) while the new view was still initializing: its `_keryx/request` update came before the card existed.
@@ -633,7 +645,7 @@ test("slice 5: a card handed to the next view for a request keryx settled while 
   await waitFor(ready(b));
   await waitFor(() => fake.registryQueries.length === 1);
   expect(fake.registryQueries[0]).toEqual({ sessionId: "chat-1", requestIds: [id] });
-  await waitFor(() => document.body.querySelector(".permission-overlay") === null);
+  await waitFor(() => document.body.querySelector(".permission-card") === null);
   await settle();
   // The card went as on a live close: its own cancel is the only word back, never an option.
   expect(fake.answers).toHaveLength(1);
@@ -646,12 +658,12 @@ test("slice 5: a card whose request is still open stays after the attach, and so
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
   fake.registryStates.set(id, "open");
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
   const b = await mount(fake, "project-2");
   await waitFor(ready(b));
   await waitFor(() => fake.registryQueries.length === 1);
   await settle();
-  expect(document.body.querySelector(".permission-overlay")).not.toBeNull();
+  expect(document.body.querySelector(".permission-card")).not.toBeNull();
   expect(fake.answers).toHaveLength(0);
 
   // The registry off: the query is refused (-32601) and the card stays; the live updates still close it.
@@ -660,7 +672,7 @@ test("slice 5: a card whose request is still open stays after the attach, and so
   await waitFor(ready(c));
   await waitFor(() => fake.registryQueries.length === 2);
   await settle();
-  expect(document.body.querySelector(".permission-overlay")).not.toBeNull();
+  expect(document.body.querySelector(".permission-card")).not.toBeNull();
   expect(text(c.el)).not.toContain("Could not");
 });
 
@@ -1000,7 +1012,7 @@ const permissionParams = (sessionId: string) => ({
   toolCall: { toolCallId: "t1", title: "Send to alpha", kind: "other" },
   options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
 });
-const allowOnce = () => Array.from(document.body.querySelectorAll(".permission-overlay button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
+const allowOnce = () => Array.from(document.body.querySelectorAll(".permission-card button")).find((el) => el.textContent?.startsWith("Allow once")) as HTMLButtonElement;
 
 test("r1 F-012: a request for the stored session that lands while the chat initializes raises its card, not a cancel", async () => {
   const fake = new FakeAssistant();
@@ -1009,7 +1021,7 @@ test("r1 F-012: a request for the stored session that lands while the chat initi
   fake.afterInitialize = () => { fake.request("session/request_permission", permissionParams("chat-1")); };
   const a = await mount(fake, "project-1");
   await waitFor(ready(a));
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
   expect(fake.answers).toEqual([]);
 });
 
@@ -1018,7 +1030,7 @@ test("r1 F-067: a request seen live and again in the start answer raises one car
   const a = await mount(fake, "project-1");
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
   // Another window takes the chat; the request is both in the start answer and delivered live while it loads.
   let liveCopies = 0;
   fake.afterLoad = () => { liveCopies += 1; fake.views.get("project-2")?.onMessage(fake.pendingLine(id)); };
@@ -1026,12 +1038,12 @@ test("r1 F-067: a request seen live and again in the start answer raises one car
   await waitFor(ready(b));
   // The duplicate really was delivered live right after the load, so the single card below is the dedupe's doing.
   expect(liveCopies).toBe(1);
-  await waitFor(() => document.body.querySelector(".permission-overlay") !== null);
+  await waitFor(() => document.body.querySelector(".permission-card") !== null);
   await React.act(async () => allowOnce().click());
   await settle();
   await waitFor(() => fake.answers.length >= 1);
   expect(fake.answers).toHaveLength(1);
-  expect(document.body.querySelector(".permission-overlay")).toBeNull();
+  expect(document.body.querySelector(".permission-card")).toBeNull();
 });
 
 test("r1 F-072: the warning that Restart could not stop keryx first survives the reconnect", async () => {

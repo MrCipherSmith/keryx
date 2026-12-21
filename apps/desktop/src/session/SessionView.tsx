@@ -57,7 +57,7 @@ import { isTauri } from "../platform/backend";
 import { browserOpen } from "../platform/panels";
 import type { PrLinks } from "../components/prLinks";
 import { lostText, type Usage } from "./reducer";
-import { AskUserCard } from "./Approvals";
+import { AskUserCard, PermissionCard } from "./Approvals";
 import { SideQuestionsPanel } from "./SideQuestionsPanel";
 import { QueuePanel } from "./QueuePanel";
 import { desktopReviewRequest, resolveMode, resolveModel, type UiActions } from "./commandRunner";
@@ -409,6 +409,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
     return ok;
   };
 
+  // A permission request comes first; questions wait behind it.
+  const inlinePermission = visible && !s.fatal ? s.permissions[0] : undefined;
   const pendingAsk = s.asks[0];
   const inlineAsk = visible && !s.fatal && s.permissions.length === 0 && pendingAsk?.req._meta?.keryx?.irreversible !== true
     ? pendingAsk : undefined;
@@ -703,6 +705,8 @@ export const SessionView = forwardRef<ComposerHandle, Props>(function SessionVie
             onEdit={s.editQueued}
           />
           <SideQuestionsPanel key={state.sessionId} entries={s.sideQuestions} onDismiss={s.dismissSide} />
+          {inlinePermission ? <PermissionCard key={inlinePermission.id} pending={inlinePermission} modeId={state.modes?.currentModeId ?? null}
+            queued={s.permissions.length - 1} onAnswer={s.answerPermission} /> : null}
           {inlineAsk ? <AskUserCard key={inlineAsk.id} pending={inlineAsk} queued={s.asks.length - 1}
             onAnswer={s.answerAsk} onSendToTelegram={s.projectTelegramQuestion} /> : null}
           <Composer

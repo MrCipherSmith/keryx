@@ -428,9 +428,9 @@ signing and notarization switch on once the `APPLE_*` secrets exist.
 Create release tags with the helper, not by hand:
 
 ```sh
-bun run release:tag 0.6.10                  # CLI tag v0.6.10
-bun run release:tag 0.6.10 --desktop 0.4.9  # plus desktop-v0.4.9
-bun run release:tag 0.6.10 --push           # also push the tag(s)
+bun run release:tag 0.6.11                   # CLI tag v0.6.11
+bun run release:tag 0.6.11 --desktop 0.4.10  # plus desktop-v0.4.10
+bun run release:tag 0.6.11 --push            # also push the tag(s)
 ```
 
 It tags only the head of `origin/main` (or `--sha <commit>` when that commit is
@@ -551,17 +551,28 @@ The same three modes as `keryx shell`:
 
 ### Approvals
 
-When the agent wants to run something that needs approval, a dialog shows
-exactly what will run and why keryx asks (content from an untrusted source,
-credentials, a destructive call, a publish lease, an agent launch, a hook, or
-an always-ask rule; a routine ask shows no reason). Inside the dialog, Enter allows once and Esc denies;
-when keryx offers it, the dialog also has allow or deny "for the rest of
-this session". Keys typed in the
-composer, and ⌘K, never answer an approval: only the dialog does.
+When the agent wants to run something that needs approval, a card appears
+above the message box, next to Plan and Queued messages. It shows exactly what
+will run and why keryx asks (content from an untrusted source, credentials, a
+destructive call, a publish lease, an agent launch, a hook, or an always-ask
+rule; a routine ask shows no reason). When keryx offers it, the card also has
+allow or deny "for the rest of this session". You can keep using the built-in
+browser, other views and other sessions while it waits. The card shows only in
+its own session: from Settings, Flows or a board, the marks in the sidebar say
+that a session waits.
 
-An ordinary agent question (`ask_user`) appears above the message box, next to
-Plan and Queued messages. You can use the built-in browser or switch sessions
-without answering first. Pick an option or, when offered, type your own answer.
+The card never takes focus by itself, and keys typed in the composer, and ⌘K,
+never answer it: click its buttons, or move focus into it first. With focus in
+the card, Esc denies and Enter allows once, after any part of the call hidden
+below the fold has been read or shown in full. Choosing a waiting session from
+the session list, the menu bar or with ⌘J puts focus on its card once it is
+shown. A decision keryx asks only you to take
+(close a review round, waive a gate) is a card with No and Yes; Esc says No.
+The assistant chat shows its approvals in the same card, above its message box.
+
+An ordinary agent question (`ask_user`) appears above the message box the same
+way, after any pending approval. You can use the built-in browser or switch
+sessions without answering first. Pick an option or, when offered, type your own answer.
 Questions marked irreversible still open in a confirmation dialog.
 
 While the main turn runs, **Side** sends a plain-text draft or an ordinary
@@ -647,10 +658,20 @@ terminal tab it opened.
 
 Since Desktop 0.4.9 a card settled while the app was closed or detached is
 dropped when the app comes back (it asks keryx which of its open cards are
-already settled), and with `KERYX_ASSISTANT_SERVICE=1` in its login
-environment (or, since 0.4.10, **Run the chat in the background** on in Settings →
-Assistant) the app attaches to the assistant chat the daemon runs instead of
-starting its own.
+already settled).
+
+Since Desktop 0.4.10, Settings → Assistant → **Features** has three switches:
+
+- **Project address book** (on): type `@` in the chat to name a project or a
+  running session.
+- **Run the chat in the background** (off): the background assistant runs the
+  chat and answers in Telegram with the app closed; the app attaches to that
+  chat instead of starting its own. In this mode the chat cannot send work to
+  project sessions yet.
+- **Ask me for every shell command and edit** (off): these requests from the
+  sessions the assistant drives always come to you.
+
+A change applies after the assistant and the app restart.
 
 ### From Hub
 
@@ -786,7 +807,8 @@ as they were.
 
 Esc does not close the view while a comment or Ask form is open, or while
 focus is in a text field inside the view; there it belongs to that field or
-form. Esc from the composer closes the view.
+form. Esc from the composer closes the view. With focus in an approval card, Esc
+denies the request and the view stays open.
 
 Choose what to compare with the base buttons:
 
@@ -969,7 +991,8 @@ no tab and shows an error instead.
 | ⌘F | Search flows (on the board) |
 | Esc | Stop the running turn (in the composer) |
 
-While a dialog is open the shortcuts are off.
+While a dialog is open the shortcuts are off. An approval card is not a dialog:
+the shortcuts keep working, and the request waits in its session.
 
 ## Where things are
 

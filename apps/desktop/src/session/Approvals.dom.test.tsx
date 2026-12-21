@@ -11,7 +11,7 @@ let root: Root;
 let host: HTMLElement;
 let act: (fn: () => void | Promise<void>) => Promise<void>;
 let React: typeof import("react");
-let PermissionDialog: typeof import("./Approvals").PermissionDialog;
+let PermissionCard: typeof import("./Approvals").PermissionCard;
 let AskUserCard: typeof import("./Approvals").AskUserCard;
 
 beforeAll(async () => {
@@ -20,7 +20,7 @@ beforeAll(async () => {
   const client = await import("react-dom/client");
   act = React.act as unknown as typeof act;
   const approvals = await import("./Approvals");
-  PermissionDialog = approvals.PermissionDialog;
+  PermissionCard = approvals.PermissionCard;
   AskUserCard = approvals.AskUserCard;
   host = document.createElement("div");
   document.body.append(host);
@@ -53,7 +53,7 @@ function sendRequest(kind: ToolKind): PermissionRequest {
 
 async function show(req: PermissionRequest): Promise<void> {
   await act(() =>
-    root.render(React.createElement(PermissionDialog, {
+    root.render(React.createElement(PermissionCard, {
       pending: { id: 1, sessionId: req.sessionId, req, resolve: () => {} },
       modeId: "ask", queued: 0, onAnswer: () => {},
     })),
