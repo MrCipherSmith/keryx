@@ -1,14 +1,15 @@
 import { Badge, Banner } from "../components/Status";
 import { Button, IconButton } from "../components/Button";
 import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
-import { flowsCreate, type FlowCard } from "../platform/commands";
+import { flowsAction, flowsCreate, flowsGet, type FlowCard } from "../platform/commands";
 import { prLabel, relativeTime, absoluteTime, errMessage } from "../lib/format";
 import { Icon } from "../components/Icon";
 import { WorkspaceLayout } from "../components/workspace/WorkspaceLayout";
 import { EmptyState, Kbd, overlayOpen, Spinner } from "../components/ui";
 import { useToast } from "../components/Toasts";
 import { FlowDetailPanel, TextFormDialog, type LinkedSession } from "./FlowDetail";
-import { LANES, STATUS_LABEL, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
+import { Menu } from "../components/Menu";
+import { LANES, STATUS_LABEL, blockReason, byUpdatedDesc, laneOf, matches, type LaneId } from "./model";
 import type { useFlows } from "./useFlows";
 
 type Flows = ReturnType<typeof useFlows>;
@@ -221,7 +222,7 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
           </Button>
         </EmptyState>
       ) : view === "board" ? (
-        <Board onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
+        <Board cwd={cwd} onChanged={() => { if (mounted.current) void flows.refresh(); }} onOpenSession={onOpenSession} lanes={lanes} onOpen={setOpenDir} openDir={openDir} loading={flows.loading && flows.cards.length === 0} />
       ) : (
         <ListView onOpenSession={onOpenSession} cards={visible} onOpen={setOpenDir} openDir={openDir} />
       )}
@@ -251,12 +252,16 @@ export function FlowsBoard({ cwd, navigation, onNavigationHandled, filters, onFi
 }
 
 function Board({
+  cwd,
+  onChanged,
   lanes,
   onOpen,
   onOpenSession,
   openDir,
   loading,
 }: {
+  cwd: string;
+  onChanged: () => void;
   lanes: Map<LaneId, FlowCard[]>;
   onOpen: (dir: string) => void;
   onOpenSession: Props["onOpenSession"];
@@ -268,13 +273,15 @@ function Board({
   return (
     <div className="board" role="list" aria-label="Flow lanes">
       {all.map((l) => (
-        <Lane key={l.id} id={l.id} label={l.label} cards={lanes.get(l.id) ?? []} onOpen={onOpen} onOpenSession={onOpenSession} openDir={openDir} loading={loading} />
+        <Lane key={l.id} cwd={cwd} onChanged={onChanged} id={l.id} label={l.label} cards={lanes.get(l.id) ?? []} onOpen={onOpen} onOpenSession={onOpenSession} openDir={openDir} loading={loading} />
       ))}
     </div>
   );
 }
 
 function Lane({
+  cwd,
+  onChanged,
   id,
   label,
   cards,
@@ -283,6 +290,8 @@ function Lane({
   openDir,
   loading,
 }: {
+  cwd: string;
+  onChanged: () => void;
   id: LaneId;
   label: string;
   cards: FlowCard[];
@@ -330,7 +339,7 @@ function Lane({
         ) : cards.length === 0 ? (
           <div className="lane-empty">Nothing here</div>
         ) : (
-          shown.map((c) => <FlowCardView key={c.dir} card={c} onOpen={onOpen} onOpenSession={onOpenSession} selected={c.dir === openDir} />)
+          shown.map((c) => <FlowCardView key={c.dir} cwd={cwd} onChanged={onChanged} card={c} onOpen={onOpen} onOpenSession={onOpenSession} selected={c.dir === openDir} />)
         )}
         {cards.length > limit ? (
           <button className="lane-more" onClick={() => setLimit((n) => n + (isDone ? DONE_CAP : LANE_CAP))}>
@@ -343,11 +352,15 @@ function Lane({
 }
 
 const FlowCardView = memo(function FlowCardView({
+  cwd,
+  onChanged,
   card,
   onOpen,
   onOpenSession,
   selected,
 }: {
+  cwd: string;
+  onChanged: () => void;
   card: FlowCard;
   onOpen: (dir: string) => void;
   onOpenSession: Props["onOpenSession"];
@@ -360,7 +373,6 @@ const FlowCardView = memo(function FlowCardView({
     <button type="button" className="flow-card-main" onClick={event => { event.currentTarget.focus(); onOpen(card.dir); }} aria-current={selected ? "true" : undefined} title={card.title}>
       <div className="flow-card-top">
         <span className="flow-id">#{card.id}</span>
-        {card.blocked ? <Badge tone="danger">Blocked</Badge> : null}
         {card.error ? <Badge tone="danger">Unreadable</Badge> : null}
         {card.completionExceptions ? <Badge tone="warn" title="Completed with recorded exceptions">Exceptions</Badge> : null}
         <span className="grow" />
@@ -401,10 +413,63 @@ const FlowCardView = memo(function FlowCardView({
         ) : null}
       </div>
     </button>
-    <div className="card-actions"><FlowSessionButton card={card} onOpenSession={onOpenSession} /></div>
+    <div className="card-actions">
+      {card.blocked ? <BlockedBadge cwd={cwd} card={card} onChanged={onChanged} /> : null}
+      <FlowSessionButton card={card} onOpenSession={onOpenSession} />
+    </div>
     </article>
   );
 });
+
+/**
+ * The Blocked badge as a button: it opens a small popover with the block reason and the one way out, Unblock,
+ * the same command the detail panel runs. The board stays a read-only projection otherwise.
+ */
+function BlockedBadge({ cwd, card, onChanged }: { cwd: string; card: FlowCard; onChanged: () => void }) {
+  const toast = useToast();
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState<string | null | undefined>(undefined);
+  const alive = useRef(true);
+  useEffect(() => () => { alive.current = false; }, []);
+
+  const toggle = () => {
+    if (open) { setOpen(false); return; }
+    setOpen(true);
+    setReason(undefined);
+    flowsGet(cwd, card.dir).then(
+      d => { if (alive.current) setReason(blockReason(d.journal)); },
+      () => { if (alive.current) setReason(null); },
+    );
+  };
+
+  const unblock = async () => {
+    try {
+      const r = await flowsAction(cwd, card.dir, { type: "unblock" });
+      if (r.ok) toast({ level: "ok", title: `Flow unblocked · Flow #${card.id}` });
+      else toast({ level: "error", title: `Unblock failed · Flow #${card.id}`, detail: [r.stderr.trim(), r.stdout.trim()].filter(Boolean).join("\n\n") || "No output." });
+    } catch (e) {
+      toast({ level: "error", title: `Unblock failed · Flow #${card.id}`, detail: errMessage(e) });
+    }
+    onChanged();
+  };
+
+  return (
+    <>
+      <button type="button" ref={setAnchor} className="badge badge-danger" aria-haspopup="menu" aria-expanded={open}
+        title="Why is this flow blocked?" onClick={event => { event.stopPropagation(); toggle(); }}>
+        Blocked
+      </button>
+      {open ? (
+        <Menu anchor={anchor} label={`Flow #${card.id} is blocked`} width={300} onClose={() => setOpen(false)}
+          items={[
+            { kind: "header", id: "reason", label: reason === undefined ? "Loading the reason…" : reason ?? "No reason recorded." },
+            { id: "unblock", label: "Unblock", icon: "circleCheck", description: "Return the flow to the state it was blocked from.", onSelect: () => void unblock() },
+          ]} />
+      ) : null}
+    </>
+  );
+}
 
 function FlowSessionButton({ card, onOpenSession }: { card: FlowCard; onOpenSession: Props["onOpenSession"] }) {
   const label = `Open flow #${card.id} in Sessions`;

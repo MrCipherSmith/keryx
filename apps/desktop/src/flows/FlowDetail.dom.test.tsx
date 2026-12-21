@@ -43,13 +43,15 @@ test("secondary actions live in a text menu and retain their behavior", async ()
   await React.act(async () => root.render(<Panel cwd="/project" card={card} version={1} linked={[]} onWorkOn={() => {}} onOpenIssue={(dir) => opened.push(dir)} onChanged={() => {}} />));
   const trigger = button("Actions");
   expect(trigger).not.toBeUndefined();
-  expect(button("Start")).toBeUndefined();
+  // Only the one primary step sits outside the menu, filled; the rest wait in the menu.
+  expect(button("Start")?.className).toContain("btn-primary");
+  expect(host.querySelectorAll(".btn-primary").length).toBe(1);
   await React.act(async () => trigger?.click());
   expect(trigger?.getAttribute("aria-expanded")).toBe("true");
   expect(host.querySelector('[role="menu"][aria-label="Flow actions"]')).not.toBeNull();
   expect(button("Criteria frozen")?.disabled).toBe(true);
   expect(host.textContent).toContain("The acceptance criteria are already frozen.");
-  await React.act(async () => button("Start")?.click());
+  await React.act(async () => Array.from(host.querySelectorAll<HTMLElement>('[role="menuitem"]')).find((el) => el.textContent?.includes("Start"))?.click());
   expect(calls.some((c) => c.command === "flows_action" && c.args?.dir === card.dir && (c.args.action as { type: string }).type === "start")).toBe(true);
   expect(host.querySelector('[role="menu"]')).toBeNull();
   await React.act(async () => trigger?.click());
