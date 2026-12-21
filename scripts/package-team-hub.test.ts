@@ -143,6 +143,26 @@ test.skipIf(!process.env.KERYX_HUB_RUNTIME_CACHE)('extracted allowlisted source 
  }finally{await guard.close();await rm(isolated,{recursive:true,force:true});}
 },120000);
 
+test('the archive of this checkout holds every module its own sources import at runtime',async()=>{
+ const repo=join(import.meta.dir,'..'),out=await mkdtemp(join(tmpdir(),'hub-archive-imports-'));
+ try{
+  const child=Bun.spawn([process.execPath,'scripts/package-team-hub.ts','--out',out],{cwd:repo,stdout:'ignore',stderr:'pipe',env:{PATH:process.env.PATH??'',SOURCE_DATE_EPOCH:'0'}});
+  const error=await new Response(child.stderr).text();expect({code:await child.exited,error}).toEqual({code:0,error:''});
+  const shipped=new Set(paths(await readFile(join(out,'team-hub-prototype-source.tar.gz'))).map(name=>name.replace('team-hub-prototype/','')));
+  const missing:string[]=[];
+  for(const file of shipped){
+   if(!/^(src\/|apps\/hub-web\/src\/).*\.tsx?$/.test(file)||/\.d\.ts$|\.test\.|test-(support|helpers?)/.test(file))continue;
+   const source=(await readFile(join(repo,file),'utf8')).replace(/^#!.*/,'');
+   for(const {path} of new Bun.Transpiler({loader:file.endsWith('x')?'tsx':'ts'}).scanImports(source)){
+    if(!path.startsWith('.'))continue;
+    const base=join(file,'..',path);
+    if(![base,base+'.ts',base+'.tsx',base+'/index.ts',base+'/index.tsx'].some(name=>shipped.has(name)))missing.push(`${file} -> ${path}`);
+   }
+  }
+  expect(missing).toEqual([]);
+ }finally{await rm(out,{recursive:true,force:true});}
+},60000);
+
 test('missing isolated runtime cache is refused before any installer can use the network or host caches',async()=>{
  const root=await mkdtemp(join(tmpdir(),'hub-offline-missing-cache-'));
  try{await expect(assertPreparedRuntimeCache(root,join(import.meta.dir,'../deploy/team-hub/runtime/bun.lock'))).rejects.toThrow('Pinned runtime dependency is not cached');}

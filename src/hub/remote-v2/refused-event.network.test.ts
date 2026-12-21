@@ -278,8 +278,8 @@ test("a lease renewal the machine refuses while Hub's session lags behind it fre
   await success(await f.call(`${c.path}/controller/renew`, { method: "POST", cookie: f.cookie, body: { expectedSessionVersion: 2, expectedControllerVersion: held.version, controllerLeaseId: held.controllerLeaseId, requestedLeaseSeconds: 60, mode: "renew" } }));
   const command = (await c.peer.next("session-command")).payload as FrameOf<"session-command">["payload"]; expect(c.pending()).toBe(true);
   const receipt = async (observedSessionVersion: number) => { c.peer.send("session-command-receipt", { commandId: command.commandId, hubSequence: command.hubSequence, sessionId: c.common.sessionId, observedSessionVersion, status: "rejected", receiptId: "stale-renewal", errorCode: "stale-version" }); c.peer.send("heartbeat", { daemonId: "daemon-1" }); await c.peer.next("heartbeat-ack"); };
-  // An older version than Hub's proves nothing about the session as it is now.
-  await receipt(1); expect((await c.peer.next("error")).payload).toMatchObject({ code: "stale-reference" }); expect(c.pending()).toBe(true); await receipt(3); expect(c.pending()).toBe(false);
+  // Ahead of Hub by the projection Hub refused, so it waits for no event: there is none to come before the next projection.
+  await receipt(3); expect(c.pending()).toBe(false);
   expect(await c.state({ controller: held })).toMatchObject({ error: undefined }); expect(await c.read()).toMatchObject({ state: "idle", version: 4 });
 });
 

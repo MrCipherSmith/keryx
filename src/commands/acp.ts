@@ -23,7 +23,7 @@ import type { ProviderPort } from "../harness/provider/types";
 import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
 import { sessionSyncOutcomeObserver } from "../session/sync/status";
-import { resolveAgentMaxOutputTokens, resolveReasoningEffort } from "./agent";
+import { resolveAgentMaxOutputTokens, resolveReasoningEffortFields } from "./agent";
 import { resolveModelsForPicker, resolveProviderModelParamsByName } from "./providers";
 import { detectProviders, type DetectedProvider } from "./select";
 import { GRANT_REFRESH_TIMEOUT_MS, realMakeProvider, resolveTuiStartup } from "./shell";
@@ -503,7 +503,7 @@ export function resolveAcpTurnSettings(provider: string, configDir?: string): Ac
       providerMaxOutputTokens: modelParams.maxOutputTokens,
       globalMaxOutputTokens: saved.maxOutputTokens,
     }),
-    reasoningEffort: resolveReasoningEffort({ globalEffort: saved.reasoningEffort }),
+    ...resolveReasoningEffortFields({ globalEffort: saved.reasoningEffort }),
   };
 }
 

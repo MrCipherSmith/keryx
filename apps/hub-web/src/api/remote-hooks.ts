@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useHub } from "../app/hub-context";
 import { remoteGet, remoteMutate, remoteProject } from "./remote";
 import {
@@ -23,10 +23,20 @@ export function useRemoteQuery<T>(
       : !!projectId && enabled,
   });
 }
-export function useRemoteAction<T = unknown>() {
+/** The requests of this browser that take a session's pending slot, one key for all its panels (useSessionSlot). */
+const slotRequests = (scopeKey: number, projectId: string | null, sessionId: string) => [scopeKey, projectId, "remote-slot", sessionId];
+const slotQuery = (sessionId: string) => ["session", sessionId, "slot"];
+/**
+ * `slotOf`: the session whose pending slot the request takes. It counts as sent until the slot was read again, whichever way it
+ * ended: after an accepted request the refetch below reads the slot with everything else. A request that failed reads it too: one
+ * whose reply was lost may have been recorded, and one refused session-busy met a slot this browser had not seen taken.
+ */
+export function useRemoteAction<T = unknown>({ slotOf }: { slotOf?: string } = {}) {
   const { scopeKey, projectId } = useHub();
   const client = useQueryClient();
   return useMutation({
+    ...(slotOf === undefined ? {} : { mutationKey: slotRequests(scopeKey, projectId, slotOf),
+      onError: () => client.invalidateQueries({ queryKey: [scopeKey, projectId, "remote", ...slotQuery(slotOf)] }) }),
     mutationFn: ({
       path,
       body,
@@ -47,6 +57,24 @@ export function useRemoteAction<T = unknown>() {
 }
 export const sessionPath = (p: string, s: string) =>
   remoteProject(p) + "/sessions/" + encodeURIComponent(s);
+/**
+ * Whether the Hub would refuse this session's next request session-busy: some operation holds the session's one pending slot
+ * (src/hub/remote-v2/guards.ts `idleFence`). The Hub answers it (read-model.ts, `slot`); nothing here is inferred from an operation's
+ * status, the session's version or a card's deadline. The slot is the session's, not a panel's, so every control that would take it
+ * asks here. The read's key makes it one of the session's own, so the Hub's events for the session bring it up to date.
+ * - From a click to the slot read again after it, the request itself holds (`useRemoteAction` with `slotOf`), in every panel.
+ * - A controller claim holds nothing back. The panel renews its own lease about every 20 seconds, which takes the slot for a moment,
+ *   and its controls would flicker with it; under somebody else's claim they are disabled for the lost lease.
+ * - While the slot cannot be read nothing is held: the Hub's refusal is the answer then, and the panel shows it.
+ */
+export function useSessionSlot(record: import("./remote").Control["SessionRecord"]): boolean {
+  const { scopeKey, projectId } = useHub();
+  const read = useRemoteQuery<{ slot: { operationId: string; kind: string } | null }>(
+    slotQuery(record.sessionId), sessionPath(record.projectId, record.sessionId) + "/slot");
+  const sending = useIsMutating({ mutationKey: slotRequests(scopeKey, projectId, record.sessionId) }) > 0;
+  const holder = read.error ? null : read.data?.slot ?? null;
+  return sending || (holder !== null && holder.kind !== "claim-controller");
+}
 export function useRemoteEvents(authorizedProjectIds: readonly string[] = []) {
   const { scopeKey, projectId } = useHub();
   const client = useQueryClient();

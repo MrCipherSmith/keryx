@@ -114,7 +114,8 @@ export async function executeSettingsInspection(context: SettingsInspectionConte
     return bounded(context, {
       effective: {
         configVersion: context.config.configVersion, baselineCandidateId: context.config.baselineCandidateId,
-        reasoningEffort: context.config.reasoningEffort, routing: { enabled: context.config.routing.enabled, profileId: context.config.routing.profileId, candidateIds: [...context.config.routing.candidateIds], fallbackCandidateId: context.config.routing.fallbackCandidateId },
+        // The level in force: what the next turn sends (`observed.reasoning`), not the config's starting level, which the model's own default outranks.
+        reasoningEffort: snapshot.reasoning.effort === "off" ? "none" : snapshot.reasoning.effort, routing: { enabled: context.config.routing.enabled, profileId: context.config.routing.profileId, candidateIds: [...context.config.routing.candidateIds], fallbackCandidateId: context.config.routing.fallbackCandidateId },
         policyDigest: context.config.policyDigest, capabilityDigest: context.config.capabilityDigest,
         readonlyRestriction: restriction === undefined ? null : { enabled: restriction.enabled, configVersion: restriction.configVersion,
           effectiveFromTurnOrdinal: restriction.effectiveFromTurnOrdinal, restrictionDigest: restriction.restrictionDigest },

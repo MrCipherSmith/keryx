@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { ProviderPort } from "../harness/provider/types";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import { usageCounts } from "./run-usage";
 
 export const REVIEW_REQUEST_BUDGET = "KERYX_REVIEW_REQUEST_BUDGET";
@@ -69,7 +70,7 @@ function requestBudgetDb<T>(file: string, action: (db: Database) => T): T {
 export function guardReviewRequests(port: ProviderPort, file?: string): ProviderPort {
   if (!file) return port;
   let limits: Limits | undefined;
-  return {
+  return withReasoningEffortSentOf(port, {
     describe: () => port.describe(),
     async *stream(request, options) {
       requestBudgetDb(file, db => {
@@ -94,5 +95,5 @@ export function guardReviewRequests(port: ProviderPort, file?: string): Provider
         yield event;
       }
     },
-  };
+  });
 }

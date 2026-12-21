@@ -1,4 +1,6 @@
-import { OpenAiProvider } from "../openai/openai-provider";
+import type { ReasoningEffortLevel } from "../../../lib/reasoning-effort";
+import type { ReasoningEffortSupport } from "../../routing/reasoning-effort-support";
+import { OpenAiProvider, openAiReasoningEffortSent } from "../openai/openai-provider";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../types";
 
 /** A narrowly granted OAuth capability, resolved again for every model turn. */
@@ -18,6 +20,11 @@ export class OpenAiCodexProvider implements ProviderPort {
 
   describe() {
     return new OpenAiProvider({ fetch: this.deps.fetch, codex: { accountId: "" } }).describe();
+  }
+
+  /** The Responses serializer builds this request too, so it sends what {@link openAiReasoningEffortSent} says. */
+  reasoningEffortSent(_modelId: string, requested: ReasoningEffortLevel): ReasoningEffortSupport {
+    return openAiReasoningEffortSent(requested);
   }
 
   async *stream(request: NormalizedRequest, opts: StreamOptions): AsyncIterable<NormalizedEvent> {

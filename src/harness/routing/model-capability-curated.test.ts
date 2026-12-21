@@ -7,7 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../commands/agent";
+import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import { resolveCompatReasoningPreset } from "../../commands/providers";
 import { addProviderAccount, providerTypeOf } from "../../lib/provider-accounts";
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
@@ -19,7 +19,8 @@ import { OpenAiCodexProvider } from "../provider/openai-codex/openai-codex-provi
 import { OpenAiProvider } from "../provider/openai/openai-provider";
 import type { NormalizedMessage, NormalizedRequest, ProviderPort, ProviderReplayItem } from "../provider/types";
 import { CAPABILITY_EFFORT_LEVELS, type CapabilityField, type ModelCapabilityProfile } from "./model-capability";
-import { loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
+import { CURATED_CAPABILITY_ROWS } from "./model-capability-curated";
+import { effectiveReasoningEffort, loadModelCapabilityProfile, resolveModelCapability, rewriteGateReadRatio } from "./model-capability-resolve";
 import type { ModelProfile } from "./model-profile";
 import { estimateTaskCostUsd, estimateTurnCostUsd } from "./turn-cost";
 
@@ -624,12 +625,40 @@ describe("api: the profile names the endpoint makeProvider's adapter calls", () 
 // --- Nothing is invented --------------------------------------------------------
 
 describe("providers the code holds no facts about stay unknown", () => {
-  test.each(["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"])("%s", (providerId) => {
-    const models = OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
-    for (const modelId of [...models, "some-model", "claude-sonnet-4-5", "gemini-3"]) {
+  // The built-in registry ids a curated effort row names (see "effort on Chat Completions"), and the levels that
+  // row states. Every other registry id of these providers keeps the full all-unknown check (review F-001).
+  const GPT_OSS: readonly ReasoningEffortLevel[] = ["low", "medium", "high"];
+  const GLM_5_2: readonly ReasoningEffortLevel[] = ["minimal", "low", "medium", "high", "xhigh", "max"];
+  const EFFORT_ROW_IDS: Readonly<Record<string, readonly ReasoningEffortLevel[]>> = {
+    "zai/glm-5.2": GLM_5_2,
+    "zai-coding/glm-5.2": GLM_5_2,
+    "groq/gpt-oss-120b": GPT_OSS,
+    "cerebras/gpt-oss-120b": GPT_OSS,
+  };
+  const PROVIDERS = ["grok", "zai", "zai-coding", "moonshot", "groq", "cerebras", "github-copilot", "rapid-mlx"];
+  const registryModels = (providerId: string): readonly string[] => OPENAI_COMPAT_PROVIDERS.find((p) => p.name === providerId)?.models ?? [];
+  const unknown = { value: "unknown", source: "unknown" } as const;
+
+  test("every id the table names is a built-in registry model, so the table cannot drift from the registry", () => {
+    for (const id of Object.keys(EFFORT_ROW_IDS)) {
+      const [providerId, ...model] = id.split("/");
+      expect({ id, inRegistry: registryModels(providerId!).includes(model.join("/")) }).toEqual({ id, inRegistry: true });
+    }
+  });
+
+  test.each(PROVIDERS)("%s", (providerId) => {
+    for (const modelId of [...registryModels(providerId), "some-model", "claude-sonnet-4-5", "gemini-3"]) {
       const { reasoning, cache, quirks } = loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR });
-      const unknown = { value: "unknown", source: "unknown" } as const;
-      expect({ modelId, ...reasoning }).toEqual({ modelId, levels: unknown, defaultEffort: unknown, clamp: unknown, wire: unknown, replay: unknown });
+      const levels = EFFORT_ROW_IDS[`${providerId}/${modelId}`];
+      if (levels === undefined) {
+        expect({ modelId, levels: reasoning.levels, clamp: reasoning.clamp, wire: reasoning.wire }).toEqual({ modelId, levels: unknown, clamp: unknown, wire: unknown });
+      } else {
+        // A curated row gives the model its stated levels and the field they go in, and nothing else.
+        expect({ modelId, levels: reasoning.levels.source, wire: reasoning.wire.source }).toEqual({ modelId, levels: "curated", wire: "curated" });
+        expect({ modelId, levels: known(reasoning.levels), wire: known(reasoning.wire) }).toEqual({ modelId, levels, wire: { kind: "field", path: "reasoning_effort" } });
+        expect({ modelId, clamp: reasoning.clamp }).toEqual({ modelId, clamp: unknown });
+      }
+      expect({ modelId, defaultEffort: reasoning.defaultEffort, replay: reasoning.replay }).toEqual({ modelId, defaultEffort: unknown, replay: unknown });
       expect({ modelId, ...cache }).toEqual({
         modelId,
         mode: unknown,
@@ -638,8 +667,118 @@ describe("providers the code holds no facts about stay unknown", () => {
         writeRatio: unknown,
         rewriteReadRatio: unknown,
       });
-      expect(quirks).toEqual(unknown);
+      expect({ modelId, quirks }).toEqual({ modelId, quirks: unknown });
     }
+  });
+});
+
+// --- Effort on Chat Completions (flow 550) ----------------------------------------
+
+describe("effort on Chat Completions", () => {
+  const load = (providerId: string, modelId: string, baseUrl?: string): ModelCapabilityProfile =>
+    loadModelCapabilityProfile(providerId, modelId, { dir: EMPTY_DIR, ...(baseUrl === undefined ? {} : { baseUrl }) });
+  const FIELD = { kind: "field", path: "reasoning_effort" } as const;
+
+  // [provider, model, levels, baseUrl?]: what each provider's page states, read 2026-12-20.
+  const ROWS: readonly (readonly [string, string, readonly ReasoningEffortLevel[], string?])[] = [
+    ["deepseek", "deepseek-flash", ["low", "high", "max"]],
+    ["deepseek", "deepseek-v4-pro", ["low", "high", "max"]],
+    ["zai", "glm-5.4", ["low", "high", "max"]],
+    ["zai", "glm-5.3", ["low", "high", "max"]],
+    ["zai", "glm-5.3-flash-x", ["low", "high", "max"]],
+    ["zai-coding", "glm-5.3", ["low", "high", "max"]],
+    ["zai", "glm-5.2", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["zai-coding", "glm-5.2", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["moonshot", "kimi-k3", ["low", "high", "max"]],
+    ["moonshot", "kimi-k3.1-pro-highspeed", ["low", "high", "max"]],
+    ["groq", "openai/gpt-oss-20b", ["low", "medium", "high"]],
+    ["groq", "openai/gpt-oss-120b", ["low", "medium", "high"]],
+    ["groq", "meta-models/muse-spark-open", ["low", "medium", "high", "xhigh"]],
+    ["cerebras", "gpt-oss-120b", ["low", "medium", "high"]],
+    ["cerebras", "qwen-3.8-27b", ["low", "medium", "high"]],
+    ["cerebras", "kimi-k3", ["low", "high", "max"]],
+    ["cerebras", "kimi-k3.1-pro", ["low", "medium", "high", "max"]],
+    ["cerebras", "zai-glm-5.3-flash", ["low", "high", "max"]],
+    ["cerebras", "gemma-4-31b", ["low", "medium", "high"]],
+    ["cerebras", "inkling-2-small", ["minimal", "low", "medium", "high", "xhigh", "max"]],
+    ["minimax", "MiniMax-M4", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+    ["minimax", "MiniMax-M4-Highspeed", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+    ["my-gateway", "MiniMax-M3.1-Flash", ["low", "medium", "high", "xhigh", "max"], "https://api.minimax.io/v1"],
+  ];
+
+  test.each(ROWS.map((row) => [`${row[0]} ${row[1]}`, row] as const))("%s: a reasoning_effort wire with the stated levels", (_name, [provider, model, levels, baseUrl]) => {
+    const { reasoning } = load(provider, model, baseUrl);
+    expect(known(reasoning.wire)).toEqual(FIELD);
+    expect(known(reasoning.levels)).toEqual(levels);
+    expect(reasoning.defaultEffort.source).toBe("unknown");
+    expect("pattern" in reasoning.levels).toBe(true);
+  });
+
+  test("every row names its official page and the date it was read", () => {
+    for (const row of CURATED_CAPABILITY_ROWS) {
+      // Rows that mirror an adapter's code (Gemini, OpenAI) name that code, not a page.
+      if (row.values["reasoning.wire"]?.kind !== "field" || ["gemini", "openai", "openai-codex"].includes(row.provider)) continue;
+      expect(row.mirrors).toMatch(/^https:\/\/\S+ \(checked 2026-12-20\)$/);
+    }
+  });
+
+  test("DeepSeek clamps what its page accepts: minimal -> low, medium and xhigh -> high", () => {
+    const profile = load("deepseek", "deepseek-v4-pro");
+    expect(effectiveReasoningEffort(profile, "minimal")).toBe("low");
+    expect(effectiveReasoningEffort(profile, "medium")).toBe("high");
+    expect(effectiveReasoningEffort(profile, "xhigh")).toBe("high");
+    expect(effectiveReasoningEffort(profile, "max")).toBe("max");
+  });
+
+  test("a MiniMax model off its own host has no wire", () => {
+    expect(load("minimax", "MiniMax-M4", "https://api.minimaxi.com/v1").reasoning.wire.source).toBe("unknown");
+    expect(load("minimax", "MiniMax-M3", "https://api.minimax.io/v1").reasoning.wire.source).toBe("unknown");
+  });
+
+  test("an id no row names has no wire", () => {
+    for (const [provider, model] of [
+      ["deepseek", "deepseek-reasoner"],
+      ["zai", "glm-4.7"],
+      ["moonshot", "kimi-k2-turbo-preview"],
+      ["groq", "qwen/qwen3.8-27b"],
+      ["cerebras", "llama-3.3-70b"],
+    ] as const) {
+      expect(load(provider, model).reasoning.wire.source).toBe("unknown");
+    }
+  });
+
+  test("OpenRouter: the vendor family's levels with OpenRouter's own reasoning.effort wire", () => {
+    const { reasoning } = load("openrouter", "deepseek/deepseek-v4-pro");
+    expect(known(reasoning.wire)).toEqual({ kind: "field", path: "reasoning.effort" });
+    expect("pattern" in reasoning.wire && reasoning.wire.pattern).toBe("openrouter/*");
+    expect(known(reasoning.levels)).toEqual(["low", "high", "max"]);
+    expect(known(load("openrouter", "deepseek/deepseek-v4-pro").reasoning.clamp)).toEqual({ minimal: "low", medium: "high", xhigh: "high" });
+  });
+
+  test("OpenRouter: a model of an unknown family has a wire and unknown levels, so nothing is sent", () => {
+    const profile = load("openrouter", "qwen/qwen-2.5-7b-instruct");
+    expect(known(profile.reasoning.wire)).toEqual({ kind: "field", path: "reasoning.effort" });
+    expect(profile.reasoning.levels.source).toBe("unknown");
+    expect(effectiveReasoningEffort(profile, "high")).toBeUndefined();
+  });
+
+  test("grok and github-copilot resolve to no wire", () => {
+    for (const provider of ["grok", "github-copilot"]) {
+      for (const model of ["grok-4.7", "some-model", "gpt-5.6"]) {
+        expect(load(provider, model).reasoning.wire.source).toBe("unknown");
+      }
+    }
+  });
+
+  test("makeProvider sends the effort for a DeepSeek model, and nothing for a model without a wire", async () => {
+    const env = { DEEPSEEK_API_KEY: "fixture-key" };
+    const build = (transport: typeof fetch): ProviderPort => makeProvider("deepseek", "deepseek-v4-pro", { fetch: transport, env, configDir: EMPTY_DIR });
+    const withWire = await send(build, buildRequest("deepseek", "deepseek-v4-pro", { reasoning: "medium" }));
+    expect(withWire.body.reasoning_effort).toBe("high");
+    const off = await send(build, buildRequest("deepseek", "deepseek-v4-pro", { reasoning: "off" }));
+    expect(off.body.reasoning_effort).toBeUndefined();
+    const unknown = await send(build, buildRequest("deepseek", "deepseek-reasoner", { reasoning: "high" }));
+    expect(unknown.body.reasoning_effort).toBeUndefined();
   });
 });
 

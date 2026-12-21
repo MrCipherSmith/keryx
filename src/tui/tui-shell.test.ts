@@ -4422,6 +4422,18 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("deps.reasoningEffort = effort;");
   });
 
+  // Flow 550 (review testing-practices F-002): only a level marked `session` outranks the model's own default in the
+  // next request. There is no headless TUI harness, so the mark is pinned here; the readline shell and ACP pin the
+  // same mark through the request the next turn sends (shell-agent-repl.test.ts, shell-providers.test.ts).
+  test("a valid level is marked as the session's own, so it outranks the model's own default", () => {
+    expect(commitBlock).toContain('deps.reasoningEffortSource = "session";');
+  });
+
+  test("the /settings row reads the model the next turn runs, so it shows that model's own default when it wins", () => {
+    const loader = fnBodyReasoning.slice(fnBodyReasoning.indexOf("const loadSettingsRows = async (): Promise<SettingRow[]> =>"));
+    expect(loader.slice(0, 1_200)).toContain("reasoningModel: reasoningCommandModelOf(deps),");
+  });
+
   test("a valid level is threaded to commands/shell.ts via opts.setReasoningOverride, for a later /model rebuild", () => {
     expect(commitBlock).toContain("opts.setReasoningOverride?.(effort);");
   });
@@ -4430,10 +4442,19 @@ describe("flow 268 T16 — tui-shell.ts /reasoning wiring (source-text audit)", 
     expect(commitBlock).toContain("saveShellConfig({ reasoningEffort: effort });");
   });
 
-  test("an OpenAI-compatible provider with no reasoning config gets a one-line note", () => {
-    expect(branchBlock).toContain("providerByName(currentSel.provider)");
-    expect(branchBlock).toContain("compatProvider.reasoning === undefined");
-    expect(branchBlock).toMatch(/no effect for it/);
+  // Flow 550 (AC7): the stale "configured in llm-providers.json ... no effect" note is gone; the line comes from the
+  // shared report the readline shell and ACP also use, built from the live deps: the provider, model and profile
+  // store the next turn uses, so the line is what that provider sends.
+  test("a set level reports what the current model gets, through the shared report, not the stale note", () => {
+    expect(branchBlock).toContain("reasoningCommandReport(reasoningCommandModelOf(deps))");
+    expect(branchBlock).toContain("report.setLines(wanted, { saved: true })");
+    expect(branchBlock).not.toMatch(/no effect for it/);
+    expect(branchBlock).not.toContain("llm-providers.json");
+  });
+
+  test("with no argument the model's own default is offered as the model tier, then the support line follows", () => {
+    expect(branchBlock).toContain("modelDefault: report.ownDefault()");
+    expect(branchBlock).toContain("report.supportLine(described.effort)");
   });
 
   test("/reasoning is registered AGENT_ONLY in the shared slash-command registry", () => {

@@ -1,3 +1,4 @@
+import { commandEnded } from "./command-status";
 import { initialMessageDelivery } from "./message-delivery";
 import type { ManagedExecutionPort } from "./managed-execution";
 import { isStopOnlyCommand, validateOwnedControl } from "./owned-control";
@@ -93,7 +94,8 @@ export function createRemoteControl(ports: RemotePorts) {
     for (const socket of browsers) if (socket.data.kind === "browser" && socket.data.projectId === projectId && ports.authorityValid(socket.data.authority, projectId, true)) send(socket, { v: 2, type: "resource-changed", projectId, resource, resourceId, version: resourceVersion });
   }
   function invalidateMachine(m:MachineRecord) { for(const projectId of m.projectIds) invalidate(projectId,"machine",m.machineId,m.notificationVersion??0); }
-  function invalidateSession(sessionId: string) { const row = store.remote.get<SessionRow>("remote_session", sessionId); if (row) invalidate(row.record.projectId, "session", sessionId, row.notificationVersion ?? 0); }
+  /** Everything an open panel shows of a session whose slot or queue Hub itself changed. */
+  function invalidateSession(projectId: string, sessionId: string) { const row = store.remote.get<SessionRow>("remote_session", sessionId); if (row) for (const resource of ["session", "config", "controller", "queue"] as const) invalidate(projectId, resource, sessionId, row.notificationVersion ?? 0); }
   function invalidateRun(runId: unknown, machineId?: string) { const run = typeof runId === "string" ? store.remote.get<RunRow>("remote_run", runId) : undefined; if (run && (!machineId || run.machineId === machineId)) invalidate(run.projectId, "run", run.runId, run.notificationVersion ?? 0); }
   const unsubscribeStore = store.subscribe((state, previous) => {
     for (const project of state.projects) if (project.contextRevision !== previous.projects.find((p) => p.id === project.id)?.contextRevision) {
@@ -125,7 +127,7 @@ export function createRemoteControl(ports: RemotePorts) {
       return {deliveries,expired};
     });
     for (const delivery of outgoing.deliveries) send(delivery.socket, { v: 2, type: delivery.command.frameType, messageId: id(), epoch: delivery.epoch, payload: delivery.command.envelope });
-    for(const change of outgoing.expired){const row=store.remote.get<SessionRow>('remote_session',change.sessionId);if(row)for(const resource of ['session','config','controller','queue'] as const)invalidate(change.projectId,resource,change.sessionId,row.notificationVersion??0);if(change.runId){const run=store.remote.get<RunRow>('remote_run',change.runId);if(run)for(const resource of ['run','approval'] as const)invalidate(change.projectId,resource,change.runId,run.notificationVersion??0);}}
+    for(const change of outgoing.expired){invalidateSession(change.projectId,change.sessionId);if(change.runId){const run=store.remote.get<RunRow>('remote_run',change.runId);if(run)for(const resource of ['run','approval'] as const)invalidate(change.projectId,resource,change.runId,run.notificationVersion??0);}}
 
   }
   async function handle(request: Request): Promise<Response | undefined> {
@@ -213,7 +215,9 @@ export function createRemoteControl(ports: RemotePorts) {
       });
       for (const [machineId, socket] of machines) if (store.remote.get<MachineRecord>("remote_machine", machineId)?.revoked) socket.close(1008, "Authorization changed");
       if(p[0]==='machines'&&p[1]&&p[2]==='revoke'){const changed=store.remote.get<MachineRecord>('remote_machine',p[1]);if(changed)invalidateMachine(changed);}
-      if(p[0]==='machines'&&p[1]&&p[2]==='resolve-run'){const {runId}=input as {runId?:unknown}??{};invalidateRun(runId,p[1]);const run=typeof runId==='string'?store.remote.get<RunRow>('remote_run',runId):undefined;if(run?.machineId===p[1])invalidateSession(run.sessionId);}
+      if(p[0]==='machines'&&p[1]&&p[2]==='resolve-run'){const runId=(input as {runId?:unknown}|undefined)?.runId;invalidateRun(runId,p[1]);
+        // A lost resolution also frees the session's slot and suspends its queue: an open panel reads both again.
+        const resolved=typeof runId==='string'?store.remote.get<RunRow>('remote_run',runId):undefined;if(resolved)invalidateSession(resolved.projectId,resolved.sessionId);}
       if (p[0] === "projects" && p[1]) { if (p[2] === "sessions" && p[3]) { const currentSession = store.remote.get<SessionRow>("remote_session", p[3]); if (currentSession) invalidate(p[1], p[4] === "controller" ? "controller" : p[4] === "queue" ? "queue" : p[4] === "config" || p[4] === "routing" ? "config" : "session", p[3], currentSession.notificationVersion??0); } else { const changedRun = p[2] === "runs" && p[3] ? store.remote.get<RunRow>("remote_run", p[3]) : undefined; invalidate(p[1], p[2] === "runs" ? p[4] === "approvals" ? "approval" : "run" : "session", p[3] ?? p[1], changedRun?.notificationVersion ?? 0); } }
       dispatch(); return response;
     });
@@ -370,7 +374,7 @@ export function createRemoteControl(ports: RemotePorts) {
         const b = control("AuthorizeCommand", input); const command = repo.get<StoredCommand>("remote_command", p[3]);
         if (!command || command.machineId !== m.machineId || !current.projectIds.includes(command.projectId) || command.envelope.commandDigest !== b.commandDigest || Date.parse(command.envelope.expiresAt) <= Date.now() || !ports.authorityValid(command.authority, command.projectId)) fail(403, "forbidden", "Command authority expired or changed");
         const envelope = command.envelope;
-        if (["applied", "admitted", "rejected", "not-applied", "unknown", "expired-unconfirmed"].includes(command.status)) fail(409, "stale-reference", "Command is already terminal or requires reconciliation");
+        if (commandEnded(command.status) || command.status === "admitted" || command.status === "unknown") fail(409, "stale-reference", "Command is already terminal or requires reconciliation");
         if (("target" in envelope ? sessionCommandDigest(envelope) : runCommandDigest(envelope)) !== envelope.commandDigest || envelope.authorizedBy !== command.authority.actor.id) fail(409, "payload-conflict", "Stored immutable command integrity changed");
         const expectedTarget: Control["CommandTarget"] = "target" in envelope ? envelope.target : { scope: "run", sessionId: envelope.sessionId, runId: envelope.runId, turnId: envelope.turnId, expectedRunVersion: envelope.expectedRunVersion, expectedSessionVersion: envelope.expectedSessionVersion };
         if (canonicalDigest(expectedTarget) !== canonicalDigest(b.target)) fail(409, "stale-reference", "Authorization target differs from immutable command");
@@ -481,7 +485,9 @@ export function createRemoteControl(ports: RemotePorts) {
             if (frame.payload.inventoryVersion < m.inventoryVersion || (frame.payload.inventoryVersion === m.inventoryVersion && existing && canonicalDigest(existing) !== canonicalDigest(frame.payload))) fail(409, "payload-conflict", "Inventory version changed on replay");
             m.inventoryVersion = frame.payload.inventoryVersion; m.inventoryEpoch = data.epoch; repo.put("remote_inventory", m.machineId, frame.payload, { machineId: m.machineId });
           } else if (frame.type === "capability-page") ingestCapabilities(repo, m, frame.payload);
-          else if (frame.type === "session-command-receipt" || frame.type === "command-receipt") { commandReceipt(repo, m, frame,ports.authorityValid); settleWaitingClose(repo, m, frame.payload.sessionId); managedExecution?.reconcileSession(frame.payload.sessionId); }
+          else if (frame.type === "session-command-receipt" || frame.type === "command-receipt") { commandReceipt(repo, m, frame,ports.authorityValid); settleWaitingClose(repo, m, frame.payload.sessionId); managedExecution?.reconcileSession(frame.payload.sessionId);
+            // Review r7: a receipt that frees the slot can be the last word on a session already idle: whatever is queued goes on from here.
+            drainSessionQueue(_state, repo, deps, frame.payload.sessionId); m.hubSequence = Math.max(m.hubSequence, repo.get<MachineRecord>("remote_machine", m.machineId)?.hubSequence ?? 0); }
           else if (frame.type === "session-event") { const previousQueue = frame.payload.kind === "queue-changed" ? repo.get<QueueRow>("remote_queue",frame.payload.item.queueItemId) : undefined; const applied = ingestSessionEvent(repo, m, frame.payload, () => { managedExecution?.queueObserved(frame.payload,previousQueue); managedExecution?.reconcileSession(frame.payload.sessionId); }); completeCursorRecovery(repo, m); if (frame.payload.kind === "session-state" && applied.error === undefined) { drainSessionQueue(_state, repo, deps, frame.payload.sessionId); m.hubSequence = Math.max(m.hubSequence, repo.get<MachineRecord>("remote_machine", m.machineId)?.hubSequence ?? 0); } repo.put("remote_machine", m.machineId, m); return eventAnswer(applied, frame.messageId, data.epoch, seq => ({ type: "session-event-ack", payload: { sessionId: frame.payload.sessionId, sessionEventSeq: seq } })); }
           else if (frame.type === "run-event") { const before = repo.get<RunRow>("remote_run", frame.payload.runId); const applied = ingestRunEvent(repo, m, frame.payload); if (applied.error === undefined) transition = runTransition(repo, before, frame.payload); sessionChanged = closeSettled(repo, m, frame.payload.sessionId) || applied.error !== undefined; completeCursorRecovery(repo, m); repo.put("remote_machine", m.machineId, m); return eventAnswer(applied, frame.messageId, data.epoch, seq => ({ type: "run-event-ack", payload: { runId: frame.payload.runId, localSeq: seq } })); }
           if(frame.type==="inventory"||frame.type==="capability-page")m.notificationVersion=(m.notificationVersion??0)+1;
@@ -498,14 +504,14 @@ export function createRemoteControl(ports: RemotePorts) {
         }
         if(frame.type==="hello"||frame.type==="inventory"||frame.type==="capability-page") { const m=store.remote.get<MachineRecord>("remote_machine",data.machineId);if(m)invalidateMachine(m); if(frame.type==='inventory'||frame.type==='capability-page')for(const row of store.remote.all<SessionRow>('remote_session',{machineId:data.machineId}))if(frame.type==='inventory'||row.record.projectId===frame.payload.projectId&&row.record.checkoutId===frame.payload.checkoutId&&row.record.agentProfileId===frame.payload.agentProfileId)for(const resource of ['config','command-catalogue'] as const)invalidate(row.record.projectId,resource,row.record.sessionId,row.notificationVersion??0); }
         if (frame.type === "hello" && socket.data.kind === "machine" && !socket.data.daemonId) socket.close(1008, "Local ledger recovery required");
-        if (frame.type === "session-event" || frame.type === "capability-page" || frame.type === "heartbeat") dispatch();
+        if (frame.type === "session-event" || frame.type === "session-command-receipt" || frame.type === "command-receipt" || frame.type === "capability-page" || frame.type === "heartbeat") dispatch();
         if(frame.type==='command-receipt'||frame.type==='session-command-receipt'){
           const changedCommand=store.remote.get<StoredCommand>('remote_command',frame.payload.commandId);
           if(changedCommand){const envelope=changedCommand.envelope;const sessionId='target' in envelope?envelope.target.sessionId:envelope.sessionId;const row=store.remote.get<SessionRow>('remote_session',sessionId);if(row)for(const resource of ['session','queue'] as const)invalidate(changedCommand.projectId,resource,sessionId,row.notificationVersion??0);const runId='target' in envelope?envelope.target.scope==='run'?envelope.target.runId:undefined:envelope.runId;if(runId){const run=store.remote.get<RunRow>('remote_run',runId);if(run)invalidate(changedCommand.projectId,'run',runId,run.notificationVersion??0);}}
         }
         if (frame.type === "command-receipt") { const command = store.remote.get<StoredCommand>("remote_command", frame.payload.commandId); const run = store.remote.get<RunRow>("remote_run", frame.payload.runId); if (command?.envelope.kind === "answer-approval" && run) invalidate(run.projectId, "approval", run.runId, run.notificationVersion ?? run.lastLocalSeq); }
         if (frame.type === "session-event") { const row = store.remote.get<SessionRow>("remote_session", frame.payload.sessionId); if (row) invalidate(frame.payload.projectId, frame.payload.kind === "config-receipt" ? "config" : frame.payload.kind === "controller-changed" ? "controller" : frame.payload.kind === "message" ? "history" : frame.payload.kind === "queue-changed" ? "queue" : "session", row.record.sessionId, row.notificationVersion??0); }
-        if (sessionChanged && frame.type === "run-event") invalidateSession(frame.payload.sessionId);
+        if (sessionChanged && frame.type === "run-event") invalidateSession(frame.payload.projectId, frame.payload.sessionId);
         if (frame.type === "run-event") { const run = store.remote.get<RunRow>("remote_run", frame.payload.runId); if (run) invalidate(run.projectId, frame.payload.kind === "approval-request" || frame.payload.kind === "approval-outcome" ? "approval" : "run", run.runId, run.notificationVersion ?? frame.payload.localSeq); }
       }).catch((error: unknown) => {
         // No frame was applied or acknowledged. Reconnect/backoff lets the

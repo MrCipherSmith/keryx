@@ -13,6 +13,7 @@ import { saveRemoteConfig } from "../remote/config";
 import { testConfig } from "../remote/remote.test-helpers";
 import { writeJevEditGuardEnabled } from "../review/jev-edit-guard-config";
 import { loadSettingsSnapshot } from "./settings-state";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
 
 let cwd: string;
 let configDir: string;
@@ -113,6 +114,39 @@ test("a session choice with the variable set is flagged: the variable wins again
   delete process.env.KERYX_REASONING_EFFORT;
   const saved = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningOverride: "low" }, configDir);
   expect(saved.reasoning).toEqual({ effort: "low", source: "session" });
+});
+
+// ---- flow 550: the model's own default effort is a tier of its own ---------------------------
+
+const onModel = (dir: string) => ({ providerId: "scripted", modelId: "m", dir });
+
+test("flow 550: with a saved low and the model's own default high, the row shows high from the model, as the turn sends", async () => {
+  saveShellConfig({ reasoningEffort: "low" }, configDir);
+  await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+  const snapshot = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningModel: onModel(configDir) }, configDir);
+  expect(snapshot.reasoning).toEqual({ effort: "high", source: "model" });
+  // The env tier is below the model's own default too.
+  process.env.KERYX_REASONING_EFFORT = "medium";
+  const withEnv = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningModel: onModel(configDir) }, configDir);
+  expect(withEnv.reasoning).toEqual({ effort: "high", source: "model" });
+});
+
+test("flow 550: a session choice outranks the model's default, and the model's default (not the variable) is said to win after a restart", async () => {
+  saveShellConfig({ reasoningEffort: "low" }, configDir);
+  await setModelCapabilityField("scripted", "m", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+  process.env.KERYX_REASONING_EFFORT = "medium";
+  const snapshot = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningOverride: "low", reasoningModel: onModel(configDir) }, configDir);
+  expect(snapshot.reasoning).toEqual({ effort: "low", source: "session", modelWinsOnRestart: true });
+  // Review degradation-w1 F-001: with no variable either, the saved level does not survive a restart over the model's default.
+  delete process.env.KERYX_REASONING_EFFORT;
+  const noEnv = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoningOverride: "low", reasoningModel: onModel(configDir) }, configDir);
+  expect(noEnv.reasoning).toEqual({ effort: "low", source: "session", modelWinsOnRestart: true });
+});
+
+test("flow 550: a host that resolves the turn's level itself (the native session) is shown as given", async () => {
+  saveShellConfig({ reasoningEffort: "low" }, configDir);
+  const snapshot = await loadSettingsSnapshot(cwd, { permissionMode: "ask", plan: false, reasoning: { effort: "high", source: "model" } }, configDir);
+  expect(snapshot.reasoning).toEqual({ effort: "high", source: "model" });
 });
 
 // ---- flow 395: the Telegram rendering row reads the remote config ---------------------------

@@ -4,6 +4,7 @@ import { RemoteStorageFailure, type RemoteRepository } from "./storage";
 import type { MachineRecord, OperationRecord, QueueRow, RunRow, SessionRow, StoredCommand } from "./model";
 import { iso, saveSession, TERMINAL_RUN } from "./guards";
 import { redact } from "./results";
+import { claimedQueueRow } from "./queue-request";
 /**
  * A machine resends an event until Hub acknowledges it, and is not ready until every event is. So an event Hub answers only with an error
  * keeps the whole machine offline. That is right for an event Hub must not take from this machine: one it does not own, one that leaves a
@@ -62,7 +63,7 @@ export function keepRefusedSessionEvent(repo: RemoteRepository, m: MachineRecord
   if (event.kind === "queue-changed") {
     // Hub no longer knows this item's real state, so nothing may admit it until a person reauthorizes it.
     const queued = repo.get<QueueRow>("remote_queue", event.item.queueItemId);
-    if (queued?.sessionId === event.sessionId && queued.item.state === "queued" && !queued.admissionCommandId) { queued.item = { ...queued.item, state: "suspended" }; repo.put("remote_queue", queued.item.queueItemId, queued); }
+    if (queued?.sessionId === event.sessionId && queued.item.state === "queued" && !claimedQueueRow(repo, queued)) { queued.item = { ...queued.item, state: "suspended" }; repo.put("remote_queue", queued.item.queueItemId, queued); }
   }
   // The close is a fact; only a run Hub cannot account for keeps it out of the record. It applies once that run is resolved.
   if (event.kind === "session-state" && event.session.state === "closed" && reason.code === "recovery-required") { row.waitingClose = event; delete row.waitingRelease; }
@@ -97,8 +98,8 @@ export function storeRunEvent(repo: RemoteRepository, m: MachineRecord, run: Run
   run.lastLocalSeq = event.localSeq; run.notificationVersion = (run.notificationVersion ?? 0) + 1; repo.put("remote_run", run.runId, run, owner);
 }
 /**
- * The host refused an answer to a confirmation card: nothing was applied. Hub's card stays spent, so a command that still waits is
- * cancelled or ends with its session. Older hosts reported that as the outcome of a command named `confirmation`, which no catalogue has.
+ * The host refused an answer to a confirmation card: nothing was applied. Hub's card stays spent: a current host ends the card with its
+ * refusal, on an older one the command waits until it is cancelled or its session ends. Older hosts reported that as the outcome of a command named `confirmation`, which no catalogue has.
  */
 export function observeRefusedAnswer(repo: RemoteRepository, row: SessionRow, event: Extract<Control["SessionEvent"], { kind: "command-outcome" }>): boolean {
   const { commandName, status, errorCode } = event.outcome;

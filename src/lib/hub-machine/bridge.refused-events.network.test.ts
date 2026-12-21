@@ -57,7 +57,7 @@ async function waitingCommand(s:Session,lease:Lease){
  const operation=await wait(()=>s.operation<{status:string;runId:string;confirmation:Card|null}>(operationId),v=>v.status==='confirmation-required');await free(s);
  return {operationId,runId:operation.runId,card:operation.confirmation!};
 }
-const answer=(s:Session,lease:Lease,card:Card,route:'/config/confirm'|'/commands/confirm')=>settled<{operationId:string}>(async()=>s.post(route,{expectedSessionVersion:(await s.read()).version,controller:s.binding(lease),confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision:'allow-once'}));
+const answer=(s:Session,lease:Lease,card:Card,route:'/config/confirm'|'/commands/confirm',decision:'allow-once'|'deny'='allow-once')=>settled<{operationId:string}>(async()=>s.post(route,{expectedSessionVersion:(await s.read()).version,controller:s.binding(lease),confirmationId:card.confirmationId,operationDigest:card.operationDigest,policyDigest:card.policyDigest,decision}));
 /** What a waiting command leaves once it can no longer be allowed: an ended run, a free slot, and a command that never ran. */
 async function commandEnded(m:Machine,s:Session,runId:string){await s.waitRun(runId,run=>run.state==='rejected');await wait(()=>h.poolRows(m.state),rows=>rows===0);expect(executed).toBe(0);}
 async function newSession(m:Machine,title:string):Promise<Session>{
@@ -76,7 +76,7 @@ test('a card answer the host refuses is told to the operator, and its session an
  const [confirm]=await wait(()=>commands('confirm-command'),all=>all.some(c=>c.receipt!==undefined));
  await free(s);
  const operation=await h.hub().call(`${s.path}/operations/${confirm!.operationId}`,{cookie:h.hub().cookie});
- expect({status:operation.status,body:await operation.json()}).toMatchObject({status:409,body:{error:{code:'scope-denied'}}});
+ expect({status:operation.status,body:await operation.json()}).toMatchObject({status:409,body:{error:{code:'stale-version'}}});
  expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
  await runTurn(s,lease,'The session still works');
  await reconnect(m.bridge);
@@ -122,6 +122,12 @@ test('cancelling a run that still waits on its card ends it, and the session goe
  await success(await s.cancel(lease,runId));await commandEnded(m,s,runId);expect(await s.operation(operationId)).toMatchObject({status:'rejected'});
  const [cancel]=await wait(()=>commands('cancel-run'),all=>all.some(c=>c.receipt!==undefined));expect(cancel!.receipt).toMatchObject({status:'applied',errorCode:'none'});
  await runTurn(s,lease,'A turn after the cancel');await reconnect(m.bridge);expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
+});
+
+test('Deny on the card of a workspace command ends it and frees its slot, and the session goes on',async()=>{
+ const m=await machine({contributions:[risk],maxConcurrentRuns:1});const s=m.session;const lease=await claimed(s);const {operationId,runId,card}=await waitingCommand(s,lease);
+ await answer(s,lease,card,'/commands/confirm','deny');await commandEnded(m,s,runId);await free(s);expect(await s.operation(operationId)).toMatchObject({status:'rejected'});
+ await runTurn(s,lease,'A turn after the Deny');await reconnect(m.bridge);expect(h.notices.filter(code=>code.startsWith('hub-'))).toEqual([]);
 });
 
 test('a takeover ends the workspace command the previous controller left waiting',async()=>{

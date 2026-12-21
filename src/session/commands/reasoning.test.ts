@@ -39,8 +39,13 @@ test("/reasoning with no argument is a typed read of the session's effective eff
   expect(entry).toMatchObject({ mutationClass: "read", busyPolicy: "read-only", confirmation: "none", availability: "available" });
   const record = { config: { configVersion: 4, reasoningEffort: "high" } } as Pick<SessionCommandContext["record"], "config">;
   const request = { arguments: {} } as Control["CommandInvoke"];
-  // The read handler touches only the session record; nothing else of the context exists here.
-  const shown = await reasoningCommands()[0]!.execute({ record } as SessionCommandContext, request);
+  // The read handler touches only the session record and the runtime's answer for it; nothing else of the context exists here.
+  const runtime = (effort: "high" | "off") => ({ reasoningEffort: (config: unknown) => (config === record.config ? { effort, source: "session" } : undefined) }) as unknown as SessionCommandContext["runtime"];
+  const shown = await reasoningCommands()[0]!.execute({ record, runtime: runtime("high") } as SessionCommandContext, request);
   expect(shown).toEqual({ effort: "high", configVersion: 4 });
   expect(validateArguments(entry!.resultSchema, shown as Control["BoundedJson"]).ok).toBe(true);
+  // A turn that sends no effort reads as the protocol's `none`.
+  const off = await reasoningCommands()[0]!.execute({ record, runtime: runtime("off") } as SessionCommandContext, request);
+  expect(off).toEqual({ effort: "none", configVersion: 4 });
+  expect(validateArguments(entry!.resultSchema, off as Control["BoundedJson"]).ok).toBe(true);
 });

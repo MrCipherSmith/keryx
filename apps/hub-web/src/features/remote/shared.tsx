@@ -36,6 +36,11 @@ export function useController(record:Control['SessionRecord']){
  const active=leaseLive&&(!claimToVerify||applied)&&record.controller?.controllerLeaseId===lease.controllerLeaseId&&record.controller.version===lease.version;
  const binding:Control['ControllerBinding']|null=active&&lease?{controllerLeaseId:lease.controllerLeaseId,expectedControllerVersion:lease.version}:null;
  const pendingClaim=!!claimToVerify&&!outcome.error&&!active;
+ // Flow 550 (review r5, architecture F-003): control is lost, not paused, when this tab holds no live lease and the session
+ // no longer shows this tab's lease held and unexpired. A renewal leaves the tab inactive under the same projected lease
+ // (the session's record catches up with the renewed version), and a claim being verified is not a loss either.
+ const projected=record.controller;
+ const lost=!active&&!pendingClaim&&(failed||!lease||projected?.controllerLeaseId!==lease.controllerLeaseId||projected.state!=='held'||Date.parse(projected.expiresAt)<=now);
  useEffect(()=>{
   if(!claimToVerify||!applied) return;
   void client.invalidateQueries({queryKey:[hub.scopeKey,record.projectId,'remote','session',record.sessionId],exact:true});
@@ -115,7 +120,7 @@ export function useController(record:Control['SessionRecord']){
   const advanced = advanceKnownRenewals(appliedClaim ? claim.sessionVersion : base,record,control.renewals??[]);
   return advanced === record.version ? advanced : base;
  };
- return{binding,active,claim,release,takeover,recover,action,failed,operator,advanceVersion,claimPending:pendingClaim,claimError:outcome.error};
+ return{binding,active,lost,claim,release,takeover,recover,action,failed,operator,advanceVersion,claimPending:pendingClaim,claimError:outcome.error};
 }
 export type Controller=ReturnType<typeof useController>;
 export async function digestCriteria(criteria:string[]){const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(criteria)));return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('');}

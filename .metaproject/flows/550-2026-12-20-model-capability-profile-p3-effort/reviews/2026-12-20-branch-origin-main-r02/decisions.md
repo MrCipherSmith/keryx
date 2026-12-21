@@ -1,0 +1,33 @@
+# Decisions
+
+- review-architecture-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w1:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w1:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w1:F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w2:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w2:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-architecture-w2:F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-degradation-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-degradation-w1:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-degradation-w1:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-degradation-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-highload-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w1:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w1:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w1:F-004: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w1:F-005: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w2:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-logic-w2:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-performance-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-performance-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-performance-w2:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-regression-w1:RR-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-security-code-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-testing-practices-w1:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-testing-practices-w1:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-testing-practices-w2:F-001: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-testing-practices-w2:F-002: create follow-up task or learning proposal (valid_followup, post_flow_feedback).
+- review-testing-practices-w2:F-003: create follow-up task or learning proposal (valid_followup, post_flow_feedback).

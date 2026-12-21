@@ -8,6 +8,10 @@ import type { ShadowGitRequest } from "../rewind/shadow";
 import type { BackgroundProcessHandle } from "../harness/tool/builtin/background-job-registry";
 import { randomUUID } from "node:crypto";
 import { buildAgentSystemInstruction, generateControlNonce, runAgentTurn, toolCallHash, type AgentDeps, type AgentIO, type RunAgentTurnOptions, type RunAgentTurnResult } from "../commands/agent";
+import { decideTurnReasoningEffort, type ReasoningEffortTier } from "../harness/routing/reasoning-effort-turn";
+import { createModelDefaultEffortReader } from "../harness/routing/session-capability";
+import type { loadModelCapabilityProfile } from "../harness/routing/model-capability-resolve";
+import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { NativeClassifierError, type NativeClassifierContext, type NativeRoutingClassifier } from "./native-classifier";
 import { applyRuntimeSwitchToSlate } from "./runtime-switch";
 import { runGoalCommand } from "../commands/goal-command";
@@ -21,6 +25,7 @@ import type { PolicyProfile } from "../harness/policy/types";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
 import { ASK_USER_NO_HOST, type AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
+import { withReasoningEffortSentOf } from "../lib/forward-reasoning-effort";
 import { canonicalDigest, type Control } from "../remote-control/protocol";
 import { createSessionRouting } from "./routing";
 import type { SessionWorkspacePort } from "./host-types";
@@ -41,7 +46,7 @@ import { createReviewAgentHost } from "../commands/review-agents-runtime/host";
 import { keryxConfigDir } from "../lib/config-dir";
 
 export type NativeSessionServices = ReturnType<typeof createNativeSessionServices>;
-export type NativeServicesFactoryContext = Pick<NativeSessionServicesOptions, "cwd" | "configDir" | "jobs" | "identity" | "sessionState" | "routingAvailability" | "searchController">;
+export type NativeServicesFactoryContext = Pick<NativeSessionServicesOptions, "cwd" | "configDir" | "jobs" | "identity" | "sessionState" | "reasoning" | "routingAvailability" | "searchController">;
 export interface NativeRuntimeTurnResult { outcome: "succeeded" | "failed" | "cancelled" | "unknown"; reason: string; result: RunAgentTurnResult }
 /** Bound on one kill wait: just above the registry's SIGTERM-to-SIGKILL grace, so a stuck kill can never hang `stop()`. */
 /** The SIGTERM to SIGKILL grace for an owned native process group (specification: TERM, then KILL after five seconds). */
@@ -80,12 +85,22 @@ export interface NativeRuntimeOptions {
   analysis?: Omit<NativeAnalysisPort, "readDiff">;
   integrations?: TasksIntegrationsPort;
   modelBindings?: readonly Pick<NativeModelBinding, "actualProviderId" | "actualModelId">[];
+  /** Test seam: the capability-profile loader behind a model's own default effort (the real one by default). */
+  loadModelCapabilityProfile?: typeof loadModelCapabilityProfile;
 }
 /**
  * One owned process spawn, in order: `intent` before the process may exist, then `started` with its
  * pid, or `failed` when the spawn provably created none. A listener that throws on `intent` refuses the spawn.
  */
 export interface NativeOwnedProcessEvent { phase: "intent" | "started" | "failed"; intentId: string; pid?: number }
+/**
+ * The provider a native turn's loop sends with: `inner` described as itself, streamed through `stream` (the turn's
+ * outcome observer), and keeping `inner`'s `reasoningEffortSent` (flow 550). A spread would drop it from a provider
+ * class, whose method sits on the prototype.
+ */
+export function observedNativeProvider(inner: ProviderPort, stream: ProviderPort["stream"]): ProviderPort {
+  return withReasoningEffortSentOf(inner, { describe: () => inner.describe(), stream });
+}
 export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   const jobOwners = new AsyncLocalStorage<JobOwner>();
   // One marker per session: the history outlives a turn, and so do the harness notes a request carries with it.
@@ -180,6 +195,15 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
   let liveAction: AgentIO["beforeAction"];
   let restrictionForVersion: (version: number) => boolean = () => false;
   let approvalForVersion: (version: number) => boolean = () => false;
+  /** Flow 550: whether the level in the session config was set by the session's `reasoning` command (owner decision: only that outranks the model's own default). */
+  let reasoningChosen: () => boolean = () => false;
+  /**
+   * The model's own default effort, from the store the turn's loop reads (native deps name no dir). Read on every turn and
+   * every config change through the shared cached reader, so it costs a stat of `model-profiles.json` while the store is
+   * unchanged, not a load of it.
+   */
+  const modelDefaultEffortOf = createModelDefaultEffortReader({ load: options.loadModelCapabilityProfile });
+  const modelDefaultEffort = (binding: NativeModelBinding): ReasoningEffortLevel | undefined => modelDefaultEffortOf(binding.actualProviderId, binding.actualModelId);
   const children = new Map<Promise<unknown>, JobOwner | undefined>();
   const spawn = createSpawnSubagentTool({ cwd: options.cwd, nativeOnly: true,
     childTools: (cwd) => {
@@ -272,7 +296,11 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
       const id = context.identity().nativeSessionId; if (nativeSessionIdentity !== undefined && nativeSessionIdentity !== id) throw new NativeRuntimeError("native-service-identity-conflict"); nativeSessionIdentity = id;
       if (services !== undefined) { const old = await services.close(); if (!old.stopped) throw new NativeRuntimeError("session-services-stop-unconfirmed"); detachServiceTools(); services = undefined; }
       try {
-        services = await jobOwners.run({ kind: "session", identity: id }, () => (options.servicesFactory ?? createNativeSessionServices)({ ...context, cwd: options.cwd, jobs, searchController, routingAvailability: () => this.routing(context.sessionState().config).availability() }));
+        // The settings inspection shows the effort a turn sends, so it gets the same answer `reasoning.show` does. Only the
+        // settings snapshot reads it: the bus heartbeat and the providers list read `sessionState` and load no profile.
+        // The host persists the session's choice and saves no default: the settings row makes no restart claim.
+        const reasoning = () => ({ ...this.reasoningEffort(context.sessionState().config), keptWithSession: true });
+        services = await jobOwners.run({ kind: "session", identity: id }, () => (options.servicesFactory ?? createNativeSessionServices)({ ...context, reasoning, cwd: options.cwd, jobs, searchController, routingAvailability: () => this.routing(context.sessionState().config).availability() }));
         const extra = services.interactiveTools.filter(tool => options.allowedTools === undefined || options.allowedTools.includes(tool.definition.name));
         for (const tool of extra) { if (tools.some(existing => existing.definition.name === tool.definition.name)) throw new NativeRuntimeError("duplicate-service-tool"); const wrapped = wrapTool(tool); tools.push(wrapped); serviceTools.push(wrapped); }
         retryServicesClose = undefined;
@@ -288,6 +316,24 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
     /** The host's versioned restrictions: readonly, and the approval narrowing under which every mutating tool call asks. */
     bindRestrictions(readOnly: (version: number) => boolean, askApproval?: (version: number) => boolean) { restrictionForVersion = readOnly; if (askApproval !== undefined) approvalForVersion = askApproval; },
     bindAskUser(ask: AskUserFn) { sessionAskUser = ask; },
+    /** The host's record of whether its config's reasoning level was set by the session's `reasoning` command. */
+    bindReasoningChoice(chosen: () => boolean) { reasoningChosen = chosen; },
+    /**
+     * Flow 550: the effort a turn under `config` sends on `candidateId`'s model (the baseline by default), and its tier.
+     * The one rule a request goes by (`decideTurnReasoningEffort`): a level the session's `reasoning` command set wins;
+     * otherwise the model's own `reasoning.defaultEffort`, clamped to the levels the candidate publishes, outranks the
+     * config's own starting level (tier `config`, often `none`). Read from the store the turn's loop reads (native deps name no dir).
+     * `chosen` is the host's choice record; the host passes it to ask what a config it has not committed yet would send.
+     */
+    reasoningEffort(config: Control["SessionConfig"], candidateId: string = config.baselineCandidateId, chosen: boolean = reasoningChosen()): { effort: ReasoningEffortLevel; source: ReasoningEffortTier } {
+      const level: ReasoningEffortLevel = config.reasoningEffort === "none" ? "off" : config.reasoningEffort;
+      if (chosen) return { effort: level, source: "session" };
+      const candidate = this.routing(config).availability().candidates.find((item) => item.candidateId === candidateId);
+      const binding = candidate === undefined ? undefined : bindings.get(bindingKey(candidate.providerId, candidate.modelId));
+      const modelDefault = binding === undefined ? undefined : modelDefaultEffort(binding);
+      const decided = decideTurnReasoningEffort({ effort: level, source: "config", modelDefault, allowed: candidate?.reasoningEfforts });
+      return { effort: decided.effort, source: decided.tier };
+    },
     bindSessionDir(dir: string) { sessionDir = dir; slateSession = { dir, cwd: options.cwd, opened: false }; },
     bindProjectContext(port: SessionProjectReadPort | undefined, mode: "hub-remote" | "local-native" = "hub-remote") { projectContext = port; inspectionMode = mode; },
     bindContextCompaction(handler: NonNullable<AgentDeps["onContextCompaction"]>) { onContextCompaction = handler; },
@@ -381,9 +427,7 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
         journal: routingExecution.journal,
       });
       let providerOutcome: "incomplete" | "complete" | "error" = "incomplete"; let providerFailed = false;
-      const observedProvider: ProviderPort = {
-        ...executionProvider, describe: () => executionProvider.describe(),
-        stream: (request, streamOptions) => (async function* () {
+      const observedProvider = observedNativeProvider(executionProvider, (request, streamOptions) => (async function* () {
           providerOutcome = "incomplete"; let failed = false;
           try {
             if (workspaceConflict) throw new NativeRuntimeError("workspace-conflict");
@@ -393,12 +437,13 @@ export function createNativeSessionRuntime(options: NativeRuntimeOptions) {
               yield event;
             }
           } catch (cause) { providerOutcome = "error"; providerFailed = true; throw cause; }
-        })(),
-      };
+        })());
       const liveTools = tools.filter((tool) => inspectionMode !== "hub-remote" || !tool.definition.name.startsWith("flow_"));
       const deps: AgentDeps = { ...options.deps, cwd: options.cwd, provider: observedProvider, ...selected,
         ...(onContextCompaction === undefined ? {} : { onContextCompaction }),
-        tools: liveTools, controlNonce, reasoningEffort: snapshot.config.reasoningEffort === "none" ? "off" : snapshot.config.reasoningEffort, idSeq: randomUUID, jobRegistry: jobs,
+        // The level `reasoning.show` and the settings name for this candidate, decided once by the one rule. It is handed to the
+        // loop as already decided (`session`), so the loop does not place the model's default again without the candidate's clamp.
+        tools: liveTools, controlNonce, reasoningEffort: this.reasoningEffort(snapshot.config, snapshot.effectiveCandidateId).effort, reasoningEffortSource: "session", idSeq: randomUUID, jobRegistry: jobs,
         sweepBackgroundJobs: async () => { const owner = jobOwners.getStore(); if (owner !== undefined) await Promise.all(jobs.list().filter(job => job.status === "running" && job.owner?.kind === owner.kind && job.owner.identity === owner.identity).map(job => jobs.kill(job.jobId))); },
         systemInstruction: buildAgentSystemInstruction(`Project root: ${options.cwd}${inspectionMode === "hub-remote" ? "\nCanonical project context and Flows are read only through hub_context, hub_flows and hub_flow. Local legacy Flow tools are unavailable in this session." : ""}`, { ...selected, toolNames: interactiveAgentToolNames(liveTools), linkedProjects: await loadLinkedProjectsPromptBlock(options.cwd, { spawnable: false }) }),
       };

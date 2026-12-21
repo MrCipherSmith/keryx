@@ -282,3 +282,50 @@ test("ordinary chat usage opens measured statistics from the session endpoint", 
   expect(screen.getByText("1,360")).toBeVisible();
   expect(screen.getByText("Some turns have no usage report. Totals cover the recorded turns.")).toBeVisible();
 });
+
+// Flow 550 review r3 (FE-001): Settings is always mounted in a hidden tab panel, so it must send no session command of its own.
+// `reasoning.show` takes the session's single pending slot on the Hub, and the operator's own next action would get 409 session-busy.
+test("claiming control and the header model switch send no session command; the switch re-sends the stored level", async () => {
+  const original = vi.mocked(globalThis.fetch).getMockImplementation()!;
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const candidate = (candidateId: string) => ({ candidateId, providerId: "local-provider", modelId: candidateId, reasoningEfforts: ["medium", "high"],
+    available: true, reason: "none", privacyClass: "local", costClass: "local" });
+  vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+    const path = String(input);
+    if ((init?.method ?? "GET") !== "GET") calls.push({ path, body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+    if (path.endsWith("/controller/claim")) return Response.json({ receiptId: "claim", sessionVersion: 3, lease: sessionFixture.controller });
+    if (path.endsWith("/routing")) return Response.json({ candidates: [candidate("local"), candidate("other")], profileIds: ["default"] });
+    if (path.endsWith("/commands")) return Response.json({ catalogueDigest: "c".repeat(64), entries: [{ commandName: "reasoning.show", summary: "Read",
+      handlerId: "native.reasoning.show", inputSchema: { type: "object", additionalProperties: false, properties: {}, required: [] }, resultSchema: { type: "object" },
+      mutationClass: "read", states: ["idle", "busy", "paused"], busyPolicy: "read-only", confirmation: "none", availability: "available", reason: "shared-reasoning-operation" }] });
+    if (path.endsWith("/config")) return Response.json({ receiptId: "r", operationId: "model-op", sessionId: "s", sessionVersion: 3, status: "queued",
+      configVersion: null, effectiveFromTurnOrdinal: null, reason: "none", confirmation: null });
+    return original(input, init);
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const surface = (record: Control["SessionRecord"]) => (
+    <QueryClientProvider client={client}>
+      <HubContext.Provider value={{ ...context, principal: { ...context.principal, role: "operator" } }}>
+        <SessionSurface record={record} />
+      </HubContext.Provider>
+    </QueryClientProvider>
+  );
+  const view = render(surface({ ...sessionFixture, controller: null }));
+  await screen.findByText("Reply from agent");
+  fireEvent.click(screen.getByRole("button", { name: "Claim control" }));
+  await waitFor(() => expect(calls.some((call) => call.path.endsWith("/controller/claim"))).toBe(true));
+  // The Hub publishes the claimed lease on the session record.
+  view.rerender(surface(sessionFixture));
+  const model = screen.getByLabelText("Model");
+  await waitFor(() => expect(model).toBeEnabled());
+  await screen.findByRole("option", { name: "local-provider / other" });
+  // Settings reads its catalogue and routing on mount: wait until nothing is in flight, then nothing may have been sent.
+  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
+  await act(async () => { await Promise.resolve(); });
+  await waitFor(() => expect(client.isFetching() + client.isMutating()).toBe(0));
+  expect(calls.filter((call) => call.path.endsWith("/commands/invoke"))).toEqual([]);
+  fireEvent.change(model, { target: { value: "other" } });
+  await waitFor(() => expect(calls.some((call) => call.path.endsWith("/config"))).toBe(true));
+  expect(calls.find((call) => call.path.endsWith("/config"))?.body).toMatchObject({ baselineCandidateId: "other", reasoningEffort: sessionFixture.config.reasoningEffort });
+  expect(calls.filter((call) => call.path.endsWith("/commands/invoke"))).toEqual([]);
+});

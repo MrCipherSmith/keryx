@@ -535,6 +535,11 @@ export class MachineLedger {
         string,
         string
     ]>('SELECT body FROM machine_operations WHERE id=? AND sessionId=?').get(id, sessionId); return row ? JSON.parse(row.body) : null; }
+    /** The one operation of a session remembered with exactly this request, or null when there is none or more than one. */
+    soleOperation(sessionId: string, kind: string, requestDigest: string): string | null {
+        const rows = this.db.query<{ id: string }, [string, string, string]>("SELECT id FROM machine_operations WHERE sessionId=? AND json_extract(body,'$.kind')=? AND json_extract(body,'$.digest')=? LIMIT 2").all(sessionId, kind, requestDigest);
+        return rows.length === 1 ? rows[0]!.id : null;
+    }
     stageResultDraft(runId: string, draft: unknown): void {
         if (!draft || typeof draft !== 'object' || Array.isArray(draft))
             throw new MachineError('invalid-result');

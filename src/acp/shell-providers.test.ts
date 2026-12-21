@@ -25,7 +25,9 @@ import { acpModelChoice, type AcpModelChoice } from "./models";
 import { createProvidersHandlers } from "./providers";
 import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
 import { ACP_CLIENT_METHODS } from "./protocol";
-import { shellHarness, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
+import { driveTurn, recordingProvider, shellHarness, textRound, updateOf, type ShellHarness } from "./shell-profile.test-helpers";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
+import * as capabilityResolveModule from "../harness/routing/model-capability-resolve";
 import type { Frame } from "./server-harness.test-helpers";
 
 const KEY = "sk-secret-KEY-0123456789-abcdef";
@@ -1390,6 +1392,165 @@ test("a request before initialize is refused", async () => {
   expect(reply.error?.code).toBe(-32600);
 });
 
+// Flow 550 (review testing-practices F-007): `/reasoning` with no argument names the model's own default, read from
+// the store this session was given (`shellConfigDir`, a temp dir here — never the real one), the store the turn reads
+// too; what the model gets comes from the session's provider; and an ACP level is never said to be saved globally.
+test("/reasoning: the model tier from the session's store, the provider's answer, and no 'saved' line", async () => {
+  await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+  const recording = recordingProvider([textRound("ok")]);
+  const provider: ProviderPort = {
+    ...recording.provider,
+    reasoningEffortSent: (_modelId, level) => (level === "off" ? { kind: "not-sent", reason: "off" } : { kind: "sent", level }),
+  };
+  const h = await start({ provider, turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } });
+  const { sessionId } = await h.newSession();
+
+  const shown = await call(h, M.command, { sessionId, name: "reasoning", args: "" });
+  expect(shown.result?.["text"]).toBe(
+    "Reasoning effort: high (this model's own default). test/test-model gets high. Set with /reasoning <off|minimal|low|medium|high|xhigh|max>.\n",
+  );
+  await driveTurn(h, sessionId, "hello");
+  expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["high"]);
+
+  const set = await call(h, M.command, { sessionId, name: "reasoning", args: "max" });
+  expect(set.result?.["text"]).toBe("Reasoning effort: max, from the next turn (this session only). test/test-model gets max.\n");
+  expect(set.result?.["text"]).not.toContain("saved as the global default");
+  const again = await call(h, M.command, { sessionId, name: "reasoning", args: "" });
+  expect(again.result?.["text"]).toContain("Reasoning effort: max (set for this session).");
+});
+
+// Flow 550 (review regression RR-002, testing-practices F-002): every ACP view of the level says what the next turn
+// sends, and a session `/reasoning` is marked as the session's own choice, so it outranks the model's default on the wire.
+test("/status, the model option's _meta and /settings show the level the turn sends; a session /reasoning outranks the model default", async () => {
+  const savedEnv = process.env.KERYX_REASONING_EFFORT;
+  delete process.env.KERYX_REASONING_EFFORT;
+  try {
+    shellConfigModule.saveShellConfig({ reasoningEffort: "low" }, configDir);
+    await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+    const recording = recordingProvider([textRound("ok"), textRound("ok")]);
+    const h = await start({ provider: recording.provider, turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } });
+    const created = await h.newSession();
+    const { sessionId } = created;
+    const text = async (name: string, args = ""): Promise<string> => String((await call(h, M.command, { sessionId, name, args })).result?.["text"]);
+
+    expect(created.result["configOptions"]).toContainEqual(expect.objectContaining({ id: "model", _meta: { keryx: { reasoningEffort: "high" } } }));
+    expect(await text("status")).toContain("Reasoning effort: high (this model's own default)");
+    const settingsRow = (await text("settings")).split("\n").find((line) => line.includes("/reasoning"));
+    expect(settingsRow).toContain("high");
+    expect(settingsRow).toContain("this model's own default");
+    await driveTurn(h, sessionId, "hello");
+
+    expect(await text("reasoning", "low")).toContain("Reasoning effort: low, from the next turn");
+    expect(await text("status")).toContain("Reasoning effort: low\n");
+    await driveTurn(h, sessionId, "again");
+    expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["high", "low"]);
+  } finally {
+    if (savedEnv === undefined) delete process.env.KERYX_REASONING_EFFORT;
+    else process.env.KERYX_REASONING_EFFORT = savedEnv;
+  }
+});
+
+// Flow 550 (review architecture-w2 F-002, testing-practices-w1 F-002): ACP decides the level its views name with the rule
+// the turn's request goes by (`decideTurnReasoningEffort`), from the pair the turn hands its loop. For each tier the
+// shell's resolution can carry, with and without a model default, `/reasoning`, `/status` and the model option's
+// `_meta` name what the next request sends. The rows are what `commands/acp.ts` can produce (env, global, default, or
+// nothing named: `{}`); ACP's own session tier is `/reasoning <level>`, driven by the test after the table.
+const REASONING_TIERS = [
+  { tier: "unnamed", turnSettings: {} },
+  { tier: "env", turnSettings: { reasoningEffort: "medium", reasoningEffortSource: "env" } },
+  { tier: "global", turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } },
+  { tier: "default", turnSettings: { reasoningEffort: "off", reasoningEffortSource: "default" } },
+] as const satisfies readonly { tier: string; turnSettings: { reasoningEffort?: string; reasoningEffortSource?: string } }[];
+
+for (const { tier, turnSettings } of REASONING_TIERS) {
+  for (const modelDefault of [undefined, "high"] as const) {
+    test(`ACP views name the level the turn sends: ${tier} tier, ${modelDefault === undefined ? "no model default" : `model default ${modelDefault}`}`, async () => {
+      if (modelDefault !== undefined) {
+        await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: modelDefault }, configDir);
+      }
+      const recording = recordingProvider([textRound("ok")]);
+      const h = await start({ provider: recording.provider, turnSettings });
+      const created = await h.newSession();
+      const { sessionId } = created;
+      const text = async (name: string): Promise<string> => String((await call(h, M.command, { sessionId, name, args: "" })).result?.["text"]);
+      const options = created.result["configOptions"] as { id: string; _meta?: { keryx?: { reasoningEffort?: string } } }[];
+
+      const meta = options.find((option) => option.id === "model")?._meta?.keryx?.reasoningEffort;
+      const status = /^Reasoning effort: (\S+)/m.exec(await text("status"))?.[1];
+      const reasoning = /^Reasoning effort: (\S+) \(([^)]+)\)/.exec(await text("reasoning"));
+      await driveTurn(h, sessionId, "hello");
+      const sent = recording.requests[0]?.options?.reasoning ?? "off";
+
+      const named: string | undefined = "reasoningEffort" in turnSettings ? turnSettings.reasoningEffort : undefined;
+      expect(sent).toBe(modelDefault ?? named ?? "off");
+      expect({ meta, status, reasoning: reasoning?.[1] }).toEqual({ meta: sent, status: sent, reasoning: sent });
+      expect(reasoning?.[2]).toBe(modelDefault !== undefined ? "this model's own default" : "keryx shell's saved setting or KERYX_REASONING_EFFORT");
+    });
+  }
+}
+
+// Flow 550 (review testing-practices-w1 F-002): ACP's session tier is `/reasoning <level>` (`reasoningOverrides`), the
+// only way a session choice reaches turnSettings here. Driven through the ACP path with and without a model default,
+// then the views and the level sent agree on the choice, which outranks the model's default.
+for (const modelDefault of [undefined, "high"] as const) {
+  test(`/reasoning medium through ACP: views and the level sent agree, ${modelDefault === undefined ? "no model default" : `model default ${modelDefault}`}`, async () => {
+    if (modelDefault !== undefined) {
+      await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: modelDefault }, configDir);
+    }
+    const recording = recordingProvider([textRound("ok")]);
+    const h = await start({ provider: recording.provider, turnSettings: {} });
+    const { sessionId } = await h.newSession();
+    const text = async (name: string, args = ""): Promise<string> => String((await call(h, M.command, { sessionId, name, args })).result?.["text"]);
+
+    expect(await text("reasoning", "medium")).toContain("Reasoning effort: medium, from the next turn (this session only).");
+    const metaUpdate = h.frames
+      .map((frame) => frame.params?.update as { _meta?: { keryx?: { reasoningEffort?: string } } } | undefined)
+      .filter((update) => update?._meta?.keryx?.reasoningEffort !== undefined)
+      .at(-1);
+    expect(metaUpdate?._meta?.keryx?.reasoningEffort).toBe("medium");
+    expect(await text("status")).toContain("Reasoning effort: medium\n");
+    expect(await text("reasoning")).toContain("Reasoning effort: medium (set for this session).");
+    await driveTurn(h, sessionId, "hello");
+    expect(recording.requests.map((request) => request.options?.reasoning)).toEqual(["medium"]);
+  });
+}
+
+// Flow 550 (review performance-w1 F-001): config options are built for every session on each provider change. The
+// model option's `_meta` reads the model's default through a cache keyed on the store's stamp, so while the store is
+// unchanged that fan-out loads no profile, and a write to the store is read on the next build.
+test("the model option's _meta loads no profile on a provider change while the store is unchanged, and reads a store write", async () => {
+  await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "high" }, configDir);
+  const connected = { value: false };
+  const h = await start(
+    { ...movingModelSource(connected, acpModelChoice("groq", "llama-x")), turnSettings: { reasoningEffort: "low", reasoningEffortSource: "global" } },
+    { fetch: modelsFetch(liveModels("llama-x")) },
+  );
+  const sessions = [await h.newSession(), await h.newSession(), await h.newSession()];
+  const metaOf = (frame: Frame) =>
+    (frame.params?.update as unknown as { configOptions: { _meta?: { keryx?: { reasoningEffort?: string } } }[] }).configOptions[0]?._meta?.keryx?.reasoningEffort;
+  const loads = spyOn(capabilityResolveModule, "loadModelCapabilityProfile");
+  const testModelLoads = () => loads.mock.calls.filter(([providerId, modelId]) => providerId === "test" && modelId === "test-model").length;
+  try {
+    const before = configUpdates(h).length;
+    connected.value = true;
+    expect((await call(h, M.providersConnect, { providerId: "groq", method: "api-key", apiKey: KEY })).result).toMatchObject({ ok: true });
+    await h.waitFor(() => configUpdates(h).length >= before + sessions.length);
+    expect(testModelLoads()).toBe(0);
+    expect(configUpdates(h).slice(before).map(metaOf)).toEqual(["high", "high", "high"]);
+
+    await setModelCapabilityField("test", "test-model", { path: "reasoning.defaultEffort", value: "medium" }, configDir);
+    const written = configUpdates(h).length;
+    connected.value = false;
+    await call(h, M.providersDisconnect, { providerId: "groq" });
+    await h.waitFor(() => configUpdates(h).length >= written + sessions.length);
+    expect(configUpdates(h).slice(written).map(metaOf)).toEqual(["medium", "medium", "medium"]);
+    // One load for the three sessions on the one model.
+    expect(testModelLoads()).toBe(1);
+  } finally {
+    loads.mockRestore();
+  }
+});
+
 test("reasoning updates only its session while provider discovery is pending, superseded, or unavailable", async () => {
   const initial = [acpModelChoice("test", "test-model"), acpModelChoice("test", "first")];
   const fresh = [acpModelChoice("test", "test-model"), acpModelChoice("test", "latest")];
@@ -1421,7 +1582,8 @@ test("reasoning updates only its session while provider discovery is pending, su
     expect(listings).toBe(2);
     const update = { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: "high" } } };
     const changed = await call(h, M.command, { sessionId: first.sessionId, name: "reasoning", args: "high" });
-    expect(changed.result?.["text"]).toContain("Reasoning effort: high");
+    // Flow 550 (AC7): the fixture provider cannot say what it sends, so the reply adds no support line.
+    expect(changed.result?.["text"]).toBe("Reasoning effort: high, from the next turn (this session only).\n");
     expect(h.frames.filter(frame => updateOf(frame)._meta?.keryx?.["reasoningEffort"]).map(frame => frame.params))
       .toEqual([{ sessionId: first.sessionId, update }]);
     expect(configUpdates(h)).toEqual([]);

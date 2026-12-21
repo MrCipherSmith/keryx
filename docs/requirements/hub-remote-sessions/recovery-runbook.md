@@ -182,7 +182,7 @@ The outcome it records is what is actually known, never a guessed success:
 | `outcome` | When | Receipt sent to Hub | `resubmit` |
 |---|---|---|---|
 | `applied` | The ledger holds the crashed daemon's own record of the command's effect (its queued item, its config or command receipt, its operation receipt, or for a controller change Hub's exact receipt), and Hub's session event cursor shows Hub ingested that record. | `applied` (or `admitted` for a close still waiting for its turn boundary) | `no` |
-| `not-applied` | The command was claimed but never reached its start marker, so nothing was applied; or the host recorded refusing it. | `rejected` with `recovery-required` when it never started, else `not-applied` with `recovery-required` | `yes` |
+| `not-applied` | The command was claimed but never reached its start marker, so nothing was applied; or the host recorded refusing it. | `rejected` with `recovery-required` when it never started, else `not-applied` with the code of the recorded refusal (`recovery-required` when the record names no cause) | `yes` |
 | `unknown` | Neither can be established: the ledger holds no record of an effect (the host may still have applied it just before the crash), or only an attempt without proof. | `not-applied` with `recovery-required` | `if-absent` |
 
 `resubmit` tells the human what to do in Hub: `no`, the effect is there (a queued item comes back `suspended` after the run's `lost` resolution and is reauthorized or removed as usual); `yes`, send the command again; `if-absent`, resume the session first and send the command again only if its effect is missing.
@@ -197,7 +197,7 @@ It prints `"kind":"settled-crashed-command"` with `commandId`, `sessionId`, `com
 
 After it, the existing guarded re-host works unchanged: when the run's steps 2 to 4 are done (if a run was in flight), the human's next controller claim, renewal or resume brings the session back `recovery-required` on its re-verified owned baseline, with the crashed daemon's native lease taken over only on its recorded identity, and a resume makes it idle.
 
-One case can stay fenced in Hub, by Hub's own rule: when Hub did not see the command applied (the outcome is `unknown`, or `not-applied` from a refusal the host recorded), Hub may still hold the session's accepted operation and then refuses every session change with `session-busy`. The `not-applied` receipt with `recovery-required` it receives means "effect not known" and does not lift that fence, and this release has no Hub route for a human to lift it. (A command that never started is reported `rejected`, which Hub settles.) The local settlement still records the truth and stops fencing other sessions of the checkout.
+One case can stay fenced in Hub, by Hub's own rule: when Hub did not see the command applied and no recorded refusal names its cause (the outcome is `unknown`, or `not-applied` with `recovery-required`), Hub may still hold the session's accepted operation and then refuses every session change with `session-busy`. The `not-applied` receipt with `recovery-required` it receives means "effect not known" and does not lift that fence, and this release has no Hub route for a human to lift it. (A command that never started is reported `rejected`, and a recorded refusal with its cause as `not-applied` with that code: Hub settles both.) The local settlement still records the truth and stops fencing other sessions of the checkout.
 
 ### Replay
 

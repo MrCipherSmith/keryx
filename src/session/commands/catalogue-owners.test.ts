@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createCommandCatalogue } from "./catalogue";
-import { sessionConfigProposal } from "./session-settings";
+import { CONFIG_LOWERED_COMMANDS, sessionConfigProposal } from "./session-settings";
 import { tasksIntegrationsCommands } from "./tasks-integrations";
 import type { Control } from "../../remote-control/protocol";
 
@@ -32,6 +32,13 @@ test("connect.select is the same idle-boundary session config transaction as a m
   const request = (commandName: string, args: Control["BoundedJson"]): Control["CommandInvoke"] => ({ expectedSessionVersion: 1, controller: { controllerLeaseId: "c", expectedControllerVersion: 1 }, expectedConfigVersion: 3, catalogueDigest: digest, commandName, arguments: args, busyPolicy: "reject" });
   expect(sessionConfigProposal(request("connect.select", { id: "b" }), config)).toEqual(sessionConfigProposal(request("model", { candidateId: "b" }), config));
   expect(sessionConfigProposal(request("connect.select", { id: "b" }), config)).toMatchObject({ baselineCandidateId: "b", reasoningEffort: "low" });
+});
+test("review r7: the commands the host lowers to a config transaction are exactly the shared list: a lowering branch and the list cannot disagree", () => {
+  const config: Control["SessionConfig"] = { configVersion: 3, baselineCandidateId: "a", reasoningEffort: "low", routing: { enabled: false, profileId: "local", candidateIds: ["a"], fallbackCandidateId: "a" }, policyDigest: digest, capabilityDigest: digest };
+  // The arguments any lowering branch asks for; `reasoning` is lowered by name (host.ts).
+  const args = { candidateId: "b", id: "b", enabled: true, profileId: "local", candidateIds: ["b"], fallbackCandidateId: "b" };
+  const lowered = createCommandCatalogue(digest).entries.map((row) => row.commandName).filter((commandName) => commandName === "reasoning" || sessionConfigProposal({ expectedSessionVersion: 1, controller: { controllerLeaseId: "c", expectedControllerVersion: 1 }, expectedConfigVersion: 3, catalogueDigest: digest, commandName, arguments: args, busyPolicy: "reject" }, config) !== undefined);
+  expect(lowered.sort()).toEqual([...CONFIG_LOWERED_COMMANDS].sort());
 });
 test("autoreview start and stop are attached to the locally supervised native review owner", () => {
   for (const name of ["autoreview.start", "autoreview.stop"]) expect(entry(name)).toMatchObject({ availability: "available", confirmation: "human", mutationClass: "workspace" });

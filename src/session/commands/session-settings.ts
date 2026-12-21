@@ -29,6 +29,8 @@ export function sessionSettingsCommands(): NativeCommandContribution[] {
   async execute(context, request) { if (request.commandName !== "model" || Object.keys(request.arguments as object).length !== 0) throw new Error("host-config-transaction-required");
     return sessionConfigCommandResult("model", context.record.config, context.runtime.routing(context.record.config).availability().candidates, context.record.nextTurnOrdinal); } }));
 }
+/** The commands the host lowers to one config transaction (`reasoning` by name, the others through sessionConfigProposal); their outcome is built from a ConfigReceipt. */
+export const CONFIG_LOWERED_COMMANDS: ReadonlySet<string> = new Set(["reasoning", "model", "connect.select", "route.set", "routing.configure"]);
 export function sessionConfigProposal(command: Control["CommandInvoke"], config: Control["SessionConfig"]): Pick<Control["ConfigChange"], "baselineCandidateId" | "routing" | "reasoningEffort"> | undefined {
   const args = command.arguments;
   if (args === null || typeof args !== "object" || Array.isArray(args)) return undefined;

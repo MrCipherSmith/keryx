@@ -16,7 +16,7 @@ import type { AgentDeps } from "../commands/agent";
 import type { AcpSessionConfigOption } from "./protocol";
 
 /** The subset of `AgentDeps` `keryx shell` resolves per provider (flow 287). */
-export type AcpTurnSettings = Pick<AgentDeps, "modelParams" | "maxOutputTokens" | "reasoningEffort">;
+export type AcpTurnSettings = Pick<AgentDeps, "modelParams" | "maxOutputTokens" | "reasoningEffort" | "reasoningEffortSource">;
 
 /** One model a session can switch to. `value` is what goes on the wire. */
 export interface AcpModelChoice {

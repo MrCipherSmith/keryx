@@ -11,6 +11,7 @@
 // `model-profile.ts`'s curated seed (`CURATED_SEED`), the profile's own
 // columns. Only `PUBLISHED_ROWS` carry them, for models the seed does not list.
 import { OPENAI_COMPAT_PROVIDERS } from "../../lib/provider-registry";
+import type { ReasoningEffortLevel } from "../../lib/reasoning-effort";
 import type { PartialCapabilities } from "./model-capability";
 
 export interface CuratedCapabilityRow {
@@ -258,8 +259,134 @@ const OPENAI_PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = (
   mirrors: "https://developers.openai.com/api/docs/pricing.md (checked 2026-12-20)",
 }));
 
+// --- Effort on Chat Completions (flow 550) -------------------------------------
+
+// Each provider's own page, read 2026-12-20, states which levels a model takes
+// as a top-level `reasoning_effort`. A level a page does not state is not listed;
+// the engine then sends nothing for it. No `reasoning.defaultEffort`: a model's
+// own default stays with the provider, so a request without an effort is
+// unchanged. No row for grok (Chat Completions effort is undocumented) or
+// github-copilot (no public docs).
+const EFFORT_FIELD = { kind: "field", path: "reasoning_effort" } as const;
+
+interface EffortRowSpec {
+  readonly providers: readonly string[];
+  readonly models: readonly string[];
+  readonly levels: readonly ReasoningEffortLevel[];
+  readonly clamp?: Readonly<Partial<Record<ReasoningEffortLevel, ReasoningEffortLevel>>>;
+  readonly host?: string;
+  readonly page: string;
+}
+
+const EFFORT_ROW_SPECS: readonly EffortRowSpec[] = [
+  {
+    providers: ["deepseek"],
+    models: ["deepseek-flash", "deepseek-v4-pro"],
+    levels: ["low", "high", "max"],
+    // The page accepts minimal as low, medium and xhigh as high.
+    clamp: { minimal: "low", medium: "high", xhigh: "high" },
+    page: "https://api-docs.deepseek.com/api/create-chat-completion",
+  },
+  {
+    providers: ["zai", "zai-coding"],
+    models: ["glm-5.4", "glm-5.3", "glm-5.3-flash*"],
+    levels: ["low", "high", "max"],
+    page: "https://docs.z.ai/api-reference/llm/chat-completion",
+  },
+  {
+    providers: ["zai", "zai-coding"],
+    models: ["glm-5.2"],
+    levels: ["minimal", "low", "medium", "high", "xhigh", "max"],
+    page: "https://docs.z.ai/api-reference/llm/chat-completion",
+  },
+  {
+    providers: ["moonshot"],
+    models: ["kimi-k3*", "kimi-k3.1-pro*"],
+    levels: ["low", "high", "max"],
+    page: "https://platform.kimi.com/docs/api/chat",
+  },
+  {
+    providers: ["groq"],
+    models: ["*gpt-oss-20b", "*gpt-oss-120b"],
+    levels: ["low", "medium", "high"],
+    page: "https://console.groq.com/docs/reasoning",
+  },
+  {
+    providers: ["groq"],
+    models: ["*muse-spark-open"],
+    levels: ["low", "medium", "high", "xhigh"],
+    page: "https://console.groq.com/docs/reasoning",
+  },
+  {
+    providers: ["cerebras"],
+    models: ["gpt-oss-120b", "qwen-3.8-27b", "gemma-4-31b"],
+    levels: ["low", "medium", "high"],
+    page: "https://inference-docs.cerebras.ai/api-reference/chat-completions",
+  },
+  {
+    providers: ["cerebras"],
+    models: ["kimi-k3", "zai-glm-5.3-flash"],
+    levels: ["low", "high", "max"],
+    page: "https://inference-docs.cerebras.ai/api-reference/chat-completions",
+  },
+  {
+    providers: ["cerebras"],
+    models: ["kimi-k3.1-pro"],
+    levels: ["low", "medium", "high", "max"],
+    page: "https://inference-docs.cerebras.ai/api-reference/chat-completions",
+  },
+  {
+    providers: ["cerebras"],
+    models: ["inkling-2-small"],
+    levels: ["minimal", "low", "medium", "high", "xhigh", "max"],
+    page: "https://inference-docs.cerebras.ai/api-reference/chat-completions",
+  },
+  {
+    // Any provider: the host is what names MiniMax, so a custom provider on its endpoint is covered.
+    providers: ["*"],
+    models: ["MiniMax-M4*", "MiniMax-M3.1-Flash"],
+    levels: ["low", "medium", "high", "xhigh", "max"],
+    host: "api.minimax.io",
+    page: "https://platform.minimax.io/docs/guides/text-models-matrix",
+  },
+];
+
+const EFFORT_ROWS: readonly CuratedCapabilityRow[] = EFFORT_ROW_SPECS.flatMap((spec) =>
+  spec.providers.flatMap((provider) =>
+    spec.models.map(
+      (model): CuratedCapabilityRow => ({
+        provider,
+        model,
+        ...(spec.host === undefined ? {} : { host: spec.host }),
+        values: {
+          "reasoning.levels": spec.levels,
+          ...(spec.clamp === undefined ? {} : { "reasoning.clamp": spec.clamp }),
+          "reasoning.wire": EFFORT_FIELD,
+        },
+        mirrors: `${spec.page} (checked 2026-12-20)`,
+      }),
+    ),
+  ),
+);
+
+/**
+ * OpenRouter takes `reasoning: { effort }` (its page also accepts a top-level
+ * `reasoning_effort`, without `max`). Wire only: the levels come from the vendor
+ * family, so a model of an unknown family has a wire but no levels and nothing is
+ * sent. This own row wins over the vendor family's wire, which is native to the
+ * vendor's own API and cannot be sent through the gateway as is.
+ */
+const OPENROUTER_EFFORT_ROW: CuratedCapabilityRow = {
+  provider: "openrouter",
+  model: "*",
+  values: { "reasoning.wire": { kind: "field", path: "reasoning.effort" } },
+  mirrors: "https://openrouter.ai/docs/use-cases/reasoning-tokens (checked 2026-12-20)",
+};
+
 const PUBLISHED_ROWS: readonly CuratedCapabilityRow[] = [
   ...OPENAI_PUBLISHED_ROWS,
+  ...EFFORT_ROWS,
+  OPENROUTER_EFFORT_ROW,
   // Codex and ChatGPT tasks default to a 500k window on this model, against
   // 1.05M in the API: https://developers.openai.com/api/docs/models/gpt-6.1-sol,
   // checked 2026-12-20. A live figure from the Codex backend still wins.
