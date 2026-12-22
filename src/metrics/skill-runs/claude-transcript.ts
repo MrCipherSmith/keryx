@@ -64,12 +64,11 @@ async function entriesOf(dir: string, counter: { unreadable: number }) {
   }
 }
 
-/** A file that cannot be stat'ed is kept, so that reading it is counted rather than skipped in silence. */
-async function changedSince(file: string, sinceMs: number): Promise<boolean> {
+async function modifiedAtOf(file: string): Promise<number | undefined> {
   try {
-    return (await stat(file)).mtimeMs >= sinceMs;
+    return (await stat(file)).mtimeMs;
   } catch {
-    return true;
+    return undefined;
   }
 }
 
@@ -97,11 +96,11 @@ async function listSessions(projectsDir: string, slug: string, sinceMs: number):
       const main = path.join(folder, entry.name);
       const subagents = await subagentFiles(path.join(folder, entry.name.slice(0, -".jsonl".length), "subagents"), counter);
       // The period is decided once per session: any file in it takes them all.
-      for (const file of [main, ...subagents]) {
-        if (await changedSince(file, sinceMs)) {
-          sessions.push({ main, subagents });
-          break;
-        }
+      const times: Array<number | undefined> = [];
+      for (const file of [main, ...subagents]) times.push(await modifiedAtOf(file));
+      // A file that cannot be stat'ed is kept, so that reading it is counted rather than skipped in silence.
+      if (times.some((time) => time === undefined || time >= sinceMs)) {
+        sessions.push({ main, subagents, modifiedAt: times.reduce<number>((newest, time) => Math.max(newest, time ?? 0), 0) });
       }
     }
   }

@@ -52,6 +52,45 @@ describe("runs", () => {
     expect(main?.carried).toEqual({ medianTokens: 4000, rereadCost: 800 });
   });
 
+  test("1-hour cache writes are priced at 2 in the spend, 5-minute ones at 1.25", async () => {
+    await writeTranscript(config, ROOT, "s.jsonl", [assistant("m1", { write: 100, write1h: 70 }, [loadSkill("a", SKILL)])]);
+    const { main } = await cost();
+    expect(main?.spend.newContext).toBeCloseTo(30 * 1.25 + 70 * 2);
+    expect(main?.spend.total).toBeCloseTo(177.5);
+    expect(main?.steps[0]?.share).toBeCloseTo(1);
+  });
+
+  test("a subagent started before the run is dropped even by a reader that returns it", async () => {
+    await writeTranscript(config, ROOT, "s.jsonl", [assistant("m1", { read: 100 }, [loadSkill("a", SKILL)], "2026-01-01T10:00:00.000Z")]);
+    await writeTranscript(config, ROOT, "s/subagents/old.jsonl", [assistant("w", { read: 900 }, [], "2026-01-01T09:00:00.000Z")]);
+    const claude = createClaudeAdapter(config);
+    const report = await collectSkillCost({
+      adapter: {
+        listSessions: claude.listSessions,
+        // Ignores `notBefore`, as another host's reader may.
+        read: (file, options) => claude.read(file, { ...options, ...(options.subagent && { subagent: {} }) }),
+      },
+      projectRoot: ROOT,
+      skill: SKILL,
+      knownSkills: KNOWN,
+      sinceMs: 0,
+      subagents: true,
+      now: Date.now(),
+    });
+    expect(report.main?.runs).toBe(1);
+    expect(report.subagents).toEqual([]);
+  });
+
+  test("a subagent still writing keeps its main session out", async () => {
+    await writeTranscript(config, ROOT, "s.jsonl", GOOD);
+    const busy = await writeTranscript(config, ROOT, "s/subagents/busy.jsonl", [assistant("w", { read: 10 })]);
+    const soon = new Date(Date.now() - 59 * 60_000);
+    await utimes(busy, soon, soon);
+    const report = await cost();
+    expect(report.main).toBeNull();
+    expect(report.skipped.runsStillActive).toBe(1);
+  });
+
   test("a compaction ends the re-reading of the carried context", async () => {
     await writeTranscript(config, ROOT, "s.jsonl", [...GOOD, assistant("m3", { read: 1000 })]);
     expect((await cost()).main?.carried.rereadCost).toBe(800);

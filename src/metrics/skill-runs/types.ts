@@ -54,8 +54,10 @@ export interface ReadOptions {
   /** Skill and role names that may appear in a result. */
   readonly knownSkills: ReadonlySet<string>;
   /**
-   * Set when the file is a subagent's: its role is resolved, and a file whose
-   * first stamped line is earlier than `notBefore` is not read to its end.
+   * Set when the file is a subagent's: its role is resolved. `notBefore` lets a
+   * reader stop early on a file whose first stamped line is earlier and answer
+   * `before-run`. It is only a saving: the report drops such a trace itself, by
+   * {@link Trace.startedAt}.
    */
   readonly subagent?: { readonly notBefore?: number | undefined };
 }
@@ -63,6 +65,8 @@ export interface ReadOptions {
 export interface SessionFiles {
   readonly main: string;
   readonly subagents: readonly string[];
+  /** When the newest of these files last changed, in milliseconds since the epoch; 0 when none could be asked. */
+  readonly modifiedAt: number;
 }
 
 export interface SessionListing {

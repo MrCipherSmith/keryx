@@ -68,3 +68,6 @@
 - Head `3815f5822`: changes requested, 15 distinct major (7 brought by the T13 fixes, 3 left over from round 1, 5 older), 10 minor. Of the 10 round 1 majors 7 are closed and 3 partly. All majors confirmed by execution. Package `-r02` next to round 1's, not committed. CI was green on this head, so the tests did not cover these forms.
 - Effect on the baseline: the forms that change which sessions count as runs do not occur in 21,809 shell calls of 66 main sessions, so runs, spend and context hold. Step names can be wrong in up to 9% of the calls (approximate patterns, an upper figure), so the per-step shares are approximate until the parser is fixed.
 - Most majors share three causes: text of `$(...)` parsed without its quotes, only the first stage of a pipeline looked at, lines dropped after a `<<` that opens no heredoc.
+- 2026-12-22T19:25:01.812Z - task-added: T14: Fix round 2 findings of pull request 1740 (major and minor)
+- 2026-12-22T19:25:02.405Z - task-attempt: T14: started (attempt 1) — 570-T14
+- 2026-12-22T19:38:18.812Z - task-done: T14: Fix round 2 findings of pull request 1740 (major and minor)

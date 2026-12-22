@@ -114,7 +114,7 @@ describe("keryx skills cost", () => {
   test("runs that are all left out are not shown as zero cost, and exit 2", async () => {
     await writeTranscript(config, project, "s.jsonl", [assistant("m1", undefined, [loadSkill("a", SKILL)])]);
     const text = await run([SKILL]);
-    expect(text.out).toContain("No usable runs: 1 left out");
+    expect(text.out).toContain("No usable main-session runs: 1 left out");
     expect(text.out).toContain("without usage 1");
     expect(text.out).not.toContain("spend:");
     expect(text.code).toBe(2);

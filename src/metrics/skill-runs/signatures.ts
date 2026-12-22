@@ -3,7 +3,7 @@
 // program or subcommand becomes a fixed generic name.
 
 import { GROUP_SUBCOMMANDS } from "../../lib/group-subcommands";
-import { editsInPlace, invocationOf, parseCommandLine, ASSIGNMENT, type Pipeline, type Stage } from "./shell-commands";
+import { editsInPlace, invocationOf, keryxCommandOf, parseCommandLine, ASSIGNMENT, type Pipeline, type Stage } from "./shell-commands";
 import { verdictFor, type Verdict } from "./verdicts";
 
 const TOOLS = new Set([
@@ -29,18 +29,25 @@ const GIT_SUBCOMMANDS = new Set([
 ]);
 const PROGRAMS = new Set([
   "awk", "bash", "bun", "bunx", "cargo", "cat", "chmod", "cp", "curl", "diff", "docker", "find", "grep", "head", "jq",
-  "ls", "make", "mkdir", "mv", "node", "npm", "npx", "open", "pnpm", "python", "python3", "rg", "rm", "sed", "sh",
+  "ls", "make", "mkdir", "mv", "node", "npm", "npx", "open", "perl", "pnpm", "python", "python3", "rg", "rm", "sed", "sh",
   "sleep", "tail", "tar", "touch", "tsc", "wc", "yarn",
 ]);
 
 /** Commands that only set the scene for the next one. */
-const SCENERY = new Set([".", ":", "[", "[[", "cd", "echo", "exit", "export", "local", "printf", "pwd", "return", "set", "source", "test", "true", "unset"]);
+const SCENERY = new Set([
+  ".", ":", "[", "[[", "cd", "command", "echo", "exit", "export", "local", "printf", "pwd", "read", "return", "set", "source",
+  "test", "true", "unset",
+]);
 /** Preparation or waiting for another command: it names the step only when nothing else does. */
 const SETUP = new Set(["mkdir", "sleep", "touch"]);
-/** First stages that only feed a pipe; a later stage that is more than a filter is the command. */
+/** First stages that only feed a pipe: a later stage with a step of its own is the command. */
 const PRINTERS = new Set(["cat", "echo", "printf"]);
-/** Stages that only reshape what the command before them printed. `sed` counts unless it edits a file. */
-const FILTERS = new Set(["awk", "cat", "cut", "grep", "head", "jq", "less", "sed", "sort", "tail", "tr", "uniq", "wc"]);
+/** Later stages that only reshape what the command before them printed. `sed` counts unless it edits a file. */
+const FILTERS = new Set([
+  "awk", "base64", "basename", "cat", "cksum", "cmp", "column", "comm", "cut", "dirname", "expand", "fmt", "fold", "grep",
+  "head", "iconv", "jq", "less", "md5", "md5sum", "more", "nl", "od", "paste", "rev", "sed", "sha1sum", "sha256sum",
+  "shasum", "sort", "strings", "tac", "tail", "tee", "tr", "unexpand", "uniq", "wc", "xargs", "xxd",
+]);
 /** Segments that start with these carry no command of their own. */
 const HEADERS = new Set(["case", "done", "esac", "fi", "for", "}", ")"]);
 
@@ -52,7 +59,7 @@ const HOST_TOOLS: ReadonlyMap<string, string> = new Map([
   ["mcp__ccd_turn__wrap_up", "turn wrap-up"],
 ]);
 /** Programs that run code written on the spot. */
-const SCRIPTS = new Set(["sh: awk", "sh: node", "sh: python", "sh: python3"]);
+const SCRIPTS = new Set(["sh: awk", "sh: node", "sh: perl", "sh: python", "sh: python3"]);
 const OTHER_SHELL = "sh: other";
 
 export function stepName(tool: string, input: Readonly<Record<string, unknown>>): string {
@@ -67,20 +74,28 @@ export function stepName(tool: string, input: Readonly<Record<string, unknown>>)
 /** Which command names a line: one that needs the model, else the mechanical one over the look-around. */
 const RANK: Record<Verdict, number> = { batch: 0, code: 1, ai: 2 };
 
+/** An assignment whose whole value is one substitution, `$(…)` or backticks; `$((…))` is arithmetic. */
+const SUBSTITUTED = /^[A-Za-z_]\w*\+?=(?:\$\((?!\()([\s\S]*)\)|`([^`]*)`)$/;
+/** How many substitutions inside one another are still named. */
+const MAX_NAMED_DEPTH = 8;
+
 /**
  * One name for a command line: the first command that needs the model, else the
  * first mechanical one, else the first. So `git status && python3 x.py` is not a
- * `git` step. A script next to a keryx review, keryx flow or gh command is named
+ * `git` step. Every stage of a pipeline counts, filters after the first one
+ * apart. A script next to a keryx review, keryx flow or gh command is named
  * after both: it is glue around that command, not work of its own.
  */
 export function shellStep(command: string): string {
+  return namedStep(command, 0) ?? OTHER_SHELL;
+}
+
+/** {@link shellStep}, or `undefined` when no command on the line has a step. */
+function namedStep(command: string, depth: number): string | undefined {
   let chosen: string | undefined;
   let setup: string | undefined;
   let glued: string | undefined;
-  for (const pipeline of parseCommandLine(command)) {
-    const { stage, step } = namingStage(pipeline);
-    if (step === undefined) continue;
-    const { words } = stage;
+  for (const { words, step } of parseCommandLine(command).flatMap((pipeline) => namingStages(pipeline, depth))) {
     glued ??= /^(?:keryx review|keryx flow|gh(?! auth))(?= |$)/.exec(step)?.[0];
     // `ROOT=$(git rev-parse …)` only fetches a value for what follows.
     const fetches = words.every((word) => ASSIGNMENT.test(word)) && verdictFor(step) !== "ai";
@@ -88,30 +103,51 @@ export function shellStep(command: string): string {
     else if (chosen === undefined || RANK[verdictFor(step)] > RANK[verdictFor(chosen)]) chosen = step;
   }
   if (chosen !== undefined && glued !== undefined && SCRIPTS.has(chosen)) return `${glued} + script`;
-  return chosen ?? setup ?? OTHER_SHELL;
+  return chosen ?? setup;
 }
 
-/** The stage a pipeline is named after, with its step. */
-function namingStage(pipeline: Pipeline): { stage: Stage; step: string | undefined } {
-  const first = pipeline[0] as Stage;
-  if (PRINTERS.has(invocationOf(first.words).program) && !first.writes) {
-    for (const stage of pipeline.slice(1)) {
-      const { program, args } = invocationOf(stage.words);
-      if (FILTERS.has(program) && !(program === "sed" && editsInPlace(args))) continue;
-      const step = stepOfStage(stage);
-      if (step !== undefined) return { stage, step };
-    }
+interface Named {
+  readonly words: readonly string[];
+  readonly step: string;
+}
+
+function isFilter({ words }: Stage): boolean {
+  const { program, args, captured } = invocationOf(words);
+  // `| keryx ctx run -- true` only stores what it is given.
+  if (captured && (program === "" || SCENERY.has(program))) return true;
+  return FILTERS.has(program) && !(program === "sed" && editsInPlace(args));
+}
+
+/** A redirect of standard output, or `tee` into a file. */
+function writesFile({ words, writes }: Stage): boolean {
+  if (writes) return true;
+  const { program, args } = invocationOf(words);
+  return program === "tee" && args.some((arg) => !arg.startsWith("-") && arg !== "/dev/null");
+}
+
+/** The stages a pipeline can be named after, with their steps. */
+function namingStages({ stages }: Pipeline, depth: number): Named[] {
+  const named = (stage: Stage): Named[] => {
+    const step = stepOfStage(stage, depth);
+    return step === undefined ? [] : [{ words: stage.words, step }];
+  };
+  const [first, ...rest] = stages as readonly [Stage, ...Stage[]];
+  const later = rest.filter((stage) => !isFilter(stage)).flatMap(named);
+  if (PRINTERS.has(invocationOf(first.words).program)) {
+    if (later.length > 0 && !first.writes) return later;
+    if (later.length === 0 && stages.some(writesFile)) return [{ words: first.words, step: "sh: write file" }];
   }
-  return { stage: first, step: stepOfStage(first) };
+  return [...named(first), ...later];
 }
 
-function stepOfStage({ words, writes }: Stage): string | undefined {
+function stepOfStage({ words, writes }: Stage, depth: number): string | undefined {
   const { program, args, captured } = invocationOf(words);
   // `ID=$(keryx …)` on its own still runs that command.
   if (program === "") {
-    const inner = words.map((word) => /^\w+=\$\(([\s\S]*)\)$/.exec(word)?.[1]).find((found) => found !== undefined);
-    if (inner !== undefined) return shellStep(inner);
-    return writes ? "sh: write file" : undefined;
+    const inner = words.map((word) => SUBSTITUTED.exec(word)).find((found) => found !== null);
+    // `D=$(pwd)` or `N=$(echo "$x" | cut -c1)` runs nothing that has a step.
+    const step = inner && depth < MAX_NAMED_DEPTH ? namedStep((inner[1] ?? inner[2]) as string, depth + 1) : undefined;
+    return step ?? (writes ? "sh: write file" : undefined);
   }
   const step = stepOfInvocation(program, args, writes);
   // `ctx run -- <cmd>` only captures the output: the step is the command it runs.
@@ -131,10 +167,12 @@ function stepOfInvocation(program: string, args: readonly string[], writes: bool
 }
 
 function keryxStep(words: readonly string[]): string {
-  const [group, sub] = words.filter((word) => !word.startsWith("-"));
+  const { group, sub } = keryxCommandOf(words);
   const subcommands = group === undefined ? undefined : GROUP_SUBCOMMANDS.get(group);
   if (group === undefined || (subcommands === undefined && !KERYX_PLAIN.has(group))) return "keryx (other)";
   if (sub === undefined) return `keryx ${group}`;
+  // `--run` starts the reviewers that plain `next` only lists: its own step.
+  if (group === "review" && sub === "next" && words.includes("--run")) return "keryx review next --run";
   return subcommands?.includes(sub) ? `keryx ${group} ${sub}` : `keryx ${group} (other)`;
 }
 

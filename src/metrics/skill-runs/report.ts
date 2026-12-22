@@ -71,12 +71,15 @@ interface Run {
 
 type Tally = { -readonly [Key in keyof Skipped]: number };
 
+/** Counts a run whose files changed too recently to be a finished one. */
+function stillActive(modifiedAt: number, now: number, skipped: Tally): boolean {
+  const active = now - modifiedAt < ACTIVE_WINDOW_MS;
+  if (active) skipped.runsStillActive += 1;
+  return active;
+}
+
 /** The run made of `trace.turns` from `start` on, or why it is left out of the averages. */
-function runFrom(trace: Trace, start: number, now: number, skipped: Tally): Run | undefined {
-  if (now - trace.modifiedAt < ACTIVE_WINDOW_MS) {
-    skipped.runsStillActive += 1;
-    return undefined;
-  }
+function runFrom(trace: Trace, start: number, skipped: Tally): Run | undefined {
   const turns = carryCosts(trace.turns).slice(start);
   if (trace.damagedLines > 0) {
     skipped.runsWithDamagedLines += 1;
@@ -151,7 +154,10 @@ export async function collectSkillCost(query: SkillCostQuery): Promise<SkillCost
     if (trace === undefined) return undefined;
     const start = trace.turns.findIndex((turn) => turn.calls.some((call) => call.skillLoads.includes(query.skill)));
     if (start === -1) return undefined;
-    return { run: runFrom(trace, start, query.now, skipped), startedAt: trace.turns[start]?.at, subagents: session.subagents };
+    // A subagent still writing keeps the session running, however quiet its main file is.
+    const changed = Math.max(trace.modifiedAt, session.modifiedAt);
+    const run = stillActive(changed, query.now, skipped) ? undefined : runFrom(trace, start, skipped);
+    return { run, startedAt: trace.turns[start]?.at, subagents: session.subagents };
   });
   const sessions = found.filter((entry) => entry !== undefined);
   const mainRuns = sessions.map((entry) => entry.run).filter((run) => run !== undefined);
@@ -162,7 +168,9 @@ export async function collectSkillCost(query: SkillCostQuery): Promise<SkillCost
     const read = await mapBounded(files, PARALLEL_READS, async ({ file, from }) => {
       const trace = tallyRead(await query.adapter.read(file, { ...options, subagent: { notBefore: from } }), skipped);
       if (trace === undefined) return undefined;
-      const run = runFrom(trace, 0, query.now, skipped);
+      // Started before the run, so no part of it. The reader may have stopped early for this already.
+      if (from !== undefined && trace.startedAt !== undefined && trace.startedAt < from) return undefined;
+      const run = stillActive(trace.modifiedAt, query.now, skipped) ? undefined : runFrom(trace, 0, skipped);
       return run === undefined ? undefined : { role: trace.role, run };
     });
     for (const entry of read) {

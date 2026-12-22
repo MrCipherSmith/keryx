@@ -173,6 +173,17 @@ describe("skill loads", () => {
     `keryx ctx run -- cat ${file}`,
     `keryx ctx run -- sed -n 1,200p ${file}`,
     `bun src/cli.ts ctx read ${file}`,
+    `bash -lc "cd /repo && cat ${file}"`,
+    `sh -c 'cat ${file}'`,
+    `TEXT=$(cd /repo && cat ${file})`,
+    `echo "$(cat ${file})"`,
+    `cd .metaproject/skills/gdskills && cat review/review-orchestrator/SKILL.md`,
+    `(cd src/gdskills/bundled && ls); cat ${file}`,
+    `env -u X cat ${file}`,
+    `timeout -k 5 60 cat ${file}`,
+    `cat ${file} | tee copy.md`,
+    `echo $((1 << 20))\ncat ${file}`,
+    `grep -n '<<EOF' notes.md\ncat ${file}`,
   ])("a shell read loads it: %s", async (command) => {
     expect(await loads(bash("a", command))).toEqual(loaded);
   });
@@ -187,6 +198,12 @@ describe("skill loads", () => {
     `cat > notes.md <<'EOF'\ncat ${file}\nEOF`,
     `echo ${file}`,
     `cat ${source}`,
+    `cd src/gdskills/bundled && cat skills/review/review-orchestrator/SKILL.md`,
+    `cat ${file} > copy.md`,
+    `cat ${file} | sed s/a/b/ > copy.md`,
+    `bash -c "cat ${file}" > copy.md`,
+    `git commit -m "a; cat ${file}"`,
+    `command -v cat ${file}`,
   ])("editing, searching, writing or reading the source does not: %s", async (command) => {
     expect(await loads(bash("a", command))).toEqual([]);
   });
@@ -238,9 +255,12 @@ describe("roles and discovery", () => {
   });
 
   test("a subagent started before the run is not read to its end", async () => {
-    const file = await writeTranscript(config, ROOT, "a.jsonl", [assistant("m1", { read: 1 }), "{broken"]);
+    const file = await writeTranscript(config, ROOT, "a.jsonl", [prompt("Work."), assistant("m1", { read: 1 }, [{ id: "a", name: "Read" }])]);
     const notBefore = Date.parse("2026-06-01T00:00:00.000Z");
-    expect(await readTranscript(file, { ...OPTIONS, subagent: { notBefore } })).toEqual({ ok: false, kind: "before-run" });
+    const named: string[] = [];
+    const stepName = (tool: string) => (named.push(tool), tool);
+    expect(await readTranscript(file, { ...OPTIONS, stepName, subagent: { notBefore } })).toEqual({ ok: false, kind: "before-run" });
+    expect(named).toEqual([]);
   });
 
   test("lists the project and its worktrees, not a project whose name only starts the same", async () => {

@@ -25,7 +25,7 @@ export const SKILLS_COST_CAVEATS = [
   "A run includes other work done in the session after the skill was loaded.",
   `A transcript changed in the last ${ACTIVE_MINUTES} minutes is left out as still running; a longer quiet does not prove the session ended.`,
   "Reading an installed SKILL.md only to inspect it also counts as loading the skill.",
-  "Removable turns are an estimate: turns after the first in a row with one verdict. Mixed turns are not counted, and a later call may need an earlier result.",
+  "Removable turns are an estimate: turns after the first in a row whose calls are all `code` or all `batch`. `ai` turns and mixed turns are not counted, and a later call may need an earlier result.",
 ] as const;
 
 export interface SkillsCostDeps {
@@ -131,8 +131,8 @@ function noRunsLine(cost: SkillCost): string {
   const { runsWithDamagedLines, runsWithoutUsage, runsStillActive } = cost.skipped;
   const left = runsWithDamagedLines + runsWithoutUsage + runsStillActive;
   return left > 0
-    ? `No usable runs: ${left} left out (see skipped). Their cost is unknown.`
-    : "No usable runs, and some transcripts could not be read (see skipped). The cost is unknown.";
+    ? `No usable main-session runs: ${left} left out (see skipped). Their cost is unknown.`
+    : "No usable main-session runs, and some transcripts could not be read (see skipped). The cost is unknown.";
 }
 
 function renderJson(options: Arguments, cost: SkillCost): string {
