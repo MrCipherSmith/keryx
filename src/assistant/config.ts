@@ -31,6 +31,7 @@ export function defaultAssistantConfig(): AssistantConfig {
     breaker: { consecutive: 3, flood: 20 },
     tiers: { triage: "light", judgement: "standard" },
     chat: { provider: null, model: null },
+    digest: { enabled: true, time: "09:00" },
   };
 }
 
@@ -104,7 +105,7 @@ function invalid(reason: string): { ok: false; kind: "invalid"; reason: string }
 export function parseAssistantConfig(raw: unknown): LoadConfigResult {
   if (!isRecord(raw)) return { ok: false, kind: "invalid", reason: "config.json must be a JSON object" };
   const config = defaultAssistantConfig();
-  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat", "relayDesktopSessions", "switches"], "config.json");
+  const top = unknownKeys(raw, ["telegram", "deadlineSeconds", "breaker", "tiers", "chat", "relayDesktopSessions", "switches", "digest"], "config.json");
   if (top !== undefined) return invalid(top);
 
   if (raw.deadlineSeconds !== undefined) {
@@ -193,6 +194,21 @@ export function parseAssistantConfig(raw: unknown): LoadConfigResult {
       const parsed = chatName(raw.chat[key], `chat.${key}`);
       if (!parsed.ok) return invalid(parsed.reason);
       config.chat[key] = parsed.value;
+    }
+  }
+
+  if (raw.digest !== undefined) {
+    if (!isRecord(raw.digest)) return invalid("digest must be an object");
+    const extra = unknownKeys(raw.digest, ["enabled", "time"], "digest");
+    if (extra !== undefined) return invalid(extra);
+    const { enabled, time } = raw.digest;
+    if (enabled !== undefined) {
+      if (typeof enabled !== "boolean") return invalid("digest.enabled must be true or false");
+      config.digest.enabled = enabled;
+    }
+    if (time !== undefined) {
+      if (typeof time !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) return invalid("digest.time must be a local time from 00:00 to 23:59, as HH:MM");
+      config.digest.time = time;
     }
   }
 

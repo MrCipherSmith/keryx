@@ -40,7 +40,7 @@ export type ConfigPrecondition = (doc: Readonly<Record<string, unknown>>) => str
  * assistant chat's own model: `chat.provider` and `chat.model` (review r1 F-064) are one pair, written only together by
  * `config set-chat-model`, because a lone one leaves the chat on a pair nobody chose (review r2 F-014, F-032).
  */
-export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "relayDesktopSessions", "switches.addressBook", "switches.service", "switches.capabilities"] as const;
+export const SETTABLE_CONFIG_KEYS = ["deadlineSeconds", "tiers.triage", "tiers.judgement", "telegram.topicName", "relayDesktopSessions", "switches.addressBook", "switches.service", "switches.capabilities", "digest.enabled", "digest.time"] as const;
 export type SettableConfigKey = (typeof SETTABLE_CONFIG_KEYS)[number];
 
 /** The two keys of the chat model pair, which `config set` refuses to write one at a time. */
@@ -119,7 +119,7 @@ function typedValue(key: SettableConfigKey, value: string): unknown {
   // Anything that is not plainly a whole number stays a string, so the schema refuses it by name
   // instead of `Number()` quietly reading "0x10" as 16 or "" as 0.
   if (key === "deadlineSeconds") return /^-?\d+$/.test(value.trim()) ? Number(value.trim()) : value;
-  if (key === "relayDesktopSessions" || key.startsWith("switches.")) {
+  if (key === "relayDesktopSessions" || key === "digest.enabled" || key.startsWith("switches.")) {
     const word = value.trim().toLowerCase();
     return word === "true" || word === "on" ? true : word === "false" || word === "off" ? false : value;
   }
@@ -149,6 +149,10 @@ export function settingText(config: AssistantConfig, setting: ExpectableSetting)
       return String(config.switches.service);
     case "switches.capabilities":
       return String(config.switches.capabilities);
+    case "digest.enabled":
+      return String(config.digest.enabled);
+    case "digest.time":
+      return config.digest.time;
     case "deadlineSeconds":
       return String(config.deadlineSeconds);
     case "tiers.triage":
