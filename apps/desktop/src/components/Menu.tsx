@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "./Icon";
 import { useEscape } from "./ui";
 
@@ -33,12 +33,17 @@ interface Props {
   label: string;
   width?: number;
   footer?: ReactNode;
+  /** Items that read the menu's header rows when they take the focus (aria-describedby), so a screen reader announces the text. */
+  describeByHeader?: boolean;
   /** Controls that stay put above the items (a search field); an element marked `data-menu-search` takes the focus. */
   header?: ReactNode;
 }
 
 /** A keyboard-navigable popover menu anchored to a button. */
-export function Menu({ anchor, items, onClose, placement = "below", closeOnScroll = false, label, width = 280, footer, header }: Props) {
+export function Menu({ anchor, items, onClose, placement = "below", closeOnScroll = false, label, width = 280, footer, header, describeByHeader = false }: Props) {
+  const uid = useId();
+  const headerId = (id: string) => `${uid}-${id}`;
+  const headerIds = items.filter((i) => i.kind === "header").map((i) => headerId(i.id)).join(" ");
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number }>({ left: -9999, top: -9999 });
   useEscape(onClose);
@@ -150,13 +155,14 @@ export function Menu({ anchor, items, onClose, placement = "below", closeOnScrol
       {header ? <div className="menu-top">{header}</div> : null}
       {items.map((it) => {
         if (it.kind === "separator") return <div key={it.id} className="menu-sep" role="separator" />;
-        if (it.kind === "header") return <div key={it.id} className="menu-header">{it.label}</div>;
+        if (it.kind === "header") return <div key={it.id} id={headerId(it.id)} className="menu-header">{it.label}</div>;
         const radio = it.checked !== undefined;
         return (
           <button
             key={it.id}
             role={radio ? "menuitemradio" : "menuitem"}
             aria-checked={radio ? it.checked : undefined}
+            aria-describedby={describeByHeader && headerIds ? headerIds : undefined}
             className="menu-item"
             disabled={it.disabled}
             onClick={() => {

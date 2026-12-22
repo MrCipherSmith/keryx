@@ -126,3 +126,40 @@ test("an undo toast keeps its remaining time while hovered or focused and resume
     clock.restore();
   }
 });
+
+test("hover and focus hold the clock separately: leaving with the mouse while focus is inside keeps it paused", async () => {
+  const clock = manualClock();
+  try {
+    await act(async () => push({ level: "info", title: "Held", action: { label: "Undo", run: () => {} } }));
+    const toastEl = () => host.querySelector<HTMLElement>(".toast")!;
+    await act(async () => { undoButtons()[0]!.focus(); });
+    await act(async () => { toastEl().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    await act(async () => { toastEl().dispatchEvent(new MouseEvent("mouseout", { bubbles: true })); });
+    await clock.advance(30_000);
+    expect(titles()).toEqual(["Held"]);
+    // Blur while still hovered keeps it paused too.
+    await act(async () => { toastEl().dispatchEvent(new MouseEvent("mouseover", { bubbles: true })); });
+    await act(async () => { undoButtons()[0]!.blur(); });
+    await clock.advance(30_000);
+    expect(titles()).toEqual(["Held"]);
+    await act(async () => { toastEl().dispatchEvent(new MouseEvent("mouseout", { bubbles: true })); });
+    await clock.advance(11_000);
+    expect(titles()).toEqual([]);
+  } finally {
+    clock.restore();
+  }
+});
+
+test("Alt+Shift+T moves focus to the newest toast's action", async () => {
+  await act(async () => push({ level: "info", title: "Moved", action: { label: "Undo", run: () => {} } }));
+  await act(async () => push({ level: "ok", title: "Plain" }));
+  expect(document.activeElement).not.toBe(undoButtons()[0]);
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyT", altKey: true, shiftKey: true, bubbles: true })); });
+  // The newest toast has no action: its first button (Dismiss) takes the focus.
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Dismiss");
+  expect(document.activeElement?.closest(".toast")?.textContent).toContain("Plain");
+  await act(async () => push({ level: "info", title: "Two", action: { label: "Undo", run: () => {} } }));
+  await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyT", altKey: true, shiftKey: true, bubbles: true })); });
+  expect(document.activeElement).toBe(undoButtons()[0]!);
+  expect(host.querySelector(".toasts")?.getAttribute("aria-label")).toContain("Alt+Shift+T");
+});

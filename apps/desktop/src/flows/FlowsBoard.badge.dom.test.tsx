@@ -151,3 +151,41 @@ test("Unblock while an unblock runs is refused: one command, however often it is
   await React.act(async () => { release({ ok: true, exitCode: 0, stdout: "", stderr: "" }); });
   actionImpl = null;
 });
+
+test("while another caller runs an action on the flow, the menu's Unblock is disabled", async () => {
+  let release: (v: unknown) => void = () => {};
+  actionImpl = () => new Promise(resolve => { release = resolve; });
+  const { useFlowAction } = await import("./useFlowAction");
+  let other: ReturnType<typeof useFlowAction> | null = null;
+  function Other() { other = useFlowAction("/p", card.dir, card.id, () => {}); return null; }
+  // The Other component stands for the detail panel: a second caller of the same flow.
+  await React.act(async () => root.render(
+    <ToastProvider>
+      <FlowsBoard cwd="/p" filters={{ query: "", owner: "" }} onFiltersChange={() => {}} flows={flows}
+        linkedSessions={() => []} onOpenSession={() => {}} onWorkOn={() => {}} />
+      <Other />
+    </ToastProvider>,
+  ));
+  await close();
+  await React.act(async () => badge()?.click());
+  await flush();
+  expect(host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.disabled).toBe(false);
+  await React.act(async () => { void other!.run({ type: "freeze" } as never, "Freeze"); });
+  expect(host.querySelector<HTMLButtonElement>('[role="menuitem"]')!.disabled).toBe(true);
+  await React.act(async () => { release({ ok: true, exitCode: 0, stdout: "", stderr: "" }); });
+  actionImpl = null;
+  await close();
+});
+
+test("the focused Unblock item points at the reason text, so a screen reader reads it", async () => {
+  getImpl = null;
+  await render();
+  await React.act(async () => badge()?.click());
+  await flush();
+  const item = host.querySelector<HTMLButtonElement>('[role="menuitem"]')!;
+  const describedBy = item.getAttribute("aria-describedby");
+  if (!describedBy) throw new Error("the menu item has no aria-describedby");
+  const reason = document.getElementById(describedBy);
+  expect(reason?.textContent).toContain("waiting on the vendor key");
+  await close();
+});
