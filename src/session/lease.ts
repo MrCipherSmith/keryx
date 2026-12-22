@@ -25,6 +25,7 @@ import {
   readLeaseOwnerSync,
   reclaimStaleLeaseSync,
 } from "../lib/fs";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { resolveProjectRoot, sessionDir } from "./paths";
 import {
   findSession,
@@ -450,30 +451,43 @@ export const LOST_LEASE_INPUT_NOTICE =
  * (review F1). `track` follows the lease the surface currently holds;
  * `canPersist` is false once that lease is lost, checking the disk so a
  * take-over since the last heartbeat is caught at the write; `notify` runs
- * once per lost lease with the operator line.
+ * once per lost lease with the operator line. The loss, and the first save
+ * refused after it, are journaled here, so every surface leaves the same
+ * trace: a shell that silently stops saving otherwise looks, afterwards,
+ * exactly like a turn that never produced its results.
  */
 export interface LeaseLossWatch {
   track(next: SessionLeaseHandle | undefined): void;
   canPersist(): boolean;
+  /** A save was skipped because `canPersist()` is false. Journaled once per lost lease. */
+  noteSaveRefused(): void;
 }
 
 export function watchLeaseLoss(notify: (message: string, lost: SessionLeaseHandle) => void): LeaseLossWatch {
   let current: SessionLeaseHandle | undefined;
   let unsubscribe: (() => void) | undefined;
+  let refusalJournaled = false;
   return {
     track(next) {
       if (next === current) return;
       unsubscribe?.();
       unsubscribe = undefined;
       current = next;
+      refusalJournaled = false;
       if (next !== undefined) {
         unsubscribe = next.onLost(() => {
+          callDiagnostics.event("session.lease_lost");
           notify(describeLeaseLoss(next), next);
         });
       }
     },
     canPersist() {
       return current === undefined || !current.checkLost();
+    },
+    noteSaveRefused() {
+      if (refusalJournaled) return;
+      refusalJournaled = true;
+      callDiagnostics.event("session.save_refused");
     },
   };
 }

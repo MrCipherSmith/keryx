@@ -575,3 +575,23 @@ describe("lease-loss listeners detach the slate ref itself (flow 271 R3-1, sourc
     );
   });
 });
+
+describe("lost-lease journaling and notice (source-text audit)", () => {
+  const tui = (): string => readFileSync(path.join(import.meta.dir, "..", "tui", "tui-shell.ts"), "utf8");
+  const readline = (): string => readFileSync(path.join(import.meta.dir, "shell.ts"), "utf8");
+
+  test("tui: the 'Not saved' notice is held back for shell commands such as /new", () => {
+    const source = tui();
+    const notice = source.indexOf("io.onSystem?.(LOST_LEASE_INPUT_NOTICE);");
+    expect(notice).toBeGreaterThanOrEqual(0);
+    const guard = source.slice(source.lastIndexOf("if (", notice), notice);
+    expect(guard).toContain('findAgentCommand(line, "agent") === undefined');
+    expect(guard).toContain("!sessionLease.canPersist()");
+  });
+
+  test("every refused save goes through the lease watcher's once-per-loss journal", () => {
+    expect(tui()).toContain("sessionLease.noteSaveRefused();");
+    const saves = readline().split("leaseWatch.noteSaveRefused();").length - 1;
+    expect(saves).toBe(2);
+  });
+});

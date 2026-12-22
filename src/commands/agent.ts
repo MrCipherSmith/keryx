@@ -3598,8 +3598,21 @@ async function runAgentTurnCore(
   // The `callDiagnostics` turn this core reports its phases to (see `runAgentTurn`).
   turnKey?: string,
 ): Promise<RunAgentTurnResult> {
+  let lastTurnPhase: { phase: string; ids: TurnPhaseIds | undefined } = { phase: "start", ids: undefined };
   const turnPhase = (phase: string, ids?: TurnPhaseIds): void => {
+    lastTurnPhase = { phase, ids };
     if (turnKey !== undefined) callDiagnostics.turnPhase(turnKey, phase, ids);
+  };
+  // An operator question parks the turn for as long as they take; the stall watcher gives such a
+  // phase a longer limit. The phase before it is restored afterwards, with a fresh clock.
+  const whileOperatorAnswers = async <T>(wait: () => Promise<T>): Promise<T> => {
+    const before = lastTurnPhase;
+    turnPhase("operator.wait", before.ids?.batchId !== undefined ? { batchId: before.ids.batchId } : undefined);
+    try {
+      return await wait();
+    } finally {
+      turnPhase(before.phase, before.ids);
+    }
   };
   // Said once per turn: the session's directory is gone (lease lost, ref detached), so tool
   // outputs and Trail entries are not written for this turn.
@@ -3740,7 +3753,7 @@ async function runAgentTurnCore(
           const fingerprint = toolCallHash("user_prompt", promptInput);
           let approved: boolean;
           try {
-            const response = await approver("user_prompt", promptInput, {
+            const response = await whileOperatorAnswers(() => approver("user_prompt", promptInput, {
               fingerprint,
               destructive: false,
               hookAsk: true,
@@ -3751,7 +3764,7 @@ async function runAgentTurnCore(
                 }:`,
                 userLine,
               ],
-            });
+            }));
             approved = isApprovalFor(response, fingerprint);
           } catch (err) {
             io.onSystem?.(
@@ -4060,7 +4073,7 @@ async function runAgentTurnCore(
       );
       return "stop";
     }
-    const resolution = await offerRoundLimitReset(deps, roundState, system, currentPermissionMode());
+    const resolution = await whileOperatorAnswers(() => offerRoundLimitReset(deps, roundState, system, currentPermissionMode()));
     if (resolution === "reset") {
       return "reset";
     }
@@ -4607,6 +4620,9 @@ async function runAgentTurnCore(
         if (recovery === undefined) system(`\n[error] ${cause instanceof Error ? cause.message : String(cause)}\n`);
         errored = true;
       }
+      // The stream is over (an answer, tool calls or an error): what follows is bookkeeping, so a
+      // turn that parks here is a stall rather than a long model request.
+      turnPhase("model.done", { batchId: `r${roundState.round}` });
 
       if (recovery !== undefined) {
         if (!errored && !terminalSeen) {
@@ -5243,7 +5259,7 @@ async function runAgentTurnCore(
     turnPhase("batch.start", { batchId });
     const runsSpawnBatch =
       spawnConcurrencyCandidates.length >= 2 && !untrustedGateBlocksSpawns && maxToolCalls === undefined;
-    if (runsSpawnBatch) turnPhase("batch.spawn.wait", { batchId });
+    if (runsSpawnBatch) turnPhase("batch.spawn.wait", { batchId, callIds: spawnConcurrencyCandidates.map((c) => c.id) });
     const concurrentSpawnResults: Map<string, InteractiveToolResult> | undefined =
       runsSpawnBatch
         ? await runConcurrentSpawnBatch(

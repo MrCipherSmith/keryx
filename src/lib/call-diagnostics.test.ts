@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createCallDiagnostics } from "./call-diagnostics";
+import { createCallDiagnostics, MAX_TURN_STALL_REPORTS } from "./call-diagnostics";
 
 function fakeClock(): { now: () => number; advance: (ms: number) => void } {
   let t = 1_000_000;
@@ -241,19 +241,90 @@ describe("turn tracking", () => {
     expect(dumped.recent.some((l) => l.includes("diag stall suspected: turn#t1@call.persist"))).toBe(true);
   });
 
-  test("waiting on tool calls is a stall only once no call is in flight", () => {
+  test("waiting on tool calls is a stall only once none of the turn's own calls is in flight", () => {
     const { diag, clock, lines } = setup();
     const key = diag.turnBegin("t1");
-    diag.turnPhase(key, "batch.spawn.wait", { batchId: "r1" });
-    // A plain (unwatched) call in flight: its own registry owns the wait.
+    diag.turnPhase(key, "batch.spawn.wait", { batchId: "r1", callIds: ["c1", "c2"] });
+    // Plain (unwatched) calls in flight: their own registry owns the wait.
     diag.begin("c1", "spawn_subagent", { watched: false });
+    diag.begin("c2", "spawn_subagent", { watched: false });
     clock.advance(11 * MIN);
     diag.tick();
     expect(lines).toHaveLength(0);
     diag.end("c1", "ok");
     diag.tick();
+    expect(lines).toHaveLength(0);
+    diag.end("c2", "ok");
+    diag.tick();
     expect(lines).toHaveLength(1);
     expect((JSON.parse(lines[0] ?? "{}") as { reason: string }).reason).toBe("turn-stall");
+  });
+
+  test("another turn's call in flight does not hide a turn's stall", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("parent");
+    diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
+    // A subagent's (or side worker's) call: not the parent's.
+    diag.begin("child-call", "bash", { watched: false });
+    clock.advance(11 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+    expect((JSON.parse(lines[0] ?? "{}") as { turns: { id: string; phase: string }[] }).turns[0])
+      .toMatchObject({ id: "parent", phase: "call.exec" });
+  });
+
+  test("a call registered under a collision key (id~n) still counts as the turn's own", () => {
+    const { diag, clock, lines } = setup();
+    diag.begin("c1", "bash", { watched: false }); // an older call holding the provider id
+    const key = diag.turnBegin("t1");
+    diag.turnPhase(key, "call.exec", { batchId: "r1", callId: "c1" });
+    const second = diag.begin("c1", "bash", { watched: false });
+    expect(second).toBe("c1~2");
+    diag.end("c1", "ok");
+    clock.advance(11 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+    diag.end(second, "ok");
+    diag.tick();
+    expect(lines).toHaveLength(1);
+  });
+
+  test("an operator wait gets the longer human limit", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("t1");
+    diag.turnPhase(key, "operator.wait", { batchId: "r4" });
+    clock.advance(29 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(0);
+    clock.advance(MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
+    expect((JSON.parse(lines[0] ?? "{}") as { turns: { phase: string }[] }).turns[0]?.phase).toBe("operator.wait");
+  });
+
+  test("a turn nobody ends stops reporting after the cap, and a new phase starts the count over", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("abandoned");
+    diag.turnPhase(key, "batch.end", { batchId: "r1" });
+    clock.advance(10 * MIN);
+    for (let i = 0; i < MAX_TURN_STALL_REPORTS + 3; i += 1) {
+      diag.tick();
+      clock.advance(15 * MIN);
+    }
+    expect(lines).toHaveLength(MAX_TURN_STALL_REPORTS);
+    diag.turnPhase(key, "model.done", { batchId: "r2" });
+    clock.advance(10 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(MAX_TURN_STALL_REPORTS + 1);
+  });
+
+  test("a turn parked after the model stream ended is a stall", () => {
+    const { diag, clock, lines } = setup();
+    const key = diag.turnBegin("t1");
+    diag.turnPhase(key, "model.done", { batchId: "r2" });
+    clock.advance(10 * MIN);
+    diag.tick();
+    expect(lines).toHaveLength(1);
   });
 
   test("a long model request is not a turn stall", () => {

@@ -54,15 +54,24 @@ test("continuous diagnostics journal the turn path with correlation ids", () => 
   const stop = diag.start({ sessionId: "turns", configDir: dir, continuous: true, intervalMs: 3_600_000 });
   try {
     const turn = diag.turnBegin("turn-1");
-    diag.turnPhase(turn, "batch.spawn.wait", { batchId: "r3" });
+    diag.turnPhase(turn, "batch.spawn.wait", { batchId: "r3", callIds: ["c1"] });
     diag.turnPhase(turn, "call.accepted", { batchId: "r3", callId: "c1" });
+    diag.turnPhase(turn, "batch.end", { batchId: "r3" });
     now += 30_000;
+    diag.tick();
+    now += 10 * 60_000;
     diag.tick();
     diag.turnEnd(turn, "completed");
     const rows = readFileSync(diag.journalPath() as string, "utf8").trim().split("\n").map((line) => JSON.parse(line));
-    expect(rows.map((row) => row.kind)).toEqual(["session.start", "turn.begin", "turn.phase", "turn.phase", "snapshot", "turn.end"]);
-    expect(rows[3]).toMatchObject({ turnId: "turn-1", phase: "call.accepted", batchId: "r3", callId: "c1" });
-    expect(rows[4].turns[0]).toMatchObject({ id: "turn-1", phase: "call.accepted", phaseAgeMs: 30_000 });
-    expect(rows[5]).toMatchObject({ turnId: "turn-1", outcome: "completed", lastPhase: "call.accepted" });
+    // Per-call phases (call.accepted) stay in memory: the journal keeps the coarse path only.
+    expect(rows.map((row) => row.kind)).toEqual([
+      "session.start", "turn.begin", "turn.phase", "turn.phase", "snapshot", "snapshot", "turn.stall", "turn.end",
+    ]);
+    expect(rows[2]).toEqual(expect.objectContaining({ turnId: "turn-1", phase: "batch.spawn.wait", batchId: "r3" }));
+    expect(rows[2].callIds).toBeUndefined();
+    expect(rows[3]).toMatchObject({ turnId: "turn-1", phase: "batch.end", batchId: "r3" });
+    expect(rows[4].turns[0]).toMatchObject({ id: "turn-1", phase: "batch.end", phaseAgeMs: 30_000 });
+    expect(rows[6]).toMatchObject({ turnId: "turn-1", phase: "batch.end", phaseAgeMs: 630_000, batchId: "r3" });
+    expect(rows[7]).toMatchObject({ turnId: "turn-1", outcome: "completed", lastPhase: "batch.end" });
   } finally { stop(); rmSync(dir, { recursive: true, force: true }); }
 });

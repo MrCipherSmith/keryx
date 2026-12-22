@@ -4646,6 +4646,11 @@ test("five parallel spawns: every result reaches history, the parent asks the mo
   const end = phases.indexOf("batch.end batch=r1");
   expect(end).toBeGreaterThan(phases.indexOf("call.accepted batch=r1 call=p5"));
   expect(phases.slice(end)).toContain("model.request batch=r2");
+  // Each model stream is closed in the trace before its tool calls run, so a parent parked between
+  // the stream and its batch is a bookkeeping stall, not a long model request.
+  expect(phases.indexOf("model.done batch=r1")).toBeLessThan(phases.indexOf("batch.start batch=r1"));
+  expect(phases.indexOf("model.done batch=r2")).toBeGreaterThan(phases.indexOf("model.request batch=r2"));
+  expect(phases.at(-1)).toBe("stop-hook");
   expect(callDiagnostics.openTurns()).toHaveLength(openBefore);
 });
 
@@ -4680,6 +4685,55 @@ test("a detached session ref (lease lost) still answers every call and journals 
   expect(after - before).toBe(1);
   expect(history.filter((m) => m.role === "tool").map((m) => m.content)).toEqual(["report:d1", "report:d2"]);
   expect(requests).toHaveLength(2);
+});
+
+test("a live session ref journals no skipped output", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "agent-live-"));
+  const ref: SlateSessionRef = { dir, cwd: dir, opened: true };
+  const spawnTool = delegateSpawnTool(async (input) => ({ output: `report:${String(input.task)}`, isError: false }));
+  const { provider } = scriptedProvider([
+    [
+      { kind: "tool_call_start", toolCallId: "l1", toolName: "spawn_subagent" },
+      { kind: "tool_call_end", toolCallId: "l1", input: JSON.stringify({ task: "l1" }) },
+      { kind: "model_end" },
+    ],
+    [{ kind: "text_delta", text: "done" }, { kind: "model_end" }],
+  ]);
+  const { io } = collectingIoForSpawnTests();
+  const deps: AgentDeps = {
+    provider,
+    providerId: "scripted",
+    modelId: "m",
+    tools: [spawnTool],
+    systemInstruction: "sys",
+    idSeq: fixedIdSeq(),
+  };
+  const before = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  await runAgentTurn(io, deps, [], "spawn one", { slateSession: ref });
+  const after = callDiagnostics.snapshot("test").metrics.events["session.detached.output_skipped"] ?? 0;
+  expect(after).toBe(before);
+});
+
+test("the round-limit question is an operator wait in the turn trace, and the phase before it comes back", async () => {
+  await withRoundsEnv("2", async () => {
+    const { provider } = scriptedProvider(loopingReads(5));
+    const before = new Set(callDiagnostics.openTurns().map((t) => t.id));
+    const phasesDuringQuestion: string[] = [];
+    const deps: AgentDeps = {
+      ...baseDeps(provider),
+      askUser: async () => {
+        for (const t of callDiagnostics.openTurns()) if (!before.has(t.id)) phasesDuringQuestion.push(t.phase);
+        return "cancel";
+      },
+    };
+    const result = await runAgentTurn({ write: () => {}, permissionMode: () => "ask" }, deps, [], "read broadly");
+    expect(result.finishReason).toBe("budget");
+    expect(phasesDuringQuestion).toEqual(["operator.wait"]);
+    const phases = lastTurnPhases("operator.wait");
+    const wait = phases.findIndex((p) => p.startsWith("operator.wait"));
+    expect(wait).toBeGreaterThan(0);
+    expect(phases[wait + 1]).toBe(phases[wait - 1]);
+  });
 });
 
 test("AC6 (flow 352 audit): the CONCURRENT spawn batch forwards the turn's real abort signal to every child", async () => {

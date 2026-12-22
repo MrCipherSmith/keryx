@@ -1002,7 +1002,9 @@ export async function runShell(io: ShellIO, deps: ShellDeps): Promise<void> {
   };
 
   const save = (): void => {
-    if (live === undefined || !leaseWatch.canPersist()) {
+    if (live === undefined) return;
+    if (!leaseWatch.canPersist()) {
+      leaseWatch.noteSaveRefused();
       return;
     }
     try {
@@ -2765,7 +2767,9 @@ export async function runAgentRepl(
   });
 
   const save = (): void => {
-    if (live === undefined || !leaseWatch.canPersist()) {
+    if (live === undefined) return;
+    if (!leaseWatch.canPersist()) {
+      leaseWatch.noteSaveRefused();
       return;
     }
     try {

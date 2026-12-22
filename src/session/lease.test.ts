@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import { callDiagnostics } from "../lib/call-diagnostics";
 import { readLeaseOwnerSync } from "../lib/fs";
 import {
   describeLeaseLoss,
@@ -465,6 +466,30 @@ describe("a lost lease (review F1)", () => {
     watch.track(undefined);
     expect(watch.canPersist()).toBe(true);
     expect(notes.length).toBe(1);
+  });
+
+  test("watchLeaseLoss journals the loss, and the first refused save once per lost lease", () => {
+    const events = (): Record<string, number> => callDiagnostics.snapshot("test").metrics.events;
+    const lostBefore = events()["session.lease_lost"] ?? 0;
+    const refusedBefore = events()["session.save_refused"] ?? 0;
+    const first = track(openLeasedSession({ cwd, dataDir }));
+    const watch = watchLeaseLoss(() => {});
+    watch.track(first.lease);
+    takeOverOnDisk(first.handle.summary.id);
+    expect(watch.canPersist()).toBe(false);
+    expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(1);
+    watch.noteSaveRefused();
+    watch.noteSaveRefused();
+    expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(1);
+
+    // The next lease, once lost, is reported afresh.
+    const second = track(openLeasedSession({ cwd, dataDir }));
+    watch.track(second.lease);
+    takeOverOnDisk(second.handle.summary.id);
+    expect(watch.canPersist()).toBe(false);
+    watch.noteSaveRefused();
+    expect((events()["session.lease_lost"] ?? 0) - lostBefore).toBe(2);
+    expect((events()["session.save_refused"] ?? 0) - refusedBefore).toBe(2);
   });
 });
 

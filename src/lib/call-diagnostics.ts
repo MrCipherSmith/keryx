@@ -68,12 +68,18 @@ export interface DiagTurn {
   batchId: string | undefined;
   /** The tool call the phase belongs to, when it belongs to one. */
   callId: string | undefined;
+  /** Tool calls this phase waits on (its own, not the process's): a tool wait with none of them in flight is a stall. */
+  waitingOn: readonly string[];
+  /** `turn.stall` reports for the current phase; capped so a turn nobody ends cannot dump forever. */
+  stallReports: number;
 }
 
 /** Correlation ids carried by one turn phase. Ids only: never inputs, outputs or paths. */
 export interface TurnPhaseIds {
   batchId?: string;
   callId?: string;
+  /** The tool calls a batch-wide wait covers. Kept in memory only: never journaled. */
+  callIds?: readonly string[];
 }
 
 export interface DiagSnapshot {
@@ -131,8 +137,21 @@ export interface TurnSnapshot {
  * Every other phase is bookkeeping between two such waits and should take milliseconds.
  */
 const LONG_TURN_PHASES: ReadonlySet<string> = new Set(["model.request", "batch.spawn.wait", "call.exec"]);
-/** Long phases that only wait on tool calls: once no call is in flight, waiting in them is a stall. */
+/** Long phases that only wait on tool calls: once none of the turn's own calls is in flight, waiting in them is a stall. */
 const TOOL_WAIT_TURN_PHASES: ReadonlySet<string> = new Set(["batch.spawn.wait", "call.exec"]);
+/**
+ * Phases that wait on the operator (a round-limit question, a hook's approval card). They are judged
+ * like a call's `approval` stage: an operator may take a while, so only a far longer wait is a stall.
+ */
+const HUMAN_TURN_PHASES: ReadonlySet<string> = new Set(["operator.wait"]);
+/**
+ * Turn phases that reach the journal. Per-call phases would multiply its size by every tool call
+ * (they overran the 1 MB cap within hours), so they stay in the in-memory ring and in stall dumps;
+ * the journal keeps the coarse path: `turn.begin`, these phases, `turn.end` and `turn.stall`.
+ */
+const JOURNALED_TURN_PHASES: ReadonlySet<string> = new Set(["batch.spawn.wait", "batch.spawn.settled", "batch.end"]);
+/** `turn.stall` reports per turn phase. A turn whose owner was abandoned never ends; past this it stays quiet. */
+export const MAX_TURN_STALL_REPORTS = 3;
 
 export const DEFAULT_WATCH_INTERVAL_MS = 30_000;
 /** Above the 8 min spawn backstop, below the 12 min call watchdog. */
@@ -180,6 +199,11 @@ export interface CallDiagnostics {
   /** One watcher tick, exposed so tests need no real timers. */
   tick(): void;
   inFlight(): readonly DiagCall[];
+}
+
+/** A registry key without its `~n` collision suffix: the provider's own call id. */
+function baseCallId(key: string): string {
+  return key.replace(/~\d+$/, "");
 }
 
 function errText(e: unknown): string {
@@ -336,12 +360,15 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       (c) => c.watched && at - c.stageSince >= (HUMAN_STAGES.has(c.stage) ? stallMs * HUMAN_STAGE_FACTOR : stallMs),
     );
     // A turn can park with nothing in flight: the incident this exists for had every tool call
-    // settled while the parent turn never wrote a result or asked the model again.
-    const noCallInFlight = calls.size === 0;
+    // settled while the parent turn never wrote a result or asked the model again. Each turn is
+    // judged by its own calls: another turn's (a subagent's, a side worker's) never hide its stall.
+    const inFlight = new Set([...calls.keys()].map(baseCallId));
+    const ownCallInFlight = (t: DiagTurn): boolean => t.waitingOn.some((id) => inFlight.has(id));
     const stuckTurns = [...turns.values()].filter(
       (t) =>
-        at - t.phaseSince >= stallMs &&
-        (!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && noCallInFlight)),
+        t.stallReports < MAX_TURN_STALL_REPORTS &&
+        at - t.phaseSince >= (HUMAN_TURN_PHASES.has(t.phase) ? stallMs * HUMAN_STAGE_FACTOR : stallMs) &&
+        (!LONG_TURN_PHASES.has(t.phase) || (TOOL_WAIT_TURN_PHASES.has(t.phase) && !ownCallInFlight(t))),
     );
     if (suspects.length === 0 && stuckTurns.length === 0) {
       lastDumpIds = new Set();
@@ -359,6 +386,7 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
     ];
     record(`diag stall suspected: ${labels.join(", ")}`);
     for (const t of stuckTurns) {
+      t.stallReports += 1;
       persist("turn.stall", {
         turnId: t.id,
         phase: t.phase,
@@ -403,7 +431,17 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       const at = now();
       let key = id;
       for (let n = 2; turns.has(key); n += 1) key = `${id}~${n}`;
-      turns.set(key, { id: key, startedAt: at, phase: "start", phaseSince: at, phaseChanges: 0, batchId: undefined, callId: undefined });
+      turns.set(key, {
+        id: key,
+        startedAt: at,
+        phase: "start",
+        phaseSince: at,
+        phaseChanges: 0,
+        batchId: undefined,
+        callId: undefined,
+        waitingOn: [],
+        stallReports: 0,
+      });
       persist("turn.begin", { turnId: key });
       return key;
     },
@@ -415,7 +453,10 @@ export function createCallDiagnostics(options: CallDiagnosticsOptions = {}): Cal
       turn.phaseChanges += 1;
       turn.batchId = ids?.batchId;
       turn.callId = ids?.callId;
+      turn.waitingOn = [...(ids?.callIds ?? []), ...(ids?.callId !== undefined ? [ids.callId] : [])];
+      turn.stallReports = 0;
       record(`turn ${id} ${phase}${ids?.batchId !== undefined ? ` batch=${ids.batchId}` : ""}${ids?.callId !== undefined ? ` call=${ids.callId}` : ""}`);
+      if (!JOURNALED_TURN_PHASES.has(phase)) return;
       persist("turn.phase", {
         turnId: id,
         phase,

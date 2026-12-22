@@ -168,6 +168,8 @@ export interface TuiLeaseHolder {
   canPersist(): boolean;
   /** The one listener told (once per lost lease) that this shell stopped saving. */
   onLost(listener: ((message: string) => void) | undefined): void;
+  /** A save was skipped because `canPersist()` is false; journaled once per lost lease. */
+  noteSaveRefused(): void;
 }
 
 export function createTuiLeaseHolder(): TuiLeaseHolder {
@@ -204,6 +206,9 @@ export function createTuiLeaseHolder(): TuiLeaseHolder {
     },
     onLost(listener) {
       lossListener = listener;
+    },
+    noteSaveRefused() {
+      watch.noteSaveRefused();
     },
   };
 }
