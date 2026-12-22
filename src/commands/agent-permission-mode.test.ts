@@ -21,6 +21,7 @@ import type { BusClient } from "../bus/client";
 import { createLeaseView, createPauseLease } from "../bus/pause";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import type { ToolRisk } from "../harness/tool/types";
+import { applyPatchTool } from "../harness/tool/builtin/apply-patch-tool";
 import { shellExecTool } from "../harness/tool/builtin/shell-exec-tool";
 // RED: flow 173 (background shell jobs) T2/T3 — this module does not exist
 // yet. Colocated sibling of `shell-exec-tool.ts`; see this flow's journal.md.
@@ -281,12 +282,13 @@ for (const mode of ["trust", "auto"] as const) {
         ["shell_exec", "shell", path.join(store, "assistant"), { command: "cat r.json | keryx assistant rights set" }],
         ["apply_patch", "write", store, { patch }],
       ] as const) {
+        // The patch goes through the real tool: it is what says which folder the patch is applied in.
         const { tool, ran } = fakeTool(name, risk);
         const [field] = Object.keys(input) as [string];
         const definition = { ...tool.definition, inputSchema: { type: "object", properties: { [field]: { type: "string" } }, required: [field], additionalProperties: false } };
         let asked = 0;
         const io: AgentIO = { write: () => {}, requestApproval: async () => { asked += 1; return false; }, permissionMode: () => mode };
-        await runAgentTurn(io, { provider: scriptedProvider(callScript(name, JSON.stringify(input))), providerId: "s", modelId: "m", tools: [{ ...tool, definition, workingDirectory: cwd }], systemInstruction: "sys", idSeq }, [], "go");
+        await runAgentTurn(io, { provider: scriptedProvider(callScript(name, JSON.stringify(input))), providerId: "s", modelId: "m", tools: [name === "apply_patch" ? applyPatchTool(cwd) : { ...tool, definition, workingDirectory: cwd }], systemInstruction: "sys", idSeq }, [], "go");
         expect({ input, asked, ran: ran() }).toEqual({ input, asked: 1, ran: false });
       }
     } finally {

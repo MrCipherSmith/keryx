@@ -9,7 +9,7 @@ import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/auton
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
 import { forwardedTurn } from "../assistant/forwarded-message";
-import { shellReadOnly } from "../assistant/shell-answerable";
+import { shellReadOnly, withoutPlainReads } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
 //
@@ -6744,7 +6744,7 @@ async function executeCallUnbounded(
       if (operatorDenied(key)) return { output: REFUSED_EARLIER, isError: true };
     }
     const destructive = risk === "destructive" || isDestructiveCommand(command);
-    const credentials = touchesAgentCredentials(command) || commandTouchesOwnerFiles(command, tool.workingDirectory ?? process.cwd());
+    const credentials = touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), tool.workingDirectory ?? process.cwd());
     // Flow 299: SAC's `confirm-review` and `flow confirm` share this floor.
     const sacReviewConfirmation = touchesHumanConfirmation(command);
     // specification §4.4 / D-05: a `git-publish` pause lease targeting this

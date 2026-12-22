@@ -20,6 +20,8 @@ export interface PendingView {
   verbs?: ("allow" | "deny" | "answer")[];
   options?: { id: string; label: string; description: string; recommended: boolean }[];
   allowFreeform?: boolean;
+  /** The call follows content from outside: the card and the dialog warn. */
+  untrustedOrigin?: boolean;
 }
 export interface AssistantSessionView {
   sessionId: string;

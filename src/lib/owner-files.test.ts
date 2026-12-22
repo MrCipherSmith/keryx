@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { withoutPlainReads } from "../assistant/shell-answerable";
 import { touchesAgentCredentials } from "./command-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles, type OwnerFilesDeps } from "./owner-files";
 import { classifyPatchRisk } from "./patch-risk";
@@ -59,8 +60,67 @@ describe("a shell command", () => {
   });
 });
 
-test("the absolute names ask from any folder, whatever the config dir is", () => {
-  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json"]) expect(touchesAgentCredentials(command)).toBe(true);
+test("the names ask from any folder, whatever the config dir is", () => {
+  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
+});
+
+describe("as the gate asks it: plain reads and mentions are taken out first", () => {
+  const asks = (command: string, cwd: string) => touchesAgentCredentials(command) || commandTouchesOwnerFiles(withoutPlainReads(command), cwd, deps);
+
+  test("a read, a search and a commit message do not ask", () => {
+    for (const command of [
+      "cat ~/.keryx/memory/decisions/x.md",
+      "ls ~/.keryx",
+      "ls ~/*/",
+      "ls ..",
+      "ls -la ../memory 2>/dev/null",
+      "cat ../memory/decisions/*.md | head -5",
+      "cd ../memory && ls",
+      "rg '.keryx/memory' src",
+      "grep -rn 'keryx/assistant/rights.json' src | sort | uniq",
+      "find ~/.keryx/memory -name '*.md'",
+      "keryx ctx rg 'keryx/assistant/rights.json' src",
+      "git commit -m 'docs: ~/.keryx/memory asks'",
+      'git add -A && git commit -m "fix: ask" -m "a write to ~/.keryx/memory\nasks"',
+      "rg '.keryx/memory' src && bun test src/lib",
+    ]) {
+      for (const cwd of [workspace, project]) expect({ command, cwd, asks: asks(command, cwd) }).toEqual({ command, cwd, asks: false });
+    }
+  });
+
+  test("anything that could write through them still asks", () => {
+    for (const command of [
+      "cat x.md > ../memory/decisions/x.md",
+      "echo x >> ~/.keryx/memory/decisions/x.md",
+      "cat x 2>../memory/decisions/x.md",
+      "ls ../memory/decisions | xargs rm",
+      "ls ~/.keryx/memory | sort | xargs rm",
+      "cat x.md | tee ../memory/decisions/x.md",
+      "find ~/.keryx/memory -name '*.md' -delete",
+      "find ../memory -exec rm {} +",
+      "find ../memory -fprint out",
+      "sort x -o ../memory/decisions/x.md",
+      "uniq x ../memory/decisions/x.md",
+      "touch ../memory/decisions/x.md",
+      "rg x ../memory --pre ./run.sh",
+      "cat ../memory/x.md && rm $_",
+      "cat $(rm ../memory/decisions/x.md)",
+      'echo "$(rm ../memory/decisions/x.md)"',
+      "echo `rm ../memory/decisions/x.md`",
+      "git commit -m \"$(rm ~/.keryx/memory/decisions/x.md)\"",
+      "git commit -m x ~/.keryx/memory/decisions/x.md",
+      "ls ../memory; rm ../memory/decisions/x.md",
+      "ls ..\nrm ../memory/decisions/x.md",
+      "cd ../memory && ls && rm decisions/x.md",
+      "ls ../memory & rm ../memory/decisions/x.md",
+      "M=../memory/decisions; rm $M/x.md",
+      "./cat ../memory/decisions/x.md",
+      "PATH=. cat ../memory/decisions/x.md",
+      "ls '../memory' || rm -r ../memory",
+    ]) {
+      expect({ command, asks: asks(command, workspace) }).toEqual({ command, asks: true });
+    }
+  });
 });
 
 test("a patch into either folder is flagged; one inside the project is not", () => {

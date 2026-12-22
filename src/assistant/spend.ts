@@ -306,13 +306,13 @@ export async function readSpend(window: SpendWindow, options: ReadSpendOptions =
 
 /** The total of the calls in `window` that `belongs` picks (an errand's spend). Reads only the ledger. */
 export function spendOfCalls(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir">, belongs: (call: SpendLine) => boolean): { readonly totals: SpendTotals; readonly incomplete: boolean } {
-  const { calls, problems } = readCalls(window, options.dataDir ?? options.dir);
+  const { calls, damage } = readCalls(window, options.dataDir ?? options.dir);
   const sum = emptySum();
   for (const call of calls) {
     const at = Date.parse(call.at);
     if (at >= window.since.getTime() && at < window.until.getTime() && belongs(call)) add(sum, call);
   }
-  return { totals: totalsOf(sum), incomplete: problems.length > 0 };
+  return { totals: totalsOf(sum), incomplete: damage.length > 0 };
 }
 
 function dollars(usd: number): string {
