@@ -335,6 +335,13 @@ export interface AcpServerOptions {
    */
   readonly rememberModel?: (choice: AcpModelChoice) => void;
   /**
+   * Called when a session's reasoning level is set (`/reasoning <level>` or the `thought_level` option), as the
+   * terminal's `/reasoning` saves it: the CLI writes keryx shell's saved `reasoningEffort` and answers what a session
+   * resolves below its own level now (env > saved > off). Sessions opened afterwards start from that answer; sessions
+   * already open keep theirs. Absent: the level is the session's only. Best-effort: a throw is logged, not raised.
+   */
+  readonly rememberReasoningEffort?: (level: ReasoningEffortLevel) => Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource">;
+  /**
    * The model a NEW session starts on, read again for every `session/new` (the assistant profile:
    * `chat.provider`/`chat.model` of the assistant config, review r2 F-006), so a save made while the process
    * runs applies to the next session without a restart. It wins over the model last picked on this connection
@@ -2137,6 +2144,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     switchApplied.delete(sessionId);
     pendingLateModelList.delete(sessionId);
     sentModelChoices.delete(sessionId);
+    sessionStartReasoning.delete(sessionId);
     sessionReadOnly.delete(sessionId);
     sessionRewinds.delete(sessionId);
     sessionExternalRuns.get(sessionId)?.stop("the session was released");
@@ -2546,6 +2554,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function beginHold(sessionId: string): void {
     holdSeq += 1;
     holdGeneration.set(sessionId, holdSeq);
+    // The level below its own a session starts from: the one saved on this connection, else its binding's.
+    sessionStartReasoning.set(sessionId, savedReasoning);
   }
   function beginSwitch(sessionId: string): SwitchTicket {
     switchSeq += 1;
@@ -2561,8 +2571,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     return true;
   }
-  /** `/reasoning <level>` for one session — the shell's session override, never saved. */
+  /** `/reasoning <level>` for one session — the shell's session override (saved too, by `options.rememberReasoningEffort`). */
   const reasoningOverrides = new Map<string, ReasoningEffortLevel>();
+  /** What a session resolves below its own level after a level was saved on this connection; `undefined` before. */
+  let savedReasoning: Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource"> | undefined;
+  /** Per held session, {@link savedReasoning} as it was when the session was opened: a later save is for new sessions. */
+  const sessionStartReasoning = new Map<string, Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource"> | undefined>();
   const launchChoice = acpModelChoice(options.providerId, options.modelId);
   /**
    * The model an operator last switched to explicitly on this connection. A NEW
@@ -2921,7 +2935,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   function turnReasoning(sessionId: string, model: SessionModel): Pick<AgentDeps, "reasoningEffort" | "reasoningEffortSource"> {
     const override = reasoningOverrides.get(sessionId);
     if (override !== undefined) return { reasoningEffort: override, reasoningEffortSource: "session" };
-    const { reasoningEffort, reasoningEffortSource } = model.binding.turnSettings;
+    const { reasoningEffort, reasoningEffortSource } = sessionStartReasoning.get(sessionId) ?? model.binding.turnSettings;
     return {
       ...(reasoningEffort !== undefined ? { reasoningEffort } : {}),
       ...(reasoningEffortSource !== undefined ? { reasoningEffortSource } : {}),
@@ -2969,11 +2983,21 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   /**
    * `/reasoning <level>` and `session/set_config_option` of `thought_level`: this session's own level (tier `session`),
-   * from its next turn, never saved. A shell-profile client is also told through `session_info_update`.
+   * from its next turn, and — as the terminal's `/reasoning` — saved as keryx shell's reasoning effort when the CLI
+   * gave a saver ({@link AcpServerOptions.rememberReasoningEffort}), so sessions opened later start from it. A
+   * shell-profile client is also told through `session_info_update`. `true` when the level was saved.
    */
-  function setReasoningOverride(sessionId: string, level: ReasoningEffortLevel): void {
+  function setReasoningOverride(sessionId: string, level: ReasoningEffortLevel): boolean {
     reasoningOverrides.set(sessionId, level);
     if (shellProfile) sendUpdate(sessionId, { sessionUpdate: "session_info_update", _meta: { keryx: { reasoningEffort: level } } });
+    if (options.rememberReasoningEffort === undefined) return false;
+    try {
+      savedReasoning = options.rememberReasoningEffort(level);
+      return true;
+    } catch (error) {
+      options.logError(`acp: could not save reasoning effort ${level} as the default (${error instanceof Error ? error.message : String(error)})`);
+      return false;
+    }
   }
 
   /** What `/reasoning` speaks about: the provider, model and profile store the session's turns use (see `depsWith`). */
@@ -3572,7 +3596,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (!isReasoningEffortLevel(args)) {
           return `Unknown reasoning effort "${args}"; choose one of: ${REASONING_EFFORT_LEVELS.join(", ")}.`;
         }
-        setReasoningOverride(sessionId, args);
+        const saved = setReasoningOverride(sessionId, args);
         // The `thought_level` option's current value moved. Resent with the model choices this session already has: a
         // level change starts no model listing, and a model with no option has nothing to update.
         if (thoughtLevelOption(sessionId, model) !== undefined) {
@@ -3580,8 +3604,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           const configOptions = sent !== undefined ? configOptionsWith(sessionId, method, sent) : await configOptionsFor(sessionId, method);
           sendUpdate(sessionId, { sessionUpdate: "config_option_update", configOptions });
         }
-        const support = report.setLines(args, { saved: false });
-        return `Reasoning effort: ${args}, from the next turn (this session only).${support.length > 0 ? ` ${support.join(". ")}.` : ""}`;
+        const support = report.setLines(args, { saved });
+        const scope = saved ? "saved for new sessions" : "this session only";
+        return `Reasoning effort: ${args}, from the next turn (${scope}).${support.length > 0 ? ` ${support.join(". ")}.` : ""}`;
       }
       case "status": {
         const model = sessionModel(sessionId, method);
@@ -5286,7 +5311,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         );
       }
       touch(sessionId);
-      setReasoningOverride(sessionId, value);
+      if (setReasoningOverride(sessionId, value)) {
+        // The terminal's notice: a model with its own default effort takes it again after a restart.
+        const ownDefault = modelDefaultEffort(sessionModel(sessionId, method));
+        if (ownDefault !== undefined) {
+          sendUpdate(sessionId, {
+            sessionUpdate: "agent_message_chunk",
+            content: textBlock(`keryx: reasoning effort ${value} saved as the global default; after a restart this model's own default (${ownDefault}) applies.\n`),
+            _meta: SYSTEM_NOTE_META,
+          });
+        }
+      }
       return { configOptions: await configOptionsFor(sessionId, method) };
     }
     if (configId !== ACP_MODEL_CONFIG_ID) {

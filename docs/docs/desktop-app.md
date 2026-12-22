@@ -536,8 +536,12 @@ they do in `keryx shell`.
   before it answers. It lists **Off** and only the levels the selected model
   and provider accept (for example Opus 4.6 has no **Extra high**), and shows
   the level the next turn sends. Picking one is the same as typing
-  `/reasoning <level>`: it applies to this session from the next turn and is
-  not saved. When you switch to a model that lacks the chosen level, keryx
+  `/reasoning <level>` in the terminal: it applies to this session from the
+  next turn and is remembered, so new sessions (and `keryx shell`) start with
+  it; sessions already open keep theirs. A model with its own default effort
+  (`keryx routing profile set … --effort-default`) still takes that default
+  after a restart, and the chat says so when you pick a level for it. In the
+  assistant chat the level stays with that chat session. When you switch to a model that lacks the chosen level, keryx
   moves it to the level that model gets for it, and the chip follows. A model
   keryx knows no levels for shows no reasoning chip; `/reasoning` still works
   there. The assistant chat's composer has the same chip, and the session Info

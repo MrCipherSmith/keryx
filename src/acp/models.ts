@@ -137,7 +137,7 @@ export function acpThoughtLevelConfigOption(
   return {
     id: ACP_THOUGHT_LEVEL_CONFIG_ID,
     name: "Reasoning",
-    description: "How much the model thinks before it answers, as /reasoning sets it. Applies from the next turn, for this session only.",
+    description: "How much the model thinks before it answers, as /reasoning sets it: from the next turn, and saved as the default for new sessions.",
     category: "thought_level",
     type: "select",
     currentValue: offered.includes(current) ? current : "off",

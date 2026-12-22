@@ -10,6 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setModelCapabilityField } from "../harness/routing/model-profile";
+import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import type { NormalizedEvent, ProviderDescription, ProviderPort, StreamOptions } from "../harness/provider/types";
 import { acpModelChoice, type AcpModelChoice, type AcpModelSource } from "./models";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
@@ -60,14 +62,25 @@ interface Option {
 
 type Harness = ReturnType<typeof harness>;
 
-function start(launch: AcpModelChoice = OPUS_5): Harness {
-  const configDir = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-thought-level-")));
-  return harness({ providerId: launch.providerId, modelId: launch.modelId, provider: textProvider(), models: source, shellConfigDir: configDir });
+const tempConfigDir = (): string => realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-acp-thought-level-")));
+
+function start(launch: AcpModelChoice = OPUS_5, extra: Partial<Parameters<typeof harness>[0]> = {}): Harness {
+  return harness({ providerId: launch.providerId, modelId: launch.modelId, provider: textProvider(), models: source, shellConfigDir: tempConfigDir(), ...extra });
 }
 
+/** A saver like the CLI's: records each level and answers it as the saved tier. */
+function saver(): { saved: ReasoningEffortLevel[]; rememberReasoningEffort: (level: ReasoningEffortLevel) => { reasoningEffort: ReasoningEffortLevel; reasoningEffortSource: "global" } } {
+  const saved: ReasoningEffortLevel[] = [];
+  return { saved, rememberReasoningEffort: (level) => { saved.push(level); return { reasoningEffort: level, reasoningEffortSource: "global" }; } };
+}
+
+const initialized = new WeakSet<Harness>();
 async function open(h: Harness): Promise<{ sessionId: string; options: Option[] }> {
-  const initId = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {} });
-  await h.waitFor((f) => f.id === initId);
+  if (!initialized.has(h)) {
+    initialized.add(h);
+    const initId = h.request("initialize", { protocolVersion: ACP_PROTOCOL_VERSION, clientCapabilities: {} });
+    await h.waitFor((f) => f.id === initId);
+  }
   const newId = h.request("session/new", { cwd: h.projectDir, mcpServers: [] });
   const reply = await h.waitFor((f) => f.id === newId);
   if (reply.error !== undefined) throw new Error(JSON.stringify(reply.error));
@@ -214,6 +227,83 @@ describe("the thought_level config option", () => {
       const { sessionId } = await open(h);
       const set = await setOption(h, sessionId, "mood", "calm");
       expect(set.error?.message).toContain('its options are "model" and "thought_level"');
+    } finally {
+      await h.end();
+    }
+  });
+});
+
+describe("the level is remembered like the terminal's /reasoning", () => {
+  test("set_config_option saves it; a session opened afterwards starts from it, one already open keeps its own", async () => {
+    const save = saver();
+    const h = start(OPUS_5, { rememberReasoningEffort: save.rememberReasoningEffort });
+    try {
+      const first = await open(h);
+      const before = await open(h);
+      const set = await setOption(h, first.sessionId, "thought_level", "high");
+      expect(thoughtLevel(set.options)?.currentValue).toBe("high");
+      expect(save.saved).toEqual(["high"]);
+      const later = await open(h);
+      expect(thoughtLevel(later.options)?.currentValue).toBe("high");
+      expect(await say(h, later.sessionId, "/reasoning")).toContain("Reasoning effort: high (keryx shell's saved setting");
+      expect(await say(h, before.sessionId, "/reasoning")).toContain("Reasoning effort: off");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("/reasoning <level> saves it too and says so", async () => {
+    const save = saver();
+    const h = start(OPUS_5, { rememberReasoningEffort: save.rememberReasoningEffort });
+    try {
+      const { sessionId } = await open(h);
+      expect(await say(h, sessionId, "/reasoning medium")).toContain("Reasoning effort: medium, from the next turn (saved for new sessions).");
+      expect(save.saved).toEqual(["medium"]);
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("a model with its own default effort: both paths say that default applies again after a restart", async () => {
+    const configDir = tempConfigDir();
+    await setModelCapabilityField("anthropic", "claude-opus-5", { path: "reasoning.defaultEffort", value: "low" }, configDir);
+    const save = saver();
+    const h = start(OPUS_5, { rememberReasoningEffort: save.rememberReasoningEffort, shellConfigDir: configDir });
+    try {
+      const { sessionId } = await open(h);
+      const before = h.frames.length;
+      await setOption(h, sessionId, "thought_level", "high");
+      const notes = h.frames
+        .slice(before)
+        .filter((f) => f.params?.sessionId === sessionId && f.params?.update?.sessionUpdate === "agent_message_chunk")
+        .map((f) => f.params?.update?.content?.text ?? "");
+      expect(notes).toEqual(["keryx: reasoning effort high saved as the global default; after a restart this model's own default (low) applies.\n"]);
+      expect(await say(h, sessionId, "/reasoning max")).toContain("after a restart this model's own default (low) applies");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("a save that fails is logged and the level stays this session's", async () => {
+    const h = start(OPUS_5, { rememberReasoningEffort: () => { throw new Error("config locked"); } });
+    try {
+      const { sessionId } = await open(h);
+      expect(await say(h, sessionId, "/reasoning high")).toContain("(this session only)");
+      expect(h.stderr.join("\n")).toContain("could not save reasoning effort high as the default (config locked)");
+      const later = await open(h);
+      expect(thoughtLevel(later.options)?.currentValue).toBe("off");
+    } finally {
+      await h.end();
+    }
+  });
+
+  test("with no saver the level is the session's only", async () => {
+    const h = start();
+    try {
+      const { sessionId } = await open(h);
+      expect(await say(h, sessionId, "/reasoning high")).toContain("(this session only)");
+      const later = await open(h);
+      expect(thoughtLevel(later.options)?.currentValue).toBe("off");
     } finally {
       await h.end();
     }

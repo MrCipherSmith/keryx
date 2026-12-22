@@ -531,7 +531,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
   const reasoningLabel = currentReasoning?.name ?? thoughtLevel?.currentValue ?? "";
   const reasoningItems: MenuItem[] = thoughtLevel
     ? [
-        { kind: "header", id: "h", label: "Reasoning effort for this session" },
+        { kind: "header", id: "h", label: "Reasoning effort" },
         ...reasoningChoices.map<MenuItem>((x) => ({
           id: x.value,
           label: x.name,
@@ -785,7 +785,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
             aria-expanded={menu === "reasoning"}
             aria-label={`Reasoning effort: ${reasoningLabel}`}
             disabled={disabled}
-            title="Reasoning effort for this session — the levels this model offers; applies from the next turn"
+            title="Reasoning effort — the levels this model offers; applies from the next turn and is remembered, like /reasoning"
           >
             <Icon name="gauge" size={13} />
             <span className="truncate">{reasoningLabel}</span>
@@ -852,7 +852,7 @@ export const Composer = forwardRef<ComposerHandle, Props>(function Composer(
       ) : null}
       {menu === "reasoning" && thoughtLevel ? (
         <Menu anchor={reasoningBtn.current} items={reasoningItems} onClose={() => setMenu(null)} placement="above" label="Reasoning effort" width={240}
-          footer="The levels this model offers. Applies from the next turn, to this session only; the same as /reasoning." />
+          footer="The levels this model offers. Applies from the next turn and is remembered for new sessions, like /reasoning." />
       ) : null}
       {menu === "provider" ? <Menu anchor={providerBtn.current} items={providerItems} onClose={() => setMenu(null)} placement="above" label="Provider" width={260} /> : null}
       {menu === "model" ? (

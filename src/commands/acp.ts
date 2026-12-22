@@ -14,13 +14,14 @@ import { ACP_PROFILES, DEFAULT_ACP_PROFILE, isAcpProfile, isShellBehaviourProfil
 import { MAX_HELD_SESSIONS, runAcpServer } from "../acp/server";
 import { loadAcpFixture } from "../acp/fixture-provider";
 import { acpModelChoice, acpModelValue, withProviderLabel, type AcpModelChoice, type AcpModelSource, type AcpTurnSettings } from "../acp/models";
+import type { ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { providerAccountName } from "../lib/provider-accounts";
 import { loadAssistantConfig } from "../assistant/config";
 import { setAssistantChatModel } from "../assistant/config-write";
 import { loadRoutingProviders } from "./routing-providers";
 import { FakeProvider } from "../harness/provider/fake-provider";
 import type { ProviderPort } from "../harness/provider/types";
-import { envWithSavedApiKeys, loadShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
+import { envWithSavedApiKeys, loadShellConfig, saveShellConfig, shellConfigPath, updateShellConfig, withSavedBaseUrls } from "../lib/shell-config";
 import { sessionSyncExitFlush, startSessionSyncSender } from "../session/sync/sender";
 import { sessionSyncOutcomeObserver } from "../session/sync/status";
 import { resolveAgentMaxOutputTokens, resolveReasoningEffortFields } from "./agent";
@@ -170,6 +171,23 @@ export function rememberAssistantChatModel(choice: AcpModelChoice, assistantDir?
 /** The saver an ACP server of `profile` hands to `rememberModel`: the assistant keeps its own, every other profile the shell's. */
 export function rememberModelFor(profile: AcpProfile, dirs: { shellConfigDir?: string; assistantDir?: string } = {}): (choice: AcpModelChoice) => void {
   return profile === "assistant" ? (choice) => rememberAssistantChatModel(choice, dirs.assistantDir) : (choice) => rememberAcpModel(choice, dirs.shellConfigDir);
+}
+
+/**
+ * The saver an ACP server of `profile` hands to `rememberReasoningEffort`: a level set with `/reasoning <level>` or the
+ * `thought_level` option is keryx shell's saved `reasoningEffort`, as the terminal's `/reasoning` saves it, and the answer
+ * is what a new session resolves below its own level now (env > saved > off). The assistant chat keeps its level to the
+ * session: its model is its own (`chat.*`), and a level picked for it is no default for the shell's sessions.
+ */
+export function rememberReasoningEffortFor(
+  profile: AcpProfile,
+  dirs: { shellConfigDir?: string } = {},
+): ((level: ReasoningEffortLevel) => Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource">) | undefined {
+  if (profile === "assistant") return undefined;
+  return (level) => {
+    saveShellConfig({ reasoningEffort: level }, dirs.shellConfigDir);
+    return resolveReasoningEffortFields({ globalEffort: level });
+  };
 }
 
 export interface ResolveAcpProviderDeps {
@@ -491,8 +509,9 @@ export function shellModelSource(
  * `temperature`/`maxOutputTokens`/`timeoutMs` (`resolveProviderModelParamsByName`),
  * the output-token budget (`resolveAgentMaxOutputTokens`: env > provider >
  * saved global > default) and the reasoning effort (`resolveReasoningEffort`:
- * env > saved global > off). The shell's in-session `/reasoning` override has
- * no ACP equivalent, so it is simply absent here.
+ * env > saved global > off). A session's own `/reasoning` level is the server's
+ * (`reasoningOverrides`); the level it saves reaches sessions opened later through
+ * `rememberReasoningEffortFor`.
  */
 export function resolveAcpTurnSettings(provider: string, configDir?: string): AcpTurnSettings {
   const saved = loadShellConfig(configDir);
@@ -576,6 +595,7 @@ export async function serveWithSessionSync(
 /** The server options that depend on the profile: where a model switch is saved, where a new chat session's model is read, and the routing catalogue. */
 export interface AcpProfileServeOptions {
   readonly rememberModel: (choice: AcpModelChoice) => void;
+  readonly rememberReasoningEffort?: (level: ReasoningEffortLevel) => Pick<AcpTurnSettings, "reasoningEffort" | "reasoningEffortSource">;
   readonly newSessionModel?: () => AcpModelChoice | undefined;
   readonly routingProviders?: (force: boolean) => ReturnType<typeof loadRoutingProviders>;
 }
@@ -593,8 +613,10 @@ export function acpProfileServeOptions(
   parsed: Pick<ParsedAcpArgs, "baseUrl">,
   dirs: { shellConfigDir?: string; assistantDir?: string; configDir?: string } = {},
 ): AcpProfileServeOptions {
+  const rememberReasoningEffort = rememberReasoningEffortFor(profile, dirs);
   return {
     rememberModel: rememberModelFor(profile, dirs),
+    ...(rememberReasoningEffort !== undefined ? { rememberReasoningEffort } : {}),
     ...(profile === "assistant" ? { newSessionModel: () => readAssistantChatChoice({ ...(dirs.assistantDir !== undefined ? { assistantDir: dirs.assistantDir } : {}), ...(dirs.configDir !== undefined ? { configDir: dirs.configDir } : {}) }) } : {}),
     ...(isShellBehaviourProfile(profile) && resolution.source !== "fixture"
       ? { routingProviders: (force: boolean) => loadRoutingProviders(force, { baseUrl: parsed.baseUrl }) }
