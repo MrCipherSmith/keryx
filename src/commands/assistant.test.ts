@@ -19,6 +19,8 @@ import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from 
 import { readSpend, spendWords, type SpendReport } from "../assistant/spend";
 import { localDay, recordSpend, SPEND_KEEP_DAYS, spendDirPath, type SpendCall } from "../assistant/spend-ledger";
 import { addressBookPath, storeDesktopProjects } from "../assistant/address-book";
+import { digestStatePath } from "../assistant/digest-clock";
+import { FakeBotApi } from "../remote/fake-bot-api";
 import { assistantCommand } from "./assistant";
 
 let dir: string;
@@ -944,6 +946,7 @@ describe("config show", () => {
       breaker: { consecutive: number; flood: number };
       telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };
       chat: { provider: string | null; model: string | null };
+      digest: { enabled: boolean; time: string };
     };
   }
 
@@ -964,6 +967,7 @@ describe("config show", () => {
         breaker: { consecutive: 3, flood: 20 },
         telegram: { chatId: null, allowedUserIds: [], topicName: null },
         chat: { provider: null, model: null },
+        digest: { enabled: true, time: "09:00" },
       },
     });
     expect(process.exitCode ?? 0).toBe(0);
@@ -988,6 +992,7 @@ describe("config show", () => {
       breaker: { consecutive: 3, flood: 20 },
       telegram: { chatId: -100123, allowedUserIds: [4242, 4343], topicName: "Studio assistant" },
       chat: { provider: null, model: null },
+      digest: { enabled: true, time: "09:00" },
     });
     expect(printed()).not.toContain(FAKE_TOKEN);
     expect(printed()).not.toContain("FAKE_TEST_VALUE");
@@ -1010,6 +1015,7 @@ describe("config show", () => {
     expect(text).toContain("telegram.topicName: (default)");
     expect(text).toContain("chat.provider: (not chosen)");
     expect(text).toContain("chat.model: (not chosen)");
+    expect(text).toContain("digest.time: 09:00 (local time)");
     expect(text).not.toContain(FAKE_TOKEN);
     expect(process.exitCode ?? 0).toBe(0);
   });
@@ -1272,6 +1278,61 @@ describe("projects (the address book, ADR-0005)", () => {
 
   test("an unknown flag is refused", async () => {
     await expect(assistantCommand(["projects", "--dir", dir, "--all"])).rejects.toThrow();
+  });
+});
+
+describe("digest", () => {
+  const setUp = async (): Promise<FakeBotApi> => {
+    const bot = new FakeBotApi();
+    await assistantCommand(["telegram", "set-chat", String(bot.chatId), "4242", "--dir", dir]);
+    out.length = 0;
+    return bot;
+  };
+
+  test("a day with nothing to report says only that; --now prints the digest anyway", async () => {
+    await assistantCommand(["digest", "--dir", dir]);
+    expect(printed()).toContain("Nothing to report for the last 24 hours");
+    expect(printed()).not.toContain("Daily digest");
+    out.length = 0;
+    await assistantCommand(["digest", "--now", "--dir", dir]);
+    expect(printed()).toContain("Daily digest");
+    expect(printed()).toContain("spend: not tracked yet");
+  });
+
+  test("it prints what waits and sends nothing without --send", async () => {
+    const bot = await setUp();
+    submitRequest(request("r1"), dir);
+    await assistantCommand(["digest", "--dir", dir], { bot });
+    await assistantCommand(["digest", "--now", "--dir", dir], { bot });
+    expect(printed()).toContain("Waiting on you (1)");
+    expect(bot.calls).toEqual([]);
+  });
+
+  test("--send posts what it printed to the assistant's topic, and does not count as the day's digest", async () => {
+    const bot = await setUp();
+    submitRequest(request("r1"), dir);
+    await assistantCommand(["digest", "--send", "--dir", dir], { bot });
+    expect(bot.sent.map((message) => message.text)).toEqual([out[0] as string]);
+    expect(bot.topics()).toHaveLength(1);
+    expect(existsSync(digestStatePath(dir))).toBe(false);
+  });
+
+  test("--send without a Telegram setup, or refused by it, fails and says so", async () => {
+    await assistantCommand(["digest", "--now", "--send", "--dir", dir]);
+    expect(err.join("\n")).toContain("Not sent");
+    expect(process.exitCode).toBe(1);
+    process.exitCode = 0;
+    const bot = await setUp();
+    bot.setDown(true);
+    await assistantCommand(["digest", "--now", "--send", "--dir", dir], { bot });
+    expect(process.exitCode).toBe(1);
+    expect(printed()).not.toContain("Sent to");
+  });
+
+  test("an unknown flag or a word is refused", async () => {
+    await expect(assistantCommand(["digest", "--all", "--dir", dir])).rejects.toThrow();
+    await assistantCommand(["digest", "now", "--dir", dir]);
+    expect(process.exitCode).toBe(1);
   });
 });
 

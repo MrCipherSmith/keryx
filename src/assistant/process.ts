@@ -31,6 +31,7 @@ import { createAssistantProvider, type AnswerProvider } from "./answer-provider"
 import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
+import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
@@ -237,10 +238,14 @@ export interface RunAssistantOptions {
    * the way out. Absent: started when the `addressBook` switch is on, else not at all. A test passes its own.
    */
   addressBook?: () => { stop(): Promise<void> };
+  /** The daily digest (AV-5.3): where its spend comes from, and its clock seams. */
+  digest?: Pick<DigestClockOptions, "spend" | "now" | "timeZone" | "read">;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
 export const PIN_WAIT_MS = 5_000;
+/** How long a stop waits for a daily digest that is being sent. */
+const DIGEST_STOP_WAIT_MS = 5_000;
 
 export type RunAssistantResult =
   | { ok: true; ticks: number }
@@ -280,6 +285,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
   /** Pauses between polls; a request settled in another process ends the pause (AV-2.3). */
   const pause = createWakeableSleep();
   let stopFollowing: (() => void) | undefined;
+  let digest: DigestClock | undefined;
   try {
     writeOwnerOnlyFileAtomic(assistantPidPath(options.dir), `${pid}\n`);
     chat = options.chatHost?.();
@@ -355,6 +361,14 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     };
     /** The live status message of each assistant-chat turn (turn-status-message.ts). */
     const turnStatus = createTurnStatusPublisher();
+    const digestClock = createDigestClock({
+      isAlive,
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+      ...(options.dir === undefined ? {} : { dir: options.dir }),
+      ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
+      ...options.digest,
+    });
+    digest = digestClock;
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
     /** Since when the Telegram loop has been stopped by a 409; it is started again after `CONFLICT_RETRY_MS`. */
@@ -449,6 +463,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await turnStatus.flush(topicDeps);
             await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
+            // Not awaited: project folders that do not answer can hold its reads for seconds, and the sweep and the
+            // cards must not wait for them. One runs at a time, and it never throws.
+            void digestClock.tick({ bot: telegram.bot, telegram: current });
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.
@@ -486,6 +503,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     return { ok: true, ticks };
   } finally {
     stopFollowing?.();
+    // A digest being sent has its day marked already: cut here, it would be lost.
+    await digest?.settle(DIGEST_STOP_WAIT_MS);
     // The hosted chat first: a turn it ends may still mirror a line, which the next run posts.
     await chat?.stop().catch(() => undefined);
     await addressBook?.stop().catch(() => undefined);
