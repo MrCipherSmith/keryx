@@ -243,7 +243,7 @@ async function share(): Promise<void> {
   // The switch works while the turn runs; here it is left on.
   assert.equal(pending(), false);
 
-  // An approval the Hub answers: keryx cancels the request and says it closed; the card goes, another stays.
+  // An approval the Hub answers: keryx's request registry says it was answered there; the card goes, another stays.
   const ask = (id: string) => inbound({ id, method: "session/request_permission", params: {
     sessionId: "s1", toolCall: { toolCallId: `call-${id}`, title: "shell_exec" },
     options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "reject", name: "Reject", kind: "reject_once" }],
@@ -251,7 +251,7 @@ async function share(): Promise<void> {
   await ask("ask-1");
   await ask("ask-2");
   await waitFor(() => session.permissions.length === 2, "two approval cards");
-  await update("s1", { sessionUpdate: "_keryx/telegram/decision", requestId: "ask-1", phase: "closed" });
+  await update("s1", { sessionUpdate: "_keryx/request", requestId: "ask-1", request: { id: "reg-1", kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "hub", at: "2026-12-22T10:00:00.000Z", decision: "allow" } } });
   await waitFor(() => session.permissions.length === 1, "the answered card closed");
   assert.equal(session.permissions[0]?.requestId, "ask-2");
   await waitFor(() => answers.has("ask-1"), "the closed request's answer");
