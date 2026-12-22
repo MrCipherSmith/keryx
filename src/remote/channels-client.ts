@@ -363,6 +363,14 @@ export class ChannelsClient {
       { version: 1, action: "test", expectedRevision });
   }
 
+  /** The link to the connected group. Asked for when it is opened: it holds the chat id, so the status does not carry it. */
+  async groupLinkRevisioned(expectedRevision: number | null): Promise<ChannelsResult<{ link: string }>> {
+    const capability = await this.revisionedCapability();
+    if (!capability.ok) return capability;
+    return this.call<{ link: string }>("channels-control", (body) => typeof body.link === "string" && /^https:\/\/t\.me\/c\/[1-9][0-9]*\/1$/.test(body.link),
+      { version: 1, action: "group-link", expectedRevision });
+  }
+
   async disconnectRevisioned(expectedRevision: number | null): Promise<ChannelsResult<RevisionedChannelDisconnect>> {
     const capability = await this.revisionedCapability();
     if (!capability.ok) return capability;

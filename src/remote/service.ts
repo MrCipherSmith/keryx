@@ -32,9 +32,11 @@ import { checkDistinctBot, recordBotIdentity } from "./bot-identity";
 import { loadBotToken, parseRemoteConfig } from "./config";
 import { createHttpBotApi } from "./bot-api-http";
 import { commitChannelRecord, disconnectChannelRecord, loadChannelRecord, migrateLegacyChannelRecord, type ChannelRecord } from "./channel-record";
+import { telegramFailure } from "./bot-probe";
 import { RemoteHub } from "./hub";
 import { openBotApi, openRemoteHub, type OpenRemoteHubOptions } from "./bootstrap";
 import { ChannelsController, type ChannelsOptions } from "./channels";
+import { isBotApiError } from "./types";
 import { endpointPath, type RemoteEndpoint } from "./endpoint";
 import { localMachineName } from "./naming";
 import { ensureRemoteDir, remoteConfigPath, remoteDirPath } from "./paths";
@@ -64,6 +66,8 @@ export interface OpenRemoteServiceOptions
   afterBindingRevocation?: () => Promise<void>;
   /** Test seam for the bounded owner acknowledgement wait. */
   revocationTimeoutMs?: number;
+  /** Test seams for the background check of the connected bot. */
+  probe?: ChannelsOptions["probe"];
   /** Test seams for a pairing (code, expiry, poll cadence). */
   pairing?: ChannelsOptions["pairing"];
   /** Test seam: topic names carry the machine name. Serve turns this on; plain tests keep the short names. */
@@ -274,7 +278,8 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         await mine.activatePrepared();
       }
     } catch (error) {
-      const reason = `could not start remote control: ${error instanceof Error ? error.message : String(error)}`;
+      // The first poll can lose here too: then the conflict is the reason, not that the poller never became ready.
+      const reason = conflictWhileStarting ?? `could not start remote control: ${error instanceof Error ? error.message : String(error)}`;
       await mine.stop().catch(() => undefined);
       notice(`remote control is off: ${reason}`);
       hubReason = reason;
@@ -295,14 +300,27 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
     return { ok: true };
   };
 
+  let hubStarts = 0;
+  const startHub = async (): Promise<RemoteStartResult> => {
+    hubStarts += 1;
+    try {
+      return await exclusive(startHubNow);
+    } finally {
+      hubStarts -= 1;
+    }
+  };
+
   const controller = new ChannelsController({
     ...(options.experimentalChannelControl === true ? { experimentalControl: true } : {}),
+    ...(options.probe === undefined ? {} : { probe: options.probe }),
     host: {
       dir: options.dir,
+      openProbe: (token) => options.api ?? createHttpBotApi({ token, requestTimeoutMs: 5_000 }),
       machine,
       hub: () => hub,
       hubReason: () => hubReason,
-      startHub: () => exclusive(startHubNow),
+      hubStarting: () => hubStarts > 0,
+      startHub,
       stopHub: (reason) => exclusive(() => stopHubNow(reason)),
       settle: () => exclusive(async () => undefined),
       ...(options.candidateApi !== undefined ? { openCandidate: options.candidateApi } : options.api === undefined ? {} : { openCandidate: () => options.api! }),
@@ -324,9 +342,9 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
         const active = hub;
         if (current.value?.state !== "connected") return { ok: false, code: "unavailable" as const, reason: "Telegram is not connected." };
         if (action === "test") {
-          if (active === undefined) return { ok: false, code: "unavailable" as const, reason: "Telegram is not connected." };
+          if (active === undefined) return { ok: false, code: "not-running" as const, reason: "Telegram is not connected." };
           try { await active.sendGeneral(`Keryx test message from ${machine}: Telegram is connected.`); }
-          catch { return { ok: false, code: "unavailable" as const, reason: "Telegram did not accept the test message." }; }
+          catch (error) { return { ok: false, code: testFailure(error), reason: "Telegram did not accept the test message." }; }
           return { ok: true, body: { delivered: true, machine, revision: current.value.revision } };
         }
         if (active !== undefined) {
@@ -586,10 +604,18 @@ export function openRemoteService(options: OpenRemoteServiceOptions = {}): Remot
       }
       surface.setChannels((route, request) => controller.handle(route, request));
       // The plane is up. Whether the hub starts depends on the files on disk, and is reported, not fatal.
-      return exclusive(startHubNow);
+      return startHub();
     },
     stop,
   };
+}
+
+/** Why the test message did not arrive, as a code the client has words for. */
+function testFailure(error: unknown): "unreachable" | "token-rejected" | "bot-removed" | "rate-limited" | "send-failed" {
+  // A 4xx about the message or a missing right does not say the bot left the group.
+  const refused = isBotApiError(error) && error.kind === "rejected" && error.status !== 401 && error.status !== 404;
+  if (refused && !/chat not found|kicked|not a member/i.test(error.message)) return "send-failed";
+  return telegramFailure(error, "group") ?? "rate-limited";
 }
 
 function removeEndpointIfOurs(dir?: string): void {

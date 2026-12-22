@@ -3,7 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import QRCode from "qrcode";
 import { Dialog } from "../components/ui";
 import { openExternal } from "../platform/commands";
-import { telegramChannelAction, telegramChannelStatus, type TelegramChannelOperation, type TelegramChannelStatus, type TelegramChannelRequest } from "../platform/telegramChannel";
+import { telegramChannelAction, telegramChannelStatus, telegramConnection, type TelegramChannelOperation, type TelegramChannelStatus, type TelegramChannelRequest } from "../platform/telegramChannel";
+import { TelegramBotCard } from "./TelegramBotCard";
 
 const POLL_MS = 3000;
 
@@ -31,6 +32,24 @@ function failureMessage(code: string): string {
     default: return "The channel action could not be completed. Refresh the status and try again.";
   }
 }
+
+/** Why no test message arrived. An older service sends one code, `unavailable`, for every reason. */
+function testFailureMessage(code: string): string {
+  switch (code) {
+    case "not-running": return "Not sent. The bot is not running.";
+    case "unreachable": return "Not sent. Telegram does not answer.";
+    case "token-rejected": return "Not sent. Telegram no longer accepts this bot token.";
+    case "bot-removed": return "Not sent. The bot is not in the group.";
+    case "rate-limited": return "Not sent. Telegram asks to wait. Try again in a minute.";
+    case "send-failed": case "unavailable": return "Not sent. Telegram did not accept the message.";
+    case "conflict": return "Not sent. The connection changed. Try again.";
+    case "serve-down": return "Not sent. The local service is not running.";
+    default: return "The result is unknown. Look in the group before you try again.";
+  }
+}
+
+/** The service builds the link; only a link to a private group's General topic is opened. */
+const GROUP_LINK = /^https:\/\/t\.me\/c\/[1-9][0-9]*\/1$/;
 
 function withoutSpentCode(operation: TelegramChannelOperation): TelegramChannelOperation {
   const pairing = operation.pairing;
@@ -64,13 +83,16 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
   const [needsRefresh, setNeedsRefresh] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
   const [expired, setExpired] = useState(false);
+  const [changingToken, setChangingToken] = useState(false);
+  const [testResult, setTestResult] = useState<{ sent: boolean; text: string } | null>(null);
+  const [groupLinkFailed, setGroupLinkFailed] = useState(false);
   const tokenInput = useRef<HTMLInputElement>(null);
   const alive = useRef(false);
   const mutating = useRef(false);
   const refreshing = useRef(false);
   const refreshPending = useRef(false);
   const version = useRef(0);
-  const utilityRequests = useRef({ copy: 0, open: 0 });
+  const utilityRequests = useRef({ copy: 0, open: 0, group: 0 });
 
   const refresh = useCallback(async () => {
     refreshPending.current = true;
@@ -111,11 +133,14 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
 
   useEffect(() => { void refresh(); }, [refresh, refreshKey]);
 
+  const connection = channel ? telegramConnection(channel) : null;
+  // The service checks the bot in the background, so the answer comes with a later status.
+  const checking = connection?.health === "checking";
   useEffect(() => {
-    if (!operation && !channel?.pendingOperation) return;
+    if (!operation && !channel?.pendingOperation && !checking) return;
     const timer = window.setInterval(() => void refresh(), POLL_MS);
     return () => window.clearInterval(timer);
-  }, [channel?.pendingOperation, operation, refresh]);
+  }, [channel?.pendingOperation, checking, operation, refresh]);
 
   const pairing = operation?.pairing;
   useEffect(() => {
@@ -146,17 +171,21 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
     setBusy(true);
     setActionError("");
     setNotice("");
+    setTestResult(null);
+    setGroupLinkFailed(false);
     try {
       const result = await telegramChannelAction(request);
       if (!alive.current || requestVersion !== version.current) return;
-      if (!result.ok) { setOperation(null); setNeedsRefresh(true); setActionError(failureMessage(result.code)); }
-      else if (request.action === "test" && "delivered" in result.value && result.value.delivered) setNotice("Test message sent to the General topic.");
+      if (!result.ok && request.action === "test") { setNeedsRefresh(true); setTestResult({ sent: false, text: testFailureMessage(result.code) }); }
+      else if (!result.ok) { setOperation(null); setNeedsRefresh(true); setActionError(failureMessage(result.code)); }
+      else if (request.action === "test" && "delivered" in result.value && result.value.delivered) setTestResult({ sent: true, text: connection?.groupTitle ? `Test message sent to ${connection.groupTitle}, General topic.` : "Test message sent to the General topic of the group." });
       else if (request.action === "disconnect" && "deleted" in result.value) { setOperation(null); setNotice(result.value.remaining > 0 ? "Bot disconnected. Some topics could not be removed." : "Bot disconnected."); }
       else if ("operationId" in result.value && (result.value.state === "cancelled" || result.value.state === "connected")) { setOperation(null); }
-      else if ("operationId" in result.value) setOperation(withoutSpentCode(result.value));
+      else if ("operationId" in result.value) { setChangingToken(false); setOperation(withoutSpentCode(result.value)); }
       else { setNeedsRefresh(true); setActionError("The result is uncertain. Refresh the channel status before retrying."); }
     } catch {
-      if (alive.current && requestVersion === version.current) { setOperation(null); setNeedsRefresh(true); setActionError("The result is uncertain. Refresh the channel status before retrying."); }
+      if (alive.current && requestVersion === version.current && request.action === "test") { setNeedsRefresh(true); setTestResult({ sent: false, text: testFailureMessage("no-answer") }); }
+      else if (alive.current && requestVersion === version.current) { setOperation(null); setNeedsRefresh(true); setActionError("The result is uncertain. Refresh the channel status before retrying."); }
     } finally {
       mutating.current = false;
       if (alive.current && requestVersion === version.current) {
@@ -175,6 +204,24 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
   };
   const runOperation = (action: "operation-status" | "cancel" | "confirm-account" | "confirm") => {
     if (operation) void perform({ action, operationId: operation.operationId, expectedRevision: operation.revision });
+  };
+  const openGroup = async () => {
+    if (!channel) return;
+    const request = ++utilityRequests.current.group;
+    let opened = false;
+    try {
+      const result = await telegramChannelAction({ action: "group-link", expectedRevision: channel.revision ?? null });
+      if (result.ok && "link" in result.value && GROUP_LINK.test(result.value.link)) {
+        await openExternal(result.value.link);
+        opened = true;
+      }
+    } catch { /* Reported below. */ }
+    if (alive.current && utilityRequests.current.group === request) setGroupLinkFailed(!opened);
+  };
+  const cancelTokenChange = () => {
+    if (tokenInput.current) tokenInput.current.value = "";
+    setChangingToken(false);
+    setActionError("");
   };
   const copyCode = async (code: string) => {
     const request = ++utilityRequests.current.copy;
@@ -199,19 +246,29 @@ export function TelegramBotSettings({ refreshKey = 0 }: { refreshKey?: number })
   const configured = channel?.telegram.state === "connected" || channel?.telegram.state === "off";
   const revisionKnown = channel?.revision === null || (Number.isSafeInteger(channel?.revision) && (channel?.revision ?? 0) > 0);
 
-  return <div>
+  return <div className="telegram-bot-settings">
     <h3>Bot connection</h3>
+    {available && configured ? <TelegramBotCard state={channel.telegram.state} reason={channel.telegram.reason} connection={connection} onOpenGroup={connection?.groupLink && revisionKnown ? () => void openGroup() : undefined} /> : null}
+    {groupLinkFailed ? <p className="field-error" role="alert">Could not open the group. Open it in Telegram.</p> : null}
     {!available ? <p className="settings-row-help">Telegram pairing is unavailable until a compatible local service is running.</p> : null}
     {available && !revisionKnown ? <p className="field-error" role="alert">The channel revision is unavailable. Refresh before making changes.</p> : null}
     {available && !operation && channel.pendingOperation ? <p className="settings-row-help">Loading the pending pairing…</p> : null}
     {available && !operation && !channel.pendingOperation ? <>
-      <p className="settings-row-help">{channel.telegram.state === "connected" ? "To change the bot token, validate a new token from BotFather." : "Connect a bot from BotFather to a Telegram forum."}</p>
-      <form onSubmit={begin}>
-        <label className="field"><span className="field-label">Bot token</span><input ref={tokenInput} type="password" autoComplete="off" spellCheck={false} required disabled={busy || needsRefresh || !revisionKnown} /></label>
-        <div className="settings-actions"><Button variant="primary" type="submit" disabled={busy || needsRefresh || !revisionKnown}>{configured ? "Change bot token" : "Connect bot"}</Button></div>
-      </form>
-      {configured && revisionKnown ? <div className="settings-actions">
+      {configured && revisionKnown && !changingToken ? <div className="settings-actions telegram-bot-actions">
+        {testResult ? <span role={testResult.sent ? "status" : "alert"} className={testResult.sent ? "telegram-test-result" : "telegram-test-result field-error"}>{testResult.text}</span> : null}
         <Button disabled={busy || needsRefresh || channel.telegram.state !== "connected"} onClick={() => void perform({ action: "test", expectedRevision: channel.revision ?? null })}>Test connection</Button>
+        <Button disabled={busy || needsRefresh} onClick={() => { setTestResult(null); setActionError(""); setChangingToken(true); }}>Change bot token</Button>
+      </div> : null}
+      {!configured || changingToken ? <form onSubmit={begin}>
+        <p className="settings-row-help">{configured ? "Paste a new token from BotFather. The current bot stays connected until you confirm the change." : "Connect a bot from BotFather to a Telegram forum."}</p>
+        <label className="field"><span className="field-label">Bot token</span><input ref={tokenInput} type="password" autoComplete="off" spellCheck={false} required disabled={busy || needsRefresh || !revisionKnown} /></label>
+        <div className="settings-actions">
+          {configured ? <Button variant="ghost" type="button" disabled={busy} onClick={cancelTokenChange}>Cancel</Button> : null}
+          <Button variant="primary" type="submit" disabled={busy || needsRefresh || !revisionKnown}>{configured ? "Check new token" : "Connect bot"}</Button>
+        </div>
+      </form> : null}
+      {configured && revisionKnown && !changingToken ? <div className="telegram-bot-disconnect">
+        <p className="settings-row-help">Disconnecting stops Telegram for all chats on this machine.</p>
         <Button disabled={busy || needsRefresh} onClick={() => setConfirmDisconnect(true)}>Disconnect</Button>
       </div> : null}
     </> : null}

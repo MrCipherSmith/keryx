@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { expect, test } from "bun:test";
@@ -8,7 +8,9 @@ import { sessionDir } from "../session/paths";
 import { openSession } from "../session/store";
 import { writeSessionSyncState, writeSessionSyncStop } from "../session/sync/state";
 import { ACP_PROTOCOL_VERSION } from "./protocol";
+import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { harness } from "./server-harness.test-helpers";
+import { driveTurn, removeFixtureFiles, shellHarness, textRound, toolRound } from "./shell-profile.test-helpers";
 import { ACP_TELEGRAM_SESSION_METHOD } from "./telegram-session";
 
 async function open(h: ReturnType<typeof harness>): Promise<string> {
@@ -468,3 +470,43 @@ test("a session's first turn with a forward and a linked issue keeps the two tex
     expect(blocks[1]?.[2]).toStartWith(url);
   } finally { await h.end(); }
 });
+
+// Keryx Desktop tells its owner so on the bot card: the session's mode is for what is typed in Desktop.
+for (const mode of ["trust", "auto"] as const) {
+  test(`a Telegram message asks before a command in a Desktop session set to ${mode}`, async () => {
+    let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
+    const h = shellHarness({
+      storedMode: mode,
+      rounds: [
+        toolRound("typed", "shell_exec", { command: "touch from-desktop" }), textRound("done"),
+        toolRound("sent", "shell_exec", { command: "touch from-telegram" }), textRound("done"),
+      ],
+      serverOptions: { telegramBindingTestOnly: { create: (input) => {
+        onLine = input.onLine;
+        return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async () => true };
+      } } },
+    });
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+      await h.waitFor((frame) => frame.id === attach);
+      // The mode is in force: the same kind of command typed in Desktop runs without a question.
+      expect((await driveTurn(h, sessionId, "go")).asks).toHaveLength(0);
+      expect(existsSync(path.join(h.projectDir, "from-desktop"))).toBe(true);
+
+      const turn = onLine("go", { updateId: 1, threadId: 123, fromId: 42, receivedAt: Date.now() });
+      const finished = (frame: (typeof h.frames)[number]) => frame.params?.update?.sessionUpdate === "_keryx/telegram/turn" && (frame.params.update as { phase?: string }).phase === "finished";
+      const next = await h.waitFor((frame) => frame.method === "session/request_permission" || finished(frame));
+      expect(next.method).toBe("session/request_permission");
+      expect(existsSync(path.join(h.projectDir, "from-telegram"))).toBe(false);
+      h.respond(next.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.rejectOnce } } });
+      await turn;
+      await h.waitFor(finished);
+      expect(existsSync(path.join(h.projectDir, "from-telegram"))).toBe(false);
+    } finally {
+      await h.end();
+      removeFixtureFiles();
+    }
+  });
+}

@@ -10,8 +10,10 @@
 // from there, exactly as the hub does. Responses carry no secret: a state, a
 // pairing code, ids, a machine name and plain-language reasons.
 
-import { loadChannelRecord } from "./channel-record";
-import { ChannelControl, type ChannelControlOptions } from "./channel-control";
+import { type ChannelRecord, loadChannelRecord } from "./channel-record";
+import { BotProbe, type BotProbeOptions, botUsernameText, type ProbeApi } from "./bot-probe";
+import { sameBotReason } from "./bot-identity";
+import { type ChannelActionFailure, ChannelControl, type ChannelControlOptions } from "./channel-control";
 import { redactSensitiveText } from "../security/service";
 import { readConfigFile } from "../lib/config-dir";
 import type { OpenBotApiResult } from "./bootstrap";
@@ -20,13 +22,17 @@ import { fail, ok } from "./http-surface";
 import type { RemoteHub } from "./hub";
 import { type OpenPairingResult, Pairing, type PairingOptions } from "./pairing";
 import { remoteConfigPath } from "./paths";
-import type { ChannelsRendering, ChannelsRoute, TelegramChannelState } from "./protocol";
+import { POLLER_CONFLICT_REASON } from "./poller";
+import type { ChannelsRendering, ChannelsRoute, TelegramChannelState, TelegramConnection, TelegramConnectionHealth } from "./protocol";
 import { DEFAULT_RENDER_MODE } from "./rendering-mode";
+import { telegramGroupUrl } from "./topic-url";
 
 export interface ChannelsHost {
   dir?: string | undefined;
   machine: string;
   hub(): RemoteHub | undefined;
+  /** A start of the hub is queued or in flight: it is neither running nor failed yet. */
+  hubStarting?(): boolean;
   /** Why the hub is not running, when it is not and something is configured. */
   hubReason(): string | undefined;
   /** (Re)start the hub from the files on disk. */
@@ -38,6 +44,8 @@ export interface ChannelsHost {
   activateCandidate?: ChannelControlOptions["activate"];
   openCandidate?: ChannelControlOptions["openCandidate"];
   channelAction?: ChannelControlOptions["channelAction"];
+  /** A client for the background check of the bot, separate from the hub's. Without it nothing is checked. */
+  openProbe?: (token: string) => ProbeApi;
   updateConfig?: ChannelControlOptions["updateConfig"];
 }
 
@@ -45,6 +53,8 @@ export interface ChannelsOptions {
   host: ChannelsHost;
   now?: () => number;
   experimentalControl?: boolean;
+  /** Test seam: the clock and the time limit of the background check. */
+  probe?: BotProbeOptions;
   pairing?: Pick<PairingOptions, "ttlMs" | "code" | "timers" | "pollTimeoutSec" | "pollBackoffMs" | "pollSleep">;
 }
 
@@ -61,7 +71,11 @@ export class ChannelsController {
   private latestPair = 0;
   private chain: Promise<unknown> = Promise.resolve();
 
-  constructor(private readonly options: ChannelsOptions) {}
+  private readonly probe: BotProbe;
+
+  constructor(private readonly options: ChannelsOptions) {
+    this.probe = new BotProbe({ ...(options.now === undefined ? {} : { now: options.now }), ...options.probe });
+  }
 
   private get host(): ChannelsHost {
     return this.options.host;
@@ -74,7 +88,7 @@ export class ChannelsController {
     switch (route) {
       case "channels-control":
         if (this.options.experimentalControl !== true) return Promise.resolve(fail(503, "activation-unavailable", "Revisioned channel control is not available yet."));
-        this.control ??= new ChannelControl({ dir: this.host.dir, hasActiveHub: () => this.host.hub() !== undefined, ...(this.host.updateConfig === undefined ? {} : { updateConfig: this.host.updateConfig }), ...(this.host.channelAction === undefined ? {} : { channelAction: this.host.channelAction }), ...(this.host.openCandidate === undefined ? {} : { openCandidate: this.host.openCandidate }), ...(this.host.activateCandidate === undefined ? {} : { activate: this.host.activateCandidate }), ...(this.options.pairing === undefined ? {} : { pairing: this.options.pairing }) });
+        this.control ??= new ChannelControl({ dir: this.host.dir, onTested: (result) => this.tested(result), hasActiveHub: () => this.host.hub() !== undefined, ...(this.host.updateConfig === undefined ? {} : { updateConfig: this.host.updateConfig }), ...(this.host.channelAction === undefined ? {} : { channelAction: this.host.channelAction }), ...(this.host.openCandidate === undefined ? {} : { openCandidate: this.host.openCandidate }), ...(this.host.activateCandidate === undefined ? {} : { activate: this.host.activateCandidate }), ...(this.options.pairing === undefined ? {} : { pairing: this.options.pairing }) });
         return this.control.handle(_request);
       case "channels-status":
         return Promise.resolve(this.status());
@@ -144,6 +158,46 @@ export class ChannelsController {
     return config.ok ? { mode: config.value.rendering ?? DEFAULT_RENDER_MODE } : undefined;
   }
 
+  /** The connected bot. Reads memory and the record already loaded; Telegram is asked in the background only. */
+  private connection(record: Extract<ChannelRecord, { state: "connected" }>): TelegramConnection {
+    const { config, token, revision } = record;
+    const openProbe = this.host.openProbe;
+    // The part of a token before the colon is the bot's id.
+    const botId = record.bot?.id ?? Number(token.slice(0, token.indexOf(":")));
+    const seen = openProbe === undefined ? { health: "checking" as const } : this.probe.read({ botId, chatId: config.chatId, revision, open: () => openProbe(token) });
+    const botUsername = seen.botUsername ?? botUsernameText(record.bot?.username);
+    return {
+      health: this.health(seen.health),
+      ...(botUsername === undefined ? {} : { botUsername }),
+      ...(seen.groupTitle === undefined ? {} : { groupTitle: seen.groupTitle }),
+      groupLink: telegramGroupUrl(config.chatId) !== undefined,
+      allowedUsers: config.allowedUserIds.length,
+      permissionMode: config.permissionMode,
+    };
+  }
+
+  /** A test message that disagrees with the last check makes the next status check again. */
+  private tested(result: "sent" | ChannelActionFailure): void {
+    // A changed revision and a request to wait say nothing about the connection.
+    if (result === "conflict" || result === "rate-limited" || (result === "sent" && !this.probe.hasProblem())) return;
+    this.probe.recheck();
+  }
+
+  /** A bot nobody polls does not work, whatever its rights; a problem the check found says more than "not running". */
+  private health(checked: TelegramConnectionHealth): TelegramConnectionHealth {
+    const hub = this.host.hub();
+    if (hub === undefined) {
+      // The reason is still that of the last run, so it says nothing about the start in flight.
+      if (this.host.hubStarting?.() === true) return checked === "ok" ? "checking" : checked;
+      const reason = this.host.hubReason();
+      if (reason === POLLER_CONFLICT_REASON) return "conflict";
+      if (reason === sameBotReason("hub")) return "bot-in-use";
+      return checked === "ok" || checked === "checking" ? "not-running" : checked;
+    }
+    // Between a conflict and the stop that follows it the hub is still here.
+    return typeof hub.pollerStatus === "function" && hub.pollerStatus().state === "conflict" ? "conflict" : checked;
+  }
+
   private status(): Response {
     const { state, reason } = this.state();
     const rendering = this.rendering();
@@ -161,6 +215,7 @@ export class ChannelsController {
         ...(reason === undefined ? {} : { reason }),
         sessions: this.host.hub()?.list().length ?? 0,
         ...(rendering === undefined ? {} : { rendering }),
+        ...(record?.ok === true && record.value?.state === "connected" ? { connection: this.connection(record.value) } : {}),
       },
     });
   }

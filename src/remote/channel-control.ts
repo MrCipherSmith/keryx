@@ -8,15 +8,21 @@ import { consumeChannelToken } from "./channel-staging";
 import { fail, ok, readJsonBody } from "./http-surface";
 import { isRenderMode } from "./rendering-mode";
 import { Pairing, type PairingOptions } from "./pairing";
+import { telegramGroupUrl } from "./topic-url";
 import type { BotApi } from "./types";
 import type { ChannelsStatusResponse } from "./protocol";
+
+/** The codes after `unavailable` say why a test message was not sent. */
+export type ChannelActionFailure = "conflict" | "unavailable" | "not-running" | "unreachable" | "token-rejected" | "bot-removed" | "rate-limited" | "send-failed";
 
 export interface ChannelControlOptions {
   dir?: string | undefined;
   hasActiveHub: () => boolean;
   openCandidate?: (token: string) => BotApi;
   updateConfig?: (expectedRevision: number | null, patch: Record<string, unknown>) => Promise<{ ok: true; revision: number; config: RemoteConfig } | { ok: false; code: "conflict" | "unavailable" | "invalid"; reason: string }>;
-  channelAction?: (action: "test" | "disconnect", expectedRevision: number | null) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; code: "conflict" | "unavailable"; reason: string }>;
+  channelAction?: (action: "test" | "disconnect", expectedRevision: number | null) => Promise<{ ok: true; body: Record<string, unknown> } | { ok: false; code: ChannelActionFailure; reason: string }>;
+  /** What came of a test message: it can say more than the last check of the connection. */
+  onTested?: (result: "sent" | ChannelActionFailure) => void;
   activate?: (candidate: { token: string; api: BotApi; bot: ChannelBotIdentity; config: RemoteConfig; expectedRevision: number | null; stillOwned: () => boolean; stillActive: () => boolean }) => Promise<{ ok: true; revision: number } | { ok: false; reason: string }>;
   pairing?: Pick<PairingOptions, "ttlMs" | "code" | "timers" | "pollTimeoutSec" | "pollBackoffMs" | "pollSleep">;
 }
@@ -67,7 +73,17 @@ export class ChannelControl {
       if (this.pending !== undefined) return fail(409, "conflict", "A channel operation is active.");
       if (this.options.channelAction === undefined) return fail(503, "unavailable", "Channel action is unavailable.");
       const result = await this.options.channelAction(doc.action, revision);
+      if (doc.action === "test") this.options.onTested?.(result.ok ? "sent" : result.code);
       return result.ok ? ok(result.body) : fail(result.code === "conflict" ? 409 : 503, result.code, result.reason);
+    }
+    if (doc.action === "group-link") {
+      // Its own action, not a status field: the link holds the chat id, and the status response may be logged.
+      if (Object.keys(doc).some((key) => !["version", "action", "expectedRevision"].includes(key))) return fail(400, "invalid-request", "Unexpected channel action field.");
+      const record = loadChannelRecord(this.options.dir);
+      if (!record.ok) return fail(503, "unavailable", record.reason);
+      if ((record.value?.revision ?? null) !== revision) return fail(409, "conflict", "Channel revision changed; refresh and retry.");
+      const link = record.value?.state === "connected" ? telegramGroupUrl(record.value.config.chatId) : undefined;
+      return link === undefined ? fail(422, "no-link", "This group has no link.") : ok({ link });
     }
     if (doc.action === "begin") {
       if (Object.keys(doc).some((key) => !["version", "action", "expectedRevision", "stagingId"].includes(key)) || typeof doc.stagingId !== "string") return fail(400, "invalid-request", "A staging id is required.");

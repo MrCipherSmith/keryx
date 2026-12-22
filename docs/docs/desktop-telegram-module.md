@@ -8,9 +8,9 @@ This integration is opt-in and currently in preview. The Desktop application, it
 
 | Layer | Responsibilities | Entry points in the repository |
 | --- | --- | --- |
-| Desktop UI | Service status and lifecycle, bot pairing with explicit account and forum confirmation, session attachment and projected decisions | `apps/desktop/src/project/TelegramServeSettings.tsx`, `TelegramBotSettings.tsx`, `apps/desktop/src/session/TelegramSessionDialog.tsx`, `useAcpSession.ts` |
+| Desktop UI | Service status and lifecycle, bot pairing with explicit account and forum confirmation, session attachment and projected decisions | `apps/desktop/src/project/TelegramServeSettings.tsx`, `TelegramBotSettings.tsx`, `TelegramBotCard.tsx`, `apps/desktop/src/session/TelegramSessionDialog.tsx`, `useAcpSession.ts` |
 | Native Desktop | Inspect and bootstrap the local service using the selected CLI, supervise its own child, pass a proposed bot credential over stdin | `apps/desktop/src-tauri/src/telegram_serve.rs`, `telegram_channel.rs` |
-| Local listener | Verify local callers, manage the revisioned bot connection, own Telegram polling, authenticate dispatch, map topics to session owners and route outbound messages | `src/commands/serve.ts`, `src/lib/serve-server.ts`, `src/remote/service.ts`, `channel-control.ts`, `channel-staging.ts`, `channel-record.ts` |
+| Local listener | Verify local callers, manage the revisioned bot connection, own Telegram polling, authenticate dispatch, map topics to session owners and route outbound messages | `src/commands/serve.ts`, `src/lib/serve-server.ts`, `src/remote/service.ts`, `channel-control.ts`, `channel-staging.ts`, `channel-record.ts`, `bot-probe.ts` |
 | ACP sidecar | Hold the session lease, admit Telegram-origin turns, emit Desktop updates, dispatch policy decisions and persist the conversation | `src/acp/server.ts`, `telegram-session.ts`, `telegram-approval.ts`, `telegram-decision.ts`, `src/session/store.ts` |
 
 ```text
@@ -27,7 +27,8 @@ Desktop manages a listener it started. A compatible external listener can serve 
 | Boundary | Contract |
 | --- | --- |
 | Service bootstrap and inspection | The native bridge uses the selected Keryx CLI. Setup validates the loopback configuration, checks the bind port and issues a profile-local service credential when needed. A listener must prove its identity and advertise the Desktop channel capability before Desktop manages the connection. |
-| Bot management | The local channel status and control routes expose an allowlisted status and the `begin`, `status`, `confirm-account`, `confirm`, `cancel`, `test`, `disconnect`, `policy` and `rendering` actions. Desktop calls the operation-status action `operation-status` at its native boundary. Pairing operations use an operation ID and the expected connection revision. |
+| Bot management | The local channel status and control routes expose an allowlisted status and the `begin`, `status`, `confirm-account`, `confirm`, `cancel`, `test`, `group-link`, `disconnect`, `policy` and `rendering` actions. Desktop calls the operation-status action `operation-status` at its native boundary. Pairing operations use an operation ID and the expected connection revision. |
+| Connected bot | While a bot is connected the status has `telegram.connection`: `health`, `botUsername`, `groupTitle`, `groupLink`, `allowedUsers` (a count) and `permissionMode`. It never holds a token, a chat id or a user id. The link to the group holds the chat id, so it is returned only by the `group-link` action. The names are Telegram's, reduced to one line of plain text of bounded length. An older service sends no `connection`, and Desktop then says that the bot and the group are unknown. An older Desktop ignores the field. |
 | Credential staging | Desktop accepts the BotFather token through a password field and passes it to the local CLI via stdin. The CLI writes a short-lived, owner-only staging record for the listener. The control route receives the staging ID. The QR code and manual code contain a pairing nonce. |
 | Session control | The negotiated ACP extension `_keryx/telegram/session` supports `status`, `attach` and `detach` for a session owned by the current ACP connection. Its states include `detached`, `attaching`, `active`, `reconnecting` and `unavailable`. Desktop can request projection of an eligible project question with `_keryx/telegram/project-question`. |
 | Session transport | The local remote protocol registers and deregisters topic owners and transports inbound events, replies, status and decision results. During a channel handoff an owner can acknowledge revocation via `channel-revoke-ack`. |
@@ -41,6 +42,12 @@ The listener configuration and credentials are profile-wide, separate from each 
 3. Activation checks that Telegram accepts polling with the candidate, and the local record changes only against the expected revision. A concurrent Desktop or terminal operation can win the revision; the stale client must refresh before retrying.
 4. Successful same-bot rotation preserves existing bindings. A different bot retires old bindings and sessions must attach again. A failed cutover can restore the old connection if it still has a valid credential. If the old bindings were already revoked, recovery can require fresh attachments.
 5. **Test connection** sends a message to General. **Disconnect** removes the connection and reports failed topic deletions separately. **Stop** shuts down the managed listener while keeping its configuration and pairing.
+
+## Health of the connected bot
+
+`bot-probe.ts` asks Telegram who the bot is, what the group is and which rights the bot has there (`getMe`, `getChat`, `getChatMember`). It runs in the background when a status is read and the last answer is old: 60 seconds for a healthy one, 15 for a problem. The status never waits for it. An answer older than 150 seconds is reported as `checking`, not as healthy. Each call has its own time limit. When Telegram answers 429, the next check waits as long as Telegram asks, and the last answer goes on ageing. Nothing is stored, so a bot paired before this check existed is covered, and the closed schema of `channel.json` does not change.
+
+`health` is `ok`, `checking`, `unreachable`, `token-rejected`, `bot-removed`, `no-manage-topics`, `topics-off`, `conflict` (another poller holds the token), `bot-in-use` (the assistant on this machine uses the same bot) or `not-running`. While the hub is starting it is `checking`, not `not-running`. `telegram.state` keeps its earlier meaning: it says whether the hub is polling, so it can be `connected` while `health` names a problem. A failed `test` returns a code for the reason. A `test` that disagrees with the last check, sent or failed, makes the next status check again.
 
 ## Session execution and decision boundaries
 
@@ -59,6 +66,8 @@ The [Desktop Telegram specification and validation plan](https://github.com/MrCi
 | --- | --- |
 | Bootstrap and compatible listener detection | CLI coverage in `src/lib/desktop-serve-bootstrap.test.ts` and `src/remote/desktop-serve-status.test.ts` and owned-child cases in `apps/desktop/src-tauri/src/telegram_serve.rs` |
 | Pairing, secrets, concurrent changes and recovery | `src/remote/channel-activation.test.ts`, `channel-control.test.ts`, `channel-staging.test.ts`, `channels-revisioned-client.test.ts`, `poller-readiness.test.ts` |
+| Connected bot: names, health, privacy of the status and version mismatches | `src/remote/channel-connection.test.ts`, `apps/desktop/src/test/telegram-bot-card.fixture.tsx` |
+| A turn from Telegram asks in a Desktop session set to Trust or Auto | `src/acp/telegram-session.server.test.ts` |
 | Owning session, inbound messages and projected decisions | `src/acp/telegram-session.server.test.ts`, `telegram-approval.test.ts`, `telegram-decision.test.ts`, `src/remote/exact-owner.test.ts` |
 
 For a live acceptance run, use a dedicated test bot and private Topics-enabled group. Start the service from Desktop, confirm the account and forum, and verify the test message in General. Attach two open sessions and verify their topics route independently. Send a prompt, compare the Desktop transcript with the Telegram reply, and exercise `/status`, `/stop`, **Detach**, and a same-bot token rotation. Confirm that Desktop reports a listener started in a terminal as external and leaves it running when Desktop quits.
