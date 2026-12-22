@@ -132,7 +132,8 @@ describe("spend", () => {
     expect(build({ spend: { words: "$0.00 (no calls)", quiet: true } }).quiet).toBe(true);
     const unreadable = build({ spend: "unreadable" });
     expect(unreadable.text).toContain("spend: could not be read");
-    expect(unreadable.quiet).toBe(false);
+    // Its problem is what makes it news, once.
+    expect(unreadable.quiet).toBe(true);
   });
 });
 

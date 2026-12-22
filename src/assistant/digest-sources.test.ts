@@ -1,6 +1,7 @@
 // What the daily digest reads (AV-5.3): the real journals in a temp folder, and what it says when one cannot be read.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,11 +11,11 @@ import { appendTriggerRunRecord, triggerRunsPath, type TriggerRunRecord } from "
 import { addressBookPath, writeAddressBook, type AddressBookEntry } from "./address-book";
 import { submitRequest } from "./broker";
 import { collectDigest, readDigest, type DigestSourceOptions } from "./digest-sources";
-import { assistantRequestsJournalPath, assistantShellAuditJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
+import { assistantDrivenPath, assistantRequestsJournalPath, assistantShellAuditJournalPath, ensureAssistantDir, JOURNAL_DIRNAME } from "./paths";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
 import { fileShellAuditStore, ShellAuditJournal } from "./shell-audit";
-import { recordSpend } from "./spend-ledger";
+import { localDay, recordSpend, spendDirPath } from "./spend-ledger";
 import { makeDir, request } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
 
@@ -387,6 +388,47 @@ describe("spend and secrets", () => {
     // The process that sends the digest does not record now, and nothing was recorded for its window.
     expect((await collectDigest(options({ since: UNTIL, until: next }))).spend).toBeUndefined();
     expect((await collectDigest(options({ since: UNTIL, until: next, env: { KERYX_SPEND_LEDGER: "1" } }))).spend).toEqual({ words: "$0.00 (no calls)", quiet: true });
+  });
+
+  describe("a damaged ledger", () => {
+    const data = (): string => path.join(base, "data");
+    const call = (sessionId: string, usd: number, projectRoot = "/w"): void =>
+      recordSpend({ sessionId, projectRoot, surface: "acp", provider: "p", model: "m", usage: { cost: { amount: usd, currency: "USD" } } }, { env: { KERYX_SPEND_LEDGER: "1" }, dataDir: data(), now: () => new Date(IN) });
+    const day = (): string => path.join(spendDirPath(data()), `${localDay(new Date(IN))}.jsonl`);
+
+    test("a driven session's calls with the list of driven sessions unreadable are not $0, and make a digest", async () => {
+      book();
+      call("s1", 4);
+      ensureAssistantDir(dir);
+      mkdirSync(assistantDrivenPath(dir));
+      const digest = await readDigest(options());
+      expect(digest.text).toContain("spend: unknown, the ledger could not be read in full");
+      expect(digest.text).toContain("- assistant/driven: could not be read");
+      expect(digest.text).not.toContain("$0");
+      expect(digest.quiet).toBe(false);
+    });
+
+    test("a cut line is news once, and the spend line keeps saying the total is incomplete", async () => {
+      book();
+      call("s1", 4);
+      writeFileSync(day(), '{"v":1,"at":"20', { mode: 0o600 });
+      const first = await readDigest(options());
+      expect(first.quiet).toBe(false);
+      expect(first.text).toContain(`- spend/${path.basename(day(), ".jsonl")}: 1 line(s) could not be read`);
+      const second = await readDigest(options({ reported: new Set(first.problems) }));
+      expect(second.quiet).toBe(true);
+      expect(second.text).toContain("spend: unknown, the ledger could not be read in full");
+      expect(second.text).not.toContain("line(s)");
+    });
+
+    test.skipIf(process.platform === "win32")("no project's folder is read for the spend: one that never answers holds nothing up", async () => {
+      book();
+      const stuck = project("stuck");
+      mkdirSync(path.dirname(triggerRunsPath(stuck)), { recursive: true });
+      expect(spawnSync("mkfifo", [triggerRunsPath(stuck)]).status).toBe(0);
+      call("s1", 4, stuck);
+      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" } }))).text).toContain("spend: $0.00 (no calls)");
+    });
   });
 
   test("the project's folder and the home folder are shortened in what a run wrote", async () => {
