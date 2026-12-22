@@ -7,6 +7,7 @@ import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStep
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
+import { forwardedTurn } from "../assistant/forwarded-message";
 import { shellReadOnly } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
@@ -2805,6 +2806,14 @@ export async function runAgentTurn(
   userLine: string,
   options: RunAgentTurnOptions = {},
 ): Promise<RunAgentTurnResult> {
+  // A message forwarded in Telegram is outside text on whatever path its line got here. A host that already split it
+  // (the ACP server) says so with `untrustedPrompt`. An agent message that quotes the tag stays whole: none of it is the
+  // operator's text, and its turn is latched by its origin.
+  if (options.untrustedPrompt !== true && options.origin !== "agent-message") {
+    const forwarded = forwardedTurn(userLine);
+    userLine = forwarded.line;
+    options = { ...options, ...forwarded.options };
+  }
   if (options.externalContext) {
     options = { ...options, untrustedPrompt: true, operatorText: options.operatorText ?? userLine };
     userLine = `${userLine}\n\n${options.externalContext}`;
@@ -3767,7 +3776,8 @@ async function runAgentTurnCore(
     // on any failure, skip slate lifecycle bookkeeping for this turn and let
     // the real request proceed.
     try {
-      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(userLine)) {
+      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(options.untrustedPrompt === true ? options.operatorText ?? "" : userLine)) {
+        // Only in the operator's own words: outside text in the prompt (a forwarded message, a page) closes nothing.
         // SLATE-18 "explicit" trigger: a human declared the task done in
         // plain language ("wrap up", "task complete", …) — dispatch BEFORE
         // the close archives the slate, so there is still a live Slate to
