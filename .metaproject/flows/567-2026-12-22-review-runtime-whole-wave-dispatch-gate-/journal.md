@@ -56,3 +56,13 @@
 
 ## T9 (2026-12-22) DONE_WITH_CONCERNS
 - CHANGELOG [Unreleased] (1 Added, 3 Fixed), review-with-a-record guide, cli-reference, desktop-app docs. Orchestrator added [--run] to the review --help usage line and the guide quote.
+- 2026-12-22T11:06:38.502Z - task-done: T9: CHANGELOG and guide updates
+- 2026-12-22T11:45:40.200Z - task-added: T12: Fix CI failures on PR 1733 head 82c9ea0
+- 2026-12-22T11:45:40.505Z - task-attempt: T12: started (attempt 1) — 567-T12
+
+## T12 (2026-12-22) CI failures on 82c9ea0
+- 16 scenario tests: stale recording fingerprints (review_dispatch added to the tool list). Refreshed with KERYX_SCENARIO_FINGERPRINT=write, one local run approved by the owner; only the 10 .meta.json files changed, each gained review_dispatch only. That run exits 1 by design (first replay per scenario is checked against the old fingerprint). Not an approvals regression, as first reported.
+- 1 test: review_dispatch had no ACP kind; mapped to think, like spawn_subagent.
+- 2 tests: core dispatch-wave.ts imported the harness scheduler; the runner is now injected (src/harness/parallel/bounded-run.ts). Allowlist unchanged.
+- typecheck-and-tests and AC8 full suite only aggregate the shards. opentui native (darwin-arm64) never got a hosted runner; same on main.
+- 2026-12-22T11:53:07.941Z - task-done: T12: Fix CI failures on PR 1733 head 82c9ea0

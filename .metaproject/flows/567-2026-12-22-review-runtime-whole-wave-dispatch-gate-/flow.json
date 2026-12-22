@@ -11,7 +11,7 @@
   "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
   "status": "in-progress",
   "createdAt": "2026-12-22T10:40:46.652Z",
-  "updatedAt": "2026-12-22T11:04:32.283Z",
+  "updatedAt": "2026-12-22T11:53:07.941Z",
   "source": {
     "type": "description",
     "ref": null
@@ -177,7 +177,7 @@
       "id": "T9",
       "title": "CHANGELOG and guide updates",
       "kind": "docs",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -191,7 +191,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T10",
@@ -216,6 +217,27 @@
       "attempts": {
         "count": 0,
         "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T12",
+      "title": "Fix CI failures on PR 1733 head 82c9ea0",
+      "kind": "implement",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:45:40.505Z",
+            "outcome": "started",
+            "detail": "567-T12"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -336,6 +358,26 @@
       "at": "2026-12-22T11:04:32.283Z",
       "event": "task-attempt",
       "detail": "T9: started (attempt 1) — 567-T9"
+    },
+    {
+      "at": "2026-12-22T11:06:38.502Z",
+      "event": "task-done",
+      "detail": "T9: CHANGELOG and guide updates"
+    },
+    {
+      "at": "2026-12-22T11:45:40.200Z",
+      "event": "task-added",
+      "detail": "T12: Fix CI failures on PR 1733 head 82c9ea0"
+    },
+    {
+      "at": "2026-12-22T11:45:40.505Z",
+      "event": "task-attempt",
+      "detail": "T12: started (attempt 1) — 567-T12"
+    },
+    {
+      "at": "2026-12-22T11:53:07.941Z",
+      "event": "task-done",
+      "detail": "T12: Fix CI failures on PR 1733 head 82c9ea0"
     }
   ],
   "acKinds": {
