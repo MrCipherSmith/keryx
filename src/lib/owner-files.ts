@@ -1,6 +1,6 @@
 // Which calls reach the files that hold the owner's own decisions (ADR-0006): their memory (`~/.keryx/memory`, where the
 // assistant's preferences are kept) and the assistant's config folder (`<config dir>/assistant`: rights.json,
-// preferences.json, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
+// preferences.json, errands, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
 //
 // A command is judged by the names in its text and by where each word lands on disk: a relative path
 // (`../memory/decisions/x.md` from the assistant's workspace, which sits right beside the memory), a path after `cd`, a
@@ -17,7 +17,7 @@ import { keryxConfigDir } from "./config-dir";
 import { resolveKeryxHomeDir, userStorePaths } from "./keryx-home";
 
 /** The folders and files by name, wherever the config dir is. */
-const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/config.json"];
+const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/errands", "keryx/assistant/config.json"];
 
 export interface OwnerFilesDeps {
   readonly env?: NodeJS.ProcessEnv;

@@ -41,6 +41,7 @@ describe("a shell command", () => {
       "cp /tmp/p.json ../../../data/keryx/assistant/preferences.json",
       "cd ../../../data && cp /tmp/p.json keryx/assistant/preferences.json",
       "cp /tmp/rights.json ../../../data/keryx/assistant",
+      "cp /tmp/e.json ../../../data/keryx/assistant/errands/e-20261222-abcd.json",
       "sh -c 'rm ../memory/decisions/x.md'",
     ]) {
       expect({ command, asks: commandTouchesOwnerFiles(command, workspace, deps) }).toEqual({ command, asks: true });
@@ -61,7 +62,7 @@ describe("a shell command", () => {
 });
 
 test("the names ask from any folder, whatever the config dir is", () => {
-  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
+  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json", "rm keryx/assistant/errands/e-20261222-abcd.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
 });
 
 describe("as the gate asks it: plain reads and mentions are taken out first", () => {

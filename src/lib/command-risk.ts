@@ -622,13 +622,6 @@ const CREDENTIAL_MARKERS: readonly string[] = [
   "trigger/schedules.json",
   "systemd/user",
   "library/launchagents",
-  // ADR-0006: the owner's memory holds their preferences, the assistant's config folder their rights and what they
-  // confirmed. owner-files.ts sees the relative spellings.
-  ".keryx/memory",
-  "keryx/assistant/rights.json",
-  "keryx/assistant/preferences.json",
-  "keryx/assistant/errands",
-  "keryx/assistant/config.json",
 ];
 
 /**
