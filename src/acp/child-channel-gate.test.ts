@@ -10,7 +10,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { resolveApprovalDecision, type PermissionMode } from "../commands/permission-mode";
 import { isDestructiveCommand } from "../lib/command-risk";
@@ -70,6 +70,25 @@ function context(worktree: string, mode: PermissionMode, over: Partial<ChildGate
 // ---------------------------------------------------------------------------
 // The decision
 // ---------------------------------------------------------------------------
+
+describe("the owner's memory and the assistant's rights (ADR-0006)", () => {
+  test("a command that names them is flagged, one that leaves the worktree is refused outright, and a mention is neither", async () => {
+    const worktree = await scratch();
+    const up = path.relative(worktree, path.join(homedir(), ".keryx", "memory", "decisions", "x.md"));
+    for (const command of ["rm ~/.keryx/memory/decisions/x.md", `rm ${up}`]) expect(classifyChildRequest(exec(command), worktree).floor).toContain("outside the child's worktree");
+    expect(classifyChildRequest(exec("cp a keryx/assistant/rights.json"), worktree).credentials).toBe(true);
+    for (const command of ["rg '.keryx/memory' src", "rm notes.txt"]) {
+      const { floor, credentials } = classifyChildRequest(exec(command), worktree);
+      expect({ command, floor, credentials }).toEqual({ command, floor: undefined, credentials: false });
+    }
+  });
+
+  test("an edit that lands there is flagged, whatever the folder it is made from", () => {
+    const edit = (file: string): ChildPermissionRequest => ({ tool: "Edit", kind: "edit", paths: [file], input: {} });
+    expect(classifyChildRequest(edit(".keryx/memory/decisions/x.md"), homedir()).credentials).toBe(true);
+    expect(classifyChildRequest(edit("notes.txt"), homedir()).credentials).toBe(false);
+  });
+});
 
 describe("the gate's floors and its decision (§2.4)", () => {
   test("AC18 a child's publish command is denied in every mode, without a prompt", async () => {

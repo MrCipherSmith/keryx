@@ -11,7 +11,7 @@ export interface TelegramOrigin {
 
 const TOPIC = /^\[Telegram, project topic "(.+?)" — [^\]]*\]\s*/;
 const VOICE = /^\[Voice note from Telegram, transcribed\.[^\]]*\]\s*/;
-// `FORWARDED_TAG` in src/assistant/forwarded-message.ts.
+// `FORWARDED_TAG` in src/assistant/forwarded-tag.ts.
 const FORWARDED = /^\[Forwarded in Telegram: [^\]]*\]\s*/;
 
 /** `undefined` when the text carries no prefix, so it renders as typed. The model keeps the full text; only the display strips it. */

@@ -53,7 +53,7 @@ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/b
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
 import type { SessionRecordedModel } from "../session/store";
-import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError, sessionLeaseState } from "../session/lease";
+import { describeLeaseHolder, describeLeaseLoss, resolveSessionLeaseTiming, SessionLeasedError, sessionLeaseState } from "../session/lease";
 import {
   readSessionFlags,
   setSessionFlagsAsync,
@@ -77,7 +77,7 @@ import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } 
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
 import { errandsEnabled } from "../assistant/errands";
 import { spendLedgerOn } from "../assistant/spend-ledger";
-import { type ChatErrands, createErrandLinks } from "./assistant-errands";
+import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
 import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
@@ -811,7 +811,6 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ask: (params, onId) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, params, onId),
         withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
         sendUpdate,
-        isOpen: (sessionId) => registry.get(sessionId) !== undefined,
         refused: (sessionId, message) => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META }),
         logError: (message) => options.logError(`acp: ${message}`),
       })
@@ -1199,6 +1198,56 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  /** The chats open here that may drive errands, and the ones elsewhere that looked gone at the last look. */
+  const errandChats = new Set<string>();
+  let agedChats: ReadonlySet<string> = new Set();
+  let errandTakeOver: ReturnType<typeof setInterval> | undefined;
+  const leaseStaleMs = resolveSessionLeaseTiming().staleMs;
+  /**
+   * Whether another chat still drives what it linked: two chats must not both answer one session. `aged`: its process
+   * may live, but its lease was not renewed in time, or carries a time still to come, which no renewal gave it.
+   */
+  const chatHold = (root: string, chat: string): "held" | "aged" | "gone" => {
+    if (registry.get(chat) !== undefined) return "held";
+    const { state, holder } = sessionLeaseState(root, chat, options.dataDir);
+    if (state === "free") return "gone";
+    if (state === "stale" || (state === "live" && holder !== undefined && Date.parse(holder.heartbeatAt) - Date.now() > leaseStaleMs)) return "aged";
+    return "held";
+  };
+  const driveErrandSessions = (sessionId: string, sessions: readonly RestoredErrandSession[]): void => {
+    const repliesFollow = clientReturnsProjectReplies(registry.get(sessionId)?.clientCapabilities);
+    for (const { projectSessionId, project, linkedAt, sends } of sessions) {
+      const wait = { sessionId, project };
+      drivenSessions.restore(projectSessionId, wait, linkedAt, sends);
+      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, wait);
+    }
+    if (sessions.length > 0) watchDriven();
+  };
+  /**
+   * A chat that was killed keeps its lease until it ages out, and one may go while this one is open: looked for again
+   * at every lease age. A live process that slept looks aged until its next renewal, so `aged` must hold for two looks.
+   */
+  const takeOverErrands = (): void => {
+    for (const chat of errandChats) if (!registry.canPersist(chat)) errandChats.delete(chat);
+    if (errandLinks === undefined || stopping || errandChats.size === 0) {
+      clearInterval(errandTakeOver);
+      errandTakeOver = undefined;
+      return;
+    }
+    const before = agedChats;
+    const aged = new Set<string>();
+    for (const sessionId of [...errandChats].reverse()) {
+      const root = registry.get(sessionId)?.resolvedRoot;
+      if (root === undefined) continue;
+      const held = (chat: string): boolean => {
+        const hold = chatHold(root, chat);
+        if (hold === "aged") aged.add(chat);
+        return hold === "held" || (hold === "aged" && !before.has(chat));
+      };
+      driveErrandSessions(sessionId, errandLinks.takeOver(sessionId, held));
+    }
+    agedChats = aged;
+  };
   /**
    * The chat's session opened: the sessions its open errands drove before a restart are driven again, so what they ask
    * still reaches it, and a reply to a text sent before the restart is taken when the client still brings it.
@@ -1206,16 +1255,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const restoreErrands = (sessionId: string): void => {
     const state = registry.get(sessionId);
     if (errandLinks === undefined || state === undefined) return;
-    const repliesFollow = clientReturnsProjectReplies(state.clientCapabilities);
-    // Held here, or by another process that is alive: two chats must not both answer one session.
-    const held = (chat: string): boolean => registry.get(chat) !== undefined || ["mine", "live"].includes(sessionLeaseState(state.resolvedRoot, chat, options.dataDir).state);
-    const restored = errandLinks.restore(sessionId, held);
-    for (const { projectSessionId, project, linkedAt, sends } of restored) {
-      const wait = { sessionId, project };
-      drivenSessions.restore(projectSessionId, wait, linkedAt, sends);
-      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, wait);
-    }
-    if (restored.length > 0) watchDriven();
+    driveErrandSessions(sessionId, errandLinks.restore(sessionId));
+    driveErrandSessions(sessionId, errandLinks.takeOver(sessionId, (chat) => chatHold(state.resolvedRoot, chat) === "held"));
+    errandChats.delete(sessionId);
+    errandChats.add(sessionId);
+    errandTakeOver ??= setInterval(takeOverErrands, leaseStaleMs);
+    errandTakeOver.unref?.();
   };
 
   /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */

@@ -30,6 +30,7 @@ import {
   type ErrandDeps,
   type ErrandOutcome,
   type ErrandSend,
+  type ErrandSessionLink,
   errandSpend,
   finishErrand,
   isEnded,
@@ -311,15 +312,20 @@ export interface ErrandLinks {
   ofRequest(projectSessionId: string, task: string | undefined): ErrandRef | undefined;
   /** Chat turn `turnId` was started by a session of errand `errandId`. */
   turn(errandId: string, turnId: string): void;
-  /**
-   * The sessions of every open errand that chat session `chatSession` drives from now on: its own from before a restart,
-   * and those of a chat session `held` says nobody holds (the chat was reopened under a new id).
-   */
-  restore(chatSession: string, held: (chatSession: string) => boolean): RestoredErrandSession[];
+  /** The sessions of every open errand that chat session `chatSession` drove before a restart. */
+  restore(chatSession: string): RestoredErrandSession[];
+  /** Those of a chat session `held` says nobody holds (it is gone, or was reopened under a new id): `chatSession` drives them from now on. */
+  takeOver(chatSession: string, held: (chatSession: string) => boolean): RestoredErrandSession[];
 }
 
 export function createErrandLinks(store: ErrandDeps, logError: (message: string) => void): ErrandLinks {
-  const open = (): readonly Errand[] => readErrands(store.dir).errands.filter((errand) => !isEnded(errand));
+  /** Errands seen ended, which none leaves: their files are not read at every look for sessions to take over. */
+  const over = new Set<string>();
+  const open = (): readonly Errand[] =>
+    readErrands(store.dir, over).errands.filter((errand) => {
+      if (isEnded(errand)) over.add(errand.id);
+      return !isEnded(errand);
+    });
   /** A record that cannot be read or written never stops a send or a turn; it is said. */
   const quietly = <T,>(what: string, run: () => T, otherwise: T): T => {
     try {
@@ -341,6 +347,7 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
     const active = open().filter((errand) => errand.state === "active" && linkTo(errand, session) !== undefined);
     return active.find((errand) => errand.id === send.turnErrand) ?? active.sort((a, b) => lastSent(b, session) - lastSent(a, session))[0];
   };
+  const restored = (link: ErrandSessionLink): RestoredErrandSession => ({ projectSessionId: link.sessionId, project: path.resolve(link.project), linkedAt: Date.parse(link.linkedAt), sends: link.sends });
   const refOf = (errand: Errand | undefined): ErrandRef | undefined => (errand?.state === "active" ? { id: errand.id, name: errand.name } : undefined);
 
   return {
@@ -378,15 +385,18 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
         return refOf(first?.errand);
       }, undefined),
     turn: (errandId, turnId) => quietly("turn", () => void said(`${errandId}: a turn was not linked`, linkErrandTurn(errandId, turnId, store)), undefined),
-    restore: (chatSession, held) =>
-      quietly("restore", () => {
-        const restored: RestoredErrandSession[] = [];
-        for (const errand of open()) {
-          const mine = errand.links.sessions.filter((link) => link.chatSession === chatSession || !held(link.chatSession));
-          if (mine.some((link) => link.chatSession !== chatSession)) said(`${errand.id}: its sessions were not handed to this chat`, adoptErrandSessions(errand.id, mine.map((link) => link.sessionId), chatSession, store));
-          for (const link of mine) restored.push({ projectSessionId: link.sessionId, project: path.resolve(link.project), linkedAt: Date.parse(link.linkedAt), sends: link.sends });
-        }
-        return restored;
+    restore: (chatSession) => quietly("restore", () => open().flatMap((errand) => errand.links.sessions.filter((link) => link.chatSession === chatSession).map(restored)), []),
+    takeOver: (chatSession, held) =>
+      quietly("take-over", () => {
+        const free = (link: ErrandSessionLink): boolean => link.chatSession !== chatSession && !held(link.chatSession);
+        return open().flatMap((errand) => {
+          const wanted = errand.links.sessions.filter(free).map((link) => link.sessionId);
+          if (wanted.length === 0) return [];
+          const adopted = adoptErrandSessions(errand.id, held, chatSession, store);
+          said(`${errand.id}: its sessions were not handed to this chat`, adopted);
+          // Another chat may have been faster: only what is this chat's now is driven here.
+          return adopted.ok ? adopted.value.links.sessions.filter((link) => link.chatSession === chatSession && wanted.includes(link.sessionId)).map(restored) : [];
+        });
       }, []),
   };
 }

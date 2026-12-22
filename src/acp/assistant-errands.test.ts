@@ -5,8 +5,8 @@
 // sessions; one end gives one Telegram message; the flag off changes nothing.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import path from "node:path";
 import { askViaAssistant } from "../assistant/answer-provider";
 import { listPending } from "../assistant/broker";
@@ -25,10 +25,11 @@ import type { InteractiveTool, InteractiveToolContext } from "../harness/tool/bu
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
 import { registerProject } from "../lib/project-registry";
+import { sessionLeasePath } from "../session/lease";
 import { createErrandLinks, errandTools } from "./assistant-errands";
 import { createAssistantSeam } from "./assistant-leg";
 import { ERRAND_CARD_HOLD_MS } from "./assistant-done-cards";
-import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "./assistant-project-replies";
+import { ASSISTANT_PROJECT_REPLIES_CAPABILITY, PROJECT_REPLY_QUEUE_MAX } from "./assistant-project-replies";
 import { type AcpAssistantToolsInput, ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY, assistantTools } from "./assistant-tools";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -305,9 +306,29 @@ describe("whose errand a session works for", () => {
   test("a chat session a live connection holds keeps its sessions; a gone one hands them over", () => {
     const { links, a, sent } = shared();
     sent(a.id, "r1");
-    expect(links.restore("chat-2", () => true)).toEqual([]);
-    expect(links.restore("chat-2", () => false)).toMatchObject([{ projectSessionId: "alpha-s1", project: alpha }]);
+    expect(links.restore("chat-2")).toEqual([]);
+    expect(links.takeOver("chat-2", () => true)).toEqual([]);
+    expect(links.takeOver("chat-2", () => false)).toMatchObject([{ projectSessionId: "alpha-s1", project: alpha }]);
     expect(get(a.id).links.sessions[0]?.chatSession).toBe("chat-2");
+    expect(links.takeOver("chat-2", () => false)).toEqual([]);
+    expect(links.restore("chat-2")).toHaveLength(1);
+  });
+
+  test("of two chats that saw the old one gone, one gets its sessions", () => {
+    const { links, a, sent } = shared();
+    sent(a.id, "r1");
+    // The other chat is faster: it takes them between this one's look and its write.
+    let raced = false;
+    const held = (chat: string): boolean => {
+      if (chat === "chat-3") return true;
+      if (!raced) {
+        raced = true;
+        expect(createErrandLinks(store(), () => undefined).takeOver("chat-3", () => false)).toHaveLength(1);
+      }
+      return false;
+    };
+    expect(links.takeOver("chat-2", held)).toEqual([]);
+    expect(get(a.id).links.sessions[0]?.chatSession).toBe("chat-3");
   });
 });
 
@@ -319,7 +340,7 @@ const SEND = KERYX_ACP_EXTENSION_METHODS.assistantSendToProject;
 const REPLY = KERYX_ACP_EXTENSION_METHODS.assistantProjectReply;
 const NO_FEED: SessionFeedDeps = { remote: () => [], leases: () => [], presence: () => [] };
 
-function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }): { h: ShellHarness; requests: NormalizedRequest[] } {
+function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_ASSISTANT_ERRANDS: "1" }, followUpGraceMs = 0, trash?: { home: string; platform: "darwin" }): { h: ShellHarness; requests: NormalizedRequest[] } {
   const configDir = path.join(base, "config");
   mkdirSync(configDir, { recursive: true });
   registerProject(alpha, { dir: configDir, displayName: "alpha" });
@@ -327,13 +348,14 @@ function wire(rounds: readonly Round[], env: Record<string, string> = { KERYX_AS
   const h = shellHarness({
     clientCapabilities: { _meta: { keryx: { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } } },
     serverOptions: {
+      ...(trash === undefined ? {} : { trash }),
       profile: "assistant",
       provider,
       assistantWorkspace: path.join(base, "assistant"),
       shellConfigDir: configDir,
       dataDir: path.join(base, "data"),
       assistantSessionFeed: NO_FEED,
-      assistant: { dir, env: { KERYX_HOME: path.join(base, "home"), ...env }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 },
+      assistant: { dir, env: { KERYX_HOME: path.join(base, "home"), ...env }, relayAvailable: () => true, pollMs: 10, followUpGraceMs },
     },
   });
   return { h, requests };
@@ -553,6 +575,146 @@ describe("wire", () => {
       await until(() => holder() === chat, "the hand-over");
     } finally {
       await third.h.end();
+    }
+  }, TIMEOUT_MS);
+
+  describe("a chat elsewhere that was killed", () => {
+    const STALE_MS = 500;
+    const DEAD_PID = 2_000_000_000;
+    const before = process.env.KERYX_SESSION_LEASE_STALE_MS;
+    beforeEach(() => void (process.env.KERYX_SESSION_LEASE_STALE_MS = String(STALE_MS)));
+    afterEach(() => {
+      if (before === undefined) delete process.env.KERYX_SESSION_LEASE_STALE_MS;
+      else process.env.KERYX_SESSION_LEASE_STALE_MS = before;
+    });
+    const holder = (id: string) => get(id).links.sessions[0]?.chatSession;
+
+    /** An errand whose session another process's chat drives, that chat's lease as `write` leaves it, and a chat opened beside it. */
+    async function beside(run: (input: { id: string; other: string; write: (heartbeatAt: number, pid: number) => void; open: () => Promise<{ h: ShellHarness; chat: string }> }) => Promise<void>): Promise<void> {
+      const { id } = newErrand();
+      const first = wire([toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: id }), textRound("Sent.")]);
+      await first.h.initialize();
+      const other = (await first.h.newSession()).sessionId;
+      await setMode(first.h, other, "trust");
+      await drive(first.h, other, "have alpha write them");
+      await first.h.end();
+      expect(holder(id)).toBe(other);
+      const lease = sessionLeasePath(path.join(base, "assistant"), other, path.join(base, "data"));
+      expect(existsSync(path.dirname(lease))).toBe(true);
+      const write = (heartbeatAt: number, pid: number): void => {
+        mkdirSync(lease, { recursive: true });
+        writeFileSync(path.join(lease, "owner.json"), JSON.stringify({ token: "t", instanceId: "another-process", pid, host: hostname(), heartbeatAt: new Date(heartbeatAt).toISOString() }));
+      };
+      const ends: ShellHarness[] = [];
+      try {
+        await run({
+          id,
+          other,
+          write,
+          open: async () => {
+            const { h } = wire([textRound("Alpha is done.")]);
+            ends.push(h);
+            await h.initialize();
+            return { h, chat: (await h.newSession()).sessionId };
+          },
+        });
+      } finally {
+        for (const h of ends) await h.end();
+      }
+    }
+
+    test("keeps its sessions until its lease ages out; then the chat opened meanwhile takes them, and their reply", () =>
+      beside(async ({ id, other, write, open }) => {
+        const requestId = get(id).links.sessions[0]?.sends[0]?.requestId;
+        // Alive while the other chat opens, killed right after.
+        write(Date.now(), DEAD_PID);
+        const beats = setInterval(() => write(Date.now(), DEAD_PID), 20);
+        const { h, chat } = await open().finally(() => clearInterval(beats));
+        expect(holder(id)).toBe(other);
+        await until(() => holder(id) === chat, "the take-over");
+        h.notify(REPLY, { requestId, status: "answered", projectSessionId: "alpha-s1", text: "ok" });
+        await until(() => followUpsEnded(h) === 1, "the follow-up turn");
+      }), TIMEOUT_MS);
+
+    test("does not keep them until a date its lease carries from the future", () =>
+      beside(async ({ id, write, open }) => {
+        write(Date.now() + 86_400_000, DEAD_PID);
+        const { chat } = await open();
+        expect(holder(id)).toBe(chat);
+      }), TIMEOUT_MS);
+
+    test("but lives after all: one that renews late, as after a sleep, keeps them", () =>
+      beside(async ({ id, other, write, open }) => {
+        write(Date.now(), process.pid);
+        await open();
+        for (let rounds = 0; rounds < 4; rounds += 1) {
+          // Aged for half the time between two looks, so one of them sees it in some round and never two in a row.
+          await Bun.sleep(STALE_MS * 1.5);
+          write(Date.now(), process.pid);
+          await Bun.sleep(STALE_MS * 0.8);
+          write(Date.now(), process.pid);
+        }
+        expect(holder(id)).toBe(other);
+      }), TIMEOUT_MS);
+  });
+
+  test("in the turn about one errand's reply, a send that names no errand counts for that errand", async () => {
+    const a = newErrand();
+    const b = newErrand({ name: "Other", goal: "Something else" });
+    const send = (call: string, text: string, errand?: string): Round => toolRound(call, "project_session_send", { project: "alpha", text, ...(errand === undefined ? {} : { errand }) });
+    const { h } = wire([send("c1", "write the notes", a.id), send("c2", "translate the notes", b.id), textRound("Sent."), send("c3", "now check the spelling"), textRound("Sent.")]);
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      await drive(h, sessionId, "have alpha do both");
+      const start = h.frames.length;
+      h.notify(REPLY, { requestId: sends(h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "written" });
+      // The turn has read a session's words, so its send asks.
+      const card = await h.waitFor((f) => h.frames.indexOf(f) >= start && f.method === ACP_CLIENT_METHODS.sessionRequestPermission);
+      h.respond(card.id, { result: { outcome: { outcome: "selected", optionId: ACP_PERMISSION_OPTION_IDS.allowOnce } } });
+      const third = await h.waitFor((f) => f.method === SEND && f.id !== sends(h)[0]?.id && f.id !== sends(h)[1]?.id);
+      h.respond(third.id, { result: { opened: true, sessionId: "alpha-s1", title: "notes" } });
+      await until(() => followUpsEnded(h) === 1, "the follow-up turn");
+      const outstanding = (id: string) => get(id).links.sessions[0]?.sends.map((sent) => sent.requestId);
+      expect(outstanding(a.id)).toEqual([String(third.id)]);
+      expect(outstanding(b.id)).toEqual([String(sends(h)[1]?.id)]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("the card of an end whose follow-up never gets a turn is let go: too many waiting, or the chat was deleted", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
+    const { id } = newErrand();
+    const count = PROJECT_REPLY_QUEUE_MAX + 1;
+    const GRACE_MS = 1_500;
+    const trash = path.join(base, "trash");
+    mkdirSync(trash);
+    const { h } = wire(
+      [...Array.from({ length: count }, (_, n) => toolRound(`c${n}`, "project_session_send", { project: "alpha", text: `write chapter ${n}`, errand: id })), textRound("Sent.")],
+      { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_DONE_CARD: "1" },
+      GRACE_MS,
+      { home: trash, platform: "darwin" },
+    );
+    const holds = () => new Map(listDoneCards(dir).map((card) => [card.summary, doneCardHold(dir, card.id)]));
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      await drive(h, sessionId, "have alpha write them");
+      expect(sends(h)).toHaveLength(count);
+      // Within the grace after the turn: every end waits.
+      sends(h).forEach((sent, n) => h.notify(REPLY, { requestId: sent.id, status: "answered", projectSessionId: "alpha-s1", text: `chapter ${n}` }));
+      await until(() => holds().size === count, "the cards");
+      await until(() => holds().get("chapter 0") === undefined, "the dropped one's card");
+      expect([...holds()].filter(([, hold]) => hold === undefined).map(([summary]) => summary)).toEqual(["chapter 0"]);
+      const gone = h.request(KERYX_ACP_EXTENSION_METHODS.sessionTrash, { sessionId, cwd: h.projectDir });
+      expect((await h.waitFor((f) => f.id === gone)).error).toBeUndefined();
+      await until(() => [...holds().values()].every((hold) => hold === undefined), "the deleted chat's cards");
+      expect(followUpsEnded(h)).toBe(0);
+    } finally {
+      await h.end();
     }
   }, TIMEOUT_MS);
 

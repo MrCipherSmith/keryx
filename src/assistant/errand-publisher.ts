@@ -7,7 +7,8 @@
 //
 // Telegram cannot be asked whether it has a message. When its answer was lost, or this process died before the mark, the
 // report is sent again rather than lost, and that second message says it may be a repeat (`tried`, written before each
-// send). The idle card follows the same rule.
+// send). The waits between such repeats grow to half a day and are kept on disk, so neither a connection that loses every
+// answer nor a process that keeps dying fills the chat. The idle card follows the same rule.
 //
 // The idle card is a request-registry record (ADR-0001, source `telegram-escalation`, as the done card's), so the first
 // answer wins and a late press is refused in the record's words. It is shown in Telegram only.
@@ -17,7 +18,7 @@ import { escapeHtml, isNotModified } from "../remote/format-html";
 import { type BotApi, type InlineKeyboard, isBotApiError, mayHaveArrived } from "../remote/types";
 import { queueIncoming } from "./chat-mailbox";
 import { callbackData, type TelegramEventSink } from "./escalation";
-import { claimIdleCard, continueErrand, type Errand, type ErrandDeps, type ErrandOutcome, errandOfCard, finishErrand, isEnded, isIdle, markReportSent, markTrying, readErrand, readErrands, saveIdleMessage } from "./errands";
+import { claimIdleCard, continueErrand, type Errand, type ErrandDeps, type ErrandOutcome, errandOfCard, finishErrand, isEnded, isIdle, markReportSent, markTries, readErrand, readErrands, saveIdleMessage } from "./errands";
 import { lateAnswerNotice, registryClosure } from "./registry-closure";
 import type { RequestRegistry } from "./request-registry";
 import type { AssistantTelegramConfig } from "./telegram-config";
@@ -29,6 +30,8 @@ const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const GOAL_SHOWN_MAX = 300;
 const PROJECTS_SHOWN_MAX = 5;
+/** How long after the first, second, ... send that Telegram may have taken the next one waits; the last wait stays. */
+const REPEAT_WAITS_MS: readonly number[] = [60_000, 60 * 60_000, 6 * 60 * 60_000, 12 * 60 * 60_000];
 const MAYBE_REPEAT = "\n<i>This may be a repeat: keryx could not tell whether Telegram took this message before.</i>";
 
 export type ErrandChoice = "continue" | "finish" | "cancel";
@@ -136,13 +139,13 @@ export interface ErrandFlushDeps {
 
 /** The marks a report or a card leaves on its errand. A test seam: a disk that refuses them must not repeat a message. */
 export interface ErrandMarks {
-  readonly trying: typeof markTrying;
+  readonly tries: typeof markTries;
   readonly sent: typeof markReportSent;
   readonly card: typeof saveIdleMessage;
 }
 
 /** Built once per process: it holds the retry waits, and what is in Telegram already but could not be written down. */
-export function createErrandPublisher(marks: ErrandMarks = { trying: markTrying, sent: markReportSent, card: saveIdleMessage }): { flush(deps: ErrandFlushDeps): Promise<void> } {
+export function createErrandPublisher(marks: ErrandMarks = { tries: markTries, sent: markReportSent, card: saveIdleMessage }): { flush(deps: ErrandFlushDeps): Promise<void> } {
   /** No message before this time: Telegram asked to wait, or could not be reached. */
   let sendAfter = 0;
   let failures = 0;
@@ -163,13 +166,16 @@ export function createErrandPublisher(marks: ErrandMarks = { trying: markTrying,
     const { id } = errand;
     if (sendAfter > now || (refused.get(id)?.after ?? 0) > now) return undefined;
     const { dir } = deps.errands;
-    const repeat = errand[what]?.tried === true;
+    const tried = errand[what]?.tried;
+    const since = tried === undefined ? undefined : now - Date.parse(tried.at);
+    // A time still to come (the clock was set back) holds nothing.
+    if (tried !== undefined && since !== undefined && since >= 0 && since < (REPEAT_WAITS_MS[tried.times - 1] ?? REPEAT_WAITS_MS.at(-1) ?? 0)) return undefined;
     // Not on disk that it is being sent: a crash would repeat it without saying so. The next look tries again.
-    if (!repeat && !marks.trying(id, what, true, deps.errands)) {
+    if (!marks.tries(id, what, { times: (tried?.times ?? 0) + 1, at: new Date(now).toISOString() }, deps.errands)) {
       deps.onEvent?.("errand-message-failed", id);
       return undefined;
     }
-    const text = repeat ? `${body}${MAYBE_REPEAT}` : body;
+    const text = tried === undefined ? body : `${body}${MAYBE_REPEAT}`;
     try {
       const sent = await sendToAssistantTopic({ bot: deps.bot, telegram: deps.telegram, ...(dir === undefined ? {} : { dir }) }, { text, parseMode: "HTML", ...(inlineKeyboard === undefined ? {} : { inlineKeyboard }) });
       failures = 0;
@@ -177,7 +183,7 @@ export function createErrandPublisher(marks: ErrandMarks = { trying: markTrying,
       return { ...sent, text };
     } catch (error) {
       deps.onEvent?.("errand-message-failed", id);
-      if (!repeat && !mayHaveArrived(error)) marks.trying(id, what, false, deps.errands);
+      if (!mayHaveArrived(error)) marks.tries(id, what, tried, deps.errands);
       if (isBotApiError(error) && error.kind === "rejected") {
         const times = (refused.get(id)?.times ?? 0) + 1;
         refused.set(id, { times, after: now + backoff(times) });

@@ -204,7 +204,9 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   text its turn carries. The session's spend counts for the errand that sent to it last before the call. A send without
   `errand` counts for the errand the chat's turn is about when that one uses the session, else for the one that sent to it
   last.
-- A chat that opens takes over an errand's sessions only when no live process holds the chat session that drove them.
+- A chat takes over an errand's sessions only when no live process holds the chat session that drove them. It looks when it
+  opens and again at every lease age (15 s), since a killed chat's lease stays until it ages out. A holder whose process may
+  still live must look aged twice in a row, so one that slept keeps its sessions. A lease dated in the future counts as aged.
 - The random part of an id is letters: the relay reads a run of digits as a card number and would refuse the errand's card.
 - `errand_finish` and `errand_note` ask nobody (Q6.8), so text from outside could reach a report unseen. In a turn that had
   read such text, and always once one of the errand's sessions has replied (a later turn may repeat the reply), they are
@@ -212,12 +214,13 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - "Exactly one report" holds except where Telegram's answer is lost or keryx dies between the send and the mark: the Bot
   API cannot say whether it has a message, so the report is sent again rather than lost, and that message says it may be a
   repeat. `tried` is written before each send for this, and taken back when the send certainly failed (no connection,
-  a refusal, a rate limit). The idle card follows the same rule.
+  a refusal, a rate limit). Such a repeat waits 1 minute, then 1 hour, 6 hours and 12 hours each time, also across restarts.
+  The idle card follows the same rule.
 - An errand cancelled or finished by the owner also gets its one report. A report Telegram refuses outright stays pending
   and is tried again, at most every ten minutes. The report goes to Telegram; Keryx Desktop shows the end in the chat's own
   turn only, so an end from Telegram's card or the command line is not shown there.
 - One event, one message: the card of a finished session (P5) waits while the chat's turn about it is
-  queued or runs: the chat renews a 15-minute hold, so the card goes out by itself only when the chat is gone. If that turn ends the errand, the report replaces the card, or the chat's mirrored words when the card is off.
+  queued or runs: the chat renews a 15-minute hold, so the card goes out by itself when the chat is gone, and at the latest after 12 hours. If that turn ends the errand, the report replaces the card, or the chat's mirrored words when the card is off.
 - The idle card is in Telegram only.
 - Ended errands and `journal/errands.jsonl` are not deleted.
 

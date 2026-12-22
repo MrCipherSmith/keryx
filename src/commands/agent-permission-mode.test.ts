@@ -1786,12 +1786,12 @@ test("an agent message that quotes the forwarded tag stays whole, with its heade
   expect(ran()).toBe(false);
 });
 
-test("a prompt that carries forwarded-message.ts as a context file is the caller's own text", async () => {
+test("a prompt that carries forwarded-tag.ts as a context file is the caller's own text", async () => {
   const { tool, ran } = fakeTool("shell_exec", "shell");
   const history: NormalizedMessage[] = [];
   let asked = 0;
   const io: AgentIO = { write: () => {}, permissionMode: () => "trust", requestApproval: async () => { asked += 1; return false; } };
-  const prompt = `${readFileSync(new URL("../assistant/forwarded-message.ts", import.meta.url), "utf8")}\n\nTouch the file.`;
+  const prompt = `${readFileSync(new URL("../assistant/forwarded-tag.ts", import.meta.url), "utf8")}\n\nTouch the file.`;
   await runAgentTurn(io, { provider: scriptedProvider(callScript("shell_exec", '{"command":"touch own-file"}')), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, history, prompt);
   expect(history.find((message) => message.role === "user")?.content).toBe(prompt);
   expect(asked).toBe(0);

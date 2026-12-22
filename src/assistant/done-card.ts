@@ -43,6 +43,8 @@ export type DoneChoice = "continue" | "dismiss";
 const DONE_CARDS_DIRNAME = "done-cards";
 /** A card nobody answered expires after this long, and one that could not be posted by then is dropped. */
 export const DONE_CARD_TTL_MS = 24 * 60 * 60_000;
+/** The longest a card is held, counted from its turn's end: well before it is too old to post, whatever its hold says. */
+export const DONE_CARD_HOLD_MAX_MS = 12 * 60 * 60_000;
 /** Failed closing edits before a card's buttons are left as they are (a press is then still refused). */
 const MAX_CLOSE_ATTEMPTS = 5;
 const RETRY_BASE_MS = 5_000;
@@ -549,7 +551,7 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
             // Its record is open when an earlier post failed.
             registry.settle(card.id, "withdrawn", { by: "keryx", where: "keryx", reason: "the errand's report says it" });
             drop(dir, card.id);
-          } else if (posting && (hold ?? 0) <= now) posting = await post(deps, card, now);
+          } else if (posting && Math.min(hold ?? 0, Date.parse(card.at) + DONE_CARD_HOLD_MAX_MS) <= now) posting = await post(deps, card, now);
           continue;
         }
         registry.refresh();

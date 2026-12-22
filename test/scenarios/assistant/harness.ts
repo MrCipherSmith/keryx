@@ -196,8 +196,8 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       assistant: {
         // The owner's home is always the scenario's own: nothing here reads or writes the real one.
         env: {
-          KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0",
           KERYX_HOME: path.join(base, "home"),
+          KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0",
           ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
           ...(options.errands === true ? { KERYX_ASSISTANT_ERRANDS: "1" } : {}),
           ...(options.doneCard === true ? { KERYX_ASSISTANT_DONE_CARD: "1" } : {}),

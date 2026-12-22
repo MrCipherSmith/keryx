@@ -17,6 +17,7 @@ import {
   checkErrand,
   type Errand,
   ERRAND_GOAL_MAX,
+  ERRAND_TAKES_MAX,
   errandOfCard,
   errandSpend,
   errandTakesWork,
@@ -24,7 +25,7 @@ import {
   linkErrandSend,
   linkErrandTurn,
   markReportSent,
-  markTrying,
+  markTries,
   noteErrand,
   pauseErrand,
   readErrand,
@@ -257,18 +258,67 @@ describe("the report", () => {
       onDisk = get(id).report;
       return real(params);
     };
-    await processNow({ trying: markTrying, sent: () => false, card: saveIdleMessage }).flush();
-    expect(onDisk).toEqual({ state: "pending", tried: true });
+    await processNow({ tries: markTries, sent: () => false, card: saveIdleMessage }).flush();
+    expect(onDisk).toEqual({ state: "pending", tried: { times: 1, at: new Date(clock).toISOString() } });
+    clock += 60_000;
     await processNow().flush();
     expect(api.sent.map((message) => message.text.includes("may be a repeat"))).toEqual([false, true]);
     // Without that word on disk nothing is sent, and the report stays pending.
     const other = started();
     await finish(other.id);
-    const daemon = processNow({ trying: () => false, sent: markReportSent, card: saveIdleMessage });
+    const daemon = processNow({ tries: () => false, sent: markReportSent, card: saveIdleMessage });
     await daemon.flush();
     expect(api.sent).toHaveLength(2);
     expect(daemon.events).toEqual([`errand-message-failed: ${other.id}`]);
     expect(get(other.id).report).toEqual({ state: "pending" });
+  });
+
+  test("while every answer is lost the report comes a few times a day, not every few minutes, and is never given up", async () => {
+    // A process that lives, and one that is started again for every look.
+    for (const restarts of [false, true]) {
+      api = new FakeBotApi();
+      const { id } = started();
+      await finish(id);
+      const real = api.sendMessage.bind(api);
+      api.sendMessage = async (params) => {
+        await real(params);
+        throw new BotApiError("network", "sendMessage: request failed (TimeoutError)");
+      };
+      let daemon = processNow();
+      const day = async (): Promise<number> => {
+        const before = api.sent.length;
+        for (let minutes = 0; minutes < 24 * 60; minutes += 5) {
+          if (restarts) daemon = processNow();
+          await daemon.flush();
+          clock += 5 * 60_000;
+        }
+        return api.sent.length - before;
+      };
+      expect(await day()).toBeLessThanOrEqual(5);
+      for (const count of [await day(), await day()]) {
+        expect(count).toBeGreaterThanOrEqual(1);
+        expect(count).toBeLessThanOrEqual(2);
+      }
+      api.sendMessage = real;
+      expect(await day()).toBe(1);
+      expect(get(id).report?.state).toBe("sent");
+      expect(await day()).toBe(0);
+    }
+  }, 30_000);
+
+  test("a send that certainly failed is not counted as one Telegram may have, and a clock set back holds nothing", async () => {
+    const { id } = started();
+    await finish(id);
+    loseAnswer();
+    await processNow().flush();
+    const { tried } = get(id).report ?? {};
+    clock += 60_000;
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable", { notSent: true }), 1);
+    await processNow().flush();
+    expect(get(id).report?.tried).toEqual(tried);
+    clock = Date.parse(tried?.at ?? "") - 3_600_000;
+    await processNow().flush();
+    expect(api.sent).toHaveLength(2);
   });
 
   test("Telegram asks to wait: nothing is sent before the time it named, and one message after it", async () => {
@@ -306,7 +356,7 @@ describe("the report", () => {
     const { id } = started();
     await finish(id);
     let refuse = true;
-    const daemon = processNow({ trying: markTrying, sent: (...args) => (refuse ? false : markReportSent(...args)), card: saveIdleMessage });
+    const daemon = processNow({ tries: markTries, sent: (...args) => (refuse ? false : markReportSent(...args)), card: saveIdleMessage });
     await daemon.flush();
     await daemon.flush();
     expect(api.sent).toHaveLength(1);
@@ -527,6 +577,28 @@ describe("the spend", () => {
     }
     expect(errandSpend(get(first.id), { ...deps(), env: on }).usd).toBe(101);
     expect(errandSpend(get(second.id), { ...deps(), env: on }).usd).toBe(10);
+  });
+
+  test("sends in a row leave one time on the errand, and turns with another errand a bounded number", () => {
+    const first = started();
+    const second = started("Second", "Two");
+    const times = (id: string) => get(id).links.sessions[0]?.sentAt ?? [];
+    for (let sends = 0; sends < 20; sends += 1) {
+      link(first.id, "alpha-s1", `acp-agent-${sends}`);
+      clock += 1_000;
+    }
+    expect(times(first.id)).toHaveLength(1);
+    for (let turn = 0; turn < ERRAND_TAKES_MAX + 5; turn += 1) {
+      for (const { id } of [second, first]) {
+        link(id, "alpha-s1", `acp-agent-x${turn}`);
+        clock += 1_000;
+      }
+    }
+    expect(times(first.id)).toHaveLength(ERRAND_TAKES_MAX);
+    // The newest are kept: what the session does next is the last sender's.
+    call("alpha-s1", 7);
+    expect(errandSpend(get(first.id), { ...deps(), env: on }).usd).toBe(7);
+    expect(errandSpend(get(second.id), { ...deps(), env: on }).usd).toBe(0);
   });
 
   test("with no ledger it is not tracked, never $0", () => {

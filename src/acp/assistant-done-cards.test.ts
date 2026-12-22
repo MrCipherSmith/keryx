@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { listIncoming, listMirror, writeChatListener } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, doneCardHold, listDoneCards, queueDoneCard, releaseDoneCard } from "../assistant/done-card";
+import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, DONE_CARD_HOLD_MAX_MS, DONE_CARD_TTL_MS, doneCardHold, holdDoneCard, listDoneCards, queueDoneCard, releaseDoneCard } from "../assistant/done-card";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { makeDir, TELEGRAM } from "../assistant/telegram.test-helpers";
 import { listTurnStatuses } from "../assistant/turn-status";
@@ -72,7 +72,6 @@ function adapter(env: Record<string, string | undefined> = { KERYX_ASSISTANT_DON
     sendUpdate: (_session, update) => void sent.push(update),
     refused: (_session, message) => void told.push(message),
     logError: (message) => void errors.push(message),
-    isOpen: () => held(),
     ...(holdMs === undefined ? {} : { holdMs }),
   });
   on = cards;
@@ -279,19 +278,32 @@ describe("the card of an errand's session", () => {
     }
   });
 
-  test("is posted when the chat that held it is closed or gone", async () => {
-    for (const gone of ["closed", "disposed"]) {
-      let open = true;
-      const { cards } = adapter(undefined, () => open, HOLD_MS);
-      const { api, flush } = daemon();
-      cards.ended(ofErrand());
-      if (gone === "closed") open = false;
-      else cards.dispose();
-      await Bun.sleep(HOLD_MS * 1.5);
-      await flush();
+  test("is posted when the chat that held it is gone", async () => {
+    const { cards } = adapter(undefined, undefined, HOLD_MS);
+    const { api, flush } = daemon();
+    cards.ended(ofErrand());
+    cards.dispose();
+    await Bun.sleep(HOLD_MS * 1.5);
+    await flush();
+    expect(api.sent).toHaveLength(1);
+  });
+
+  test("is posted before it is too old, whatever its hold says", async () => {
+    const at = Date.now();
+    for (const [holdUntil, chatRenews] of [[at + 1_000, true], [1e300, false]] as const) {
+      const card = queueDoneCard(dir, { status: "answered", project: "/work/alpha", sessionId: "alpha-s1", chatSession: CHAT, text: "ok", holdUntil }, at);
+      const { api, registry } = daemon();
+      const publisher = createDoneCardPublisher();
+      const look = async (now: number) => {
+        if (chatRenews) holdDoneCard(dir, card.id, now + 15 * 60_000);
+        await publisher.flush({ bot: api, telegram: TELEGRAM, registry, dir, now: () => now });
+      };
+      await look(at + DONE_CARD_HOLD_MAX_MS - 1);
+      expect(api.sent).toHaveLength(0);
+      await look(at + DONE_CARD_HOLD_MAX_MS);
       expect(api.sent).toHaveLength(1);
-      cards.dispose();
     }
+    expect(DONE_CARD_HOLD_MAX_MS).toBeLessThan(DONE_CARD_TTL_MS);
   });
 
   test("released or dropped while it is being posted, it is not posted twice", async () => {

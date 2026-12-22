@@ -53,6 +53,8 @@ export const ERRAND_SUMMARY_MAX = 1_500;
 /** The notes kept on the errand itself; the journal keeps every one. */
 export const ERRAND_NOTES_KEPT = 100;
 const REASON_MAX = 200;
+/** Past this many turns of two errands with one session, the spend of the oldest of them may count for the other one. */
+export const ERRAND_TAKES_MAX = 100;
 
 const ERRAND_ID = /^e-\d{8}-[a-p]{4}$/;
 const LOCK_OPTIONS = { timeoutMs: 5_000, breakDeadHolder: true } as const;
@@ -76,13 +78,23 @@ export interface ErrandSessionLink {
   readonly project: string;
   /** The first send of this errand to the session. */
   readonly linkedAt: string;
-  /** When each send of this errand to it was made: of two errands that share a session, the later send has it. */
+  /**
+   * When this errand took the session: its first send, and each one after another errand's send to the same session. Of
+   * two errands that share a session, the later entry has it. The last `ERRAND_TAKES_MAX` are kept.
+   */
   readonly sentAt: readonly string[];
   /** The assistant chat's session that drives it. */
   readonly chatSession: string;
   readonly sends: readonly ErrandSend[];
   /** How its last ended turn ended. */
   readonly last?: { readonly status: string; readonly at: string };
+}
+
+/** Sends that were begun and are not known to have failed: Telegram may have the message already. */
+export interface ErrandTries {
+  readonly times: number;
+  /** The last one. */
+  readonly at: string;
 }
 
 export interface ErrandNote {
@@ -109,8 +121,7 @@ export interface ErrandEnd {
 export interface ErrandIdleCard {
   readonly cardId: string;
   readonly at: string;
-  /** See {@link Errand.report}. */
-  readonly tried?: true;
+  readonly tried?: ErrandTries;
   readonly message?: { readonly chatId: number; readonly messageId: number; readonly threadId: number; readonly text: string };
 }
 
@@ -137,8 +148,7 @@ export interface Errand {
   readonly idleCards: number;
   readonly idle?: ErrandIdleCard;
   readonly end?: ErrandEnd;
-  /** `tried`: a send was begun and is not known to have failed, so Telegram may have it already. */
-  readonly report?: { readonly state: "pending" | "sent"; readonly tried?: true; readonly messageId?: number };
+  readonly report?: { readonly state: "pending" | "sent"; readonly tried?: ErrandTries; readonly messageId?: number };
 }
 
 export interface ErrandDeps {
@@ -218,7 +228,8 @@ const isEnd = (value: unknown): boolean =>
   (value["spentUsd"] === null || typeof value["spentUsd"] === "number") && typeof value["unpricedCalls"] === "number";
 const isMessage = (value: unknown): boolean =>
   isRecord(value) && typeof value["chatId"] === "number" && typeof value["messageId"] === "number" && typeof value["threadId"] === "number" && isText(value["text"]);
-const isIdleCard = (value: unknown): boolean => isRecord(value) && isText(value["cardId"]) && isTime(value["at"]) && isOptional(value["message"], isMessage);
+const isTries = (value: unknown): boolean => isRecord(value) && typeof value["times"] === "number" && isTime(value["at"]);
+const isIdleCard = (value: unknown): boolean => isRecord(value) && isText(value["cardId"]) && isTime(value["at"]) && isOptional(value["tried"], isTries) && isOptional(value["message"], isMessage);
 
 function isErrand(value: unknown, id: string): value is Errand {
   if (!isRecord(value) || value["v"] !== 1 || value["id"] !== id) return false;
@@ -230,7 +241,7 @@ function isErrand(value: unknown, id: string): value is Errand {
     isListOf(links["flows"], (flow) => isRecord(flow) && isText(flow["project"]) && isText(flow["flowId"])) &&
     isListOf(value["notes"], isNote) && isOptional(value["idle"], isIdleCard) && isOptional(value["end"], isEnd) &&
     isOptional(value["paused"], (paused) => isRecord(paused) && isTime(paused["at"]) && isText(paused["reason"])) &&
-    isOptional(report, (value) => isRecord(value) && (value["state"] === "pending" || value["state"] === "sent"));
+    isOptional(report, (value) => isRecord(value) && (value["state"] === "pending" || value["state"] === "sent") && isOptional(value["tried"], isTries));
   // An ended errand without its end or its report could never be reported: it is damaged, not finished.
   return shape && isEnded(value as { state: ErrandState }) === (value["end"] !== undefined && report !== undefined);
 }
@@ -406,16 +417,19 @@ export interface LinkSendInput {
 
 /** A send for errand `id` reached a session: link it, and keep the send until its turn ends. */
 export function linkErrandSend(id: string, input: LinkSendInput, deps: ErrandDeps = {}): ErrandResult<Errand> {
+  const last = (link: ErrandSessionLink | undefined): number => Date.parse(link?.sentAt.at(-1) ?? "");
+  const others = readErrands(deps.dir).errands.filter((errand) => errand.id !== id).flatMap((errand) => errand.links.sessions.filter((link) => link.sessionId === input.sessionId));
   const linked = change(id, deps, (errand, at) => {
     const ended = endedReason(errand);
     if (ended !== undefined) return no(ended);
     const known = errand.links.sessions.find((link) => link.sessionId === input.sessionId);
     const send: ErrandSend[] = input.send === undefined ? [] : [{ requestId: input.send.requestId, at: input.at, ...(input.send.task === undefined ? {} : { task: input.send.task }) }];
+    const stillHasIt = known !== undefined && !others.some((other) => last(other) >= last(known));
     const link: ErrandSessionLink = {
       ...(known ?? { sessionId: input.sessionId, linkedAt: input.at }),
       project: input.project,
       chatSession: input.chatSession,
-      sentAt: [...(known?.sentAt ?? []), input.at],
+      sentAt: stillHasIt ? known.sentAt : [...(known?.sentAt ?? []), input.at].slice(-ERRAND_TAKES_MAX),
       sends: [...(known?.sends ?? []), ...send],
     };
     const sessions = [...errand.links.sessions.filter((entry) => entry !== known), link];
@@ -443,11 +457,14 @@ export function settleErrandSend(id: string, requestId: string, status: string, 
   return settled;
 }
 
-/** The chat's sessions of an open errand now belong to chat session `chatSession` (it was reopened under another id). */
-export function adoptErrandSessions(id: string, sessionIds: readonly string[], chatSession: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
+/**
+ * Chat session `chatSession` takes the errand's sessions whose own chat is not `held`. Asked again under the lock, so of
+ * two chats that both saw the old one gone, one gets them.
+ */
+export function adoptErrandSessions(id: string, held: (chatSession: string) => boolean, chatSession: string, deps: ErrandDeps = {}): ErrandResult<Errand> {
   return change(id, deps, (errand) => ({
     ok: true,
-    value: { ...errand, links: { ...errand.links, sessions: errand.links.sessions.map((link) => (sessionIds.includes(link.sessionId) ? { ...link, chatSession } : link)) } },
+    value: { ...errand, links: { ...errand.links, sessions: errand.links.sessions.map((link) => (link.chatSession === chatSession || held(link.chatSession) ? link : { ...link, chatSession })) } },
   }));
 }
 
@@ -553,14 +570,14 @@ export async function finishErrand(id: string, input: FinishErrandInput, deps: E
 }
 
 /**
- * Written before the report or the idle card is sent, and taken back when it certainly was not: after a crash or an
- * answer that was lost, the next try knows it may be the second. False when it could not be written.
+ * Written before the report or the idle card is sent, and put back when that send certainly failed: after a crash or an
+ * answer that was lost, the next try knows it may not be the first. False when it could not be written.
  */
-export function markTrying(id: string, what: "report" | "idle", trying: boolean, deps: ErrandDeps = {}): boolean {
+export function markTries(id: string, what: "report" | "idle", tried: ErrandTries | undefined, deps: ErrandDeps = {}): boolean {
   return change(id, deps, (errand) => {
-    const mark = <T extends { readonly tried?: true }>(entry: T): T => {
+    const mark = <T extends { readonly tried?: ErrandTries }>(entry: T): T => {
       const { tried: _tried, ...rest } = entry;
-      return (trying ? { ...rest, tried: true } : rest) as T;
+      return (tried === undefined ? rest : { ...rest, tried }) as T;
     };
     if (what === "report") return { ok: true, value: errand.report?.state === "pending" ? { ...errand, report: mark(errand.report) } : errand };
     return { ok: true, value: errand.idle === undefined ? errand : { ...errand, idle: mark(errand.idle) } };

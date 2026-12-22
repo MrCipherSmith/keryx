@@ -44,8 +44,6 @@ export interface DoneCardsOptions {
   /** Tells the chat why an answer was not taken. */
   readonly refused: (sessionId: string, message: string) => void;
   readonly logError: (message: string) => void;
-  /** Whether `sessionId` is open here: the follow-up of one that is not may never run. Absent: it is. */
-  readonly isOpen?: (sessionId: string) => boolean;
   /** Test seam: `ERRAND_CARD_HOLD_MS`. */
   readonly holdMs?: number;
 }
@@ -96,8 +94,7 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
   let renewing: ReturnType<typeof setInterval> | undefined;
 
   const renew = (): void => {
-    for (const [followUp, cardId] of held) {
-      if (options.isOpen?.(followUp.wait.sessionId) === false) continue;
+    for (const cardId of held.values()) {
       try {
         holdDoneCard(dir, cardId, Date.now() + holdMs);
       } catch (error) {
