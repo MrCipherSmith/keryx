@@ -105,14 +105,18 @@ describe("round rule R5 (AC2)", () => {
     expect(result.review.rounds.map((r) => r.number)).toEqual([1, 2]);
   });
 
-  test("a different settings key opens round 2, from the same session or another", async () => {
+  test("flow 566 R4: other settings before publication relaunch the same round, never round 2", async () => {
     await open();
+    await updateReviewRound(root, ID, { round: 1, state: "dispatching" }, opts);
     const result = await open({ settingsKey: "k2", sessionId: "s-other" });
-    expect(result.action).toBe("advanced");
-    expect(result.round).toMatchObject({ number: 2, previousRound: 1, settingsKey: "k2" });
-    // The same session with other settings is the operator re-launching with a changed plan: a new round, not a refusal.
-    const again = await open({ headSha: sha("c"), settingsKey: "k3" });
-    expect(again.round.settingsKey).toBe("k3");
+    expect(result.action).toBe("reused");
+    expect(result.round).toMatchObject({ number: 1, settingsKey: "k2", state: "planning", sessionId: "s-other" });
+    expect(result.round.passes?.map((pass) => [pass.number, pass.attempts, pass.state])).toEqual([[1, 2, "planning"]]);
+    // A new head with yet other settings is the round's next pass with them.
+    const moved = await open({ headSha: sha("c"), settingsKey: "k3" });
+    expect(moved.action).toBe("passed");
+    expect(moved.round).toMatchObject({ number: 1, settingsKey: "k3" });
+    expect(moved.review.rounds).toHaveLength(1);
   });
 
   test("an unknown settings key on either side matches any key", async () => {

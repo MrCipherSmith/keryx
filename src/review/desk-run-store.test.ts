@@ -815,7 +815,8 @@ test("same revision reuses only the matching settings before and after completio
   const second = store.requestManual("/a", key, revision, store.latestAdmission(key), different);
   expect(second).not.toBe(first);
   expect(store.byId(first!)?.run.round).toBe(1);
-  expect(store.byId(second!)?.run.round).toBe(2);
+  // Flow 566 (R4): other settings are a new attempt of the same unpublished round.
+  expect(store.byId(second!)?.run.round).toBe(1);
   expect(store.requestManual("/a", key, revision, store.latestAdmission(key), options)).toBe(first);
   expect(store.queued(key)?.run.id).toBe(second!);
   expect(store.queued(key)?.run.options).toEqual(different);
@@ -1034,6 +1035,48 @@ test("flow 566 R4: a published or skipped round is closed, so the next range ope
   // Placed rows were not renumbered by any of this.
   expect([first, second, third].map(id => [store.byId(id)?.run.round, store.byId(id)?.run.pass])).toEqual([[1, 1], [1, 2], [2, 1]]);
   expect(store.roundPlacements(key).find(item => item.id === second)).toMatchObject({ round: 1, pass: 2 });
+});
+
+test("flow 566 R4: other settings on the same range are a new attempt of the same round and pass, published or not", () => {
+  const options: DeskReviewOptions = { mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] } };
+  const first = store.request("/project", key, revision)!;
+  store.end(store.byId(first)!, finish);
+  const relaunch = store.atomic(() => store.requestAttempt("/project", key, revision, undefined, options))!.id;
+  expect(relaunch).not.toBe(first);
+  expect(store.byId(relaunch)?.run).toMatchObject({ round: 1, pass: 1, previousRunId: first });
+  // Closed and unanswered (same head, a base-only move included): still no round 2.
+  store.end(store.byId(relaunch)!, finish);
+  mkdirSync(store.directory(relaunch), { recursive: true });
+  writeFileSync(path.join(store.directory(relaunch), PUBLICATION_SKIPPED), "true");
+  const rebased = store.atomic(() => store.request("/project", key, { ...revision, baseSha: "e".repeat(40) }))!;
+  expect(store.byId(rebased)?.run).toMatchObject({ round: 1, pass: 1 });
+});
+
+test("flow 566 R4: a re-request on the published head gets round 2 its own attempt, not round 1's completed one", () => {
+  const publish = (id: string) => {
+    store.end(store.byId(id)!, finish);
+    mkdirSync(store.directory(id), { recursive: true });
+    writeFileSync(path.join(store.directory(id), PUBLICATION_RECEIPT), JSON.stringify({ url: "https://github.com/org/repo/pull/12#r", event: "COMMENT" }));
+  };
+  const request = (authorRequested: boolean) =>
+    store.atomic(() => store.requestAttempt("/project", key, { ...revision, ...(authorRequested && { authorRequested }) }))!;
+  const first = request(false).id;
+  publish(first);
+  expect(request(false)).toEqual({ id: first, reused: true });
+  const answer = request(true);
+  expect(answer.reused).toBe(false);
+  expect(store.byId(answer.id)?.run).toMatchObject({ round: 2, pass: 1, previousRunId: first });
+  // Asked again while round 2 is open, or once it is complete: round 2's attempt serves it.
+  store.end(store.byId(answer.id)!, finish);
+  expect(request(true)).toEqual({ id: answer.id, reused: true });
+  // The watcher's review_requested trigger is the same answer; the same trigger seen again is not another one.
+  publish(answer.id);
+  const scheduledRequest = () => store.atomic(() => store.requestAttempt("/project", key, revision, scheduled))!;
+  const third = scheduledRequest();
+  expect(third.reused).toBe(false);
+  expect(store.byId(third.id)?.run).toMatchObject({ round: 3, pass: 1 });
+  publish(third.id);
+  expect(scheduledRequest()).toEqual({ id: third.id, reused: true });
 });
 
 test("a new attempt is assigned its Review and round when it is recorded: start, retry, continuation and new head", () => {

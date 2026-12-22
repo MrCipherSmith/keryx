@@ -44,7 +44,7 @@ describe("keryx review advance", () => {
     const reviewed = run("r1", 1, B, published({ options: { mode: "auto", autoPublish: true, flowId: "488" } as NonNullable<DeskRun["options"]> }));
     const { starts, deps: d } = deps([reviewed]);
     await advanceReview({ repo: key.repo, number: 7 }, d);
-    expect(starts).toEqual([{ revision: { baseSha: A, headSha: C }, options: { mode: "auto", flowId: "488" } }]);
+    expect(starts).toEqual([{ revision: { baseSha: A, headSha: C, authorRequested: true }, options: { mode: "auto", flowId: "488" } }]);
     expect(updateRoundOptions(undefined)).toBeUndefined();
   });
 
@@ -63,7 +63,7 @@ describe("keryx review advance", () => {
     // A discussion comment is no answer (D-C2); a review request after the publication is.
     expect((await refusal(advanceReview({ repo: key.repo, number: 7, events: [{ kind: "comment", at: "2026-12-22T11:00:00.000Z" }] }, same.deps))).code).toBe("awaiting-author");
     await advanceReview({ repo: key.repo, number: 7, events: [{ kind: "review_requested", at: "2026-12-22T11:00:00.000Z" }] }, same.deps);
-    expect(same.starts).toEqual([{ revision: { baseSha: A, headSha: B }, options: undefined }]);
+    expect(same.starts).toEqual([{ revision: { baseSha: A, headSha: B, authorRequested: true }, options: undefined }]);
   });
 
   test("AC5: a skipped round (D-C1) also waits for the author, then opens round N+1 on a new head", async () => {
@@ -113,7 +113,7 @@ describe("keryx review advance", () => {
     };
     const { starts, deps: d } = deps([run("s1", 1, B, { source: "session" })], undefined, [record]);
     await advanceReview({ repo: key.repo, number: 7 }, d);
-    expect(starts).toEqual([{ revision: { baseSha: A, headSha: C }, options: { mode: "auto", adaptive: true, modelPools: settings.modelPools } }]);
+    expect(starts).toEqual([{ revision: { baseSha: A, headSha: C, authorRequested: true }, options: { mode: "auto", adaptive: true, modelPools: settings.modelPools } }]);
   });
 
   test("the command refuses malformed arguments before it reads GitHub or the store", async () => {

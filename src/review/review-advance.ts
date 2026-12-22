@@ -81,7 +81,8 @@ export function advanceRequest(input: AdvanceInput): { revision: DeskRevision; o
 export type AdvanceDeps = {
   resolve: (repo: string, number: number) => Promise<{ key: DeskRunKey; pr: { state: string; baseRefOid: string; headRefOid: string } }>;
   history: (key: DeskRunKey) => DeskRun[];
-  start: (key: DeskRunKey, revision: DeskRevision, options?: DeskReviewOptions) => Promise<DeskRunSnapshot>;
+  /** `authorRequested`: the R4 gate passed, so the store opens the next round even on the same head (a re-request). */
+  start: (key: DeskRunKey, revision: DeskRevision & { authorRequested?: boolean }, options?: DeskReviewOptions) => Promise<DeskRunSnapshot>;
   /** The pull request's review.json records (R6 settings, session publications); none when absent. */
   records?: ((key: DeskRunKey) => Promise<ReviewRecord[]>) | undefined;
 };
@@ -115,5 +116,5 @@ export async function advanceReview(args: AdvanceArgs, deps: AdvanceDeps): Promi
   if (pr.state !== "OPEN") throw new RoundRefusal("pr-closed", "This pull request is closed or merged, so no new round opens.");
   const reviewed = reviewedAttempt(runs, args.id);
   const { revision, options } = advanceRequest({ reviewed, runs, current, prState: pr.state, events: args.events, records });
-  return deps.start(key, revision, options);
+  return deps.start(key, { ...revision, authorRequested: true }, options);
 }

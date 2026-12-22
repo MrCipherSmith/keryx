@@ -52,6 +52,11 @@ export interface Attempt {
   workerIdentity?: ProcessIdentity | undefined;
   taskToken?: string | undefined;
 }
+/**
+ * A requested range. `authorRequested` (flow 566, R4): the author asked this account for a review again after the round
+ * was closed, which is an answer even on the same head. It is kept in the attempt's details, where placement reads it.
+ */
+export type RequestedRevision = DeskRevision & { authorRequested?: boolean };
 // An attempt's Review placement lives in these columns only; `details` never carries it. `pass` (flow 566) came later
 // than the others: a row placed before it has none and reads as its round's only pass.
 const reviewColumns = [["review_id", "TEXT"], ["round", "INTEGER"], ["previous_run_id", "TEXT"], ["pass", "INTEGER"]] as const;
@@ -114,15 +119,18 @@ function finalizeReviewerProgress(run: DeskRun) {
 }
 
 type PlacedAttempt = { seq: number; id: string; round: number; pass: number | null; created: string | null; base: string | null; head: string | null; settings: string | null; superseded: number };
+/** What only a row still to be placed is asked: whether it answers a new review request. */
+type RequestedRow = { requested: number };
 /**
- * Rounds follow time; a round is one answer to the author (flow 566, R1/R4), so a new range opens the next round only
- * once the current round is published or skipped (`closed`). A continuation joins its predecessor's round and pass; a
- * same-range, same-settings attempt in the current round's last pass is a retry of that pass. On an unpublished round any
- * other range (a new head, or a return to an earlier one) is the round's next pass. The same range with other settings
- * is a relaunch and opens the next round, as before passes. A request superseded before it started counts for none of
- * this, so the next request takes its place. Rows placed before passes (D-R1) are never renumbered; they read as pass 1.
+ * Rounds follow time; a round is one answer to the author (flow 566, R1/R4), so the next round opens only once the
+ * current round is published or skipped (`closed`) and the author answered it: another head, or a new review request
+ * (`requested`). A base-only move is no answer (R2). A continuation joins its predecessor's round and pass; the same range
+ * as the current round's last pass is a retry of that pass, whatever its settings. On an unpublished round any other range
+ * (a new head, or a return to an earlier one) is the round's next pass. A request superseded before it started counts for
+ * none of this, so the next request takes its place. Rows placed before passes (D-R1) are never renumbered; they read as
+ * pass 1.
  */
-function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "head" | "settings"> & { previousId: string | null },
+function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "head" | "settings"> & { previousId: string | null } & RequestedRow,
   closed: (round: number) => boolean | "legacy") {
   const linked = run.previousId === null ? undefined : placed.find(attempt => attempt.id === run.previousId);
   if (linked) return { round: linked.round, pass: linked.pass ?? 1, previous: linked.id };
@@ -139,14 +147,14 @@ function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "he
       !same.some(attempt => attempt.settings !== null) || same.some(attempt => attempt.settings === run.settings));
     return { round: again ? top : top + 1, pass: null, previous };
   }
-  if (isClosed) return { round: top + 1, pass: 1, previous };
   const lastPass = Math.max(...inTop.map(attempt => attempt.pass ?? 1));
-  const matching = inTop.filter(attempt => (attempt.pass ?? 1) === lastPass && attempt.base === run.base && attempt.head === run.head);
-  const retry = matching.length > 0 && (run.settings === null ||
-    !matching.some(attempt => attempt.settings !== null) || matching.some(attempt => attempt.settings === run.settings));
-  if (retry) return { round: top, pass: lastPass, previous };
-  if (matching.length > 0) return { round: top + 1, pass: 1, previous };
-  return { round: top, pass: lastPass + 1, previous };
+  const inLastPass = inTop.filter(attempt => (attempt.pass ?? 1) === lastPass);
+  if (isClosed) {
+    const answered = !!run.requested || !inLastPass.some(attempt => attempt.head === run.head);
+    return answered ? { round: top + 1, pass: 1, previous } : { round: top, pass: lastPass, previous };
+  }
+  const retry = inLastPass.some(attempt => attempt.base === run.base && attempt.head === run.head);
+  return { round: top, pass: retry ? lastPass : lastPass + 1, previous };
 }
 
 export class DeskRunStore {
@@ -237,11 +245,12 @@ export class DeskRunStore {
    * touches only unassigned rows, so a round number once shown is never renumbered. Each Review's placed
    * attempts are read once per call and kept in memory while its pending rows are placed. */
   private assignReviews(legacy = false) {
-    type Pending = PlacedAttempt & { repo: string; pr: number; viewer: string; previousId: string | null };
+    type Pending = PlacedAttempt & RequestedRow & { repo: string; pr: number; viewer: string; previousId: string | null };
     const pending = this.db.query<Pending, []>(`SELECT rowid AS seq, id, repo, pr, viewer, json_extract(details,'$.createdAt') AS created,
         json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head,
         coalesce(json_extract(details,'$.effectiveOptionsKey'),json_extract(details,'$.options')) AS settings,
-        json_extract(details,'$.continuation.previousId') AS previousId, ${neverStarted()} AS superseded
+        json_extract(details,'$.continuation.previousId') AS previousId, ${neverStarted()} AS superseded,
+        coalesce(json_extract(details,'$.authorRequested')=1 OR json_extract(details,'$.schedule.event')='review_requested', 0) AS requested
       FROM runs WHERE review_id IS NULL ORDER BY json_extract(details,'$.createdAt'), rowid`).all();
     const placed = new Map<string, PlacedAttempt[]>();
     for (const row of pending) {
@@ -404,7 +413,7 @@ export class DeskRunStore {
   }
 
   /** Hold the dispatch transaction while comparing the admission journal. */
-  requestManual(cwd: string, key: DeskRunKey, revision: DeskRevision & Pick<DeskRun, "pullRequestScope">, observedAdmission: string | null, options?: DeskReviewOptions, effectiveOptionsKey?: string, sessionId?: string) {
+  requestManual(cwd: string, key: DeskRunKey, revision: RequestedRevision & Pick<DeskRun, "pullRequestScope">, observedAdmission: string | null, options?: DeskReviewOptions, effectiveOptionsKey?: string, sessionId?: string) {
     const latest = this.latestAdmission(key);
     if (latest !== observedAdmission) {
       const existing = [this.active(key), this.queued(key)].find(attempt => attempt &&
@@ -413,7 +422,7 @@ export class DeskRunStore {
         this.matchesManualOptions(attempt.run, options, effectiveOptionsKey));
       if (existing) return existing.run.id;
       const previous = this.previousAttempt(key, revision, options, false, effectiveOptionsKey);
-      if (previous?.id === latest && previous.state === "completed" && previous.complete) return previous.id;
+      if (previous?.id === latest && previous.state === "completed" && previous.complete && !this.answersClosedRound(previous, revision)) return previous.id;
       throw new Error("stale: Another review was requested during validation. Refresh the board and try again.");
     }
     return this.requestAttempt(cwd, key, revision, undefined, options, undefined, effectiveOptionsKey, sessionId)?.id ?? null;
@@ -878,11 +887,13 @@ export class DeskRunStore {
       : "coalesce(json_extract(details,'$.effectiveOptionsKey'),json_extract(details,'$.options'),'')";
     return this.db
       .query<
-        { id: string; state: string; complete: number; retryable: number | null; attempt: number | null },
+        { id: string; state: string; complete: number; retryable: number | null; attempt: number | null;
+          reviewId: string | null; round: number | null; attemptKey: string | null },
         [string, string, number, string, string, string, string, number, number]
       >(
         `SELECT id,state,json_extract(details,'$.retryableBeforeSpend') AS retryable,
          json_extract(details,'$.preflightAttempt') AS attempt,
+         review_id AS reviewId, round, json_extract(details,'$.schedule.attemptKey') AS attemptKey,
          (json_extract(details,'$.scope')=? AND json_extract(details,'$.result.coverage')='complete'
           AND json_extract(details,'$.result.reviewed.baseSha')=json_extract(details,'$.baseSha')
           AND json_extract(details,'$.result.reviewed.headSha')=json_extract(details,'$.headSha')) AS complete
@@ -893,6 +904,19 @@ export class DeskRunStore {
        ORDER BY rowid DESC LIMIT 1`,
       )
       .get(DESK_RUN_SCOPE, key.repositoryId, key.number, key.viewer, revision.baseSha, revision.headSha, effectiveOptionsKey ?? deskOptionsKey(options), anyOptions ? 1 : 0, anyOptions ? 1 : 0);
+  }
+
+  /**
+   * R4 (flow 566): a request that answers a new review request must not be served by an attempt of an already closed
+   * round, even on the same range: the next round needs an attempt of its own. A scheduled trigger seen again (the same
+   * attempt key) is the same request.
+   */
+  private answersClosedRound(previous: { reviewId: string | null; round: number | null; attemptKey: string | null },
+    revision: RequestedRevision, schedule?: DeskSchedule): boolean {
+    const requested = revision.authorRequested === true || schedule?.event === "review_requested";
+    if (!requested || previous.reviewId === null || previous.round === null) return false;
+    if (schedule && previous.attemptKey === schedule.attemptKey) return false;
+    return this.roundClosed(previous.reviewId, previous.round);
   }
 
   /** Check only local scheduler occupancy, without reading private review output. */
@@ -921,7 +945,7 @@ export class DeskRunStore {
   requestAttempt(
     cwd: string,
     key: DeskRunKey,
-    revision: DeskRevision,
+    revision: RequestedRevision,
     schedule?: DeskSchedule,
     options?: DeskReviewOptions,
     continuation?: DeskRun["continuation"],
@@ -939,10 +963,11 @@ export class DeskRunStore {
     if (queued && match(queued)) return { id: queued.run.id, reused: true };
     if (schedule && (active || queued)) return null;
     const previous = this.previousAttempt(key, revision, options, schedule !== undefined, effectiveOptionsKey);
+    const newRound = !!previous && this.answersClosedRound(previous, revision, schedule);
     // Failures, cancellations and partial results may already have consumed budget.
     // Only an explicit manual request may buy another attempt for this same range.
     if (
-      previous && !continuation &&
+      previous && !continuation && !newRound &&
       ((schedule && !previous.retryable) || (previous.state === "completed" && previous.complete))
     ) {
       return { id: previous.id, reused: true };
@@ -962,7 +987,7 @@ export class DeskRunStore {
       id: randomUUID(),
       source: schedule ? "scheduled" : "manual",
       ...(sessionId && { sessionId }),
-      ...(schedule ? { schedule, preflightAttempt: (previous?.attempt ?? 0) + 1 } : {}),
+      ...(schedule ? { schedule, preflightAttempt: (newRound ? 0 : previous?.attempt ?? 0) + 1 } : {}),
       ...(options ? { options: parseDeskReviewOptions(options) } : {}),
       ...(effectiveOptionsKey === undefined ? {} : { effectiveOptionsKey }),
       ...(continuation && { continuation }),

@@ -270,6 +270,12 @@ function addPass(round: ReviewRound, baseSha: string, headSha: string, at: strin
   round.passes = [...passes, pass];
   round.baseSha = baseSha;
   round.headSha = headSha;
+  restartWork(round, at);
+  return pass;
+}
+
+/** Start the round's current head over: what an earlier run planned, packaged or found no longer describes it. */
+function restartWork(round: ReviewRound, at: string): void {
   round.package = null;
   delete round.prRound;
   delete round.pausedFrom;
@@ -279,7 +285,6 @@ function addPass(round: ReviewRound, baseSha: string, headSha: string, at: strin
   round.findings = null;
   round.verdict = null;
   round.updatedAt = at;
-  return pass;
 }
 
 function isPublished(review: ReviewRecord, round: ReviewRound): boolean {
@@ -336,8 +341,10 @@ export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; act
  * - no rounds: round 1, `created`;
  * - last round has the same base and head and a matching settings key (null matches anything): `reused`, the round's
  *   state is untouched, and a session other than the current one is appended (`restart`) and becomes current;
- * - another range on a last round that is not published or abandoned, with a matching settings key: the round's next
- *   pass (flow 566, R1), `passed`; the round number stays and the review goes back to `reviewing`;
+ * - same base and head, another settings key, on a last round that is not published or abandoned: a new attempt of the
+ *   same round and pass (flow 566, R4), `reused`; the new settings are kept and the pass starts over;
+ * - another range on a last round that is not published or abandoned, whatever the settings: the round's next pass (flow
+ *   566, R1), `passed`; the round number stays and the review goes back to `reviewing`;
  * - otherwise round N+1 with previousRound N, `advanced`, and the review goes back to `reviewing` (also out of stale).
  * `fresh` on a last round with the same base and head (not published) marks that round `abandoned` and opens N+1
  * (`advanced`), whatever the settings; on another range it changes nothing. A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
@@ -418,10 +425,30 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       };
     }
 
+    // R4: other settings on the same range relaunch the unpublished round; its number changes only after publication
+    // and an author response.
+    if (last && !abandoned && sameRange && !restartExpired && last.state !== "abandoned" && !roundPublished(review, last)) {
+      const passes = [...passesOf(last)];
+      passes[passes.length - 1]!.attempts += 1;
+      passes[passes.length - 1]!.mode = null;
+      last.passes = passes;
+      restartWork(last, at);
+      last.settingsKey = settingsKey;
+      if (input.deadline) last.deadline = input.deadline;
+      syncLastPass(last);
+      if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
+      review.state = "reviewing";
+      return {
+        next: review,
+        summary: `round ${last.number} relaunched with other settings${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
+        result: { review, round: last, action: "reused" },
+      };
+    }
+
     // R1: what is not published is still the same round. A new head (or a return to an earlier one) is its next pass.
-    if (last && !abandoned && !sameRange && last.state !== "abandoned" && !roundPublished(review, last) && settingsMatch(last.settingsKey, settingsKey)) {
+    if (last && !abandoned && !sameRange && last.state !== "abandoned" && !roundPublished(review, last)) {
       const pass = addPass(last, baseSha, headSha, at);
-      if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
+      if (settingsKey !== null) last.settingsKey = settingsKey;
       if (input.deadline) last.deadline = input.deadline;
       if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
       review.state = "reviewing";

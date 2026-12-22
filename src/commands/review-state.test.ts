@@ -224,15 +224,17 @@ describe("value parsers", () => {
 describe("a running session keeps its launch settings (refused, never silently dropped)", () => {
   const settingsOpen = (settings: string, session: string) => ["open", "--pr", URL, "--base", sha("a"), "--head", sha("b"), "--viewer", "alice", "--settings", settings, "--session", session];
 
-  test("the same session opening the same revision with other settings starts the next round", async () => {
+  test("the same session opening the same revision with other settings relaunches the same round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
-    expect((await stateJson(...settingsOpen("k2", "s1"))).action).toBe("advanced");
-    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("advanced");
+    expect((await stateJson(...settingsOpen("k2", "s1"))).action).toBe("reused");
+    expect((await stateJson(...settingsOpen("k1", "s1"))).action).toBe("reused");
+    expect((await stateJson("show", "--review", ID)).review.rounds).toMatchObject([{ number: 1, settingsKey: "k1" }]);
   });
 
-  test("another session with other settings opens the next round", async () => {
+  test("another session with other settings relaunches the same round", async () => {
     await stateJson(...settingsOpen("k1", "s1"));
-    expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("advanced");
+    expect((await stateJson(...settingsOpen("k2", "s2"))).action).toBe("reused");
+    expect((await stateJson("show", "--review", ID)).review.rounds).toMatchObject([{ number: 1, settingsKey: "k2", sessionId: "s2" }]);
   });
 
   test("model pools in --settings that differ from the session's launch are refused with the reason", async () => {
