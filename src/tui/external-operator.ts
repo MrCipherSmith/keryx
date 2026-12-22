@@ -45,7 +45,7 @@ import type { ExternalRunHandle } from "../harness/external/supervise";
 import type { ExternalRunInput, ExternalSandbox } from "../harness/external/types";
 import { createLazyRunExternal } from "../harness/run-external-factory";
 import type {
-  ExternalRunObserver,
+  ExternalRunObserver, ExternalRunSpend,
   ExternalSpawnApproval,
   ExternalSpawnApprovalRequest,
   RunExternalFn,
@@ -622,7 +622,9 @@ export interface AttachExternalOperatorOptions {
    */
   readonly ask?: (request: ExternalSpawnApprovalRequest) => Promise<ExternalSpawnApproval>;
   /** Factory seam, injected by tests so attaching starts no capability resolution. */
-  readonly makeRunExternal?: (options: { cwd: string; observer: ExternalRunObserver }) => RunExternalFn;
+  readonly makeRunExternal?: (options: { cwd: string; observer: ExternalRunObserver; onRunSpend?: (run: ExternalRunSpend) => void }) => RunExternalFn;
+  /** What a run the operator started cost (the spend ledger). */
+  readonly onRunSpend?: (run: ExternalRunSpend) => void;
   /** See {@link ExternalOperatorOptions.onDelivery}. */
   readonly onDelivery?: (runId: string, result: ExternalDeliveryResult) => void;
   readonly idSeq?: () => string;
@@ -644,10 +646,9 @@ export function attachExternalOperator(options: AttachExternalOperatorOptions): 
 } {
   const make =
     options.makeRunExternal ??
-    ((input: { cwd: string; observer: ExternalRunObserver }) =>
-      createLazyRunExternal({ cwd: input.cwd, observer: input.observer, approve: approveExternalSpawn }));
+    ((input) => createLazyRunExternal({ ...input, approve: approveExternalSpawn }));
   const operator = new ExternalOperator({
-    runExternal: make({ cwd: options.cwd, observer: externalRunBridgeObserver }),
+    runExternal: make({ cwd: options.cwd, observer: externalRunBridgeObserver, ...(options.onRunSpend === undefined ? {} : { onRunSpend: options.onRunSpend }) }),
     ...(options.onDelivery === undefined ? {} : { onDelivery: options.onDelivery }),
     ...(options.idSeq === undefined ? {} : { idSeq: options.idSeq }),
     ...(options.now === undefined ? {} : { now: options.now }),

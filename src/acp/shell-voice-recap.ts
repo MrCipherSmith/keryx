@@ -8,6 +8,7 @@
 // Its tokens are reported to the host so the session's total still says what the session cost.
 
 import { runModelTurn, type ModelTurnInput, type ModelTurnResult } from "../harness/provider/single-turn";
+import type { ModelCall } from "../harness/provider/model-call-meter";
 import type { NormalizedUsage } from "../harness/provider/types";
 import { AcpError, invalidParams, JSON_RPC_ERROR_CODES } from "./jsonrpc";
 import type { AcpModelBinding } from "./models";
@@ -37,6 +38,8 @@ export interface AcpVoiceRecapHost {
   readonly work: <T>(sessionId: string, work: () => Promise<T>) => Promise<T>;
   /** The recap's tokens, for the session's total. */
   readonly onUsage?: (sessionId: string, usage: NormalizedUsage) => void;
+  /** Hears the recap's model call when it ends, with or without usage (the spend ledger). */
+  readonly onModelCall?: (sessionId: string, call: ModelCall) => void;
   /** Test seams. */
   readonly runTurn?: (input: ModelTurnInput) => Promise<ModelTurnResult>;
   readonly timeoutMs?: number;
@@ -81,6 +84,7 @@ export function createVoiceRecapHandlers(host: AcpVoiceRecapHost): { readonly re
           user: `<reply>\n${reply}\n</reply>`,
           maxOutputTokens: VOICE_RECAP_MAX_OUTPUT_TOKENS,
           requestId: `voice-recap-${sessionId}`,
+          onModelCall: (call) => host.onModelCall?.(sessionId, call),
           signal: AbortSignal.timeout(host.timeoutMs ?? VOICE_RECAP_TIMEOUT_MS),
         });
       } catch (e) {

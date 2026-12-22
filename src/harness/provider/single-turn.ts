@@ -17,6 +17,7 @@
 //   2. first keyed provider with a credential in env/auth.json
 //   3. legacy fallback name `anthropic` (fail-closed if no ANTHROPIC_API_KEY)
 
+import { meterModelCalls, type ModelCallListener } from "./model-call-meter";
 import { loadOAuthGrant } from "../../lib/oauth/grants";
 import { makeProvider } from "./make-provider";
 import type { NormalizedError, NormalizedRequest, NormalizedUsage, ProviderPort } from "./types";
@@ -182,6 +183,8 @@ export interface ModelTurnInput {
   fetch?: typeof fetch;
   baseUrl?: string;
   providerFactory?: ProviderFactory;
+  /** Hears the call when it ends, with or without usage (the spend ledger); not when nothing reached a provider. */
+  onModelCall?: ModelCallListener;
   /** Cancels the underlying provider stream when the owning operation stops. */
   signal?: AbortSignal;
   /**
@@ -234,11 +237,12 @@ export async function runModelTurn(input: ModelTurnInput): Promise<ModelTurnResu
   }
 
   const factory = input.providerFactory ?? makeProvider;
-  const port = factory(provider, model, {
+  const made = factory(provider, model, {
     fetch: input.fetch ?? globalThis.fetch,
     env,
     ...(input.baseUrl !== undefined ? { baseUrl: input.baseUrl } : {}),
   });
+  const port = input.onModelCall === undefined ? made : meterModelCalls(made, input.onModelCall);
 
   const request: NormalizedRequest = {
     providerId: provider,

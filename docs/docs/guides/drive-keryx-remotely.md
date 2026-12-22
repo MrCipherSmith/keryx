@@ -227,6 +227,13 @@ that it is off.
 
 ### How it behaves
 
+- **Forwarded messages.** A message you forward into a session's topic is somebody
+  else's text, not yours. The session reads it and answers, but what the text leads
+  to asks for your approval, also in `trust` and `auto`. A forwarded message is never
+  a slash command, `/stop`, a status question or the reply to **✍ Свой ответ**, and
+  it closes no task. The mark is kept in the queue and across a restart of `serve`.
+  What you write yourself is a separate message and a separate turn. Voice notes are
+  not read in these topics.
 - **One poller.** The Telegram transport is a single long-poll loop inside
   `keryx serve`. Shells reach it over loopback with the local shell token, which
   `serve` creates; a shell cannot poll Telegram. A second `keryx serve` on the

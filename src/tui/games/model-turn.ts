@@ -28,6 +28,7 @@ export async function runGameModelTurn(
     requestId: "keryx-game",
     ...(opts.providerFactory !== undefined ? { providerFactory: opts.providerFactory } : {}),
     ...(opts.env !== undefined ? { env: opts.env } : {}),
+    ...(opts.onModelCall !== undefined ? { onModelCall: opts.onModelCall } : {}),
   });
   const totalMs = Math.max(0, Math.round(performance.now() - startedAt));
   const stats: AgentTurnStats = {

@@ -22,7 +22,7 @@ test("continuous diagnostics persist before a stall without free-form data", () 
     diag.observe("work.paint", { items: 15, width: 100, visible: true });
     diag.end("c1", "ok");
     const text = readFileSync(file, "utf8");
-    const rows = text.trim().split("\n").map((line) => JSON.parse(line));
+    const rows = text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line));
     expect(rows.map((row) => row.kind)).toEqual(["session.start", "approval.rearm", "call.begin", "call.stage", "snapshot", "work.paint", "call.end"]);
     expect(rows.find((row) => row.kind === "snapshot").calls[0]).toMatchObject({ stage: "invoke", ageMs: 30_000 });
     expect(rows.find((row) => row.kind === "work.paint")).toMatchObject({ items: 15, width: 100, visible: true });

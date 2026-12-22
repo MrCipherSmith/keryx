@@ -2,11 +2,13 @@ import { AGENT_CONDUCT_PROMPT_BLOCK, containsAgentConduct } from "../lib/agent-c
 import { DEFAULT_REVIEW_PARALLEL } from "../review/wave-limits";
 import { deskReviewOptions } from "../review/autonomous-profile";
 import { isTransportFailure } from "../harness/provider/provider-port";
+import { meterModelCalls, type ModelCallListener } from "../harness/provider/model-call-meter";
 import { rememberArbiterSession } from "../review/arbiter-session";
 import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStepCommand, type OpenManagedReview, ownershipRefusal,reviewGateRefusalKey, reviewGateSession, sessionReviewNames, sessionStartedAt, spentSubagentPool } from "../review/completion-gate";
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
+import { forwardedTurn } from "../assistant/forwarded-message";
 import { shellReadOnly, withoutPlainReads } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
@@ -510,6 +512,11 @@ export interface AgentIO {
   onRecovering?: (info: { attempt: number; delayMs: number }) => void;
   /** Provider-reported token usage for this run (forwarded from `usage_update`). */
   onUsage?: (usage: NormalizedUsage) => void;
+  /**
+   * Every model call of this run that reached the provider, once, when it ends: with its usage, or with none when it was
+   * cancelled, cut or never reported (the spend ledger). A host that drops a stale turn's output must still pass this on.
+   */
+  onModelCall?: ModelCallListener;
   /** A model tool call is about to run (raw JSON input string). */
   onToolCall?: (name: string, input: string) => void;
   /** A tool finished; `hostTool` identifies the separately registered budget wrap-up tool. */
@@ -2816,6 +2823,14 @@ export async function runAgentTurn(
   userLine: string,
   options: RunAgentTurnOptions = {},
 ): Promise<RunAgentTurnResult> {
+  // A message forwarded in Telegram is outside text on whatever path its line got here. A host that already split it
+  // (the ACP server) says so with `untrustedPrompt`. An agent message that quotes the tag stays whole: none of it is the
+  // operator's text, and its turn is latched by its origin.
+  if (options.untrustedPrompt !== true && options.origin !== "agent-message") {
+    const forwarded = forwardedTurn(userLine);
+    userLine = forwarded.line;
+    options = { ...options, ...forwarded.options };
+  }
   if (options.externalContext) {
     options = { ...options, untrustedPrompt: true, operatorText: options.operatorText ?? userLine };
     userLine = `${userLine}\n\n${options.externalContext}`;
@@ -2843,15 +2858,18 @@ export async function runAgentTurn(
     controlNonce,
     systemInstruction: `${deps.systemInstruction}${memoryContract}\n\n${buildControlMarkerInstruction(controlNonce)}`,
   };
+  // Innermost, so a call the host's boundary below refuses is never reported as made.
+  if (io.onModelCall !== undefined) turnDeps.provider = meterModelCalls(deps.provider, io.onModelCall);
   // Wrap the two effect ports once, so retry, parallel and wrap-up paths cannot bypass
   // the host's control boundary. beforeMutation remains the separate rewind checkpoint.
   if (io.beforeAction !== undefined) {
     const beforeAction = io.beforeAction;
-    turnDeps.provider = wrapProvider(deps.provider, {
+    const provider = turnDeps.provider;
+    turnDeps.provider = wrapProvider(provider, {
       stream: (request, streamOptions) => (async function* () {
         await beforeAction({ kind: "model", ...(options.signal === undefined ? {} : { signal: options.signal }) });
         options.signal?.throwIfAborted();
-        yield* deps.provider.stream(request, streamOptions);
+        yield* provider.stream(request, streamOptions);
       })(),
     });
     turnDeps.tools = deps.tools.map((tool) => ({
@@ -3778,7 +3796,8 @@ async function runAgentTurnCore(
     // on any failure, skip slate lifecycle bookkeeping for this turn and let
     // the real request proceed.
     try {
-      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(userLine)) {
+      if ((options.origin ?? "operator") === "operator" && options.skipCloseTrigger !== true && isClosePhrase(options.untrustedPrompt === true ? options.operatorText ?? "" : userLine)) {
+        // Only in the operator's own words: outside text in the prompt (a forwarded message, a page) closes nothing.
         // SLATE-18 "explicit" trigger: a human declared the task done in
         // plain language ("wrap up", "task complete", …) — dispatch BEFORE
         // the close archives the slate, so there is still a live Slate to

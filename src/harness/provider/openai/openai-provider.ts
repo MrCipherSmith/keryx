@@ -300,6 +300,19 @@ function mergeUsage(
   return usage;
 }
 
+/** The `usage_update` of a response object's `usage`, whichever terminal event carried it. */
+function usageBodyOf(usage: Record<string, unknown>): EventBody {
+  // L-11: `promptCaching: true` (this adapter's `describe()`) was
+  // advertised but never actually read — cache hits reached nobody.
+  const cacheReadTokens = asNumber(asRecord(usage.input_tokens_details).cached_tokens);
+  const reasoningTokens = asNumber(asRecord(usage.output_tokens_details).reasoning_tokens);
+  return {
+    kind: "usage_update",
+    usage: mergeUsage(asNumber(usage.input_tokens), asNumber(usage.output_tokens), asNumber(usage.total_tokens), cacheReadTokens),
+    ...(reasoningTokens === undefined ? {} : { unknownExtensions: { "openai.reasoning_tokens": reasoningTokens } }),
+  };
+}
+
 /**
  * Extract the vendor error object from either the DOCUMENTED terminal SSE
  * `error` event shape (fields flat on the event) or the shape actually
@@ -706,6 +719,7 @@ export class OpenAiProvider implements ProviderPort {
           kind: "unavailable",
           retryable: retryableFor("unavailable", true),
           message: `OpenAI request timed out waiting for response headers (limit ${headersDeadlineMs}ms)`,
+          detail: { maybeBilled: true },
         });
         return;
       }
@@ -840,6 +854,7 @@ export class OpenAiProvider implements ProviderPort {
           message: `OpenAI stream timed out waiting for ${
             receivedAnyChunk ? "the next chunk" : "the first byte"
           } (limit ${timeoutMs}ms)`,
+          detail: { maybeBilled: true },
         });
         return;
       }
@@ -1014,27 +1029,15 @@ export class OpenAiProvider implements ProviderPort {
           }
           case "response.completed": {
             sawCompleted = true;
-            const usage = asRecord(asRecord(data.response).usage);
-            const inputTokens = asNumber(usage.input_tokens);
-            const outputTokens = asNumber(usage.output_tokens);
-            const totalTokens = asNumber(usage.total_tokens);
-            const reasoningTokens = asNumber(asRecord(usage.output_tokens_details).reasoning_tokens);
-            // L-11: `promptCaching: true` (this adapter's `describe()`) was
-            // advertised but never actually read — cache hits reached nobody.
-            const cacheReadTokens = asNumber(asRecord(usage.input_tokens_details).cached_tokens);
-            const usageBody: EventBody = {
-              kind: "usage_update",
-              usage: mergeUsage(inputTokens, outputTokens, totalTokens, cacheReadTokens),
-            };
-            if (reasoningTokens !== undefined) {
-              usageBody.unknownExtensions = { "openai.reasoning_tokens": reasoningTokens };
-            }
-            bodies.push(usageBody);
+            bodies.push(usageBodyOf(asRecord(asRecord(data.response).usage)));
             bodies.push({ kind: "model_end" });
             break;
           }
           case "response.failed":
           case "response.incomplete": {
+            // Charged like a completed one: an output limit or a filter ends a response that already ran.
+            const usage = usageBodyOf(asRecord(asRecord(data.response).usage));
+            if (usage.usage?.inputTokens !== undefined || usage.usage?.outputTokens !== undefined) bodies.push(usage);
             const fields = extractErrorFields(asRecord(data.response));
             const code = fields.code;
             let kind: ProviderErrorKind = "unknown";
@@ -1053,7 +1056,7 @@ export class OpenAiProvider implements ProviderPort {
                   ? "OpenAI Responses API returned an error with no message; likely context-length overflow"
                   : "OpenAI Responses API returned an error with no message";
             }
-            terminalError = { kind, retryable: retryableFor(kind, false), message: redact(message) };
+            terminalError = { kind, retryable: retryableFor(kind, false), message: redact(message), detail: { maybeBilled: true } };
             break;
           }
           case "error": {

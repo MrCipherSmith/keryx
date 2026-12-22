@@ -1,3 +1,4 @@
+import { spendLinesOf } from "../assistant/spend.test-helpers";
 import { afterEach, expect, mock, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1601,6 +1602,17 @@ test("real native ask_user is discoverable and answered by exact busy human comm
     expect(JSON.stringify(provider.requests[1]?.messages)).toContain("Use literal tabs $HOME");
     expect(host.pendingApprovals()).toHaveLength(0);
     expect((await invoke("questions.answer", args, "answer-again")).status).toBe("rejected");
+  } finally { await host.dispose(); }
+});
+
+test("a Hub session's subagent calls are child lines of the spend ledger, beside the session's own (ADR-0006)", async () => {
+  const { host, cwd } = await fixture([callRound("spawn", "spawn_subagent", JSON.stringify({ task: "Say hello", mode: "read_only" })), okReply, okReply], true, false, undefined, async () => true, undefined, undefined, undefined, { allowSubagents: true, providerId: "ollama" });
+  try {
+    const lines = await spendLinesOf(async () => { await message(host, "child", "Delegate it to a native child"); await idle(host); });
+    // The native session's own id, not the Hub's `inspect().sessionId`.
+    const own = { sessionId: lines[0]?.sessionId, projectRoot: cwd, surface: "hub", provider: "ollama", model: "m" };
+    expect(own.sessionId).toBeString();
+    expect(lines).toMatchObject([own, { ...own, surface: "child", parentSurface: "hub" }, own]);
   } finally { await host.dispose(); }
 });
 

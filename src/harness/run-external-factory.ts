@@ -48,6 +48,7 @@ import { canonicalExternalAgentId, type DetectionOutcome } from "./external/regi
 import { runExternalChild, type ExternalChildOutcome } from "./external/runtime";
 import type { ExternalRunHandle, ExternalSpawnPort } from "./external/supervise";
 import type { ExternalEvent } from "./external/types";
+import type { NormalizedUsage } from "./provider/types";
 import type { SpawnSubagentToolDeps, StructuredSubagentResult, SubagentMode } from "./tool/builtin/spawn-subagent-tool";
 
 const execFileAsync = promisify(execFile);
@@ -116,6 +117,30 @@ export type ExternalSpawnApproval =
   | boolean
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: string };
+
+/** One external run as the spend ledger records it. */
+export interface ExternalRunSpend {
+  readonly agent: string;
+  /** Undefined: the CLI's own default. */
+  readonly model: string | undefined;
+  /** What the agent reported, its cost included; undefined when it reported nothing. */
+  readonly usage: NormalizedUsage | undefined;
+}
+
+/** `port`, with `started()` telling whether a process ever came up: an outcome alone does not say it. */
+export function watchSpawn(port: ExternalSpawnPort): { readonly spawn: ExternalSpawnPort; readonly started: () => boolean } {
+  let started = false;
+  return {
+    started: () => started,
+    spawn: {
+      spawn: (argv, options) => {
+        const child = port.spawn(argv, options);
+        started = true;
+        return child;
+      },
+    },
+  };
+}
 
 /** Fold an approver's answer into a verdict plus, where it has one, its named reason. */
 function foldApproval(value: ExternalSpawnApproval): { ok: true } | { ok: false; reason?: string } {
@@ -246,6 +271,11 @@ export interface CreateRunExternalOptions {
    * context, where cost figures become tokens and argv becomes an instruction.
    */
   readonly onOutcome?: (outcome: ExternalChildOutcome) => void;
+  /**
+   * What a run cost, once per run whose agent process was started, also when it failed or its usage is unknown
+   * (the spend ledger). A run refused or broken off before that spent nothing and is not reported. Must not throw.
+   */
+  readonly onRunSpend?: (run: ExternalRunSpend) => void;
   /**
    * Run-scoped mirror of the four callbacks above, plus launch facts and the
    * final result. See {@link ExternalRunObserver} for why the run id cannot be
@@ -475,6 +505,8 @@ export async function createRunExternal(
     });
 
     const workingDiff = await readWorkingDiff();
+    const watched = watchSpawn(spawn);
+    let usage: NormalizedUsage | undefined;
 
     try {
       const outcome = await runExternalChild(
@@ -506,7 +538,7 @@ export async function createRunExternal(
           ...(options.steerable === true ? { steerable: true } : {}),
         },
         {
-          spawn,
+          spawn: watched.spawn,
           worktree,
           capability: () => ({ enabled: true }),
           ...(options.detect === undefined ? {} : { detect: options.detect }),
@@ -527,6 +559,7 @@ export async function createRunExternal(
           },
         },
       );
+      usage = outcome.usage;
       options.onOutcome?.(outcome);
       observer?.onOutcome?.(runId, outcome);
       return report(toStructuredResult(outcome));
@@ -537,6 +570,8 @@ export async function createRunExternal(
       // is true but loses which port failed.
       const message = cause instanceof Error ? cause.message : String(cause);
       return report({ status: "Error", output: `external runtime failed: ${message}`, isError: true });
+    } finally {
+      if (watched.started()) options.onRunSpend?.({ agent: agentId ?? "external", model: model ?? undefined, usage });
     }
   };
 }
