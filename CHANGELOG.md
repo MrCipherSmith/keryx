@@ -7,7 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
-- `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. It is read-only and prints no text from a transcript.
+- `keryx skills cost <skill>` shows what the runs of a bundled skill spend, step by step, from this project's Claude Code transcripts: turns, share of spend, which steps code or batching could take over, and with `--subagents` the same per subagent role. A session changed in the last hour is left out as still running. It is read-only and prints no text from a transcript.
 
 ### Fixed
 

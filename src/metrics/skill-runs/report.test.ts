@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm, symlink } from "node:fs/promises";
+import { mkdtemp, rm, symlink, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClaudeAdapter } from "./claude-transcript";
@@ -26,6 +26,7 @@ function cost(subagents = false): Promise<SkillCost> {
     knownSkills: KNOWN,
     sinceMs: 0,
     subagents,
+    now: Date.now(),
   });
 }
 
@@ -65,13 +66,65 @@ describe("runs", () => {
     await writeTranscript(config, ROOT, "s.jsonl", [
       assistant("m1", { read: 100 }, [loadSkill("a", SKILL)], "2026-01-01T10:00:00.000Z"),
     ]);
-    const worker = (id: string, at: string) => [prompt("You are `task-implementer`."), assistant(id, { read: 50 }, [], at)];
-    await writeTranscript(config, ROOT, "s/subagents/agent-new.jsonl", worker("w1", "2026-01-01T11:00:00.000Z").slice(1));
-    await writeTranscript(config, ROOT, "s/subagents/agent-old.jsonl", [
-      assistant("w0", { read: 50 }, [], "2026-01-01T09:00:00.000Z"),
+    const worker = (file: string, text: string, at: string, read: number) =>
+      writeTranscript(config, ROOT, `s/subagents/${file}.jsonl`, [prompt(text, at), assistant(file, { read }, [], at)]);
+    const after = "2026-01-01T11:00:00.000Z";
+    await worker("a", "You are `task-implementer`.", after, 500);
+    await worker("b", "You are `task-implementer`.", after, 700);
+    const explorer = await worker("c", "Look around.", after, 100);
+    await Bun.write(explorer.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ agentType: "Explore" }));
+    await worker("old", "You are `task-implementer`.", "2026-01-01T09:00:00.000Z", 900);
+
+    const { subagents } = await cost(true);
+    expect(subagents.map((group) => [group.role, group.runs, Math.round(group.spend.total)])).toEqual([
+      ["task-implementer", 2, 120],
+      ["Explore", 1, 10],
     ]);
-    expect((await cost(true)).subagents.map((group) => [group.role, group.runs])).toEqual([["other role", 1]]);
     expect((await cost(false)).subagents).toEqual([]);
+  });
+
+  test("medians and sums over several runs", async () => {
+    const session = (file: string, turns: number, start: number, read: number) =>
+      writeTranscript(config, ROOT, `${file}.jsonl`, [
+        assistant(`${file}0`, { read: start }),
+        assistant(`${file}1`, { read }, [loadSkill(`${file}a`, SKILL)]),
+        ...Array.from({ length: turns - 1 }, (_, at) => assistant(`${file}${at + 2}`, { read })),
+      ]);
+    // Listed by name, so the lengths and contexts arrive unsorted.
+    await session("a", 5, 100, 5000);
+    await session("b", 1, 100, 1000);
+    await session("c", 3, 100, 3000);
+    const { main } = await cost();
+    expect(main?.runs).toBe(3);
+    expect(main?.medianTurns).toBe(3);
+    expect(main?.medianContext).toBe(5000);
+    expect(main?.spend.total).toBeCloseTo(0.1 * (5 * 5000 + 1000 + 3 * 3000));
+    expect(main?.carried.medianTokens).toBe(2900);
+    expect(main?.carried.rereadCost).toBeCloseTo(0.1 * (4900 * 5 + 900 + 2900 * 3));
+  });
+
+  test("a run where only some turns have usage is left out", async () => {
+    await writeTranscript(config, ROOT, "s.jsonl", [...GOOD, assistant("m3", undefined)]);
+    const report = await cost();
+    expect(report.skipped.runsWithoutUsage).toBe(1);
+    expect(report.outcome).toBe("no-usable-runs");
+  });
+
+  test("a session changed within the last hour is still running: left out and counted", async () => {
+    await writeTranscript(config, ROOT, "finished.jsonl", GOOD);
+    const live = await writeTranscript(config, ROOT, "live.jsonl", [assistant("l1", { read: 1 }, [loadSkill("l", SKILL)])]);
+    const soon = new Date(Date.now() - 59 * 60_000);
+    await utimes(live, soon, soon);
+    // A finished subagent of the running session still counts; a running one does not.
+    await writeTranscript(config, ROOT, "live/subagents/done.jsonl", [assistant("w1", { read: 10 })]);
+    const busy = await writeTranscript(config, ROOT, "live/subagents/busy.jsonl", [assistant("w2", { read: 10 })]);
+    await utimes(busy, soon, soon);
+
+    const report = await cost(true);
+    expect(report.main?.runs).toBe(1);
+    expect(report.main?.medianTurns).toBe(2);
+    expect(report.subagents.map((group) => group.runs)).toEqual([1]);
+    expect(report.skipped.runsStillActive).toBe(2);
   });
 });
 
@@ -90,6 +143,7 @@ describe("failures are counted, named and left out of the averages", () => {
       unreadableFolders: 0,
       runsWithDamagedLines: 1,
       runsWithoutUsage: 1,
+      runsStillActive: 0,
     });
     expect(main?.runs).toBe(1);
     expect(main?.medianContext).toBe((5000 + 6107) / 2);

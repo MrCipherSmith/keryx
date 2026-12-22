@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtemp, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistant, bash, loadSkill, prompt, result, writeTranscript } from "../metrics/skill-runs/test-fixtures";
 import { skillsCommand } from "./skills";
-import { skillsCostCommand } from "./skills-cost";
+import { skillsCostCommand, type SkillsCostDeps } from "./skills-cost";
 
 const SKILL = "review-orchestrator";
 
@@ -25,13 +25,14 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-async function run(args: string[]): Promise<{ out: string; err: string; code: number }> {
+/** Runs `command` and returns what it printed and the exit code it set. */
+async function captured(command: () => Promise<void>): Promise<{ out: string; err: string; code: number }> {
   const out: string[] = [];
   const err: string[] = [];
   const log = spyOn(console, "log").mockImplementation((...parts) => void out.push(parts.join(" ")));
   const error = spyOn(console, "error").mockImplementation((...parts) => void err.push(parts.join(" ")));
   try {
-    await skillsCostCommand(args, { cwd: project, configDir: config });
+    await command();
   } finally {
     log.mockRestore();
     error.mockRestore();
@@ -39,6 +40,10 @@ async function run(args: string[]): Promise<{ out: string; err: string; code: nu
   const code = Number(process.exitCode ?? 0);
   process.exitCode = 0;
   return { out: out.join("\n"), err: err.join("\n"), code };
+}
+
+function run(args: string[], deps: SkillsCostDeps = {}): Promise<{ out: string; err: string; code: number }> {
+  return captured(() => skillsCostCommand(args, { cwd: project, configDir: config, ...deps }));
 }
 
 async function seed(): Promise<void> {
@@ -93,6 +98,7 @@ describe("keryx skills cost", () => {
       "unreadableFolders",
       "runsWithDamagedLines",
       "runsWithoutUsage",
+      "runsStillActive",
     ]);
   });
 
@@ -112,6 +118,60 @@ describe("keryx skills cost", () => {
     expect(text.out).toContain("without usage 1");
     expect(text.out).not.toContain("spend:");
     expect(text.code).toBe(2);
+  });
+
+  test("damaged and unreadable data with no usable run is not reported as no runs", async () => {
+    const file = await writeTranscript(config, project, "bad.jsonl", ["{broken"]);
+    await symlink(path.join(base, "gone"), path.join(path.dirname(file), "gone.jsonl"));
+    // A file where the subagent folder should be cannot be listed.
+    await mkdir(path.join(path.dirname(file), "bad"));
+    await writeFile(path.join(path.dirname(file), "bad", "subagents"), "x");
+
+    const text = await run([SKILL]);
+    expect(text.out).toContain("some transcripts could not be read");
+    expect(text.out).toContain("damaged lines 1, unreadable files 1, unreadable folders 1");
+    expect(text.out).not.toContain("No runs of this skill were found");
+    expect(text.code).toBe(2);
+
+    const json = await run([SKILL, "--json"]);
+    expect(JSON.parse(json.out)).toMatchObject({ outcome: "no-usable-runs", main: null });
+    expect(json.code).toBe(2);
+  });
+
+  test("a running session is named in the output", async () => {
+    const file = await writeTranscript(config, project, "s.jsonl", [assistant("m1", { read: 1 }, [loadSkill("a", SKILL)])]);
+    const now = new Date();
+    await utimes(file, now, now);
+    const text = await run([SKILL]);
+    expect(text.out).toContain("still running 1");
+    expect(text.out).toContain("left out as still running");
+    expect(text.code).toBe(2);
+  });
+
+  test("--days takes the sessions changed in that many days, in either spelling", async () => {
+    const now = Date.now();
+    const file = await writeTranscript(config, project, "s.jsonl", [assistant("m1", { read: 1 }, [loadSkill("a", SKILL)])]);
+    const changed = new Date(now - 6 * 86_400_000);
+    await utimes(file, changed, changed);
+    for (const args of [["--days", "7"], ["--days=7"]]) {
+      const report = JSON.parse((await run([SKILL, "--json", ...args], { now })).out);
+      expect(report).toMatchObject({ days: 7, outcome: "ok" });
+    }
+    const later = JSON.parse((await run([SKILL, "--json", "--days", "7"], { now: now + 2 * 86_400_000 })).out);
+    expect(later).toMatchObject({ outcome: "no-runs" });
+  });
+
+  test("a scan that fails prints the kind of failure only, and exits 2", async () => {
+    const deps: SkillsCostDeps = {
+      get now(): number {
+        throw Object.assign(new Error("/private/path"), { code: "EACCES" });
+      },
+    };
+    const { err, out, code } = await captured(() => skillsCostCommand([SKILL], deps));
+    expect(err).toContain("could not be scanned (EACCES)");
+    expect(err).not.toContain("/private/path");
+    expect(out).toBe("");
+    expect(code).toBe(2);
   });
 
   test("writes nothing", async () => {
@@ -138,15 +198,10 @@ describe("keryx skills cost", () => {
     expect(code).toBe(1);
   });
 
-  test("is reached through `keryx skills`", async () => {
-    const out: string[] = [];
-    const log = spyOn(console, "log").mockImplementation((...parts) => void out.push(parts.join(" ")));
-    try {
-      await skillsCommand(["cost", "--help"]);
-    } finally {
-      log.mockRestore();
-    }
-    expect(out.join("\n")).toContain("keryx skills cost <skill>");
+  test("is reached through `keryx skills`, which hands on the arguments", async () => {
+    const { err, code } = await captured(() => skillsCommand(["cost", "no-such-skill"]));
+    expect(err).toContain("not a bundled skill");
+    expect(code).toBe(1);
   });
 });
 

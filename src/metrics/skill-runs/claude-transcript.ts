@@ -6,6 +6,7 @@
 import { createReadStream } from "node:fs";
 import { readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { readArguments } from "./shell-commands";
 import type {
   ReadOptions,
   ReadResult,
@@ -19,11 +20,9 @@ import type {
 
 const IMAGE_TOKENS = 1600;
 const CHARS_PER_TOKEN = 4;
-/** A context below this share of the previous turn's is a compaction. */
-const COMPACTION_RATIO = 0.6;
-const CACHE_WRITE_WEIGHT = 1.25;
-const CACHE_READ_WEIGHT = 0.1;
 const WORKTREE_MARK = "--claude-worktrees-";
+/** The skills' own sources: reading one is work on the skill, not a run of it. */
+const SKILL_SOURCES = "src/gdskills/bundled/";
 
 /** Agent types the host ships; used as a role when nothing better is known. */
 const BUILT_IN_ROLES = new Set([
@@ -38,9 +37,7 @@ const BUILT_IN_ROLES = new Set([
 ]);
 export const OTHER_ROLE = "other role";
 
-const SKILL_FILE = /(?:^|[/\s'"`])(?:project-)?skills\/(?:[\w.-]+\/)*?([\w-]+)\/SKILL\.md/g;
-/** Shell programs that read a file; searching or editing one does not load a skill. */
-const SHELL_READ = /(?:^|[;&|\n]\s*)(?:cat|head|tail|less|sed(?!\s+-\w*i)|keryx\s+ctx\s+read)\s[^;&|\n]*/g;
+const SKILL_FILE = /(?:^|[/\s'"`<])(?:project-)?skills\/(?:[\w.-]+\/)*?([\w-]+)\/SKILL\.md/g;
 
 export function projectSlug(projectRoot: string): string {
   return projectRoot.replace(/[^a-zA-Z0-9]/g, "-");
@@ -98,26 +95,29 @@ async function listSessions(projectsDir: string, slug: string, sinceMs: number):
     for (const entry of await entriesOf(folder, counter)) {
       if (entry.isDirectory() || !entry.name.endsWith(".jsonl")) continue;
       const main = path.join(folder, entry.name);
-      const subagents: string[] = [];
-      for (const file of await subagentFiles(path.join(folder, entry.name.slice(0, -".jsonl".length), "subagents"), counter)) {
-        if (await changedSince(file, sinceMs)) subagents.push(file);
+      const subagents = await subagentFiles(path.join(folder, entry.name.slice(0, -".jsonl".length), "subagents"), counter);
+      // The period is decided once per session: any file in it takes them all.
+      for (const file of [main, ...subagents]) {
+        if (await changedSince(file, sinceMs)) {
+          sessions.push({ main, subagents });
+          break;
+        }
       }
-      if (subagents.length > 0 || (await changedSince(main, sinceMs))) sessions.push({ main, subagents });
     }
   }
   sessions.sort((a, b) => a.main.localeCompare(b.main));
   return { sessions, unreadableFolders: counter.unreadable };
 }
 
-/** Calls `onLine` for each line without holding more than the current one. */
-async function forEachLine(file: string, onLine: (line: string) => void): Promise<void> {
+/** Calls `onLine` for each line without holding more than the current one, until it returns `false`. */
+async function forEachLine(file: string, onLine: (line: string) => boolean): Promise<void> {
   let parts: string[] = [];
   for await (const chunk of createReadStream(file, { encoding: "utf8", highWaterMark: 1 << 20 })) {
     const text = chunk as string;
     let from = 0;
     for (let at = text.indexOf("\n"); at !== -1; at = text.indexOf("\n", from)) {
       parts.push(text.slice(from, at));
-      onLine(parts.length === 1 ? (parts[0] as string) : parts.join(""));
+      if (!onLine(parts.length === 1 ? (parts[0] as string) : parts.join(""))) return;
       parts = [];
       from = at + 1;
     }
@@ -143,9 +143,12 @@ function count(value: unknown): number {
 function usageOf(raw: unknown): TokenUsage | undefined {
   const usage = asObject(raw);
   if (usage === undefined) return undefined;
+  const lifetimes = asObject(usage.cache_creation);
+  const oneHour = count(lifetimes?.ephemeral_1h_input_tokens);
   return {
     input: count(usage.input_tokens),
-    cacheWrite: count(usage.cache_creation_input_tokens),
+    cacheWrite: Math.max(count(usage.cache_creation_input_tokens), oneHour + count(lifetimes?.ephemeral_5m_input_tokens)),
+    cacheWrite1h: oneHour,
     cacheRead: count(usage.cache_read_input_tokens),
     output: count(usage.output_tokens),
   };
@@ -162,59 +165,76 @@ export function resultTokens(content: unknown): number {
   return tokens;
 }
 
-function skillsInText(text: string, known: ReadonlySet<string>): string | undefined {
+function skillsInText(text: string, known: ReadonlySet<string>): string[] {
+  const found = new Set<string>();
   for (const match of text.matchAll(SKILL_FILE)) {
     const name = match[1] as string;
-    if (known.has(name)) return name;
+    if (known.has(name)) found.add(name);
   }
-  return undefined;
+  return [...found];
 }
 
-/** The known skill a call loads: a `Skill` call, or a read of its `SKILL.md`. */
-export function loadedSkill(tool: string, input: Json, known: ReadonlySet<string>): string | undefined {
+const skillsInPath = (file: string, known: ReadonlySet<string>): string[] =>
+  file.includes(SKILL_SOURCES) ? [] : skillsInText(file, known);
+
+/** The known skills a call loads: a `Skill` call, or a read of `SKILL.md` files. */
+export function loadedSkills(tool: string, input: Json, known: ReadonlySet<string>): string[] {
   if (tool === "Skill") {
     const name = typeof input.skill === "string" ? input.skill.slice(input.skill.lastIndexOf(":") + 1) : "";
-    return known.has(name) ? name : undefined;
+    return known.has(name) ? [name] : [];
   }
-  if (tool === "Read") return typeof input.file_path === "string" ? skillsInText(input.file_path, known) : undefined;
+  if (tool === "Read") return typeof input.file_path === "string" ? skillsInPath(input.file_path, known) : [];
   if (tool === "Bash" && typeof input.command === "string") {
-    for (const read of input.command.matchAll(SHELL_READ)) {
-      const name = skillsInText(read[0], known);
-      if (name !== undefined) return name;
-    }
+    return [...new Set(readArguments(input.command).flatMap((arg) => skillsInPath(arg, known)))];
   }
-  return undefined;
+  return [];
+}
+
+/** Orchestrators are named as callers, not as the role. */
+const isRoleName = (name: string): boolean => !name.endsWith("-orchestrator");
+
+const rolePatterns = new WeakMap<ReadonlySet<string>, RegExp | null>();
+
+/** One pattern over the hyphenated role names, built once per set; single words such as "commit" are ordinary English. */
+function rolePattern(known: ReadonlySet<string>): RegExp | null {
+  let pattern = rolePatterns.get(known);
+  if (pattern === undefined) {
+    const names = [...known].filter((name) => name.includes("-") && isRoleName(name)).sort((a, b) => b.length - a.length);
+    pattern = names.length === 0 ? null : new RegExp(`(?<![\\w-])(?:${names.join("|")})(?![\\w-])`);
+    rolePatterns.set(known, pattern);
+  }
+  return pattern;
 }
 
 /** A known role named by the subagent's prompt: its skill file first, then the earliest hyphenated name. */
 function roleFromPrompt(prompt: string, known: ReadonlySet<string>): string | undefined {
-  const fromFile = skillsInText(prompt, known);
-  if (fromFile !== undefined) return fromFile;
-  let best: { at: number; name: string } | undefined;
-  for (const name of known) {
-    // Single words such as "commit" are ordinary English; orchestrators are named as callers, not as the role.
-    if (!name.includes("-") || name.endsWith("-orchestrator")) continue;
-    const match = new RegExp(`(?<![\\w-])${name}(?![\\w-])`).exec(prompt);
-    if (match && (best === undefined || match.index < best.at)) best = { at: match.index, name };
-  }
-  return best?.name;
+  return skillsInText(prompt, known).find(isRoleName) ?? rolePattern(known)?.exec(prompt)?.[0];
 }
 
-async function roleFromMeta(file: string): Promise<string | undefined> {
+interface MetaRole {
+  /** The host recorded a bundled role's own name. */
+  readonly named?: string;
+  /** The host recorded one of its built-in agent types. */
+  readonly builtIn?: string;
+}
+
+async function roleFromMeta(file: string, known: ReadonlySet<string>): Promise<MetaRole> {
   try {
     const meta = asObject(JSON.parse(await readFile(file.replace(/\.jsonl$/, ".meta.json"), "utf8")));
     const type = meta?.agentType;
-    return typeof type === "string" && BUILT_IN_ROLES.has(type) ? type : undefined;
+    if (typeof type !== "string") return {};
+    if (known.has(type) && isRoleName(type)) return { named: type };
+    return BUILT_IN_ROLES.has(type) ? { builtIn: type } : {};
   } catch {
     // The description file is optional and only names a role: without it the role stays generic.
-    return undefined;
+    return {};
   }
 }
 
 interface RawCall {
   readonly id: string;
   readonly step: string;
-  readonly skillLoad: string | undefined;
+  readonly skillLoads: readonly string[];
 }
 
 interface RawTurn {
@@ -227,7 +247,7 @@ class TraceBuilder {
   private readonly turns = new Map<string, RawTurn>();
   private readonly results = new Map<string, number>();
   private damagedLines = 0;
-  private startedAt: number | undefined;
+  startedAt: number | undefined;
   private prompt: string | undefined;
 
   constructor(private readonly options: ReadOptions) {}
@@ -269,7 +289,7 @@ class TraceBuilder {
       turn.calls.set(block.id, {
         id: block.id,
         step: this.options.stepName(block.name, input),
-        skillLoad: loadedSkill(block.name, input, this.options.knownSkills),
+        skillLoads: loadedSkills(block.name, input, this.options.knownSkills),
       });
     }
   }
@@ -288,58 +308,45 @@ class TraceBuilder {
     }
   }
 
-  build(metaRole: string | undefined): Trace {
-    const raw = [...this.turns.values()];
-    const compacted = compactions(raw);
-    const turns: TraceTurn[] = [];
-    let segmentEnd = raw.length;
-    // Walked backwards so each turn knows where its stretch of context ends.
-    for (let index = raw.length - 1; index >= 0; index -= 1) {
-      const turn = raw[index] as RawTurn;
-      // Turns that re-read a result after the one that first wrote it into the cache.
-      const laterReads = segmentEnd - index - 2;
-      turns[index] = {
-        usage: turn.usage,
-        compacted: compacted[index] === true,
-        at: turn.at,
-        calls: [...turn.calls.values()].map((call) => {
-          const size = this.results.get(call.id) ?? 0;
-          return {
-            step: call.step,
-            skillLoad: call.skillLoad,
-            resultTokens: size,
-            resultCarryCost: laterReads < 0 ? 0 : size * (CACHE_WRITE_WEIGHT + CACHE_READ_WEIGHT * laterReads),
-          };
-        }),
-      };
-      if (compacted[index] === true) segmentEnd = index;
-    }
-    const loaded = turns.flatMap((turn) => turn.calls).find((call) => call.skillLoad !== undefined)?.skillLoad;
-    const role = roleFromPrompt(this.prompt ?? "", this.options.knownSkills) ?? loaded ?? metaRole ?? OTHER_ROLE;
-    return { turns, damagedLines: this.damagedLines, startedAt: this.startedAt, role };
+  build(modifiedAt: number, meta: MetaRole | undefined): Trace {
+    const turns: TraceTurn[] = [...this.turns.values()].map((turn) => ({
+      usage: turn.usage,
+      at: turn.at,
+      calls: [...turn.calls.values()].map((call) => ({
+        step: call.step,
+        skillLoads: call.skillLoads,
+        resultTokens: this.results.get(call.id) ?? 0,
+      })),
+    }));
+    return { turns, damagedLines: this.damagedLines, startedAt: this.startedAt, modifiedAt, role: this.roleOf(turns, meta) };
   }
-}
 
-function compactions(turns: readonly RawTurn[]): boolean[] {
-  let previous: number | undefined;
-  return turns.map(({ usage }) => {
-    if (usage === undefined) return false;
-    const context = usage.input + usage.cacheWrite + usage.cacheRead;
-    const dropped = previous !== undefined && context < COMPACTION_RATIO * previous;
-    previous = context;
-    return dropped;
-  });
+  private roleOf(turns: readonly TraceTurn[], meta: MetaRole | undefined): string {
+    if (meta === undefined) return OTHER_ROLE;
+    const loaded = turns.flatMap((turn) => turn.calls.flatMap((call) => call.skillLoads)).find(isRoleName);
+    return meta.named ?? roleFromPrompt(this.prompt ?? "", this.options.knownSkills) ?? loaded ?? meta.builtIn ?? OTHER_ROLE;
+  }
 }
 
 export async function readTranscript(file: string, options: ReadOptions): Promise<ReadResult> {
   const builder = new TraceBuilder(options);
+  const notBefore = options.subagent?.notBefore;
+  const early = () => notBefore !== undefined && builder.startedAt !== undefined && builder.startedAt < notBefore;
+  let modifiedAt: number;
   try {
+    const info = await stat(file);
     // A pipe or device in place of a transcript would block the scan.
-    if (!(await stat(file)).isFile()) return { ok: false, kind: "unreadable" };
-    await forEachLine(file, (line) => builder.add(line));
+    if (!info.isFile()) return { ok: false, kind: "unreadable" };
+    modifiedAt = info.mtimeMs;
+    await forEachLine(file, (line) => {
+      builder.add(line);
+      return !early();
+    });
   } catch {
     // The caller counts it; the error text would carry the path.
     return { ok: false, kind: "unreadable" };
   }
-  return { ok: true, trace: builder.build(await roleFromMeta(file)) };
+  if (early()) return { ok: false, kind: "before-run" };
+  const meta = options.subagent === undefined ? undefined : await roleFromMeta(file, options.knownSkills);
+  return { ok: true, trace: builder.build(modifiedAt, meta) };
 }

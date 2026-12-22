@@ -8,18 +8,24 @@ import { BUNDLED_GDSKILLS } from "../gdskills/catalog";
 import { optionValue, rejectUnknownFlags } from "../lib/args";
 import { resolveMainCheckoutRoot } from "../lib/git-worktrees";
 import { createClaudeAdapter } from "../metrics/skill-runs/claude-transcript";
-import { collectSkillCost, type Group, type SkillCost, type Skipped } from "../metrics/skill-runs/report";
+import { WEIGHTS } from "../metrics/skill-runs/pricing";
+import { ACTIVE_WINDOW_MS, collectSkillCost, type Group, type SkillCost } from "../metrics/skill-runs/report";
 
 const FLAGS = ["--days", "--subagents", "--json", "--help"] as const;
 const DEFAULT_DAYS = 21;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const ACTIVE_MINUTES = ACTIVE_WINDOW_MS / 60_000;
 /** Bump on a removed or renamed field. */
 export const SKILLS_COST_SCHEMA_VERSION = 1;
 
 export const SKILLS_COST_CAVEATS = [
-  "Figures are weights, not money: input 1, cache write 1.25, cache read 0.1, output 5.",
+  `Figures are weights, not money: input ${WEIGHTS.input}, cache write ${WEIGHTS.cacheWrite} (5-minute) or ` +
+    `${WEIGHTS.cacheWrite1h} (1-hour; ${WEIGHTS.cacheWrite} when the lifetime is not recorded), ` +
+    `cache read ${WEIGHTS.cacheRead}, output ${WEIGHTS.output}.`,
   "A run includes other work done in the session after the skill was loaded.",
-  "Removable turns are an upper bound: a later call may need an earlier result.",
+  `A transcript changed in the last ${ACTIVE_MINUTES} minutes is left out as still running; a longer quiet does not prove the session ended.`,
+  "Reading an installed SKILL.md only to inspect it also counts as loading the skill.",
+  "Removable turns are an estimate: turns after the first in a row with one verdict. Mixed turns are not counted, and a later call may need an earlier result.",
 ] as const;
 
 export interface SkillsCostDeps {
@@ -37,12 +43,12 @@ transcripts (the main checkout and its .claude/worktrees). Writes nothing.
 Usage:
   keryx skills cost <skill> [--days N] [--subagents] [--json]
 
-  --days N      Sessions changed in the last N days (default ${DEFAULT_DAYS}).
+  --days N      Sessions with any file changed in the last N days (default ${DEFAULT_DAYS}).
   --subagents   Also print one table per subagent role.
   --json        Versioned JSON instead of text.
 
-Exit codes: 0 the report (or "no runs") is complete, 1 the arguments are refused,
-2 nothing usable could be read.
+Exit codes: 0 the report, or "no runs" with nothing left out; 1 the arguments are refused;
+2 no usable run while something was left out or could not be read, or the scan failed.
 
 Examples:
   keryx skills cost review-orchestrator
@@ -106,6 +112,7 @@ export async function skillsCostCommand(args: string[], deps: SkillsCostDeps = {
       knownSkills: known,
       sinceMs: (deps.now ?? Date.now()) - options.days * MS_PER_DAY,
       subagents: options.subagents,
+      now: deps.now ?? Date.now(),
     });
   } catch (error) {
     // A system error's message names a file; only its kind is printed.
@@ -116,23 +123,23 @@ export async function skillsCostCommand(args: string[], deps: SkillsCostDeps = {
   }
 
   console.log(options.json ? renderJson(options, cost) : renderText(options, cost));
-  if (cost.main === null && Object.values(cost.skipped).some((count) => count > 0)) process.exitCode = 2;
+  if (cost.outcome === "no-usable-runs") process.exitCode = 2;
 }
 
-function runsLeftOut(skipped: Skipped): number {
-  return skipped.runsWithDamagedLines + skipped.runsWithoutUsage;
-}
-
-function outcomeOf(cost: SkillCost): "ok" | "no-runs" | "no-usable-runs" {
-  if (cost.main !== null) return "ok";
-  return runsLeftOut(cost.skipped) > 0 || cost.skipped.unreadableFiles > 0 ? "no-usable-runs" : "no-runs";
+function noRunsLine(cost: SkillCost): string {
+  if (cost.outcome === "no-runs") return "No runs of this skill were found. Its cost is unknown.";
+  const { runsWithDamagedLines, runsWithoutUsage, runsStillActive } = cost.skipped;
+  const left = runsWithDamagedLines + runsWithoutUsage + runsStillActive;
+  return left > 0
+    ? `No usable runs: ${left} left out (see skipped). Their cost is unknown.`
+    : "No usable runs, and some transcripts could not be read (see skipped). The cost is unknown.";
 }
 
 function renderJson(options: Arguments, cost: SkillCost): string {
   return JSON.stringify(
     {
       schemaVersion: SKILLS_COST_SCHEMA_VERSION,
-      outcome: outcomeOf(cost),
+      outcome: cost.outcome,
       skill: options.skill,
       days: options.days,
       main: cost.main,
@@ -176,14 +183,9 @@ function groupLines(group: Group): string[] {
 }
 
 function renderText(options: Arguments, cost: SkillCost): string {
-  const lines = [`skill: ${options.skill}`, `period: sessions changed in the last ${options.days} days`];
+  const lines = [`skill: ${options.skill}`, `period: sessions with a file changed in the last ${options.days} days`];
   if (cost.main === null) {
-    const left = runsLeftOut(cost.skipped);
-    lines.push(
-      left > 0
-        ? `No usable runs: ${left} left out (see skipped). Their cost is unknown.`
-        : "No runs of this skill were found. Its cost is unknown.",
-    );
+    lines.push(noRunsLine(cost));
   } else {
     lines.push("", "Main session", ...groupLines(cost.main));
   }
@@ -196,7 +198,7 @@ function renderText(options: Arguments, cost: SkillCost): string {
     "",
     `skipped: damaged lines ${skipped.damagedLines}, unreadable files ${skipped.unreadableFiles}, ` +
       `unreadable folders ${skipped.unreadableFolders}; runs left out: with damaged lines ${skipped.runsWithDamagedLines}, ` +
-      `without usage ${skipped.runsWithoutUsage}`,
+      `without usage ${skipped.runsWithoutUsage}, still running ${skipped.runsStillActive}`,
     "",
     ...SKILLS_COST_CAVEATS,
   );

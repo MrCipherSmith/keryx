@@ -1,23 +1,12 @@
 // Turns and spend per step. A turn's cost is split evenly over its calls; a turn
 // with no call is its own row, so the shares add up to the whole spend.
 
-import type { TokenUsage, TraceTurn } from "./types";
+import { turnCost, type CarriedTurn } from "./pricing";
+import type { TokenUsage } from "./types";
 import { TEXT_ONLY_STEP, verdictFor, type Verdict } from "./verdicts";
 
-/** Price weights relative to one input token. Not money. */
-export const WEIGHTS = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 } as const;
-
 /** A turn whose usage is known: runs with any other kind are left out before this point. */
-export type PricedTurn = TraceTurn & { readonly usage: TokenUsage };
-
-export function turnCost(usage: TokenUsage): number {
-  return (
-    usage.input * WEIGHTS.input +
-    usage.cacheWrite * WEIGHTS.cacheWrite +
-    usage.cacheRead * WEIGHTS.cacheRead +
-    usage.output * WEIGHTS.output
-  );
-}
+export type PricedTurn = CarriedTurn & { readonly usage: TokenUsage };
 
 export interface StepRow {
   readonly step: string;
@@ -44,8 +33,9 @@ function mergeable(turn: PricedTurn): Verdict | undefined {
 }
 
 /**
- * Removable turns: in an unbroken chain of turns whose calls are all `code` (or
- * all `batch`), every turn after the first. An upper bound.
+ * Removable turns, an estimate: in an unbroken chain of turns whose calls are all
+ * `code` (or all `batch`), every turn after the first. Mixed turns are not
+ * counted, and a later call may need an earlier result.
  */
 export function buildStepTable(runs: ReadonlyArray<readonly PricedTurn[]>): { rows: StepRow[]; removableTurnsPerRun: number } {
   const sums = new Map<string, Sum>();

@@ -4,7 +4,10 @@
 
 export interface TokenUsage {
   readonly input: number;
+  /** All cache-write tokens. */
   readonly cacheWrite: number;
+  /** The part of `cacheWrite` recorded with the 1-hour lifetime; 0 when the lifetime is not recorded. */
+  readonly cacheWrite1h: number;
   readonly cacheRead: number;
   readonly output: number;
 }
@@ -12,19 +15,15 @@ export interface TokenUsage {
 export interface TraceCall {
   /** Step name produced by the caller's {@link ReadOptions.stepName}. */
   readonly step: string;
-  /** Set when this call loads a known skill. */
-  readonly skillLoad: string | undefined;
+  /** The known skills this call loads. */
+  readonly skillLoads: readonly string[];
   /** Estimated size of the result: text length / 4, a fixed figure per image. */
   readonly resultTokens: number;
-  /** What carrying the result cost, in input-token equivalents, until the session end or a compaction. */
-  readonly resultCarryCost: number;
 }
 
 export interface TraceTurn {
   /** `undefined` when no line of the message carried usage. */
   readonly usage: TokenUsage | undefined;
-  /** The context dropped sharply before this turn: earlier results are no longer carried. */
-  readonly compacted: boolean;
   /** Milliseconds since the epoch, when the line says. */
   readonly at: number | undefined;
   readonly calls: readonly TraceCall[];
@@ -35,17 +34,30 @@ export interface Trace {
   readonly damagedLines: number;
   /** Time of the first stamped line. */
   readonly startedAt: number | undefined;
-  /** Subagent role, from the known names only. */
+  /** When the file last changed, in milliseconds since the epoch. */
+  readonly modifiedAt: number;
+  /** Subagent role, from the known names only; resolved for a subagent read. */
   readonly role: string;
 }
 
-export type ReadResult = { readonly ok: true; readonly trace: Trace } | { readonly ok: false; readonly kind: "unreadable" };
+export type ReadResult =
+  | { readonly ok: true; readonly trace: Trace }
+  | { readonly ok: false; readonly kind: "unreadable" | "before-run" };
 
 export interface ReadOptions {
-  /** Must return a name from a checked-in list, never text from the input. */
+  /**
+   * Must return a name from a checked-in list, never text from the input. It
+   * knows Claude Code tool names and input shapes: an adapter for another host
+   * translates its own into these before calling.
+   */
   readonly stepName: (tool: string, input: Readonly<Record<string, unknown>>) => string;
   /** Skill and role names that may appear in a result. */
   readonly knownSkills: ReadonlySet<string>;
+  /**
+   * Set when the file is a subagent's: its role is resolved, and a file whose
+   * first stamped line is earlier than `notBefore` is not read to its end.
+   */
+  readonly subagent?: { readonly notBefore?: number | undefined };
 }
 
 export interface SessionFiles {
@@ -58,9 +70,12 @@ export interface SessionListing {
   readonly unreadableFolders: number;
 }
 
-/** One transcript host. Another host is added by implementing this. */
+/** One transcript host. Another host is added by implementing this; it returns facts, not prices. */
 export interface TranscriptAdapter {
-  /** Sessions of the project (and its worktrees) with a file changed at or after `sinceMs`. */
+  /**
+   * Sessions of the project (and its worktrees) with any file changed at or
+   * after `sinceMs`, each with all of its files.
+   */
   listSessions(projectRoot: string, sinceMs: number): Promise<SessionListing>;
   read(file: string, options: ReadOptions): Promise<ReadResult>;
 }

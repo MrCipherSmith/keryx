@@ -1,14 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { shellStep, stepName } from "./signatures";
+import { CLI_ROUTES } from "../../cli-registry";
+import { GROUP_SUBCOMMANDS } from "../../lib/group-subcommands";
+import { KERYX_PLAIN, shellStep, stepName } from "./signatures";
 import { buildStepTable, type PricedTurn } from "./step-table";
-import { verdictFor, VERDICT_RULES } from "./verdicts";
+import { KERYX_VERDICTS, verdictFor, VERDICT_RULES } from "./verdicts";
 
-function turn(steps: string[], output = 2): PricedTurn {
+function turn(steps: string[], output = 2, carry = 0): PricedTurn {
   return {
-    usage: { input: 0, cacheWrite: 0, cacheRead: 0, output },
+    usage: { input: 0, cacheWrite: 0, cacheWrite1h: 0, cacheRead: 0, output },
     compacted: false,
     at: undefined,
-    calls: steps.map((step) => ({ step, skillLoad: undefined, resultTokens: 0, resultCarryCost: 0 })),
+    calls: steps.map((step) => ({ step, skillLoads: [], resultTokens: 0, resultCarryCost: carry })),
   };
 }
 
@@ -29,6 +31,11 @@ describe("step table", () => {
     const { rows } = buildStepTable([[turn(["Read"]), turn(["Read"])], [turn(["Agent"])]]);
     expect(rows.find((row) => row.step === "Read")?.turnsPerRun).toBe(1);
     expect(rows.find((row) => row.step === "Agent")?.turnsPerRun).toBe(0.5);
+  });
+
+  test("the carrying cost of a step's results is averaged over the runs", () => {
+    const { rows } = buildStepTable([[turn(["Read"], 2, 30)], [turn(["Read"], 2, 10)]]);
+    expect(rows[0]?.resultCarryCostPerRun).toBe(20);
   });
 
   test("removable turns are those after the first of a chain with one mergeable verdict", () => {
@@ -98,6 +105,24 @@ describe("step names and verdicts", () => {
     ["RID=$(keryx review next --json)", "keryx review next", "code"],
     ["ROOT=$(git rev-parse --show-toplevel); keryx review ledger", "keryx review ledger", "code"],
     ["keryx worktree create lane", "keryx worktree create", "ai"],
+    ["echo '{}' | keryx review ledger build", "keryx review ledger", "code"],
+    ["cat data.json | python3 build.py", "sh: python3", "ai"],
+    ["cat log | grep x | head -3", "sh: cat", "batch"],
+    ["printf '%s' x | sed s/a/b/ | gh pr comment 1 -F -", "gh pr comment", "code"],
+    ["git status | tail -3", "git status", "code"],
+    ["sleep 60; gh pr checks 12", "gh pr checks", "code"],
+    ["sleep 60", "sh: sleep", "ai"],
+    ["(git status)", "git status", "code"],
+    ["(cd /a && git status)", "git status", "code"],
+    ["cat <<'END-X'\ntext\nEND-X\nkeryx flow list", "keryx flow list", "code"],
+    ["diff <(git log) <(git show)", "sh: diff", "ai"],
+    ["keryx review ci-triage --pr 1", "keryx review ci-triage", "ai"],
+    ["keryx review comments collect", "keryx review comments", "code"],
+    ["keryx review severity-audit --package p", "keryx review severity-audit", "code"],
+    ["keryx flow check-ac 1", "keryx flow check-ac", "ai"],
+    ["keryx flow plan 1", "keryx flow plan", "ai"],
+    ["keryx wiki search x", "keryx wiki (other)", "ai"],
+    ["keryx wiki ask 'why'", "keryx wiki ask", "batch"],
   ])("%s", (command, step, verdict) => {
     expect(shellStep(command)).toBe(step);
     expect(verdictFor(step)).toBe(verdict as "ai");
@@ -118,9 +143,34 @@ describe("step names and verdicts", () => {
     for (const step of ["Edit", "Write", "Skill"]) expect(verdictFor(step)).toBe("ai");
   });
 
-  test("no step is covered by two rules with different verdicts", () => {
-    for (const step of ["git status", "gh pr view", "Read", "keryx ctx rg", "keryx review next", "keryx flow status"]) {
-      expect(new Set(VERDICT_RULES.filter((rule) => rule.match.test(step)).map((rule) => rule.verdict)).size).toBe(1);
+  test("every keryx name in the tables exists in the CLI's own subcommand table", () => {
+    for (const [group, decisions] of Object.entries(KERYX_VERDICTS)) {
+      const listed = GROUP_SUBCOMMANDS.get(group) ?? [];
+      expect(Object.keys(decisions).filter((sub) => !listed.includes(sub))).toEqual([]);
     }
+    for (const name of KERYX_PLAIN) expect(Object.keys(CLI_ROUTES)).toContain(name);
+  });
+
+  test.each(["review", "flow"])("every `keryx %s` subcommand has its own decision", (group) => {
+    expect(Object.keys(KERYX_VERDICTS[group] ?? {}).sort()).toEqual([...(GROUP_SUBCOMMANDS.get(group) ?? [])].sort());
+  });
+
+  test("no step is covered by two rules with different verdicts", () => {
+    const tools = ["Read", "Grep", "Glob", "Agent", "Edit", "Write", "TaskUpdate", "ToolSearch", "task list update", "turn wrap-up"];
+    const programs = ["awk", "cat", "find", "grep", "head", "ls", "rg", "sed", "tail", "wc", "python3", "write file", "other"];
+    const steps = [
+      ...tools,
+      ...programs.map((program) => `sh: ${program}`),
+      "git status", "git (other)", "gh pr view", "gh (other)", "gh + script",
+      ...[...GROUP_SUBCOMMANDS].flatMap(([group, subs]) => subs.map((sub) => `keryx ${group} ${sub}`)),
+    ];
+    const conflicting = steps.filter((step) => {
+      const verdicts = new Set(VERDICT_RULES.filter((rule) => rule.match.test(step)).map((rule) => rule.verdict));
+      const [, group = "", sub = ""] = /^keryx (\S+) (\S+)$/.exec(step) ?? [];
+      const decided = KERYX_VERDICTS[group]?.[sub];
+      if (decided !== undefined) verdicts.add(decided);
+      return verdicts.size > 1;
+    });
+    expect(conflicting).toEqual([]);
   });
 });

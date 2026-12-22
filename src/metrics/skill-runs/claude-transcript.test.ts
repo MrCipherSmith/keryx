@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createClaudeAdapter, readTranscript } from "./claude-transcript";
-import { assistant, bash, prompt, result, writeTranscript } from "./test-fixtures";
+import { carryCosts } from "./pricing";
+import { assistant, bash, loadSkill, prompt, result, writeTranscript } from "./test-fixtures";
 import type { ReadOptions, Trace } from "./types";
 
 const OPTIONS: ReadOptions = {
@@ -20,8 +21,8 @@ afterEach(async () => {
   await rm(config, { recursive: true, force: true });
 });
 
-async function traceOf(lines: string[], relative = "s.jsonl"): Promise<Trace> {
-  const read = await readTranscript(await writeTranscript(config, ROOT, relative, lines), OPTIONS);
+async function traceOf(lines: string[], relative = "s.jsonl", options: ReadOptions = OPTIONS): Promise<Trace> {
+  const read = await readTranscript(await writeTranscript(config, ROOT, relative, lines), options);
   if (!read.ok) throw new Error("unreadable fixture");
   return read.trace;
 }
@@ -34,8 +35,8 @@ describe("usage and turns", () => {
       assistant("m2", { input: 5, write: 6, read: 70, output: 8 }),
     ]);
     expect(trace.turns.map((turn) => turn.usage)).toEqual([
-      { input: 10, cacheWrite: 20, cacheRead: 30, output: 40 },
-      { input: 5, cacheWrite: 6, cacheRead: 70, output: 8 },
+      { input: 10, cacheWrite: 20, cacheWrite1h: 0, cacheRead: 30, output: 40 },
+      { input: 5, cacheWrite: 6, cacheWrite1h: 0, cacheRead: 70, output: 8 },
     ]);
     expect(trace.turns[0]?.calls.map((call) => call.step)).toEqual(["step Read", "step Grep"]);
   });
@@ -52,6 +53,14 @@ describe("usage and turns", () => {
     expect(trace.turns[0]?.calls[0]?.resultTokens).toBe(100 + 1600);
   });
 
+  test("the cache-write lifetime split is read, and is 0 when not recorded", async () => {
+    const trace = await traceOf([assistant("m1", { write: 100, write1h: 70 }), assistant("m2", { write: 100 })]);
+    expect(trace.turns.map((turn) => [turn.usage?.cacheWrite, turn.usage?.cacheWrite1h])).toEqual([
+      [100, 70],
+      [100, 0],
+    ]);
+  });
+
   test("a result is carried while the context lasts", async () => {
     const trace = await traceOf([
       assistant("m1", { read: 1000 }, [{ id: "a", name: "Read" }]),
@@ -61,7 +70,21 @@ describe("usage and turns", () => {
       assistant("m4", { read: 1300 }),
     ]);
     // Written once into the cache, then read by the two turns after that.
-    expect(trace.turns[0]?.calls[0]?.resultCarryCost).toBeCloseTo(1000 * (1.25 + 0.1 * 2));
+    expect(carryCosts(trace.turns)[0]?.calls[0]?.resultCarryCost).toBeCloseTo(1000 * (1.25 + 0.1 * 2));
+  });
+
+  test("a carried result is written at the lifetime of the turn that wrote it", async () => {
+    const trace = await traceOf([
+      assistant("m1", { read: 1000 }, [{ id: "a", name: "Read" }]),
+      result("a", "x".repeat(4000)),
+      assistant("m2", { read: 1100, write: 500, write1h: 500 }),
+    ]);
+    expect(carryCosts(trace.turns)[0]?.calls[0]?.resultCarryCost).toBeCloseTo(1000 * 2);
+  });
+
+  test("a result on the last turn costs nothing to carry", async () => {
+    const trace = await traceOf([assistant("m1", { read: 1000 }, [{ id: "a", name: "Read" }]), result("a", "x".repeat(4000))]);
+    expect(carryCosts(trace.turns)[0]?.calls[0]?.resultCarryCost).toBe(0);
   });
 
   test("a compaction ends the carrying cost of earlier results", async () => {
@@ -72,8 +95,46 @@ describe("usage and turns", () => {
       assistant("m3", { read: 500 }),
       assistant("m4", { read: 600 }),
     ]);
-    expect(trace.turns.map((turn) => turn.compacted)).toEqual([false, false, true, false]);
-    expect(trace.turns[0]?.calls[0]?.resultCarryCost).toBeCloseTo(1000 * 1.25);
+    const turns = carryCosts(trace.turns);
+    expect(turns.map((turn) => turn.compacted)).toEqual([false, false, true, false]);
+    expect(turns[0]?.calls[0]?.resultCarryCost).toBeCloseTo(1000 * 1.25);
+  });
+
+  test("a drop to 0.7 of the context is not a compaction, one to 0.55 is", async () => {
+    const small = await traceOf([assistant("m1", { read: 1000 }), assistant("m2", { read: 700 })], "a.jsonl");
+    const large = await traceOf([assistant("m1", { read: 1000 }), assistant("m2", { read: 550 })], "b.jsonl");
+    expect(carryCosts(small.turns)[1]?.compacted).toBe(false);
+    expect(carryCosts(large.turns)[1]?.compacted).toBe(true);
+  });
+
+  test("a message the host wrote itself is not a turn", async () => {
+    const synthetic = JSON.stringify({ type: "assistant", message: { id: "h", model: "<synthetic>", content: [] } });
+    const trace = await traceOf([assistant("m1", { read: 1 }), synthetic, assistant("m2", { read: 1 })]);
+    expect(trace.turns).toHaveLength(2);
+  });
+
+  test("a result block that is neither text nor image is sized by its JSON", async () => {
+    const block = { type: "tool_reference", tool_name: "x".repeat(100) };
+    const trace = await traceOf([assistant("m1", { read: 1 }, [{ id: "a", name: "ToolSearch" }]), result("a", [block])]);
+    expect(trace.turns[0]?.calls[0]?.resultTokens).toBe(JSON.stringify(block).length / 4);
+  });
+
+  test("a line longer than two read chunks is joined, and the next turn is read", async () => {
+    const trace = await traceOf([
+      assistant("m1", { read: 1 }, [{ id: "a", name: "Read" }]),
+      result("a", "x".repeat(2_500_000)),
+      assistant("m2", { read: 1 }),
+    ]);
+    expect(trace.damagedLines).toBe(0);
+    expect(trace.turns).toHaveLength(2);
+    expect(trace.turns[0]?.calls[0]?.resultTokens).toBe(625_000);
+  });
+
+  test("a last line without a line end is still read", async () => {
+    const file = await writeTranscript(config, ROOT, "s.jsonl", []);
+    await Bun.write(file, `${assistant("m1", { read: 1 })}\n${assistant("m2", { read: 1 })}`);
+    const read = await readTranscript(file, OPTIONS);
+    expect(read.ok && read.trace.turns.length).toBe(2);
   });
 
   test("damaged lines are counted and the rest is still read", async () => {
@@ -89,31 +150,97 @@ describe("usage and turns", () => {
 });
 
 describe("skill loads", () => {
-  async function loads(call: { id: string; name: string; input?: Record<string, unknown> }): Promise<string | undefined> {
+  async function loads(call: { id: string; name: string; input?: Record<string, unknown> }): Promise<readonly string[]> {
     const trace = await traceOf([assistant("m1", { read: 1 }, [call])]);
-    return trace.turns[0]?.calls[0]?.skillLoad;
+    return trace.turns[0]?.calls[0]?.skillLoads ?? [];
   }
   const file = ".metaproject/skills/gdskills/review/review-orchestrator/SKILL.md";
+  const source = "src/gdskills/bundled/skills/review/review-orchestrator/SKILL.md";
+  const loaded = ["review-orchestrator"];
 
-  test("a Skill call, a Read and a shell read of SKILL.md load the skill", async () => {
-    expect(await loads({ id: "a", name: "Skill", input: { skill: "gdskills:review-orchestrator" } })).toBe("review-orchestrator");
-    expect(await loads({ id: "a", name: "Read", input: { file_path: `/x/${file}` } })).toBe("review-orchestrator");
-    expect(await loads(bash("a", `keryx ctx read ${file} --mode full`))).toBe("review-orchestrator");
+  test("a Skill call and a Read of SKILL.md load the skill", async () => {
+    expect(await loads({ id: "a", name: "Skill", input: { skill: "gdskills:review-orchestrator" } })).toEqual(loaded);
+    expect(await loads({ id: "a", name: "Read", input: { file_path: `/x/${file}` } })).toEqual(loaded);
   });
 
-  test("editing or searching a skill file does not", async () => {
-    expect(await loads({ id: "a", name: "Edit", input: { file_path: `/x/${file}` } })).toBeUndefined();
-    expect(await loads(bash("a", `grep -n gate ${file}`))).toBeUndefined();
-    expect(await loads(bash("a", `sed -i s/a/b/ ${file}`))).toBeUndefined();
+  test.each([
+    `cat ${file}`,
+    `head -50 ${file} | grep gate`,
+    `sed -n 1,200p ${file}`,
+    `(cd /a && cat ${file})`,
+    `cat ${file} > /dev/null 2>&1`,
+    `keryx ctx read ${file} --mode full`,
+    `keryx ctx run -- cat ${file}`,
+    `keryx ctx run -- sed -n 1,200p ${file}`,
+    `bun src/cli.ts ctx read ${file}`,
+  ])("a shell read loads it: %s", async (command) => {
+    expect(await loads(bash("a", command))).toEqual(loaded);
+  });
+
+  test.each([
+    `grep -n gate ${file}`,
+    `sed -i s/a/b/ ${file}`,
+    `sed -E -i s/a/b/ ${file}`,
+    `sed --in-place s/a/b/ ${file}`,
+    `cat > ${file} <<'EOF'\nx\nEOF`,
+    `cat notes.md >>${file}`,
+    `cat > notes.md <<'EOF'\ncat ${file}\nEOF`,
+    `echo ${file}`,
+    `cat ${source}`,
+  ])("editing, searching, writing or reading the source does not: %s", async (command) => {
+    expect(await loads(bash("a", command))).toEqual([]);
+  });
+
+  test("the Edit tool and a Read of the skill's source do not load it", async () => {
+    expect(await loads({ id: "a", name: "Edit", input: { file_path: `/x/${file}` } })).toEqual([]);
+    expect(await loads({ id: "a", name: "Read", input: { file_path: `/x/${source}` } })).toEqual([]);
+  });
+
+  test("one command can load several skills", async () => {
+    const other = ".metaproject/skills/gdskills/x/review-logic/SKILL.md";
+    expect(await loads(bash("a", `cat ${other} ${file}`))).toEqual(["review-logic", "review-orchestrator"]);
+    expect(await loads(bash("a", `cat ${other} && cat ${file}`))).toEqual(["review-logic", "review-orchestrator"]);
   });
 });
 
 describe("roles and discovery", () => {
+  const AS_SUBAGENT: ReadOptions = { ...OPTIONS, subagent: {} };
+  const roleOf = async (lines: string[], relative: string) => (await traceOf(lines, relative, AS_SUBAGENT)).role;
+
   test("a role comes from the known names only", async () => {
-    const named = await traceOf([prompt("Dispatched by review-orchestrator. You are `review-logic`.")], "a.jsonl");
-    const unknown = await traceOf([prompt("You are the secret-acme-worker.")], "b.jsonl");
-    expect(named.role).toBe("review-logic");
-    expect(unknown.role).toBe("other role");
+    expect(await roleOf([prompt("Dispatched by review-orchestrator. You are `review-logic`.")], "a.jsonl")).toBe("review-logic");
+    expect(await roleOf([prompt("You are the secret-acme-worker.")], "b.jsonl")).toBe("other role");
+  });
+
+  test("an orchestrator's SKILL.md cited in the prompt does not name the role", async () => {
+    const text = "You are the `review-logic` reviewer. Severity: skills/gdskills/review/review-orchestrator/SKILL.md";
+    expect(await roleOf([prompt(text)], "a.jsonl")).toBe("review-logic");
+  });
+
+  test("an orchestrator's SKILL.md read by the subagent does not name the role; the next skill it loads does", async () => {
+    const rubric = assistant("m1", { read: 1 }, [loadSkill("a", "review-orchestrator")]);
+    const own = assistant("m2", { read: 1 }, [loadSkill("b", "review-logic")]);
+    expect(await roleOf([prompt("Do the work."), rubric], "a.jsonl")).toBe("other role");
+    expect(await roleOf([prompt("Do the work."), rubric, own], "b.jsonl")).toBe("review-logic");
+  });
+
+  test("the host's agent type names the role: a bundled name first, a built-in type when nothing else does", async () => {
+    const withType = async (relative: string, agentType: string, text: string) => {
+      const file = await writeTranscript(config, ROOT, relative, [prompt(text)]);
+      await Bun.write(file.replace(/\.jsonl$/, ".meta.json"), JSON.stringify({ agentType }));
+      const read = await readTranscript(file, AS_SUBAGENT);
+      return read.ok ? read.trace.role : undefined;
+    };
+    expect(await withType("a.jsonl", "review-logic", "Do task-implementer work.")).toBe("review-logic");
+    expect(await withType("b.jsonl", "Explore", "Look around.")).toBe("Explore");
+    expect(await withType("c.jsonl", "Explore", "You are review-logic.")).toBe("review-logic");
+    expect(await withType("d.jsonl", "private-agent", "Look around.")).toBe("other role");
+  });
+
+  test("a subagent started before the run is not read to its end", async () => {
+    const file = await writeTranscript(config, ROOT, "a.jsonl", [assistant("m1", { read: 1 }), "{broken"]);
+    const notBefore = Date.parse("2026-06-01T00:00:00.000Z");
+    expect(await readTranscript(file, { ...OPTIONS, subagent: { notBefore } })).toEqual({ ok: false, kind: "before-run" });
   });
 
   test("lists the project and its worktrees, not a project whose name only starts the same", async () => {
@@ -131,5 +258,19 @@ describe("roles and discovery", () => {
     await writeTranscript(config, ROOT, "a.jsonl", [assistant("m1", { read: 1 })]);
     const listing = await createClaudeAdapter(config).listSessions(ROOT, Date.now() + 60_000);
     expect(listing.sessions).toEqual([]);
+  });
+
+  test("the period is decided once per session: one recent file takes them all", async () => {
+    const lines = [assistant("m1", { read: 1 })];
+    const long = new Date(Date.now() - 10 * 86_400_000);
+    for (const [main, sub] of [["recent-main", "old-sub"], ["old-main", "recent-sub"]] as const) {
+      const files = [
+        await writeTranscript(config, ROOT, `${main}.jsonl`, lines),
+        await writeTranscript(config, ROOT, `${main}/subagents/${sub}.jsonl`, lines),
+      ];
+      await utimes(files[main === "recent-main" ? 1 : 0] as string, long, long);
+    }
+    const listing = await createClaudeAdapter(config).listSessions(ROOT, Date.now() - 7 * 86_400_000);
+    expect(listing.sessions.map((session) => session.subagents.length)).toEqual([1, 1]);
   });
 });

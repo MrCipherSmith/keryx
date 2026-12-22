@@ -3,6 +3,7 @@
 // program or subcommand becomes a fixed generic name.
 
 import { GROUP_SUBCOMMANDS } from "../../lib/group-subcommands";
+import { editsInPlace, invocationOf, parseCommandLine, ASSIGNMENT, type Pipeline, type Stage } from "./shell-commands";
 import { verdictFor, type Verdict } from "./verdicts";
 
 const TOOLS = new Set([
@@ -12,9 +13,8 @@ const TOOLS = new Set([
   "Workflow", "Write",
 ]);
 
-/** keryx commands that have no subcommand table of their own. */
-const KERYX_PLAIN = new Set(["doctor", "gdwiki", "init", "update"]);
-const KERYX_UNLISTED: ReadonlyMap<string, readonly string[]> = new Map([["worktree", ["create", "list", "prepare", "remove", "status"]]]);
+/** keryx commands that take no subcommand, so the CLI's subcommand table has no entry for them. */
+export const KERYX_PLAIN: ReadonlySet<string> = new Set(["doctor", "init", "update"]);
 
 const GH_AREAS = new Set(["api", "auth", "issue", "label", "pr", "release", "repo", "run", "search", "workflow"]);
 const GH_ACTIONS = new Set([
@@ -35,11 +35,12 @@ const PROGRAMS = new Set([
 
 /** Commands that only set the scene for the next one. */
 const SCENERY = new Set([".", ":", "[", "[[", "cd", "echo", "exit", "export", "local", "printf", "pwd", "return", "set", "source", "test", "true", "unset"]);
-/** Words that precede the real command. */
-const PREFIXES = new Set(["!", "(", "{", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "then", "time", "until", "while"]);
-const ASSIGNMENT = /^[A-Za-z_]\w*\+?=/;
-/** Preparation for another command: it names the step only when nothing else does. */
-const SETUP = new Set(["mkdir", "touch"]);
+/** Preparation or waiting for another command: it names the step only when nothing else does. */
+const SETUP = new Set(["mkdir", "sleep", "touch"]);
+/** First stages that only feed a pipe; a later stage that is more than a filter is the command. */
+const PRINTERS = new Set(["cat", "echo", "printf"]);
+/** Stages that only reshape what the command before them printed. `sed` counts unless it edits a file. */
+const FILTERS = new Set(["awk", "cat", "cut", "grep", "head", "jq", "less", "sed", "sort", "tail", "tr", "uniq", "wc"]);
 /** Segments that start with these carry no command of their own. */
 const HEADERS = new Set(["case", "done", "esac", "fi", "for", "}", ")"]);
 
@@ -76,9 +77,10 @@ export function shellStep(command: string): string {
   let chosen: string | undefined;
   let setup: string | undefined;
   let glued: string | undefined;
-  for (const words of commands(withoutHeredocs(command))) {
-    const step = stepOfWords(words);
+  for (const pipeline of parseCommandLine(command)) {
+    const { stage, step } = namingStage(pipeline);
     if (step === undefined) continue;
+    const { words } = stage;
     glued ??= /^(?:keryx review|keryx flow|gh(?! auth))(?= |$)/.exec(step)?.[0];
     // `ROOT=$(git rev-parse …)` only fetches a value for what follows.
     const fetches = words.every((word) => ASSIGNMENT.test(word)) && verdictFor(step) !== "ai";
@@ -89,137 +91,49 @@ export function shellStep(command: string): string {
   return chosen ?? setup ?? OTHER_SHELL;
 }
 
-function withoutHeredocs(command: string): string {
-  const out: string[] = [];
-  let until: string | undefined;
-  for (const line of command.split("\n")) {
-    if (until !== undefined) {
-      if (line.trim() === until) until = undefined;
-      continue;
-    }
-    out.push(line);
-    until = /(?<!<)<<-?\s*['"]?([A-Za-z_]\w*)['"]?/.exec(line)?.[1];
-  }
-  return out.join("\n");
-}
-
-/**
- * The words of the first stage of each pipeline, split at `;`, `&&`, `||`, `&`
- * and line ends outside quotes and parentheses. Later pipe stages only filter.
- */
-function commands(text: string): string[][] {
-  const out: string[][] = [];
-  let words: string[] = [];
-  let word = "";
-  let quote = "";
-  let depth = 0;
-  let piped = false;
-  const endWord = () => {
-    if (word !== "" && !piped) words.push(word);
-    word = "";
-  };
-  const endCommand = () => {
-    endWord();
-    if (words.length > 0) out.push(words);
-    words = [];
-    piped = false;
-  };
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i] as string;
-    if (char === "\\" && quote !== "'") {
-      word += text[i + 1] === "\n" ? "" : (text[i + 1] ?? "");
-      i += 1;
-    } else if (quote !== "") {
-      if (char === quote) quote = "";
-      else word += char;
-    } else if (char === "'" || char === '"') {
-      quote = char;
-    } else if (char === "(" && word.endsWith("$")) {
-      depth += 1;
-      word += char;
-    } else if (depth > 0) {
-      if (char === "(") depth += 1;
-      if (char === ")") depth -= 1;
-      word += char;
-    } else if (char === "#" && word === "") {
-      while (i + 1 < text.length && text[i + 1] !== "\n") i += 1;
-    } else if (char === "\n" || char === ";") {
-      endCommand();
-    } else if (char === "&" && !word.endsWith(">") && text[i + 1] !== ">") {
-      endCommand();
-    } else if (char === "|") {
-      if (text[i + 1] === "|") {
-        endCommand();
-        i += 1;
-      } else {
-        endWord();
-        piped = true;
-      }
-    } else if (char === " " || char === "\t") {
-      endWord();
-    } else {
-      word += char;
+/** The stage a pipeline is named after, with its step. */
+function namingStage(pipeline: Pipeline): { stage: Stage; step: string | undefined } {
+  const first = pipeline[0] as Stage;
+  if (PRINTERS.has(invocationOf(first.words).program) && !first.writes) {
+    for (const stage of pipeline.slice(1)) {
+      const { program, args } = invocationOf(stage.words);
+      if (FILTERS.has(program) && !(program === "sed" && editsInPlace(args))) continue;
+      const step = stepOfStage(stage);
+      if (step !== undefined) return { stage, step };
     }
   }
-  endCommand();
-  return out;
+  return { stage: first, step: stepOfStage(first) };
 }
 
-/** True when the words redirect output into a file other than `/dev/null`. */
-function writesFile(words: readonly string[]): boolean {
-  return words.some((word, at) => {
-    const match = /^(?:1|&)?>>?(.*)$/.exec(word);
-    if (!match) return false;
-    const target = match[1] !== "" ? match[1] : words[at + 1];
-    return target !== "/dev/null" && !(target ?? "").startsWith("&");
-  });
-}
-
-function stepOfWords(all: readonly string[]): string | undefined {
-  let at = 0;
-  while (at < all.length) {
-    const word = all[at] as string;
-    if (ASSIGNMENT.test(word) || PREFIXES.has(word)) at += 1;
-    else if (word === "timeout") at += 2;
-    else break;
-  }
-  const words = all.slice(at);
+function stepOfStage({ words, writes }: Stage): string | undefined {
+  const { program, args, captured } = invocationOf(words);
   // `ID=$(keryx …)` on its own still runs that command.
-  if (words.length === 0) {
-    const inner = all.map((word) => /^\w+=\$\(([\s\S]*)\)$/.exec(word)?.[1]).find((found) => found !== undefined);
-    return inner === undefined ? undefined : shellStep(inner);
+  if (program === "") {
+    const inner = words.map((word) => /^\w+=\$\(([\s\S]*)\)$/.exec(word)?.[1]).find((found) => found !== undefined);
+    if (inner !== undefined) return shellStep(inner);
+    return writes ? "sh: write file" : undefined;
   }
-  const head = words[0];
-  if (head === undefined || HEADERS.has(head)) return undefined;
-  const program = head.slice(head.lastIndexOf("/") + 1);
-  if (SCENERY.has(program)) return writesFile(words) ? "sh: write file" : undefined;
-  const rest = words.slice(1);
+  const step = stepOfInvocation(program, args, writes);
+  // `ctx run -- <cmd>` only captures the output: the step is the command it runs.
+  return captured ? (step ?? "keryx ctx run") : step;
+}
 
-  if (program === "keryx") return keryxStep(rest);
-  // This repository runs its own CLI from source as often as the installed one.
-  if (program === "bun" || program === "bunx") {
-    const entry = rest[0] === "run" ? 1 : 0;
-    const target = rest[entry] ?? "";
-    if (target === "keryx" || /(^|\/)src\/cli\.ts$/.test(target)) return keryxStep(rest.slice(entry + 1));
-  }
-  if (program === "git") return gitStep(rest);
-  if (program === "gh") return ghStep(rest);
-  if (program === "cat" && writesFile(words)) return "sh: write file";
-  if (program === "sed" && rest.some((word) => /^-[a-zA-Z]*i/.test(word))) return "sh: sed -i";
-  if (program === "find" && rest.some((word) => word === "-exec" || word === "-delete")) return "sh: find -exec";
+function stepOfInvocation(program: string, args: readonly string[], writes: boolean): string | undefined {
+  if (HEADERS.has(program)) return undefined;
+  if (SCENERY.has(program)) return writes ? "sh: write file" : undefined;
+  if (program === "keryx") return keryxStep(args);
+  if (program === "git") return gitStep(args);
+  if (program === "gh") return ghStep(args);
+  if (program === "cat" && writes) return "sh: write file";
+  if (program === "sed" && editsInPlace(args)) return "sh: sed -i";
+  if (program === "find" && args.some((arg) => arg === "-exec" || arg === "-delete")) return "sh: find -exec";
   return PROGRAMS.has(program) ? `sh: ${program}` : OTHER_SHELL;
 }
 
 function keryxStep(words: readonly string[]): string {
   const [group, sub] = words.filter((word) => !word.startsWith("-"));
-  const subcommands = group === undefined ? undefined : (GROUP_SUBCOMMANDS.get(group) ?? KERYX_UNLISTED.get(group));
+  const subcommands = group === undefined ? undefined : GROUP_SUBCOMMANDS.get(group);
   if (group === undefined || (subcommands === undefined && !KERYX_PLAIN.has(group))) return "keryx (other)";
-  if (group === "ctx" && sub === "run") {
-    // `ctx run -- <cmd>` only captures the output: the step is the command it runs.
-    const separator = words.indexOf("--");
-    const inner = separator === -1 ? undefined : stepOfWords(words.slice(separator + 1));
-    return inner ?? "keryx ctx run";
-  }
   if (sub === undefined) return `keryx ${group}`;
   return subcommands?.includes(sub) ? `keryx ${group} ${sub}` : `keryx ${group} (other)`;
 }
