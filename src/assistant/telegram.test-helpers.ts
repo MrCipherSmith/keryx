@@ -10,7 +10,7 @@ import { FAKE_CHAT_ID, OWNER_ID } from "../remote/remote.test-helpers";
 import type { BotUpdate } from "../remote/types";
 import type { AnswerOutcome, AnswerProvider } from "./answer-provider";
 import { submitRequest } from "./broker";
-import { callbackData, escalatePending, readEscalation, type CallbackVerb } from "./escalation";
+import { callbackData, escalatePending, readEscalation, type CallbackVerb, type CardVerb } from "./escalation";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { WRITE_HERE_TEXT } from "./telegram-topic";
 import type { AssistantRequest } from "./types";
@@ -97,7 +97,7 @@ export interface PressOptions {
 }
 
 /** A button press, queued on the fake and returned so a test can hand it to the handler directly. */
-export function press(api: FakeBotApi, verb: CallbackVerb, requestId: string, options: PressOptions = {}): BotUpdate {
+export function press(api: FakeBotApi, verb: CallbackVerb | CardVerb, requestId: string, options: PressOptions = {}): BotUpdate {
   return api.pushCallback({
     fromId: options.fromId ?? OWNER_ID,
     data: callbackData(verb, requestId, options.index),

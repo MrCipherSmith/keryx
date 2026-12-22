@@ -176,12 +176,14 @@ export const assistantSendToProject = (
     ...(model !== undefined ? { model } : {}),
     ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
     ...(control?.ask !== undefined ? { ask: true, question: control.ask } : {}),
-    ...(control?.stop === true ? { stop: true, ...(control.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}) } : {}),
+    ...(control?.stop === true ? { stop: true } : {}),
+    ...(control?.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}),
   });
 
 /**
  * A send that controls a session instead: `ask` (a question for its Side path) or `stop` (its running turn; the send's
  * text, when there is one, goes next). The host answers these only from a view that already shows the project.
+ * `projectSessionId` alone: a plain text for that session only.
  */
 export interface SessionControl {
   ask?: string;
@@ -221,6 +223,7 @@ export interface AssistantDelivery {
    * (`project_session_set_model`). Its report names the session and the model outcome; no reply is watched.
    */
   setModel?: true;
+  /** The session a switch or stop is for; on a plain text, the only session that may take it. */
   targetSession?: string;
   /**
    * No text: ask the shown session `question` on its Side path (`project_session_ask`). The report carries the answer
@@ -499,9 +502,9 @@ export type AssistantConfigView =
         /** Whether app sessions relay requests to Telegram. Absent from a keryx older than the setting. */
         relayDesktopSessions?: boolean;
         /** Parts of the assistant turned on and off, read by keryx at start. Absent from a keryx older than them. */
-        switches?: { addressBook: boolean; service: boolean; capabilities: boolean };
+        switches?: { addressBook: boolean; service: boolean; capabilities: boolean; /** Absent with a keryx before 0.8. */ doneCard?: boolean };
         /** The switches an environment variable decides, whatever `switches` says. */
-        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities", boolean>>;
+        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities" | "doneCard", boolean>>;
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };

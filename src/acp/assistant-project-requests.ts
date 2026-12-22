@@ -163,6 +163,12 @@ export class DrivenSessions {
     }
   }
 
+  /** The project session that took the send `sendRequestId`, while its turn is watched. */
+  sessionOf(sendRequestId: string): string | undefined {
+    for (const [id, entry] of this.driven) if (entry.sends.has(sendRequestId)) return id;
+    return undefined;
+  }
+
   /**
    * The send's turn ended (its reply came): stop watching for it, and forget its task (review SEC-04: a later turn the
    * operator types with the same words is theirs). The session stays known as sent to, so its rows are still listed.

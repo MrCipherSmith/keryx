@@ -113,3 +113,32 @@ describe("a managed child's permission dialog (child channel §2.4, §7.3)", () 
     expect(await child).toEqual({ outcome: "cancelled" });
   });
 });
+
+describe("a standing question (the assistant's done card)", () => {
+  const standing = (sessionId: string): AskUserRequest => ({ ...ask(sessionId), _meta: { keryx: { standing: true } } });
+
+  test("outlives the turns that run meanwhile, and goes when it is answered, withdrawn or its session released", async () => {
+    const q = new DialogQueue();
+    const card = q.ask("s1", standing("s1"), "acp-agent-1");
+    const own = q.ask("s1", ask("s1"), "acp-agent-2");
+    q.dropTurn("s1");
+    expect(await own).toEqual({ outcome: "cancelled" });
+    expect(q.forSession("s1").asks.map((a) => a.requestId)).toEqual(["acp-agent-1"]);
+    q.answerAsk(q.forSession("s1").asks[0]!, { outcome: "answered", answers: ["Continue"] });
+    expect(await card).toEqual({ outcome: "answered", answers: ["Continue"] });
+    const withdrawn = q.ask("s1", standing("s1"), "acp-agent-3");
+    q.dropRequestId("acp-agent-3");
+    expect(await withdrawn).toEqual({ outcome: "cancelled" });
+    const released = q.ask("s1", standing("s1"), "acp-agent-4");
+    q.dropSession("s1");
+    expect(await released).toEqual({ outcome: "cancelled" });
+  });
+
+  test("never hides a question a turn waits on", () => {
+    const q = new DialogQueue();
+    void q.ask("s1", standing("s1"), "acp-agent-1");
+    void q.ask("s1", ask("s1"), "acp-agent-2");
+    void q.ask("s1", ask("s1"), "acp-agent-3");
+    expect(q.forSession("s1").asks.map((a) => a.requestId)).toEqual(["acp-agent-2", "acp-agent-3", "acp-agent-1"]);
+  });
+});

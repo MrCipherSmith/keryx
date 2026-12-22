@@ -297,6 +297,8 @@ export interface AskUserRequest {
       irreversible?: boolean;
       untrustedContent?: boolean;
       telegramProjectable?: boolean;
+      /** No turn waits on it (the assistant's done card): it outlives the turns that run meanwhile. */
+      standing?: boolean;
     };
   } & Meta;
 }
