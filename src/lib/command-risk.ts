@@ -627,6 +627,7 @@ const CREDENTIAL_MARKERS: readonly string[] = [
   ".keryx/memory",
   "keryx/assistant/rights.json",
   "keryx/assistant/preferences.json",
+  "keryx/assistant/errands",
   "keryx/assistant/config.json",
 ];
 
@@ -1688,6 +1689,8 @@ export function touchesOperatorDecision(raw: string): boolean {
       // The switches decide what the assistant may do itself: an agent never flips one unasked. A preference is the owner's
       // to remove (ADR-0006); `preferences list` stays an ordinary read.
       if (lower.includes("preferences") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "remove" || wordIsOpaque(w))) return true;
+      // An errand is the owner's to start and to cancel (ADR-0006); `errands list` and `show` stay ordinary reads.
+      if (lower.includes("errands") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "start" || w.toLowerCase() === "cancel" || wordIsOpaque(w))) return true;
       // The rights say what the assistant may answer: `rights show` reads them, `rights set` replaces them.
       if (lower.includes("rights") && args.slice(assistant + 1).some((w) => w.toLowerCase() === "set" || wordIsOpaque(w))) return true;
       if (lower.slice(assistant + 1).includes("answer") || (lower.includes("config") && lower.slice(assistant + 1).some((w) => w.startsWith("switches."))) || (rest[0] !== undefined && wordIsOpaque(rest[0]))) return true;

@@ -1,6 +1,6 @@
 # ADR-0006: Owner preferences, the spend ledger, limits and errands
 
-- **Status:** Accepted (2026-12-22). Slice S2 is implemented; see "As built: S2". The owner accepted every recommendation in Q6.1–Q6.8 on
+- **Status:** Accepted (2026-12-22). Slices S1, S2 and S4 are implemented; see "As built" for S2 and S4. The owner accepted every recommendation in Q6.1–Q6.8 on
   2026-12-22; a decision marked **(owner, Q6.n)** follows the answer recorded under that question. Slice S1 (the spend
   ledger, AV-6.2) moved to P5 (Q6.1).
 - **Scope:** P6 of the assistant v2 program: AV-6.1 (owner preferences), AV-6.2 (spend tracking), AV-6.3 (limits),
@@ -186,6 +186,27 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   assistant's config folder, by a relative path too, asks in every mode, and so does `keryx assistant rights set`.
   Not seen: aliases, variables, links made by an earlier command, script files, a copied or renamed `keryx`.
 - Both files are the owner's: a process running as the owner that writes both by hand is outside what this protects against.
+
+### As built: S4 (errands)
+
+- `limitUsd` is not a field yet: nothing enforces it before S5, and a limit on the card that does not hold would mislead.
+  S5's place is ready: `pauseErrand` / `resumeErrand` in `src/assistant/errands.ts`, and `errandTakesWork`, the one check a
+  send with `errand` passes before its approval and again before it leaves.
+- External runs are not linked: the chat has no tool of its own that starts one. A flow is linked by `errand_note` with
+  `project` and `flowId`.
+- The record also keeps, per session, the assistant chat session that drives it and the sends whose turns have not ended
+  (request id and task), because a restart needs both to tell the chat's own requests from the owner's turns. A send
+  without `errand` to a session that works for an active errand counts for that errand; when two errands sent to one
+  session, the later one has it, for its messages and for its spend.
+- The random part of an id is letters: the relay reads a run of digits as a card number and would refuse the errand's card.
+- `errand_finish` and `errand_note` ask nobody (Q6.8), so text from outside could reach a report unseen. In a turn that had
+  read such text they are stored with `outside: true`, the report says so, and `errand_status` marks its result as outside text.
+- An errand cancelled or finished by the owner also gets its one report. A report Telegram refuses outright stays pending
+  and is tried again, at most every ten minutes. The report goes to Telegram; Keryx Desktop shows the end in the chat's own
+  turn only, so an end from Telegram's card or the command line is not shown there.
+- One event, one message: the card of a finished session (P5) waits while the chat's turn about it runs, at most
+  15 minutes. If that turn ends the errand, the report replaces the card, or the chat's mirrored words when the card is off.
+- The idle card is in Telegram only.
 
 ## Consequences
 

@@ -55,6 +55,7 @@ import type { ScheduleToolBinding } from "../commands/schedule-tools";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 import { assistantTools, type AcpAssistantToolsInput } from "./assistant-tools";
+import { errandTools } from "./assistant-errands";
 import { preferenceTools } from "./assistant-preferences";
 import { sessionControlTools } from "./assistant-session-control";
 import { scopeAssistantTools } from "./assistant-project-scope";
@@ -164,6 +165,7 @@ export function buildAcpShellSessionTools(input: AcpShellRosterInput): Interacti
   if (input.sessionReviews) tools.push(input.sessionReviews);
   if (input.assistant !== undefined) tools.push(...assistantTools(input.assistant), ...sessionControlTools(input.assistant));
   if (input.assistant?.preferences !== undefined) tools.push(...preferenceTools(input.assistant.preferences, input.assistant.now));
+  if (input.assistant?.errands !== undefined) tools.push(...errandTools(input.assistant.errands, input.assistant, input.assistant.now));
   // The assistant chat runs in its own workspace: its project tools take a `project` instead (`assistant-project-scope.ts`).
   const roster =
     input.assistant === undefined

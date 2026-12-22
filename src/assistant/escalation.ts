@@ -90,7 +90,7 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  */
 export type CallbackVerb = "allow" | "deny" | "other" | "opt" | "alt";
 /** The buttons of a card that is a registry request of its own (done-card.ts): their id is the record's, not an inbox row's. */
-export type CardVerb = "continue" | "dismiss";
+export type CardVerb = "continue" | "dismiss" | "finish" | "cancel";
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;
@@ -105,7 +105,7 @@ export function callbackData(verb: CallbackVerb | CardVerb, requestId: string, i
   return data;
 }
 
-const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
+const CALLBACK_PATTERN = /^ast:(?:(allow|deny|other|alt|continue|dismiss|finish|cancel)|opt:([0-5])):([A-Za-z0-9_-]{1,40})$/;
 const CALLBACK_VERBS: readonly CallbackVerb[] = ["allow", "deny", "other", "opt", "alt"];
 
 // ---------------------------------------------------------------------------------------------

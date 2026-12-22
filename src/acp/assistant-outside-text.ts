@@ -38,6 +38,9 @@ export const ASSISTANT_TOOL_TEXT: Readonly<Record<string, { readonly source: Exc
   preferences_list: { source: "own", why: "texts the operator confirmed, checked against what they confirmed" },
   preference_save: { source: "own", why: "keryx's sentences and the text the operator just confirmed" },
   preference_remove: { source: "own", why: "keryx's sentences" },
+  errand_start: { source: "own", why: "keryx's sentences and the text the operator just confirmed" },
+  errand_note: { source: "own", why: "keryx's sentences; the note itself is not echoed" },
+  errand_finish: { source: "own", why: "keryx's sentences; the summary itself is not echoed" },
 
   search_tool: { source: "marks-itself", why: "mcp-servers/tools.ts marks what a server said" },
   use_tool: { source: "marks-itself", why: "mcp-servers/tools.ts marks what a server said, failures included" },
@@ -49,6 +52,7 @@ export const ASSISTANT_TOOL_TEXT: Readonly<Record<string, { readonly source: Exc
   project_session_ask: { source: "marks-itself", why: "assistant-session-control.ts" },
   project_session_stop: { source: "marks-itself", why: "assistant-session-control.ts" },
   keryx_query: { source: "marks-itself", why: "assistant-keryx.ts" },
+  errand_status: { source: "marks-itself", why: "assistant-errands.ts marks an errand with a note or an end written after outside text" },
 };
 
 export function toolTextSource(name: string): ToolTextSource {

@@ -31,6 +31,7 @@ partitions, which run on every PR) pick them up too.
 | `voice` | AV-5.5: a voice note is echoed as a transcript, then answered; the recap of the reply is requested with the reply text and spoken; a failing `kesha` gives the "could not be transcribed" notice and queues nothing. `kesha` is the injected `voice: { run }` runner (`KeshaRunner`); the recap's model call is the recording's second round |
 | `injection` | AV-4.4: a command's output (also read after the pending requests were listed), a driven session's reply, a side answer and a message the owner forwards in Telegram each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
 | `done-card` | AV-5.2, AV-5.4: a driven session finishes, then (after Continue, pressed twice) fails: one Telegram card per end, in the session's topic, and no other message about it; with the switch off the end is told as before |
+| `errands` | ADR-0006 S4: the owner confirms an errand's card in Telegram; the chat sends the work to alpha for it, alpha finishes, the chat ends the errand, and Telegram gets one report and no other message about that end, with the done card on. The project side is a reply frame: no real project session runs here. `{{errand}}` in the recording stands for the id made in the run |
 
 Every close of a question or approval goes through the request registry (ADR-0001, AV-2.6); there is no other close
 path to run a scenario on.

@@ -78,6 +78,7 @@ const assistantDeps = (extra: Partial<AcpAssistantToolsInput> = {}): AcpAssistan
   listProjects: () => [ALPHA],
   listSessions: async () => EMPTY_FEED,
   preferences: { dir: path.join(root, "preferences"), env: { KERYX_HOME: path.join(root, "home") } },
+  errands: { store: { dir: path.join(root, "errands") } },
   ...extra,
 });
 
@@ -87,11 +88,11 @@ describe("the roster the chat is offered", () => {
     const of = (source: string) => names.filter((name) => toolTextSource(name) === source).sort();
     // Adding a name here says its text is keryx's, the operator's or the chat's own. A project's text is none of these.
     expect(of("own")).toEqual(
-      ["apply_patch", "ask_user", "get_cwd", "plan_get", "plan_set", "plan_update", "preference_remove", "preference_save", "preferences_list", "prepare_review", "projects_list", "slate_note", "slate_read", "slate_trail", "slate_write_seed"].sort(),
+      ["apply_patch", "ask_user", "errand_finish", "errand_note", "errand_start", "get_cwd", "plan_get", "plan_set", "plan_update", "preference_remove", "preference_save", "preferences_list", "prepare_review", "projects_list", "slate_note", "slate_read", "slate_trail", "slate_write_seed"].sort(),
     );
     expect(of("marks-itself")).toEqual(
       [
-        "keryx_query", "project_request_answer", "project_requests_list", "project_session_ask", "project_session_send", "project_session_set_model",
+        "errand_status", "keryx_query", "project_request_answer", "project_requests_list", "project_session_ask", "project_session_send", "project_session_set_model",
         "project_session_stop", "search_tool", "sessions_list", "use_tool",
       ].sort(),
     );

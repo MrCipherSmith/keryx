@@ -223,6 +223,9 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "echo '{}' | keryx assistant rights set",
       "keryx assistant rights se''t --expected-revision 3",
       "keryx assistant rights $VERB",
+      'keryx assistant errands start "Release notes" "Write them"',
+      "keryx assistant errands cancel e-20261222-abcd",
+      "keryx assistant errands $VERB x",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -230,7 +233,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

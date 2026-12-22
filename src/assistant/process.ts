@@ -34,6 +34,8 @@ import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
 import { createDoneCardPublisher } from "./done-card";
+import { createErrandPublisher } from "./errand-publisher";
+import { type ErrandDeps, errandsEnabled } from "./errands";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
@@ -241,6 +243,8 @@ export interface RunAssistantOptions {
   addressBook?: () => { stop(): Promise<void> };
   /** The daily digest's clock seams (AV-5.3). */
   digest?: Pick<DigestClockOptions, "now" | "timeZone" | "read">;
+  /** The errands' seams (ADR-0006): the environment that turns them on, their clock and the ledger's folder. */
+  errands?: Omit<ErrandDeps, "dir">;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */
@@ -294,9 +298,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       options.addressBook?.() ??
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
+    const errands: ErrandDeps = { dir: options.dir, ...options.errands };
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
-    // press reads the record fresh from it. It writes only the records of the done cards, which it opens
-    // itself (done-card.ts); every other record is its session's (ADR-0001, slice 3).
+    // press reads the record fresh from it. It writes only the records of the done cards and the errands' idle
+    // cards, which it opens itself (done-card.ts, errand-publisher.ts); every other record is its session's (ADR-0001, slice 3).
     const requests = RequestRegistry.load(fileRequestStore(options.dir), {
       onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
     }).registry;
@@ -337,6 +342,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
         ...(options.voice === undefined ? {} : { voice: options.voice }),
         ...(options.chatHost === undefined ? {} : { chatService: true }),
         requests,
+        errands,
         // A conflict is published when the poller meets it, not when the tick that is running ends (review r2 F-022).
         // Nothing else is: whether Telegram is configured and readable is the tick's to say, and a `running` from the
         // poller (start, a failed cycle, a recovery) must not overwrite a tick that found nothing is posted.
@@ -365,6 +371,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     const turnStatus = createTurnStatusPublisher();
     /** The cards of driven turns that ended (done-card.ts). */
     const doneCards = createDoneCardPublisher();
+    /** The errands' reports and idle cards (errand-publisher.ts); undefined with errands off: nothing is read. */
+    const errandPublisher = errandsEnabled(errands.env ?? process.env) ? createErrandPublisher() : undefined;
     const digestClock = createDigestClock({
       isAlive,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -470,6 +478,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             // A card that cannot be posted must not keep the rest of the tick, the sweep included, from running.
             await doneCards.flush({ ...topicDeps, registry: requests }).catch((error: unknown) => {
               options.onTelegramEvent?.("done-card-flush-failed", error instanceof Error ? error.message : String(error));
+            });
+            await errandPublisher?.flush({ bot: telegram.bot, telegram: current, registry: requests, errands, ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }) }).catch((error: unknown) => {
+              options.onTelegramEvent?.("errand-flush-failed", error instanceof Error ? error.message : String(error));
             });
             // Not awaited: project folders that do not answer can hold its reads for seconds, and the sweep and the
             // cards must not wait for them. One runs at a time, and it never throws.

@@ -67,6 +67,8 @@ export interface DoneCardInput {
   readonly text: string;
   /** Why there is no answer, as Keryx Desktop said it. */
   readonly reason?: string;
+  /** The card is not posted before this time, ms, unless it is released first (`releaseDoneCard`). */
+  readonly holdUntil?: number;
 }
 
 interface DoneMessage {
@@ -89,6 +91,8 @@ export interface DoneCard {
   /** Sanitised before it reached the disk. */
   readonly summary: string;
   readonly reason?: string;
+  /** Not posted before this time: the turn that hears of the end may finish its errand, whose report then says it. */
+  readonly holdUntil?: number;
   /** Absent until the card is in Telegram. */
   readonly message?: DoneMessage;
   /** The card was closed as continued; it is kept for {@link CONTINUE_WATCH_MS}. */
@@ -157,6 +161,7 @@ function parseCard(id: string, value: unknown): DoneCard | undefined {
     summary,
     ...(typeof sessionId === "string" ? { sessionId } : {}),
     ...(typeof reason === "string" ? { reason } : {}),
+    ...(typeof value["holdUntil"] === "number" ? { holdUntil: value["holdUntil"] } : {}),
     ...(message === undefined ? {} : { message }),
     ...(value["closed"] === true ? { closed: true as const } : {}),
   };
@@ -207,9 +212,23 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
     chatSession: input.chatSession,
     summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
     ...(reason === "" ? {} : { reason }),
+    ...(input.holdUntil === undefined ? {} : { holdUntil: input.holdUntil }),
   };
   writeCard(dir, card);
   return card;
+}
+
+/** The held card may be posted now, or, with `drop`, never: another message told the owner of the same end. */
+export function releaseDoneCard(dir: string | undefined, id: string, drop: boolean): void {
+  const card = readDoneCard(dir, id);
+  // Its hold ran out and it is in Telegram, or on its way there: it stays as it is.
+  if (card?.holdUntil === undefined || card.message !== undefined) return;
+  if (drop) {
+    removeCard(dir, id);
+    return;
+  }
+  const { holdUntil: _holdUntil, ...released } = card;
+  writeCard(dir, released);
 }
 
 /** "<project> · <session>": the session's topic name, else the project folder and the start of the session id. */
@@ -497,7 +516,7 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
           if (old) {
             if (registry.get(card.id) !== undefined) expire(registry, card.id);
             drop(dir, card.id);
-          } else if (posting) posting = await post(deps, card, now);
+          } else if (posting && (card.holdUntil ?? 0) <= now) posting = await post(deps, card, now);
           continue;
         }
         registry.refresh();

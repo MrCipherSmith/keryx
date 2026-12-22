@@ -75,6 +75,9 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { errandsEnabled } from "../assistant/errands";
+import { spendLedgerOn } from "../assistant/spend-ledger";
+import { type ChatErrands, createErrandLinks } from "./assistant-errands";
 import { preferencesBlock, preferencesEnabled, type PreferenceDeps } from "../assistant/preferences";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditStore } from "../assistant/shell-audit";
 import type { AcpFsReader } from "./capability-tools";
@@ -833,6 +836,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     configDir: options.shellConfigDir,
     onError: (message) => options.logError(`acp: ${message}`),
   });
+  /** The assistant chat's errands (ADR-0006 S4): undefined with the flag off, and then nothing reads or writes any. */
+  const errandStore = profile === "assistant" && errandsEnabled(options.assistant?.env ?? process.env)
+    ? { dir: options.assistant?.dir, dataDir: options.dataDir, env: options.assistant?.env ?? process.env }
+    : undefined;
+  const errandLinks = errandStore === undefined ? undefined : createErrandLinks(errandStore, (message) => options.logError(`acp: ${message}`));
+  const chatErrandsFor = (sessionId: string): { errands?: ChatErrands } =>
+    errandStore === undefined ? {} : { errands: { store: errandStore, finished: (id) => void activeTurns.get(sessionId)?.finishedErrands?.add(id) } };
   /** The session a call outside the turn loop belongs to, with the turn that is running, if any. */
   const spendSession = (sessionId: string, projectRoot: string): AcpSpendSession => {
     const turnId = activeTurns.get(sessionId)?.hubTurnId;
@@ -888,6 +898,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     hubPreview?: string;
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
+    /** Assistant profile: the errands this turn finished; each one's report is the message about it. */
+    readonly finishedErrands?: Set<string>;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1108,6 +1120,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const drivenSessions = new DrivenSessions();
   const brokerDir = options.assistant?.dir;
   let drivenPoll: ReturnType<typeof setInterval> | undefined;
+  /** The active errand a project session works for, as a follow-up carries it. */
+  const errandOf = (projectSessionId: string | undefined): Pick<ProjectFollowUp, "errand"> => {
+    const errand = errandLinks?.ofSession(projectSessionId);
+    return errand === undefined ? {} : { errand };
+  };
   /** Hand every new request of a driven session to its assistant session, as a follow-up turn. */
   const pollDriven = (): void => {
     if (stopping || !drivenSessions.watching()) {
@@ -1116,7 +1133,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return;
     }
     for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
-      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir) });
+      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir), ...errandOf(request.sessionId) });
       if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
       followUpArrived(wait.sessionId);
     }
@@ -1175,9 +1192,27 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     });
   };
 
+  /**
+   * The chat's session opened: the sessions its open errands drove before a restart are driven again, so what they ask
+   * still reaches it, and a reply to a text sent before the restart is taken when the client still brings it.
+   */
+  const restoreErrands = (sessionId: string): void => {
+    const state = registry.get(sessionId);
+    if (errandLinks === undefined || state === undefined) return;
+    const repliesFollow = clientReturnsProjectReplies(state.clientCapabilities);
+    const restored = errandLinks.restore(sessionId, (chat) => registry.get(chat) !== undefined);
+    for (const { projectSessionId, project, linkedAt, sends } of restored) {
+      const wait = { sessionId, project };
+      drivenSessions.restore(projectSessionId, wait, linkedAt, sends);
+      if (repliesFollow) for (const send of sends) projectReplies.expect(send.requestId, wait);
+    }
+    if (restored.length > 0) watchDriven();
+  };
+
   /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */
   const followUpAfterOpen = (sessionId: string): void => {
     doneCards?.reopened(sessionId);
+    restoreErrands(sessionId);
     if (!projectReplies.holds(sessionId)) return;
     const pending = followUpRetries.get(sessionId);
     if (pending !== undefined) clearTimeout(pending);
@@ -1236,7 +1271,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A view that closed or reloaded no longer knows which session it was; the send's own answer named it.
     const drivenId = drivenSessions.sessionOf(reply.requestId);
     drivenSessions.release(reply.requestId);
-    const followUp = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
+    const settled = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
+    errandLinks?.replied(reply.requestId, reply.status);
+    // The session that took the send names the errand; the client's word for it counts only without one.
+    const followUp = settled === undefined ? undefined : { ...settled, ...errandOf(drivenId ?? reply.projectSessionId) };
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
@@ -1591,7 +1629,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
    * delivered the text before the withdrawal reached it: its late answer is reported in this session's thread and on
    * stderr, never dropped (owner decision 2026-12-16, review r1 F-034).
    */
-  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal) => {
+  const sendToProjectFor = (sessionId: string): SendToProjectFn => async (request, signal, errandId) => {
     const turn = activeTurns.get(sessionId);
     let requestId: string | undefined;
     const sentAt = new Date();
@@ -1616,11 +1654,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const projectSessionId = answer?.["sessionId"];
       if (outcome.kind !== "result" || typeof projectSessionId !== "string") return;
       const wait = { sessionId, project };
-      spend.driven(sentAt, projectSessionId, project);
+      const awaited = repliesFollow && projectReplies.awaits(requestId);
+      // Before anything the session raises is handed over: its errand is read from this link.
+      const errand = errandLinks?.sent({ errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask } : {}) });
+      spend.driven(sentAt, projectSessionId, project, errand);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
-      if (repliesFollow && projectReplies.awaits(requestId)) {
+      if (awaited) {
         drivenSessions.drive(projectSessionId, requestId, wait, sentTask);
         watchDriven();
       } else {
@@ -1911,6 +1952,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** The assistant tools' sources for one session; the send only for a client that advertised it. */
   const assistantToolsFor = (sessionId: string, state: AcpSessionState): AcpAssistantToolsInput => ({
     ...(ownerPreferences === undefined ? {} : { preferences: ownerPreferences }),
+    ...chatErrandsFor(sessionId),
     listProjects: (onWarn) => withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, onWarn)),
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
     ...(addressBookEnabled() ? { addressBook: true } : {}),
@@ -4474,8 +4516,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // client starts by itself to hand back the results of commands the operator ran, and a project's reply.
       ...(wake !== undefined || terminalResults !== undefined || projectReply !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
+      ...(errandLinks === undefined ? {} : { finishedErrands: new Set<string>() }),
     };
     activeTurns.set(sessionId, turn);
+    // What this turn costs is the errand's too: the ledger knows the turn by this id.
+    if (projectReply?.errand !== undefined && spendLedgerOn(options.assistant?.env ?? process.env)) errandLinks?.turn(projectReply.errand.id, hubTurnId);
     // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
     // shown the line that began it with the rest of the turn.
     if (telegram === undefined && hubText === undefined && projectReply === undefined) {
@@ -4821,6 +4866,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         } } } : storedAnswer),
       };
     } finally {
+      if (projectReply !== undefined) {
+        const errandFinished = projectReply.errand !== undefined && turn.finishedErrands?.has(projectReply.errand.id) === true;
+        // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
+        if (errandFinished) chatTurn?.reported();
+        doneCards?.followUpEnded(projectReply, errandFinished);
+      }
       chatTurn?.finish(turn.cancelled, !turnReturned);
       clearTimeout(timer);
       if (registry.canPersist(sessionId)) finishIssueActivity?.();

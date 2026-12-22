@@ -10,7 +10,7 @@
 // A card the view dropped or the owner declined comes back as `cancelled`, the same word for both, so it settles
 // nothing: the card stays open in Telegram, and the view is asked again when the session is loaded.
 
-import { answerDoneCard, clearNotContinued, type DoneChoice, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard } from "../assistant/done-card";
+import { answerDoneCard, clearNotContinued, type DoneChoice, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard, releaseDoneCard } from "../assistant/done-card";
 import { chatListening } from "../assistant/chat-mailbox";
 import { loadAssistantConfig } from "../assistant/config";
 import { placePhrase } from "../assistant/registry-closure";
@@ -25,6 +25,9 @@ import type { ProjectFollowUp } from "./assistant-project-replies";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
 import { KERYX_REQUEST_UPDATE, type AcpRequestRegistryState, type AcpSessionUpdate } from "./protocol";
 import { registryState } from "./request-registry";
+
+/** How long the card of an errand's session waits for the chat's turn about it. Past this it is posted: the chat may be gone. */
+export const ERRAND_CARD_HOLD_MS = 15 * 60_000;
 
 export interface DoneCardsOptions {
   readonly assistant?: AcpAssistantOptions;
@@ -43,6 +46,11 @@ export interface DoneCardsOptions {
 export interface DoneCards {
   /** The turn a send started in a project session ended. */
   ended(followUp: ProjectFollowUp): void;
+  /**
+   * The turn that told the chat of `followUp` is over. The card of a session that works for an errand waited for it: it
+   * is posted now, or dropped when that turn finished the errand, whose report is then the one message.
+   */
+  followUpEnded(followUp: ProjectFollowUp, errandFinished: boolean): void;
   /** Whether a card tells Telegram about `followUp`, so its turn must not. */
   carried(followUp: ProjectFollowUp): boolean;
   /** The session was opened or loaded: its open cards are shown again. */
@@ -67,7 +75,8 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
   const { registry } = options;
   const dir = options.assistant?.dir;
   const env = options.assistant?.env ?? process.env;
-  const carriedByCard = new WeakSet<ProjectFollowUp>();
+  /** The card of each end, by its follow-up. */
+  const carriedByCard = new WeakMap<ProjectFollowUp, string>();
   /** Every question this process raised for a card, by client request id. */
   const raised = new Map<string, { readonly recordId: string; readonly sessionId: string; readonly request: AskUserRequest }>();
   /** Record id → the client request that is on screen for it now. */
@@ -146,7 +155,7 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
       try {
         if (!cardsOn()) return;
         const sessionId = reply.projectSessionId;
-        queueDoneCard(dir, {
+        const card = queueDoneCard(dir, {
           status: reply.status,
           project: wait.project,
           chatSession: wait.sessionId,
@@ -154,11 +163,21 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
           // An id of any other shape is free text from the client: it goes nowhere, and the card offers no Continue.
           ...(sessionId !== undefined && isPlainId(sessionId) ? { sessionId } : {}),
           ...(reply.reason === undefined ? {} : { reason: reply.reason }),
+          ...(followUp.errand === undefined ? {} : { holdUntil: Date.now() + ERRAND_CARD_HOLD_MS }),
         });
-        carriedByCard.add(followUp);
+        carriedByCard.set(followUp, card.id);
       } catch (error) {
         // No card: the follow-up turn is mirrored as before, so Telegram still hears of the end.
         options.logError(`done card not written: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    },
+    followUpEnded(followUp, errandFinished) {
+      const cardId = followUp.errand === undefined ? undefined : carriedByCard.get(followUp);
+      if (cardId === undefined) return;
+      try {
+        releaseDoneCard(dir, cardId, errandFinished);
+      } catch (error) {
+        options.logError(`done card ${cardId} not released: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
     carried: (followUp) => carriedByCard.has(followUp),

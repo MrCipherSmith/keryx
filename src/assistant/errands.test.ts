@@ -1,0 +1,409 @@
+// The errands on disk and what the assistant process does with them (AV-6.4, ADR-0006 S4): one report per errand across
+// restarts, failed posts, rate limits and a disk that refuses the mark; one idle card per idle stretch; one bad file
+// named and blocking nothing; the spend of an errand's own calls.
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { FakeBotApi } from "../remote/fake-bot-api";
+import { until } from "../remote/remote.test-helpers";
+import { BotApiError } from "../remote/types";
+import { redactSensitiveText } from "../security/service";
+import { createCallbackHandler } from "./callbacks";
+import { listIncoming } from "./chat-mailbox";
+import { saveAssistantTelegramConfig } from "./config-write";
+import { createErrandPublisher, ERRAND_IDLE_MS, type ErrandMarks } from "./errand-publisher";
+import {
+  checkErrand,
+  type Errand,
+  ERRAND_GOAL_MAX,
+  errandOfCard,
+  errandSpend,
+  errandTakesWork,
+  finishErrand,
+  linkErrandSend,
+  linkErrandTurn,
+  markReportSent,
+  noteErrand,
+  pauseErrand,
+  readErrand,
+  readErrands,
+  resumeErrand,
+  saveIdleMessage,
+  settleErrandSend,
+  startErrand,
+} from "./errands";
+import { assistantErrandsDir, assistantErrandsJournalPath } from "./paths";
+import { runAssistant } from "./process";
+import { fileRequestStore, RequestRegistry } from "./request-registry";
+import { localDay, type SpendLine } from "./spend-ledger";
+import { cardsSent, DEADLINE_MS, makeDir, press, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
+
+const ALPHA = "/work/alpha";
+let dir: string;
+let api: FakeBotApi;
+let clock: number;
+
+beforeEach(() => {
+  dir = makeDir("errands");
+  api = new FakeBotApi();
+  clock = T0;
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const deps = () => ({ dir, dataDir: dir, env: {} as Record<string, string>, now: () => new Date(clock) });
+
+function started(name = "Release notes", goal = "Write the notes for 1.2"): Errand {
+  const result = startErrand({ name, goal, createdFrom: { surface: "telegram", requestId: "req-1" } }, deps());
+  if (!result.ok) throw new Error(result.error);
+  return result.value;
+}
+function get(id: string): Errand {
+  const read = readErrand(id, dir);
+  if (!read.ok) throw new Error(read.error);
+  return read.value;
+}
+const link = (id: string, sessionId = "alpha-s1", requestId = "acp-agent-1") =>
+  linkErrandSend(id, { sessionId, project: ALPHA, chatSession: "chat-1", at: new Date(clock).toISOString(), send: { requestId, task: "write the notes" } }, deps());
+const finish = (id: string, summary = "The notes are written.") => finishErrand(id, { outcome: "done", summary, by: "assistant" }, deps());
+
+/** What a process that starts now holds: a registry read from the journal and a publisher with no memory. */
+function processNow(marks?: ErrandMarks) {
+  const registry = RequestRegistry.load(fileRequestStore(dir), { now: () => new Date(clock) }).registry;
+  const publisher = createErrandPublisher(marks);
+  const events: string[] = [];
+  return { registry, events, flush: () => publisher.flush({ bot: api, telegram: TELEGRAM, registry, errands: deps(), onEvent: (kind, detail) => void events.push(`${kind}: ${detail}`) }) };
+}
+
+describe("the record", () => {
+  test("starting writes one owner-only file and a journal line, with the text as given", () => {
+    const errand = started();
+    expect(readErrands(dir)).toEqual({ errands: [errand], problems: [] });
+    expect(errand).toMatchObject({ state: "active", name: "Release notes", goal: "Write the notes for 1.2", createdFrom: { surface: "telegram", requestId: "req-1" } });
+    expect(statSync(path.join(assistantErrandsDir(dir), `${errand.id}.json`)).mode & 0o777).toBe(0o600);
+    const lines = readFileSync(assistantErrandsJournalPath(dir), "utf8").trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines).toMatchObject([{ v: 1, id: errand.id, event: "started", goal: errand.goal }]);
+    // The id is shown on cards and passed through the relay: no redactor may read it as a number to hide.
+    for (let i = 0; i < 50; i += 1) {
+      const { id } = started();
+      expect(redactSensitiveText(id)).toBe(id);
+    }
+  });
+
+  test("a text that a card could not show as it is stored is refused", () => {
+    for (const goal of ["", "  ", "two\nlines", "hidden\u202Etext", "x".repeat(ERRAND_GOAL_MAX + 1), "use the key sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGh"]) {
+      expect(checkErrand("Name", goal).ok).toBe(false);
+    }
+    expect(startErrand({ name: "Name", goal: "two  spaces", createdFrom: {} }, deps()).ok).toBe(false);
+    expect(readErrands(dir).errands).toEqual([]);
+  });
+
+  test("a damaged errand is named, by file, and the others still load, finish and are reported", async () => {
+    const good = started();
+    const bad = started("Other", "Something else");
+    writeFileSync(path.join(assistantErrandsDir(dir), `${bad.id}.json`), JSON.stringify({ ...bad, links: "gone" }));
+    writeFileSync(path.join(assistantErrandsDir(dir), "e-20261214-aaaa.json"), "{ half");
+    const { errands, problems } = readErrands(dir);
+    expect(errands.map(({ id }) => id)).toEqual([good.id]);
+    expect(problems).toHaveLength(2);
+    expect(problems.join("\n")).toContain(`errands/${bad.id}.json is damaged`);
+    expect((await finish(good.id)).ok).toBe(true);
+    const daemon = processNow();
+    await daemon.flush();
+    await daemon.flush();
+    expect(api.sent).toHaveLength(1);
+    expect(daemon.events.filter((event) => event.includes(bad.id))).toHaveLength(1);
+    // It is refused, not overwritten.
+    expect((await finish(bad.id)).ok).toBe(false);
+  });
+
+  test("an ended errand without its report is damaged, not silently finished", () => {
+    const { id } = started();
+    writeFileSync(path.join(assistantErrandsDir(dir), `${id}.json`), JSON.stringify({ ...get(id), state: "done" }));
+    expect(readErrands(dir).problems).toHaveLength(1);
+  });
+
+  test("only an active errand takes work; a pause says why and a resume opens it again", async () => {
+    const { id } = started();
+    expect(errandTakesWork(id, dir).ok).toBe(true);
+    expect(pauseErrand(id, "its limit is reached", deps()).ok).toBe(true);
+    expect(errandTakesWork(id, dir)).toMatchObject({ ok: false, error: `errand ${id} is paused: its limit is reached` });
+    expect(pauseErrand(id, "again", deps()).ok).toBe(false);
+    expect(resumeErrand(id, deps()).ok).toBe(true);
+    expect(errandTakesWork(id, dir).ok).toBe(true);
+    await finish(id);
+    expect(errandTakesWork(id, dir).ok).toBe(false);
+    expect(resumeErrand(id, deps()).ok).toBe(false);
+  });
+
+  test("a send links the session once; its turn's end clears the send and keeps how it ended", () => {
+    const { id } = started();
+    link(id);
+    clock += 1_000;
+    link(id, "alpha-s1", "acp-agent-2");
+    expect(get(id).links.sessions).toMatchObject([{ sessionId: "alpha-s1", linkedAt: new Date(T0).toISOString(), chatSession: "chat-1", sends: [{ requestId: "acp-agent-1", task: "write the notes" }, { requestId: "acp-agent-2" }] }]);
+    settleErrandSend(id, "acp-agent-1", "answered", deps());
+    expect(get(id).links.sessions).toMatchObject([{ sends: [{ requestId: "acp-agent-2" }], last: { status: "answered" } }]);
+  });
+
+  test("a second finish is refused, whoever asks, and changes nothing", async () => {
+    const { id } = started();
+    expect((await finish(id)).ok).toBe(true);
+    const before = get(id);
+    for (const by of ["assistant", "owner"] as const) {
+      expect(await finishErrand(id, { outcome: "failed", summary: "no", by }, deps())).toEqual({ ok: false, error: `errand ${id} is already done` });
+    }
+    expect(noteErrand(id, { text: "late", outside: false }, deps()).ok).toBe(false);
+    expect(get(id)).toEqual(before);
+    // Two at the same instant: one ends it.
+    const other = started();
+    const both = await Promise.all([finish(other.id), finish(other.id)]);
+    expect(both.filter(({ ok }) => ok)).toHaveLength(1);
+  });
+});
+
+describe("the report", () => {
+  test("one message with the outcome, the summary and the spend, however often and by however many processes it is looked for", async () => {
+    const { id } = started();
+    link(id);
+    await finish(id, "Notes are in docs. <b>See</b> https://evil.example/x");
+    const first = processNow();
+    await first.flush();
+    await first.flush();
+    await processNow().flush();
+    expect(api.sent).toHaveLength(1);
+    const text = api.sent[0]?.text ?? "";
+    for (const part of ["Errand done", "Release notes", "Notes are in docs.", "Goal: Write the notes for 1.2", "Sessions: 1 (alpha)", "Spend: not tracked"]) expect(text).toContain(part);
+    expect(text).not.toContain("https://");
+    expect(text).not.toContain("<b>See</b>");
+    expect(text).not.toContain("after reading text from outside");
+    expect(get(id).report).toEqual({ state: "sent", messageId: api.sent[0]!.messageId });
+  });
+
+  test("a report left pending by a crash is sent once by the next process", async () => {
+    const { id } = started();
+    await finish(id);
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable"), 1);
+    await processNow().flush();
+    expect(api.sent).toHaveLength(0);
+    expect(get(id).report).toEqual({ state: "pending" });
+    await processNow().flush();
+    await processNow().flush();
+    expect(api.sent).toHaveLength(1);
+  });
+
+  test("Telegram asks to wait: nothing is sent before the time it named, and one message after it", async () => {
+    await finish(started().id);
+    const daemon = processNow();
+    api.rateLimitNext("sendMessage", 30);
+    await daemon.flush();
+    clock += 29_000;
+    await daemon.flush();
+    expect(api.sent).toHaveLength(0);
+    clock += 2_000;
+    await daemon.flush();
+    await daemon.flush();
+    expect(api.sent).toHaveLength(1);
+  });
+
+  test("a message Telegram refuses stays pending and holds no other report back", async () => {
+    const first = started("First", "One");
+    clock += 1;
+    const second = started("Second", "Two");
+    await finish(first.id);
+    await finish(second.id);
+    const daemon = processNow();
+    api.failNext("sendMessage", new BotApiError("rejected", "sendMessage: 400 Bad Request", { status: 400 }), 1);
+    await daemon.flush();
+    expect(api.sent.map((message) => message.text.includes("Second"))).toEqual([true]);
+    expect(get(first.id).report?.state).toBe("pending");
+    clock += 60_000;
+    await daemon.flush();
+    await daemon.flush();
+    expect(api.sent).toHaveLength(2);
+  });
+
+  test("a disk that refuses the mark does not send the report again", async () => {
+    const { id } = started();
+    await finish(id);
+    let refuse = true;
+    const daemon = processNow({ sent: (...args) => (refuse ? false : markReportSent(...args)), card: saveIdleMessage });
+    await daemon.flush();
+    await daemon.flush();
+    expect(api.sent).toHaveLength(1);
+    expect(get(id).report?.state).toBe("pending");
+    refuse = false;
+    await daemon.flush();
+    expect(api.sent).toHaveLength(1);
+    expect(get(id).report?.state).toBe("sent");
+  });
+
+  test("a summary written after outside text says so", async () => {
+    const { id } = started();
+    await finishErrand(id, { outcome: "failed", summary: "alpha says it is done", by: "assistant", outside: true }, deps());
+    await processNow().flush();
+    expect(api.sent[0]?.text).toContain("after reading text from outside");
+    expect(api.sent[0]?.text).toContain("Errand failed");
+  });
+
+  test("a real assistant process sends a report left pending, once across two starts; with the flag off, none", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
+    await finish(started().id);
+    const reports = () => cardsSent(api).filter((message) => message.text.includes("Errand done"));
+    const run = async (flag: string, done: (ticks: number) => boolean) => {
+      const stop = new AbortController();
+      let ticks = 0;
+      const daemon = runAssistant({ dir, bot: api, provider: stubProvider(), pid: 4242, isAlive: () => true, pollMs: 5, telegramTimeoutSec: 1, signal: stop.signal, errands: { env: { KERYX_ASSISTANT_ERRANDS: flag } }, onTick: () => void ticks++ });
+      await until(() => done(ticks), "the assistant process");
+      stop.abort();
+      await daemon.catch(() => undefined);
+    };
+    await run("0", (ticks) => ticks >= 5);
+    expect(reports()).toHaveLength(0);
+    await run("1", () => reports().length > 0);
+    await run("1", (ticks) => ticks >= 5);
+    expect(reports()).toHaveLength(1);
+  });
+});
+
+describe("the idle card", () => {
+  const idleCards = () => api.sent.filter((message) => message.text.includes("Still working on it?"));
+
+  async function idle() {
+    const { id } = started();
+    link(id);
+    clock += ERRAND_IDLE_MS;
+    const daemon = processNow();
+    await daemon.flush();
+    const cardId = get(id).idle?.cardId ?? "";
+    const pressed = async (verb: "continue" | "finish" | "cancel", options: { chat?: boolean; fromId?: number } = {}) => {
+      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, requests: daemon.registry, deadlineMs: DEADLINE_MS, now: () => clock, errands: deps(), ...(options.chat === false ? {} : { chatService: true }) });
+      await handler.handle([press(api, verb, cardId, options.fromId === undefined ? {} : { fromId: options.fromId })]);
+      return api.answeredCallbacks.at(-1)?.text;
+    };
+    return { id, cardId, daemon, pressed };
+  }
+
+  test("nothing before six hours without activity; then one card, across restarts", async () => {
+    const { id } = started();
+    clock += ERRAND_IDLE_MS - 1;
+    await processNow().flush();
+    expect(idleCards()).toHaveLength(0);
+    clock += 1;
+    const daemon = processNow();
+    await daemon.flush();
+    clock += ERRAND_IDLE_MS * 3;
+    await daemon.flush();
+    await processNow().flush();
+    expect(idleCards()).toHaveLength(1);
+    expect((idleCards()[0]?.inlineKeyboard ?? []).flat().map(({ text }) => text)).toEqual(["▶️ Continue", "🏁 Finish", "⏹️ Cancel"]);
+    expect(errandOfCard(get(id).idle?.cardId ?? "")).toBe(id);
+  });
+
+  test("a card Telegram could not take is posted by a later look, once", async () => {
+    started();
+    clock += ERRAND_IDLE_MS;
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable"), 1);
+    await processNow().flush();
+    expect(idleCards()).toHaveLength(0);
+    await processNow().flush();
+    await processNow().flush();
+    expect(idleCards()).toHaveLength(1);
+  });
+
+  test("activity after the card closes it, and the next idle stretch is asked about once more", async () => {
+    const { id, daemon } = await idle();
+    clock += 1;
+    noteErrand(id, { text: "alpha answered", outside: false }, deps());
+    await daemon.flush();
+    expect(api.message(idleCards()[0]!.messageId)?.text).toContain("Closed: the errand went on");
+    clock += ERRAND_IDLE_MS;
+    await daemon.flush();
+    await daemon.flush();
+    expect(idleCards()).toHaveLength(2);
+  });
+
+  test("Continue keeps the errand, tells the chat in keryx's words, and a second press is refused", async () => {
+    const { id, daemon, pressed } = await idle();
+    clock += 1;
+    expect(await pressed("continue")).toBe("Continuing.");
+    expect(await pressed("cancel")).toMatch(/^Already continued in Telegram/);
+    expect(get(id).state).toBe("active");
+    expect(listIncoming(dir, clock)).toHaveLength(1);
+    expect(listIncoming(dir, clock)[0]?.text).toContain(id);
+    await daemon.flush();
+    await daemon.flush();
+    expect(api.message(idleCards()[0]!.messageId)?.inlineKeyboard ?? []).toEqual([]);
+    expect(idleCards()).toHaveLength(1);
+  });
+
+  for (const [verb, outcome] of [["finish", "done"], ["cancel", "cancelled"]] as const) {
+    test(`${verb} ends the errand as the owner's, with one report`, async () => {
+      const { id, daemon, pressed } = await idle();
+      await pressed(verb);
+      expect(get(id)).toMatchObject({ state: outcome, end: { by: "owner", outcome } });
+      await daemon.flush();
+      await processNow().flush();
+      expect(api.sent.filter((message) => message.text.includes(`Errand ${outcome}`))).toHaveLength(1);
+    });
+  }
+
+  test("a press by somebody else, or on an errand that ended meanwhile, changes nothing", async () => {
+    const { id, pressed } = await idle();
+    await pressed("cancel", { fromId: 999 });
+    expect(get(id).state).toBe("active");
+    await finish(id);
+    expect(await pressed("cancel")).toBe("This errand has already ended.");
+    expect(get(id).state).toBe("done");
+  });
+});
+
+describe("the spend", () => {
+  const on = { KERYX_SPEND_LEDGER: "1" };
+  const call = (sessionId: string, costUsd: number | null, over: Partial<SpendLine> = {}) => {
+    const at = new Date(clock);
+    const day = localDay(at);
+    const line: SpendLine = { v: 1, at: at.toISOString(), day, sessionId, projectRoot: ALPHA, surface: "acp", provider: "p", model: "m", tokens: { in: 1, out: 1, cacheRead: 0, cacheWrite: 0 }, costUsd, costBasis: costUsd === null ? "unknown" : "provider-reported", ...over };
+    mkdirSync(path.join(dir, "spend"), { recursive: true });
+    appendFileSync(path.join(dir, "spend", `${day}.jsonl`), `${JSON.stringify(line)}\n`);
+  };
+
+  test("counts its sessions from the send that linked them until its end, and the chat's turns they started", async () => {
+    const { id } = started();
+    call("alpha-s1", 100);
+    clock += 1_000;
+    link(id);
+    linkErrandTurn(id, "turn-1", deps());
+    clock += 1_000;
+    call("alpha-s1", 1);
+    call("alpha-s1", null);
+    call("other-s1", 100);
+    call("chat-1", 2, { turnId: "turn-1", surface: "assistant-chat" });
+    call("chat-1", 100, { turnId: "turn-2", surface: "assistant-chat" });
+    clock += 1_000;
+    await finishErrand(id, { outcome: "done", summary: "ok", by: "assistant" }, { ...deps(), env: on });
+    clock += 1_000;
+    call("alpha-s1", 100);
+    expect(get(id).end).toMatchObject({ spentUsd: 3, unpricedCalls: 1 });
+    expect(errandSpend(get(id), { ...deps(), env: on }).usd).toBe(3);
+  });
+
+  test("a session a later errand took over counts for that one from then on", () => {
+    const first = started();
+    link(first.id);
+    clock += 1_000;
+    call("alpha-s1", 1);
+    clock += 1_000;
+    const second = started("Second", "Two");
+    link(second.id, "alpha-s1", "acp-agent-9");
+    clock += 1_000;
+    call("alpha-s1", 5);
+    expect(errandSpend(get(first.id), { ...deps(), env: on }).usd).toBe(1);
+    expect(errandSpend(get(second.id), { ...deps(), env: on }).usd).toBe(5);
+  });
+
+  test("with no ledger it is not tracked, never $0", () => {
+    mkdirSync(path.join(dir, "spend"), { recursive: true });
+    expect(errandSpend(started(), deps())).toEqual({ usd: null, unpricedCalls: 0, words: "not tracked" });
+  });
+});
