@@ -5,6 +5,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
+
 ## [0.7.1] - 2026-12-22
 
 CLI 0.7.1 with Keryx Desktop 0.5.1.
