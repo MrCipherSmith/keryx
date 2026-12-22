@@ -1192,15 +1192,17 @@ test("a switch an environment variable decides shows that value and cannot be ch
   expect(featureBox("Project address book")).toBeNull();
 });
 
-test("the done card's switch is shown and saved with a keryx that has it, and left out with one that does not know it", async () => {
-  const label = "One Telegram card when a session finishes";
+for (const [name, label] of [
+  ["doneCard", "One Telegram card when a session finishes"],
+  ["approvalCard", "Show what an edit changes in Telegram"],
+] as const) test(`the ${name} switch is shown and saved with a keryx that has it, and left out with one that does not know it`, async () => {
   await mount(fakeCli());
   expect(featureBox("Project address book")).not.toBeNull();
   expect(featureBox(label)).toBeNull();
   await React.act(() => root.render(null));
-  const cli = fakeCli({ config: { ...defaultConfig(), switches: { addressBook: true, service: false, capabilities: false, doneCard: false } } });
+  const cli = fakeCli({ config: { ...defaultConfig(), switches: { addressBook: true, service: false, capabilities: false, [name]: false } } });
   await mount(cli);
   await React.act(async () => { featureBox(label)!.click(); });
   await settle();
-  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", "switches.doneCard", "true", "false"]]);
+  expect(cli.calls.filter(([name]) => name === "configSet")).toEqual([["configSet", `switches.${name}`, "true", "false"]]);
 });

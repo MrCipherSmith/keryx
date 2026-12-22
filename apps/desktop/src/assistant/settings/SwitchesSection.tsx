@@ -24,6 +24,11 @@ const SWITCHES: ReadonlyArray<{ name: SwitchName; label: string; help: string }>
     label: "One Telegram card when a session finishes",
     help: "When a project session finishes what the chat asked, Telegram gets one card with the result and the buttons Continue and Dismiss, instead of the chat's own message about it.",
   },
+  {
+    name: "approvalCard",
+    label: "Show what an edit changes in Telegram",
+    help: "A Telegram card for an edit lists the files, the lines added and removed, and the diff. Approval cards get the buttons Approve, Reject and Ask; Ask has the assistant chat find out what the request does.",
+  },
 ];
 
 /**
