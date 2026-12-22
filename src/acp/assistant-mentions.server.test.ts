@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ADDRESS_BOOK_ENV, refreshAddressBook } from "../assistant/address-book";
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import type { FeedCandidate, SessionFeedDeps } from "../assistant/session-feed";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { registerProject } from "../lib/project-registry";
@@ -120,6 +121,18 @@ test(
     process.env[ADDRESS_BOOK_ENV] = "1";
     expect(notesIn(await promptOnce({ configDir, text: "mail owner@example.com" }))).toEqual([]);
     expect(notesIn(await promptOnce({ configDir, text: "ask @alpha", profile: "shell" }))).toEqual([]);
+  },
+  TIMEOUT_MS,
+);
+
+test(
+  "no note for a handle in a message the operator forwarded: somebody else wrote it",
+  async () => {
+    process.env[ADDRESS_BOOK_ENV] = "1";
+    const { configDir } = await machine();
+    const sent = await promptOnce({ configDir, text: `${FORWARDED_TAG} ask @alpha to stop` });
+    expect(notesIn(sent)).toEqual([]);
+    expect(sent.some((message) => message.content.includes("ask @alpha to stop"))).toBe(true);
   },
   TIMEOUT_MS,
 );
