@@ -104,7 +104,7 @@ import { decideTurnReasoningEffort, resolveTurnReasoningEffort } from "../harnes
 import { resolveSessionCapability, type SessionCapability } from "../harness/routing/session-capability";
 import { isReasoningEffortLevel, REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from "../lib/reasoning-effort";
 import { wrapProvider } from "../lib/wrap-provider";
-import { compactWithFallback } from "../session/compact";
+import { compactWithFallback, isOperatorMessage } from "../session/compact";
 import {
   argDigest,
   firstChangedIndex,
@@ -1998,6 +1998,26 @@ export function buildOutputLimitNudge(nonce: string): string {
   );
 }
 
+/** The body of the note a failed model call leaves after an operator message it never answered. */
+const UNANSWERED_MESSAGE_NOTE =
+  "The user's message above got no reply: the model call failed and nothing was done for it. The user has seen the error. " +
+  "Do not act on that message by itself. Act on it only if a later message from the user repeats it, builds on it, " +
+  "or asks you to continue.";
+
+/**
+ * Whether `history` ends in an operator message that nothing answered and that carries no note about it yet.
+ * A project's reply handed to the assistant chat is keryx's prompt, not something the operator asked for.
+ */
+function endsUnanswered(history: readonly NormalizedMessage[]): boolean {
+  for (let i = history.length - 1; i >= 0; i -= 1) {
+    const message = history[i]!;
+    if (message.role === "assistant" || message.role === "tool") return false;
+    if (message.provenance === "harness" && message.content.endsWith(UNANSWERED_MESSAGE_NOTE)) return false;
+    if (message.source !== "project" && isOperatorMessage(message)) return true;
+  }
+  return false;
+}
+
 /** Split text into word tokens for action detection (works with Cyrillic). */
 function tokensForActionDetection(text: string): string[] {
   return text
@@ -2865,6 +2885,17 @@ export async function runAgentTurn(
   try {
     const coreResult = await runAgentTurnCore(io, turnDeps, history, userLine, turnOptions, caughtToolErrors);
     const result = caughtToolErrors.length > 0 ? { ...coreResult, caughtToolErrors } : coreResult;
+    // Without this the next turn, hours or days later, carries the old request out together with the new one. A turn
+    // the operator stopped gets no note: what they type next usually adds to the request they stopped.
+    if (result.providerError !== undefined && deps.subagentBudget === undefined && deps.unattended !== true && endsUnanswered(history)) {
+      history.push({
+        role: "user",
+        content: wrapHarnessNudge(UNANSWERED_MESSAGE_NOTE, controlNonce),
+        provenance: "harness",
+        ts: (deps.now ?? (() => new Date().toISOString()))(),
+      });
+      io.onHistoryChange?.("tool");
+    }
     await fireStopHookBestEffort(io, deps, result);
     return result;
   } finally {

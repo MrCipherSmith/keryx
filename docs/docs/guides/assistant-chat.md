@@ -379,6 +379,7 @@ Limits worth knowing: an unattended turn waits 5 minutes for you (`KERYX_ASSISTA
 | "The model call failed: …" in Telegram | The provider refused or could not be reached (a key, a balance, the network). The same error is in keryx's stderr (Desktop's `keryx-acp-assistant.log`). |
 | "Not delivered, send it again." | The chat stayed busy with turns keryx started itself for 6 minutes. Send the message again. |
 | A message shows "Not sent" | The provider refused it (balance, key) or the chat stayed busy. Choose **Edit** on the message and **Send as new message**; the text is kept. |
+| A message shows "No reply" | The model call failed, or the turn was stopped before it answered. Choose **Retry** to send the message again. After a failed call the assistant does not act on the old message unless you repeat it, build on it or ask it to continue. |
 | The chat shows the error and **Restart** after a start | keryx could not load the saved chat for a reason other than "unknown session". The chat id is kept: choose **Restart** to load it again. |
 | `stop` says the assistant is not running, but files remain | The pid in `assistant.pid` belongs to another program now (after a crash or a reboot). keryx checks that the process is `keryx assistant run` before it signals it, treats the files as stale, and `start` works. |
 | A save says "Saved elsewhere" | Read the shown values, edit if needed, and press Save again. |

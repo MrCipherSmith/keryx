@@ -9,6 +9,7 @@ let host: HTMLElement;
 let act: (fn: () => void | Promise<void>) => Promise<void>;
 let createElement: typeof import("react").createElement;
 let Transcript: typeof import("./Transcript").Transcript;
+let unansweredIds: typeof import("./Transcript").unansweredIds;
 
 beforeAll(async () => {
   registerDom();
@@ -16,7 +17,7 @@ beforeAll(async () => {
   const client = await import("react-dom/client");
   act = React.act as unknown as typeof act;
   createElement = React.createElement;
-  Transcript = (await import("./Transcript")).Transcript;
+  ({ Transcript, unansweredIds } = await import("./Transcript"));
   host = document.createElement("div");
   document.body.append(host);
   root = client.createRoot(host);
@@ -259,6 +260,38 @@ test("an edit names the message it replaces, and the not-sent note follows the s
 test("the not-sent note without an Edit action says only that the message was not sent", async () => {
   await act(() => root.render(createElement(Transcript, { items: [{ kind: "user", id: 72, text: "hello", failed: true } as Item], busy: false, replaying: false, empty: null })));
   expect(host.querySelector('[role="alert"]')?.textContent).toBe("Not sent");
+});
+
+test("a message nothing answered says so, and Retry sends the same text again", async () => {
+  const calls: unknown[][] = [];
+  const props = { busy: false, replaying: false, empty: null, onEditMessage: (...args: unknown[]) => { calls.push(args); return true; } };
+  const asked = { kind: "user", id: 81, text: "which tickets are open?" } as Item;
+  const error = { kind: "notice", id: 82, level: "error", text: "the model call failed" } as Item;
+  await act(() => root.render(createElement(Transcript, { ...props, items: [asked, error] })));
+  const note = host.querySelector(".user-msg-note.is-unanswered");
+  expect(note?.querySelector("span")?.textContent).toBe("No reply");
+  await act(() => note?.querySelector("button")?.click());
+  expect(calls).toEqual([["which tickets are open?", undefined, 81]]);
+
+  // While its turn runs, and once the same text was sent again and answered, the message says nothing.
+  await act(() => root.render(createElement(Transcript, { ...props, busy: true, items: [asked, error] })));
+  expect(host.querySelector(".is-unanswered")).toBeNull();
+  const again: Item[] = [asked, error, { kind: "user", id: 83, text: "which tickets are open?" }, { kind: "agent", id: 84, text: "Two." }];
+  await act(() => root.render(createElement(Transcript, { ...props, items: again })));
+  expect(host.querySelector(".is-unanswered")).toBeNull();
+});
+
+test("unansweredIds: only the owner's messages with no reply before the next message", () => {
+  const user = (id: number, text: string, more: object = {}) => ({ kind: "user", id, text, ...more }) as Item;
+  const items: Item[] = [
+    user(1, "answered"), { kind: "agent", id: 2, text: "yes" },
+    user(3, "never answered"), { kind: "thought", id: 4, text: "hm" }, { kind: "notice", id: 5, level: "error", text: "failed" },
+    user(6, "not sent", { failed: true }),
+    user(7, "a project's reply", { source: "project" }),
+    user(8, "the newest"),
+  ];
+  expect([...unansweredIds(items, false)].sort()).toEqual([3, 8]);
+  expect([...unansweredIds(items, true)]).toEqual([3]);
 });
 
 test("a literal image marker in message text is not treated as an attachment", async () => {

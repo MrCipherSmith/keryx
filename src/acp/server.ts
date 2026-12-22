@@ -4337,7 +4337,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
     // shown the line that began it with the rest of the turn.
     if (telegram === undefined && hubText === undefined && projectReply === undefined) {
-      turnCaptures.get(sessionId)?.updates.push({ sessionUpdate: "user_message_chunk", content: textBlock(renderAcpPrompt(promptField).text) });
+      turnCaptures.get(sessionId)?.updates.push({ sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(renderAcpPrompt(promptField).text) });
     }
     let timedOut = false;
     const expire = () => {
@@ -4351,18 +4351,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       writeMessage(notificationMessage(ACP_CLIENT_METHODS.sessionUpdate, { sessionId, update: {
         sessionUpdate: "_keryx/telegram/turn", source: "telegram", phase: "started", actorId: telegram.actorId, updateId: telegram.updateId, generation: telegram.generation,
       } }));
-      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(telegram.text) });
+      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(telegram.text) });
     }
     if (hubText !== undefined) {
       // The client did not send this turn: it is told it began, and shown the message that began it.
       sendUpdate(sessionId, { sessionUpdate: KERYX_HUB_SHARE_TURN_UPDATE, phase: "started", turnId: hubTurnId });
-      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(hubText) });
+      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(hubText) });
     }
     if (projectReply !== undefined) {
       // The client did not send this turn either: it is told it began, and shown one line naming the project (the
       // reply's own text reaches the model only, inside its untrusted boundary).
       sendUpdate(sessionId, { sessionUpdate: KERYX_ASSISTANT_PROJECT_TURN_UPDATE, phase: "started", turnId: hubTurnId });
-      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(projectFollowUpHeadline(projectReply)) });
+      sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: hubTurnId, content: textBlock(projectFollowUpHeadline(projectReply)) });
     }
     let finishIssueActivity: (() => void) | undefined;
     // The assistant chat only: a turn the operator started, from the app or from the Telegram topic, or a project's
@@ -5024,7 +5024,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     for (const message of history) {
       if (message.role === "system") {
         if (isRestoredSystemLine(message)) {
-          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(restoredSystemLineText(message.content)), _meta: { keryx: { parentTurn } } });
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: textBlock(restoredSystemLineText(message.content)), _meta: { keryx: { parentTurn } } });
         }
         continue;
       }
@@ -5081,7 +5081,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         }
         // A project's reply replays as the line the live turn showed, never keryx's prompt with the reply inside it.
         const shown = message.source === "project" ? projectFollowUpReplayHeadline(message.content) : message.content;
-          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", content: textBlock(shown),
+        // An id of its own: a message that got no reply is followed by the next one, and a client joins
+        // neighbouring chunks that carry no id into one message.
+          sendUpdate(sessionId, { sessionUpdate: "user_message_chunk", messageId: randomUUID(), content: textBlock(shown),
             _meta: { keryx: { parentTurn, ...(message.source === undefined ? {} : { source: message.source }) } } });
         continue;
       }
