@@ -44,8 +44,11 @@ test("two callers of the same flow share one in-flight guard", async () => {
   await press("badge");
   expect(calls.filter(c => c.command === "flows_action").length).toBe(1);
   expect(host.querySelector('[data-name="detail"]')?.getAttribute("data-busy")).toBe("unblock");
+  // The caller that did not start it sees the flow as busy too, so its controls can disable.
+  expect(host.querySelector('[data-name="badge"]')?.getAttribute("data-busy")).toBe("unblock");
   await React.act(async () => { release({ ok: true, exitCode: 0, stdout: "", stderr: "" }); });
   expect(results).toEqual([false, true]);
+  expect(host.querySelector('[data-name="badge"]')?.getAttribute("data-busy")).toBe("");
   await press("badge");
   expect(calls.filter(c => c.command === "flows_action").length).toBe(2);
   await React.act(async () => { release({ ok: true, exitCode: 0, stdout: "", stderr: "" }); });

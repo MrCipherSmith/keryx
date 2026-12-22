@@ -496,7 +496,7 @@ function BlockedBadge({ cwd, card, onChanged }: { cwd: string; card: FlowCard; o
         <Badge tone="danger">Blocked</Badge>
       </button>
       {open ? (
-        <Menu anchor={anchor} label={label} width={300} onClose={close}
+        <Menu anchor={anchor} label={label} width={300} onClose={close} describeByHeader
           items={[
             { kind: "header", id: "reason", label: reasonText },
             { id: "unblock", label: "Unblock", icon: "circleCheck", description: "Return the flow to the state it was blocked from.", disabled: busy !== null,

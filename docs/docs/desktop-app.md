@@ -161,7 +161,9 @@ Use **Refresh** to read the latest data. The view identifies partial results
 and shows the time of the last successful read when an update fails.
 
 Moving an issue on the Issues board shows **Undo** for 10 seconds; it moves the
-issue back. The time pauses while the pointer or the focus is on the message. An
+issue back. The time pauses while the pointer or the focus is on the message, and runs again
+only when neither is. **Alt+Shift+T** moves the focus to the newest message's
+button (Undo, when it has one). An
 Undo pressed while another move is running waits for it. A newer move replaces
 the Undo of the older one.
 
@@ -579,6 +581,11 @@ An ordinary agent question (`ask_user`) appears above the message box the same
 way, after any pending approval. You can use the built-in browser or switch
 sessions without answering first. Pick an option or, when offered, type your own answer.
 Questions marked irreversible still open in a confirmation dialog.
+When the CLI's recommendation journal tells the card which option to pre-select,
+the card follows it (an arm that preselects nothing opens with nothing checked,
+and Enter answers nothing). With no such flag (an older CLI, or no journal) the
+card falls back to the recommended option, opened checked and focused like the
+TUI, except on an irreversible question, where nothing is checked.
 
 While the main turn runs, **Side** sends a plain-text draft or an ordinary
 queued message to a separate, tool-free worker. Side answers appear in their

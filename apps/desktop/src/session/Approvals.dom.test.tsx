@@ -146,12 +146,18 @@ test("no journal flag (absent preselected): the recommended option opens checked
 
 test("no journal flag and no recommendation checks nothing", async () => {
   const radios = await openAsk({}, []);
+  // The card is up with its options before "nothing checked" means anything.
+  expect(document.querySelector(".ask-card")).not.toBeNull();
+  expect(radios).toHaveLength(2);
   expect(radios.some((radio) => radio.checked)).toBe(false);
   await act(() => root.render(null));
 });
 
 test("no journal flag on an irreversible ask still pre-checks nothing", async () => {
   const radios = await openAsk({ recommended: "Beta", irreversible: true }, []);
+  expect(document.querySelector(".ask-card")).not.toBeNull();
+  expect(radios).toHaveLength(2);
+  expect(document.querySelector(".ask-card")?.textContent).toContain("cannot be undone");
   expect(radios.some((radio) => radio.checked)).toBe(false);
   await act(() => root.render(null));
 });
