@@ -1302,8 +1302,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       openPermissionRecord(sessionId, id, request);
       onSent?.(id);
     });
-    if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
-    return outcome;
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the child's call is denied.
+    return requestId !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, outcome) : outcome;
   }
 
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
@@ -1458,9 +1458,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (requestId !== undefined) closeClientRequest(sessionId, requestId, "the question was answered through the assistant", { to: "answered", ...(viaBroker ?? { by: "assistant", where: "assistant" }) });
       },
     });
-    const outcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
+    const desktopOutcome = raced === undefined ? await desktopAsk : raced.from === "desktop" ? raced.value : undefined;
     if (requestId !== undefined) turn?.permissionRequestIds.delete(requestId);
-    if (requestId !== undefined && outcome !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+    // An answer the registry refuses (settled elsewhere first) comes back `closed`: the question counts as declined.
+    const outcome = requestId !== undefined && desktopOutcome !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, desktopOutcome) : desktopOutcome;
     if (outcome === undefined) return raced?.from === "assistant" ? raced.answer : ASK_USER_CANCEL;
     if (outcome.kind === "error") {
       options.logError(
@@ -2393,7 +2394,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           });
         } finally { if (requestId !== undefined) turn.permissionRequestIds.delete(requestId); }
       }
-      const outcome = await clientRequests.request(
+      const answered = await clientRequests.request(
         ACP_CLIENT_METHODS.sessionRequestPermission,
         params,
         (id) => {
@@ -2403,7 +2404,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           openPermissionRecord(sessionId, id, params);
         },
       );
-      if (requestId !== undefined) requestBridge?.settleFromOutcome(requestId, outcome);
+      // An allow the registry refuses (another process recorded the request first, or its journal could not be read)
+      // comes back `closed`: the call is denied, never run on an answer the record does not hold.
+      const outcome = requestId !== undefined && requestBridge !== undefined ? requestBridge.settleFromOutcome(requestId, answered) : answered;
       if (requestId !== undefined) {
         // Settled one way or another (answered, errored, closed, or — F-14 —
         // cancelled out from under it by `handleSessionCancel`): it is no

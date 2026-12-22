@@ -3,7 +3,7 @@
 // open records open across a restart (AV-2.5).
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { assistantRequestsJournalPath } from "./paths";
@@ -329,5 +329,93 @@ describe("one journal, several processes", () => {
     // Replaced by a shorter file: read from the top, flagged as a reset.
     writeFileSync(assistantRequestsJournalPath(dir), "");
     expect(store.readSince?.(next?.cursor ?? 0)).toMatchObject({ lines: [], cursor: 0, reset: true });
+  });
+});
+
+// Review r1 (#1726): a store or journal that fails must neither stop a process nor let a stale copy grant.
+describe("one journal, several processes: failures", () => {
+  const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+  const settleLineOf = (id: string, where: string, decision?: "allow" | "deny") =>
+    JSON.stringify({ v: 1, type: "settle", id, entry: { to: "answered", by: "owner", where, at: "2026-12-19T10:00:09.000Z", ...(decision ? { decision } : {}) }, n: `other-${where}` });
+
+  test("two processes settling one record: the first settle line in the journal wins; the other is refused with it", () => {
+    const store = memoryRequestStore();
+    const opener = RequestRegistry.load(store, { now: clock(), owner: "100/a" }).registry;
+    const { id } = opener.open({ source, kind: "permission", permission: { title: "Push to main" } });
+    // Another process read the record open too and writes its deny between this process's read and its write.
+    let raced = false;
+    const racing = {
+      ...store,
+      append: (line: string) => {
+        if (!raced && line.includes('"settle"')) {
+          raced = true;
+          store.append(settleLineOf(id, "telegram", "deny"));
+        }
+        store.append(line);
+      },
+    };
+    const late = RequestRegistry.load(racing, { now: clock(), owner: "200/b" }).registry;
+    const events: RequestEvent[] = [];
+    late.subscribe((event) => events.push(event));
+    const result = late.settle(id, "answered", { by: "owner", where: "desktop", decision: "allow" });
+    expect(result.ok).toBe(false);
+    if (result.ok) throw new Error("unreachable");
+    expect(result.code).toBe("not-open");
+    expect(result.message).toContain("it was answered in telegram by owner");
+    expect(late.get(id)?.history.at(-1)).toMatchObject({ where: "telegram", decision: "deny" });
+    // Only the winner was announced; every reader of the journal agrees.
+    expect(events.map((event) => event.record.history.at(-1)?.where)).toEqual(["telegram"]);
+    expect(RequestRegistry.load(store).registry.get(id)?.history.at(-1)?.decision).toBe("deny");
+  });
+
+  test("a journal folder that cannot be created does not stop following: the problem is reported, the timer follows", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    // `<dir>/assistant` is a file, so the journal folder cannot be created (as under a read-only data folder).
+    writeFileSync(path.join(dir, "assistant"), "");
+    const problems: string[] = [];
+    const { registry } = RequestRegistry.load(fileRequestStore(dir), { onJournalError: (message) => problems.push(message) });
+    let stop: (() => void) | undefined;
+    expect(() => {
+      stop = registry.follow();
+    }).not.toThrow();
+    stop?.();
+    expect(problems.some((message) => message.includes("checked every"))).toBe(true);
+  });
+
+  test.skipIf(isRoot)("a journal that cannot be read refuses a settle (nothing granted) and is read again once it can be", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const writer = RequestRegistry.load(fileRequestStore(dir), { owner: "100/a" }).registry;
+    const { id } = writer.open({ source, kind: "question", question });
+    const file = assistantRequestsJournalPath(dir);
+    chmodSync(file, 0o000);
+    try {
+      // A load that fails keeps a cursor: the registry reads the journal later instead of never.
+      const reader = RequestRegistry.load(fileRequestStore(dir), { owner: "200/b" });
+      expect(reader.problems.join(" ")).toContain("could not be read (unreadable)");
+      const refused = writer.settle(id, "answered", { by: "owner", where: "desktop" });
+      expect(refused).toMatchObject({ ok: false, code: "unreadable" });
+      expect(writer.get(id)?.state).toBe("open");
+      chmodSync(file, 0o600);
+      expect(reader.registry.refresh()).toBe(1);
+      expect(reader.registry.get(id)?.state).toBe("open");
+      expect(writer.settle(id, "answered", { by: "owner", where: "desktop" }).ok).toBe(true);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  });
+
+  test("the cursor counts bytes: an invalid UTF-8 byte in one line does not cost the next record", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const file = assistantRequestsJournalPath(dir);
+    RequestRegistry.load(fileRequestStore(dir)).registry.open({ source, kind: "question", question });
+    // A foreign line with a byte that is not UTF-8: decoded, it grows by two bytes.
+    appendFileSync(file, Buffer.concat([Buffer.from('{"v":1,"type":"note","x":"'), Buffer.from([0xff]), Buffer.from('"}\n')]));
+    const follower = RequestRegistry.load(fileRequestStore(dir), { owner: "200/b" }).registry;
+    const later = RequestRegistry.load(fileRequestStore(dir), { owner: "300/c" }).registry.open({ source: { ...source, clientRequestId: "acp-agent-9" }, kind: "question", question });
+    expect(follower.refresh()).toBe(1);
+    expect(follower.get(later.id)?.state).toBe("open");
   });
 });

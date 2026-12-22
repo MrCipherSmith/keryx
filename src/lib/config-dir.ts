@@ -301,12 +301,14 @@ export function readTurnFile(file: string): ConfigReadResult {
  * is now shorter than `from` (it was replaced), so the text is read from the start. Same checks as `readTurnFile`, with
  * the bound applied to what is read.
  */
-export function readTurnFileFrom(file: string, from: number): { ok: true; text: string; end: number; reset: boolean } | { ok: false; reason: ConfigReadFailure } {
+export function readTurnFileFrom(file: string, from: number): { ok: true; text: string; end: number; reset: boolean } | { ok: false; reason: ConfigReadFailure; size?: number } {
   let fd: number;
   try {
     fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK);
-  } catch {
-    return { ok: false, reason: "absent" };
+  } catch (error) {
+    // Only a file that is not there is absent; EACCES, EMFILE and the rest are a read that failed, which a caller
+    // deciding from the file (a settle) must not take for "nothing new".
+    return { ok: false, reason: (error as NodeJS.ErrnoException).code === "ENOENT" ? "absent" : "unreadable" };
   }
   try {
     const stats = fstatSync(fd);
@@ -314,7 +316,7 @@ export function readTurnFileFrom(file: string, from: number): { ok: true; text: 
     const reset = stats.size < from;
     const start = reset ? 0 : from;
     const length = stats.size - start;
-    if (length > MAX_TURN_FILE_BYTES) return { ok: false, reason: "too-large" };
+    if (length > MAX_TURN_FILE_BYTES) return { ok: false, reason: "too-large", size: stats.size };
     if (length === 0) return { ok: true, text: "", end: start, reset };
     const bytes = Buffer.alloc(length);
     let read = 0;
