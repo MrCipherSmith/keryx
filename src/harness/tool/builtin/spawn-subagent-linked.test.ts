@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { createSpawnSubagentTool, type SpawnSubagentToolDeps } from "./spawn-subagent-tool";
 import { addLinkedProject } from "../../../lib/linked-projects";
+import { callDiagnostics } from "../../../lib/call-diagnostics";
 import type { NormalizedEvent, NormalizedRequest, ProviderPort, StreamOptions } from "../../provider/types";
 import type { PermissionMode } from "../../../commands/permission-mode";
 import { runAgentTurn, type AgentIO, type ApprovalMeta } from "../../../commands/agent";
@@ -304,12 +305,32 @@ test("flow 567 AC6: a child paused on an approval nobody answers is stopped at t
   const { home, backend } = await organiser();
   const { provider } = childProvider({ toolName: "shell_exec", input: { command: "echo hi > made.txt" } });
   // The parent's approver never answers: before the cap, the child's deadline stayed paused for as long as that lasted.
-  const { asked, parentGate } = gate("ask", () => new Promise<boolean>(() => {}));
-  const result = await spawnTool(home, provider, { maxPausedMs: 80 })
-    .invoke({ task: "make a file", mode: "general", project: "be" }, { parentGate });
-  expect(asked).toEqual(["shell_exec"]);
-  expect(result.status).toBe("Timeout");
-  expect(result.isError).toBe(true);
-  expect(result.output).toContain("paused-time cap of 80ms");
+  const inFlight = () => callDiagnostics.snapshot("test").calls;
+  const before = new Set(inFlight().map((call) => call.id));
+  let answer: (approved: boolean) => void = () => {};
+  let own: string[] = [];
+  const { asked, parentGate } = gate("ask", () => {
+    own = inFlight().filter((call) => call.name === "shell_exec" && !before.has(call.id)).map((call) => call.id);
+    return new Promise<boolean>((resolve) => { answer = resolve; });
+  });
+  const stillInFlight = () => inFlight().filter((call) => own.includes(call.id));
+  try {
+    const result = await spawnTool(home, provider, { maxPausedMs: 80 })
+      .invoke({ task: "make a file", mode: "general", project: "be" }, { parentGate });
+    expect(asked).toEqual(["shell_exec"]);
+    expect(result.status).toBe("Timeout");
+    expect(result.isError).toBe(true);
+    expect(result.output).toContain("paused-time cap of 80ms");
+    expect(existsSync(path.join(backend, "made.txt"))).toBe(false);
+  } finally {
+    // Answer only now: a call left pending stays in the process-wide registry and fails later test files (diag-command).
+    answer(false);
+    for (const deadline = Date.now() + 1_000; stillInFlight().length > 0 && Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  // Outside `finally`, so these never replace a failure from the assertions above.
+  expect(own).toHaveLength(1);
+  expect(stillInFlight()).toEqual([]);
   expect(existsSync(path.join(backend, "made.txt"))).toBe(false);
 });
