@@ -54,6 +54,8 @@ async function askAndAnswerDesktop(result: unknown): Promise<string> {
     const { sessionId } = await h.newSession();
     const promptId = h.prompt(sessionId, "ask me");
     const ask = await h.waitFor((f) => f.method === "_keryx/ask_user");
+    // The assistant chat has no project journal: its question has no arm, so the preselection flag is absent.
+    expect((ask.params as { _meta?: { keryx?: Record<string, unknown> } })._meta?.keryx).not.toHaveProperty("preselected");
     const rowId = await pendingRowId(() => listPending(dir)[0]?.id);
     h.respond(ask.id as string, { result });
     await h.waitFor((f) => f.id === promptId);
