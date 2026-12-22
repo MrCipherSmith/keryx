@@ -1342,6 +1342,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       deadline: Date.now() + 300_000,
       current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) && (source === "desktop" || telegramBindings.isCurrent(sessionId, generation)),
       validate: (answer): answer is string => typeof answer === "string" && request.options.some((option) => option.id === answer),
+      // The record takes the answer before the decision does: an answer it refuses is not the tool's answer (review r2).
+      admit: (source) =>
+        requestId === undefined ||
+        requestBridge.answer(requestId, { by: "owner", where: source }, source === "desktop" ? undefined : "the question was settled elsewhere"),
       onSettled: (outcome) => {
         if (outcome.kind !== "answered" || outcome.source !== "telegram") projection.abort(outcome.kind === "answered" ? "shell" : "cancelled");
         if (requestId !== undefined && (outcome.kind !== "answered" || outcome.source !== "desktop")) {
@@ -1371,8 +1375,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     void desktop.then((outcome) => {
       const used = outcome.kind === "result" && decision.claim("desktop", askUserAnswerFromResult(outcome.result, request));
       if (!used) decision.cancel();
-      // Recorded after the claim: a Desktop answer the decision could not use (it settled or went stale first) is
-      // not the tool's answer, so the record does not say answered (ADR-0001, slice 3).
+      // A used answer was recorded by the claim (`admit`); one the decision could not use (it settled or went stale
+      // first, or the record refused it) is not the tool's answer, so the record does not say answered (slice 3).
       if (requestId !== undefined) requestBridge.settleFromOutcome(requestId, outcome, used ? undefined : VETTED_ANSWER_UNUSED);
     }, () => decision.cancel());
     if (turn.controller.signal.aborted) decision.cancel();
@@ -2370,6 +2374,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             },
             cancelDesktop: (settledBy, kind, optionId) => {
               if (requestId !== undefined) closeRequest(requestId, "the decision was settled elsewhere", registrySettledAs(settledBy, kind, turn.controller.signal.aborted, viaBroker, optionId));
+            },
+            // Before the claim (review r2): an answer the record refuses (another process settled it first, its journal
+            // could not be read) does not become the decision, so the tool never runs on it. A remote answer
+            // withdraws the Desktop request first, as `cancelDesktop` would have.
+            admit: (source, response) => {
+              if (requestId === undefined) return true;
+              const picked = response.outcome.outcome === "selected" ? response.outcome.optionId : undefined;
+              if (source === "desktop") return picked === undefined || requestBridge.answer(requestId, { by: "owner", where: "desktop", optionId: picked });
+              const settled = registrySettledAs(source, "answered", turn.controller.signal.aborted, viaBroker, picked);
+              return requestBridge.answer(requestId, { by: settled.by, where: settled.where, ...(picked === undefined ? {} : { optionId: picked }) }, "the decision was settled elsewhere");
             },
             // After the claim (slice 5): a Desktop answer the decision could not use is not recorded as the answer.
             desktopSettled: (outcome, used) => {

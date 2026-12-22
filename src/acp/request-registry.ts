@@ -198,6 +198,26 @@ export class ClientRequestBridge {
     return true;
   }
 
+  /**
+   * An answer is about to become the decision of the client request `clientRequestId` (a raced ask, ADR-0001 review
+   * r2): the record takes it first, and the caller uses the answer only on true. True when nothing open is tracked
+   * under it (nothing to arbitrate). A remote answer (`withdrawReason` given) withdraws the client request first; false
+   * when it is no longer pending (Desktop's own answer is on the way and is recorded instead). A refused answer is
+   * told to the session (`refused`); a record left open because its journal could not be read is withdrawn, so no
+   * surface keeps a card for a request nobody can answer any more.
+   */
+  answer(clientRequestId: string, actor: BridgeSettleActor, withdrawReason?: string): boolean {
+    const tracked = this.tracked.get(clientRequestId);
+    if (tracked === undefined) return true;
+    const { withdraw } = this.options;
+    if (withdrawReason !== undefined && withdraw !== undefined && !withdraw(clientRequestId, withdrawReason, this.lateAnswer(clientRequestId))) return false;
+    const result = this.settleTracked(clientRequestId, "answered", actor);
+    if (result === undefined || result.ok) return true;
+    this.options.refused(tracked.sessionId, result.message);
+    if (result.code === "unreadable") this.options.registry.settle(tracked.recordId, "withdrawn", { by: "keryx", where: "keryx", reason: "the request journal could not be read" });
+    return false;
+  }
+
   /** `actor` as the registry records it: the option id becomes a decision, on an answered permission only. */
   private recorded(tracked: Tracked, to: SettledState, actor: BridgeSettleActor): SettleActor {
     const { optionId, ...rest } = actor;

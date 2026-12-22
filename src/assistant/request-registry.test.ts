@@ -396,6 +396,9 @@ describe("one journal, several processes: failures", () => {
       expect(reader.problems.join(" ")).toContain("could not be read (unreadable)");
       const refused = writer.settle(id, "answered", { by: "owner", where: "desktop" });
       expect(refused).toMatchObject({ ok: false, code: "unreadable" });
+      // Every answer is refused until the file is fixed, so the refusal names it.
+      if (refused.ok) throw new Error("unreachable");
+      expect(refused.message).toContain(file);
       expect(writer.get(id)?.state).toBe("open");
       chmodSync(file, 0o600);
       expect(reader.registry.refresh()).toBe(1);
@@ -404,6 +407,58 @@ describe("one journal, several processes: failures", () => {
     } finally {
       chmodSync(file, 0o600);
     }
+  });
+
+  test.skipIf(isRoot)("a journal that cannot be read still takes a withdrawal or an expiry (they grant nothing): applied and announced here", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const registry = RequestRegistry.load(fileRequestStore(dir), { owner: "100/a" }).registry;
+    const { id } = registry.open({ source, kind: "question", question });
+    const events: RequestEvent[] = [];
+    registry.subscribe((event) => events.push(event));
+    const file = assistantRequestsJournalPath(dir);
+    chmodSync(file, 0o000);
+    try {
+      expect(registry.settle(id, "withdrawn", { by: "keryx", where: "timeout" }).ok).toBe(true);
+      expect(registry.get(id)?.state).toBe("withdrawn");
+      expect(events.map((event) => event.record.state)).toEqual(["withdrawn"]);
+    } finally {
+      chmodSync(file, 0o600);
+    }
+  });
+
+  test("a journal that cannot be read back after the settle line was written refuses the answer (another deny may be first)", () => {
+    const store = memoryRequestStore();
+    const { id } = RequestRegistry.load(store, { owner: "100/a" }).registry.open({ source, kind: "permission", permission: { title: "Push to main" } });
+    let broken = false;
+    const failing = {
+      ...store,
+      append: (line: string) => {
+        if (line.includes('"settle"')) {
+          store.append(settleLineOf(id, "telegram", "deny"));
+          broken = true;
+        }
+        store.append(line);
+      },
+      readSince: (cursor: number) => {
+        if (broken) throw new Error("EMFILE: too many open files");
+        return store.readSince?.(cursor) ?? { lines: [], cursor };
+      },
+    };
+    const registry = RequestRegistry.load(failing, { owner: "200/b" }).registry;
+    expect(registry.settle(id, "answered", { by: "owner", where: "desktop", decision: "allow" })).toMatchObject({ ok: false, code: "unreadable" });
+  });
+
+  test("a settle line that ran into a crashed writer's unfinished last line is written again on its own line", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "keryx-requests-"));
+    cleanup.push(dir);
+    const registry = RequestRegistry.load(fileRequestStore(dir), { owner: "100/a" }).registry;
+    const { id } = registry.open({ source, kind: "question", question });
+    // Another process died mid-append: its line has no end.
+    appendFileSync(assistantRequestsJournalPath(dir), '{"v":1,"type":"sett');
+    expect(registry.settle(id, "answered", { by: "owner", where: "desktop" }).ok).toBe(true);
+    // A process that loads the journal now agrees.
+    expect(RequestRegistry.load(fileRequestStore(dir)).registry.get(id)?.state).toBe("answered");
   });
 
   test("the cursor counts bytes: an invalid UTF-8 byte in one line does not cost the next record", () => {

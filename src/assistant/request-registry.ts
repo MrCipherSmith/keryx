@@ -118,6 +118,8 @@ export interface RequestStoreRead {
  * with `reset`, when the journal was replaced by a shorter one), `watch` calls back when it may have grown.
  */
 export interface RequestStore {
+  /** Where the journal is, for a message that must name it (a journal that cannot be read refuses every answer). */
+  readonly path?: string;
   load(): RequestStoreRead;
   append(line: string): void;
   readSince?(cursor: number): RequestStoreRead & { readonly cursor: number; readonly reset?: boolean };
@@ -311,18 +313,19 @@ export class RequestRegistry {
   }
 
   /**
-   * The one transition out of `open`. Refused, with the reason, for an unknown id, a record already settled, or a
-   * journal that cannot be read (whether another process settled the record is then unknown, so nothing is granted).
+   * The one transition out of `open`. Refused, with the reason, for an unknown id or a record already settled.
    *
    * Across processes it is first-line-wins: the journal is read, the settle line appended, and the journal read again;
    * the transition stands only if this line is the first settle of the record there. A process that lost the race is
    * refused with the winner's state and place, exactly as if it had read the winner's line before writing.
+   *
+   * A journal that cannot be read refuses an `answered` (whether another process settled the record is then unknown,
+   * so nothing is granted); `withdrawn` and `expired` grant nothing, so they are written and applied here anyway.
    */
   settle(id: string, to: SettledState, actor: SettleActor): SettleResult {
     // Fresh, not from memory: a transition another process wrote since the last read must refuse this one.
-    if (!this.readNew().ok) {
-      return { ok: false, code: "unreadable", duplicate: false, message: "The request journal could not be read, so the answer was not recorded and was not delivered." };
-    }
+    const readable = this.readNew().ok;
+    if (!readable && to === "answered") return this.unreadable();
     const record = this.records.get(id);
     if (record === undefined) return { ok: false, code: "unknown", duplicate: false, message: "That request is not known here; the answer was not delivered." };
     if (record.state !== "open") return this.refusal(record, to, actor);
@@ -335,24 +338,41 @@ export class RequestRegistry {
       ...(to === "answered" && actor.decision !== undefined ? { decision: actor.decision } : {}),
     };
     const nonce = randomUUID();
-    const tailable = this.store.readSince !== undefined && this.cursor !== undefined;
-    // Written first, applied when read back: the journal decides which of two concurrent settles stands.
-    if (tailable && this.write({ v: JOURNAL_VERSION, type: "settle", id, entry, n: nonce })) {
-      this.readNew();
-      const now = this.records.get(id) ?? record;
-      if (now.state !== "open") {
-        return this.settledBy.get(id) === nonce ? { ok: true, record: cloneRecord(now) } : this.refusal(now, to, actor);
-      }
-      // Written but not read back (the read failed): the line is in the journal, so the transition stands here too.
-    } else if (!tailable) {
-      this.write({ v: JOURNAL_VERSION, type: "settle", id, entry, n: nonce });
+    const line = { v: JOURNAL_VERSION, type: "settle", id, entry, n: nonce };
+    const tailable = readable && this.store.readSince !== undefined && this.cursor !== undefined;
+    if (!tailable) {
+      // No journal to arbitrate (a store that cannot be tailed, or a close the journal cannot confirm): memory decides.
+      this.write(line);
+      return this.applySettle(record, to, entry, nonce);
     }
-    // No journal to arbitrate (a store that cannot be tailed, a write or read that failed): memory only, as before.
+    // Written first, applied when read back: the journal decides which of two concurrent settles stands. A line that
+    // ran into a crashed writer's unfinished last line is unreadable; it is written once more, on a line of its own.
+    for (const prefix of ["", "\n"]) {
+      if (!this.write(line, prefix)) return this.applySettle(record, to, entry, nonce);
+      if (!this.readNew().ok) return to === "answered" ? this.unreadable() : this.applySettle(record, to, entry, nonce);
+      const now = this.records.get(id) ?? record;
+      if (now.state !== "open") return this.settledBy.get(id) === nonce ? { ok: true, record: cloneRecord(now) } : this.refusal(now, to, actor);
+    }
+    // Read back twice and still not there: the journal no longer arbitrates this record, so memory decides.
+    return this.applySettle(record, to, entry, nonce);
+  }
+
+  private applySettle(record: RequestRecord, to: SettledState, entry: RequestHistoryEntry, nonce: string): SettleResult {
     const settled: RequestRecord = { ...record, state: to, history: [...record.history, entry] };
-    this.records.set(id, settled);
-    this.settledBy.set(id, nonce);
+    this.records.set(record.id, settled);
+    this.settledBy.set(record.id, nonce);
     this.emit({ type: "settled", record: settled });
     return { ok: true, record: cloneRecord(settled) };
+  }
+
+  private unreadable(): SettleResult {
+    const where = this.store.path !== undefined ? ` (${this.store.path})` : "";
+    return {
+      ok: false,
+      code: "unreadable",
+      duplicate: false,
+      message: `The request journal${where} could not be read, so the answer was not recorded and was not delivered. Every answer is refused until it can be read again.`,
+    };
   }
 
   private refusal(record: RequestRecord, to: SettledState, actor: SettleActor): SettleResult {
@@ -403,9 +423,9 @@ export class RequestRegistry {
   }
 
   /** Appends one line; false (reported) when the write failed. */
-  private write(line: unknown): boolean {
+  private write(line: unknown, prefix = ""): boolean {
     try {
-      this.store.append(JSON.stringify(line));
+      this.store.append(prefix + JSON.stringify(line));
       return true;
     } catch (error) {
       this.options.onJournalError?.(`request journal write failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -477,6 +497,7 @@ export function fileRequestStore(dir?: string): RequestStore {
     return { lines: read.text === "" ? [] : read.text.split("\n"), cursor: read.end, ...(read.reset ? { reset: true } : {}) };
   };
   return {
+    path: file,
     load: () => {
       const read = readTurnFileFrom(file, 0);
       if (read.ok) return { lines: read.text === "" ? [] : read.text.split("\n"), cursor: read.end };

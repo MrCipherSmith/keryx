@@ -294,6 +294,20 @@ which needs stale-lock recovery across a crashed owner for no gain over the jour
 the settle result: `settleFromOutcome` turns a refused allow into a `closed` outcome, so a permission another process
 denied is denied here too, and the refusal reaches the surface that answered.
 
+**A raced ask records an answer before it uses it (decision, review r2).** Where a Desktop card races the Hub,
+Telegram or the assistant leg (`raceProjectedApproval`, the vetted question), the decision's claim first asks the
+record (`ProjectedDecision`'s `admit`, the bridge's `answer`): only an answer the record took settles the decision. A
+remote answer withdraws the Desktop request first, as its close did; an answer the record refuses (another process
+settled it first, the journal could not be read) is rejected where it was given and told to the session, and the call
+is denied. Rejected: recording after the claim, as slice 5 did, which let a refused allow run the tool.
+
+**Settling with a journal that cannot be read (review r2).** Only `answered` is refused (code `unreadable`, naming the
+journal file, since every answer is refused until it is fixed); `withdrawn` and `expired` grant nothing, so they are
+written and applied here anyway and a timeout still closes its card. If the journal cannot be read back after the settle
+line was written, an `answered` is refused too (another process's deny may be first); the line stays in the journal, so
+a later reader may see it answered, but nothing ran on it. A settle line that ran into a crashed writer's unfinished last
+line is written once more on a line of its own.
+
 **A journal that cannot be read does not grant (decision, review r1).** A settle that cannot read the journal (any
 failure but "no file yet": `EACCES`, `EMFILE`) refuses with code `unreadable` and writes nothing, instead of deciding
 from memory. A load that fails keeps cursor 0, so `refresh()` reads the journal once it can be read, without a restart.
