@@ -188,6 +188,7 @@ import {
   type RemoteDeviceLogin,
   testProviderForRemote,
 } from "./remote-provider-hooks";
+import { recordSpend } from "../assistant/spend-ledger";
 import { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 export { estimateTurnCostUsd } from "../harness/routing/turn-cost";
 import type { ProfileRefreshSummary } from "../harness/routing/model-profile";
@@ -6339,9 +6340,13 @@ export async function launchTuiAgentShell(opts: {
     });
     let lastUsage: NormalizedUsage | undefined;
     const recordedUsage = io.onUsage?.bind(io);
+    // The spend ledger (ADR-0006 S1): one line per model call, on the model `on` runs on at that moment.
+    const recordCallSpend = (on: Pick<AgentDeps, "providerId" | "modelId">, usage: NormalizedUsage): void =>
+      recordSpend({ sessionId: liveSession.summary.id, projectRoot: sessionCwd, surface: "shell", provider: on.providerId, model: on.modelId, usage });
     io.onUsage = (usage) => {
       lastUsage = usage;
       recordedUsage?.(usage);
+      recordCallSpend(deps, usage);
     };
     // Flow 483: the ONE hook that feeds the per-turn usage accounting (see `turn-usage.ts`).
     const turnUsageSlot = installTurnUsageSink(io);
@@ -10146,6 +10151,7 @@ export async function launchTuiAgentShell(opts: {
                   }),
                 );
               },
+              onUsage: (usage) => recordCallSpend(sideDeps, usage),
               // Side workers never get shell approval — tools are read-only only.
               requestApproval: async () => false,
             };

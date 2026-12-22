@@ -36,7 +36,7 @@ import { executeReasoningCommand } from "../session/commands/reasoning";
 
 import { describeAutomaticReviewMode } from "./automatic-review";
 import { randomUUID } from "node:crypto";
-import { join as joinPath } from "node:path";
+import { basename, join as joinPath } from "node:path";
 import * as readline from "node:readline";
 import { menuDecisionHost, menuToolInput } from "../lib/menu-decisions";
 import { readMenuApproval } from "./readline-menu-approval";
@@ -93,6 +93,7 @@ import {
 import { connectedMessage, createDefaultSearchProviderController, describeConnectionFailure } from "../harness/search";
 import type { SearchProviderDescriptor, SearchProviderId } from "../harness/search";
 import { createSpawnSubagentTool } from "../harness/tool/builtin/spawn-subagent-tool";
+import { recordSpend } from "../assistant/spend-ledger";
 import { buildSessionSpawnDeps, childProviderBaseUrl, routingCatalogueSpawnDeps, withSessionProvider } from "./spawn-deps";
 import { createLazyRunExternal } from "../harness/run-external-factory";
 import { createJobRegistry } from "../harness/tool/builtin/background-job-registry";
@@ -1817,6 +1818,11 @@ function formatUsage(usage: NormalizedUsage | undefined): string {
   return line === undefined ? "" : style.dim(line);
 }
 
+/** The session a subagent's spend is recorded under: a session folder is named by its id. */
+function spendSessionId(ref: SlateSessionRef | undefined): string | null {
+  return ref === undefined ? null : basename(ref.dir);
+}
+
 /**
  * Agent-mode REPL: reads lines and drives the `runAgentTurn` driver. Assistant
  * text is buffered under the "thinking…" spinner and rendered as markdown once
@@ -2140,6 +2146,7 @@ export async function runAgentRepl(
       total.exact = (turnUsage === undefined || turnUsage.exact === true) && usage.exact === true;
       turnUsage = total;
       events?.emit({ type: "usage", usage });
+      recordSpend({ sessionId: live?.summary.id ?? null, projectRoot: sessionCwd, surface: "shell", provider: deps.providerId, model: deps.modelId, usage });
     },
     requestApproval: async (tool, input, meta) => {
       stopSpinner();
@@ -4548,6 +4555,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
           buildSessionSpawnDeps({
             cwd,
             onFleetEvent: emitSubagentFleet,
+            onChildUsage: (call) => recordSpend({ ...call, sessionId: spendSessionId(getSlateSession()), projectRoot: cwd, surface: "child", parentSurface: "shell" }),
             // Flow 306 (W6 T13): the TUI session's own hook runtime, so `SubagentStart`/`SubagentStop`
             // fire and a native child's tool calls run under `hooks.forChild(...)`. `getShellHooks()` is
             // the same lazily-built-once runtime `deps.hooks` below is populated from.
@@ -5184,6 +5192,7 @@ Example: keryx shell --provider ollama --model llama3.1:latest`);
       readlineCatalogue.read = () => mergeLiveCodexModels(reviewerProviders, liveReviewModels.models(), liveReviewModels.observedAt?.());
       const spawnTool = createSpawnSubagentTool({
         cwd: agentCwd,
+        onChildUsage: (call) => recordSpend({ ...call, sessionId: spendSessionId(slateSessionBox.current), projectRoot: agentCwd, surface: "child", parentSurface: "shell" }),
         ...(askReviewerContext ? { askReviewerContext } : {}),
         ...(reviewOptions ? { deskOptions: reviewOptions } : {}),
         ...(reviewerRoutingRoot ? { routingProjectRoot: reviewerRoutingRoot, preparedReviewOnly: true } : {}),

@@ -202,6 +202,8 @@ export interface ChildChannelHost {
   /** `initialize.clientCapabilities._meta.keryx.managedChildren` (§7.1). */
   readonly clientShowsChildren: () => boolean;
   readonly emitFleet: (event: ChildFleetEvent) => void;
+  /** A child's turn ended: what its agent says it cost, `null` when it says nothing (the spend ledger). Must not throw. */
+  readonly onTurnCost?: (turn: { readonly agent: string; readonly model: string | undefined; readonly costUsd: number | null }) => void;
   /** Seam of the idle wake (lane 3C): an escalated envelope entered the inbox; `pending` is the inbox size. */
   readonly onInboxMessage?: (pending: number) => void;
   /** Shell-config directory override (tests). */
@@ -766,6 +768,7 @@ export class ChildChannel {
     const durationMs = this.now().getTime() - startedAt;
     if (result.sessionRef !== null) record.sessionRef = result.sessionRef;
     if (result.costUsd !== null) record.cost = (record.cost ?? 0) + result.costUsd;
+    this.host.onTurnCost?.({ agent: record.agent, model: record.model, costUsd: result.costUsd });
 
     // How the turn ended (§6.1), and the report it carries.
     const expect = { criteria: record.criteria, ...(record.brief.verification !== undefined ? { verification: record.brief.verification } : {}) };

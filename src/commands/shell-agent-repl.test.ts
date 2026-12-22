@@ -1742,6 +1742,29 @@ test("readline turn totals include billed failed recovery attempts and reset for
   expect(events.filter(e => e.type === "usage")).toHaveLength(3);
 });
 
+test("each model call of the readline shell is a line of the spend ledger, a failed attempt's included (ADR-0006)", async () => {
+  const { provider } = recoveryProvider([
+    [{ kind: "usage_update", usage: { inputTokens: 10, outputTokens: 2 } }, { kind: "provider_error", error: { kind: "unavailable", retryable: true, message: "offline" } }],
+    [{ kind: "text_delta", text: "recovered" }, { kind: "usage_update", usage: { inputTokens: 20, outputTokens: 4 } }, { kind: "model_end" }],
+  ]);
+  const before = { flag: process.env["KERYX_SPEND_LEDGER"], data: process.env["KERYX_DATA_DIR"] };
+  const data = path.join(root, "data");
+  process.env["KERYX_SPEND_LEDGER"] = "1";
+  process.env["KERYX_DATA_DIR"] = data;
+  try {
+    await repl(["hello", "/exit"], { deps: fakeDeps({ provider, tools: [], idSeq: () => "id" }), recovery: { wait: async () => {} } });
+  } finally {
+    for (const [name, value] of [["KERYX_SPEND_LEDGER", before.flag], ["KERYX_DATA_DIR", before.data]] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+  const [file] = readdirSync(path.join(data, "spend"));
+  const lines = readFileSync(path.join(data, "spend", file!), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as unknown);
+  const same = { sessionId: null, projectRoot: cwd, surface: "shell", provider: "scripted", model: "m", costUsd: null };
+  expect(lines).toMatchObject([{ ...same, tokens: { in: 10, out: 2 } }, { ...same, tokens: { in: 20, out: 4 } }]);
+});
+
 // ---------------------------------------------------------------------------
 // PR 992 round 3 (F-004, F-005) — what `auto` shows for a question it answered itself, and when a remembered
 // refusal is forgotten.

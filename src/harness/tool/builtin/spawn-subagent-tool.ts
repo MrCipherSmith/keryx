@@ -741,6 +741,8 @@ export interface SpawnSubagentToolDeps {
   observeExternal?: (reviewer: string, runtime: string) => (usage?: NormalizedUsage) => void;
   askReviewerContext?: AskReviewerContext;
   onReviewerActivity?: (event: ReviewerActivityEvent) => void;
+  /** Every provider request a native child made, as its usage was reported (the spend ledger). Must not throw. */
+  onChildUsage?: (call: { readonly provider: string; readonly model: string; readonly usage: NormalizedUsage }) => void;
   observeProvider?: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) => ProviderPort;
   onNativeTurn?: (turn: Promise<RunAgentTurnResult>) => void;
   /**
@@ -2709,6 +2711,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // response.completed, openai-compat on the trailing usage chunk, gemini once before model_end, fake on finish),
         // so the sum is the child's total over its requests, not a cumulative count added twice.
         onUsage: (usage) => {
+          deps.onChildUsage?.({ provider: runModel.provider, model: runModel.model, usage });
           const tokensIn = finiteNumber(usage.inputTokens);
           const tokensOut = finiteNumber(usage.outputTokens);
           if (tokensIn === undefined && tokensOut === undefined) return;

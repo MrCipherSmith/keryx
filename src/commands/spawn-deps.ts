@@ -35,6 +35,8 @@ export interface SessionSpawnDepsInput {
   readonly refreshRoutingProviders?: SpawnSubagentToolDeps["refreshRoutingProviders"];
   readonly getDetectedProviders: SpawnSubagentToolDeps["getDetectedProviders"];
   readonly onFleetEvent?: SpawnSubagentToolDeps["onFleetEvent"];
+  /** The spend ledger's hook: every provider request a native child makes. */
+  readonly onChildUsage?: SpawnSubagentToolDeps["onChildUsage"];
   readonly hooks?: SpawnSubagentToolDeps["hooks"];
   readonly onLedgerReady?: SpawnSubagentToolDeps["onLedgerReady"];
   readonly getSlateSession?: SpawnSubagentToolDeps["getSlateSession"];
@@ -84,6 +86,7 @@ export function buildSessionSpawnDeps(input: SessionSpawnDepsInput): SpawnSubage
     cwd: input.cwd,
     ...(input.nativeOnly === true ? { nativeOnly: true } : {}),
     ...(input.onFleetEvent !== undefined ? { onFleetEvent: input.onFleetEvent } : {}),
+    ...(input.onChildUsage !== undefined ? { onChildUsage: input.onChildUsage } : {}),
     // Flow 306 (W6 T13): the session's own hook runtime, so `SubagentStart`/`SubagentStop` fire and
     // the native child's own tool calls run under `hooks.forChild(...)`.
     ...(input.hooks !== undefined ? { hooks: input.hooks } : {}),

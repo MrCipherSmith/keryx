@@ -52,6 +52,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The request registry (ADR-0001) is on, as in the product; `false` runs the v1 close paths (`KERYX_REQUEST_REGISTRY=0`). */
   readonly requestRegistry?: boolean;
+  /** The chat records its model calls in the spend ledger (ADR-0006 S1), in the broker directory: `keryx assistant spend --dir` reads it there. */
+  readonly spendLedger?: boolean;
 }
 
 export interface World extends Daemon {
@@ -169,10 +171,11 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       profile: "assistant",
       provider: modelProvider,
       assistantWorkspace: path.join(base, "assistant"),
+      ...(options.spendLedger === true ? { dataDir: dir } : {}),
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: { KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1" },
+        env: { KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1", KERYX_SPEND_LEDGER: options.spendLedger === true ? "1" : "0" },
         dir,
         relayAvailable: () => true,
         pollMs: 10,

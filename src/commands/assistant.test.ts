@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,6 +16,8 @@ import type { RunAssistantOptions, RunAssistantResult } from "../assistant/proce
 import type { AssistantRequest } from "../assistant/types";
 import { projectIdentity, projectRegistryPath, registerProject } from "../lib/project-registry";
 import { fileShellAuditStore, ShellAuditJournal, type ShellAuditApproval } from "../assistant/shell-audit";
+import { readSpend, spendWords, type SpendReport } from "../assistant/spend";
+import { localDay, recordSpend, SPEND_KEEP_DAYS, spendDirPath, type SpendCall } from "../assistant/spend-ledger";
 import { addressBookPath, storeDesktopProjects } from "../assistant/address-book";
 import { assistantCommand } from "./assistant";
 
@@ -82,6 +84,7 @@ describe("help and usage errors", () => {
       "pending",
       "revoke",
       "audit",
+      "spend",
       "autostart",
       "capabilities",
       "telegram set-token",
@@ -1133,6 +1136,91 @@ describe("audit (assistant v2 P4, ADR-0003)", () => {
     expect(err.join("\n")).toContain("--since takes an ISO date or time");
     expect(process.exitCode).toBe(1);
     await expect(assistantCommand(["audit", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant audit`: --bogus");
+  });
+});
+
+describe("spend (the spend ledger, ADR-0006)", () => {
+  const HOUR = 3_600_000;
+  /** One call `hoursAgo` hours ago that cost `usd`, or that nobody can price. */
+  function spent(hoursAgo: number, usd: number | undefined, over: Partial<SpendCall> = {}): void {
+    recordSpend(
+      { sessionId: "s1", projectRoot: "/work/alpha", surface: "acp", provider: "p", model: "m", ...over, usage: { inputTokens: 1200, outputTokens: 34, ...(usd === undefined ? {} : { cost: { amount: usd, currency: "USD" } }) } },
+      { env: { KERYX_SPEND_LEDGER: "1" }, dataDir: dir, configDir: dir, now: () => new Date(Date.now() - hoursAgo * HOUR), onError: (message) => { throw new Error(message); } },
+    );
+  }
+  const chat = { sessionId: "chat", projectRoot: "/home/me/.keryx/assistant", surface: "assistant-chat" } as const;
+
+  test("--since 24h gives what readSpend gives for that window; an unpriced call is said, not $0", async () => {
+    spent(30, 100, chat);
+    spent(2, 0.5, chat);
+    spent(1, undefined, chat);
+    spent(1, 3);
+    await assistantCommand(["spend", "--since", "24h", "--json", "--dir", dir], { env: { KERYX_SPEND_LEDGER: "1" } });
+    const { recording, ...view } = JSON.parse(printed()) as SpendReport & { recording: boolean };
+    expect(recording).toBe(true);
+    expect(view.assistantTotal).toMatchObject({ calls: 2, usd: 0.5, unpricedCalls: 1 });
+    // The daily digest asks the same reader for the same window.
+    const read = await readSpend({ since: new Date(view.since), until: new Date(view.until) }, { dir });
+    expect(view).toEqual(JSON.parse(JSON.stringify(read)));
+    expect(Date.parse(view.until) - Date.parse(view.since)).toBe(24 * HOUR);
+
+    out.length = 0;
+    await assistantCommand(["spend", "--since", "24h", "--dir", dir], { env: { KERYX_SPEND_LEDGER: "1" } });
+    const words = spendWords(read.assistantTotal);
+    expect(words).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    expect(printed()).toContain(`Assistant total: ${words}`);
+    expect(printed()).toContain("your own sessions: $3.00 (1 call)");
+    expect(printed()).not.toContain("the spend ledger is off");
+  });
+
+  test("--by lists projects (the default), sessions or days", async () => {
+    // A little ago: the window ends now, and leaves out a call made in this very millisecond.
+    spent(0.0001, 1);
+    spent(0.0001, 2, { sessionId: "s2", projectRoot: "/work/beta" });
+    const run = async (...args: string[]): Promise<string> => {
+      out.length = 0;
+      await assistantCommand(["spend", "--days", "2", ...args, "--dir", dir], { env: {} });
+      return printed();
+    };
+    expect(await run()).toContain("  /work/beta: $2.00 (1 call)\n  /work/alpha: $1.00 (1 call)");
+    expect(await run("--by", "session")).toContain("  s2 (your own sessions, /work/beta): $2.00 (1 call)");
+    expect(await run("--by", "day")).toContain(`  ${localDay(new Date())}: $3.00 (2 calls)`);
+    // Nothing is being recorded by this shell, and it says so.
+    expect(printed()).toContain("the spend ledger is off in this shell");
+  });
+
+  test("a day file that cannot be read is named and is not $0", async () => {
+    mkdirSync(path.join(spendDirPath(dir), `${localDay(new Date())}.jsonl`), { recursive: true });
+    await assistantCommand(["spend", "--day", localDay(new Date()), "--dir", dir], { env: {} });
+    expect(printed()).toContain("Assistant total: unknown");
+    expect(printed()).toContain(`warning: spend/${localDay(new Date())}.jsonl could not be read`);
+    expect(printed()).not.toContain("$0");
+  });
+
+  test("a window or grouping it cannot read is refused", async () => {
+    for (const [args, said] of [
+      [["--since", "yesterday"], "--since takes"],
+      [["--day", "2026-02-30"], "--day takes a date"],
+      [["--days", "0"], "--days takes a whole number from 1 to 90"],
+      [["--by", "errand"], "--by takes project, session, day"],
+      [["--day", "2026-12-20", "--days", "2"], "Give one of --since, --day and --days"],
+    ] as const) {
+      err.length = 0;
+      process.exitCode = 0;
+      await assistantCommand(["spend", ...args, "--dir", dir]);
+      expect(err.join("\n")).toContain(said);
+      expect(process.exitCode).toBe(1);
+    }
+    expect(out).toEqual([]);
+    await expect(assistantCommand(["spend", "--bogus"])).rejects.toThrow("Unknown option for `keryx assistant spend`: --bogus");
+  });
+
+  test("the assistant process deletes day files past their time when it starts", async () => {
+    spent(24 * (SPEND_KEEP_DAYS + 2), 1);
+    spent(1, 2);
+    expect(readdirSync(spendDirPath(dir))).toHaveLength(2);
+    await assistantCommand(["run", "--dir", dir], { run: async () => ({ ok: true, ticks: 1 }), signalTarget: new EventEmitter() });
+    expect(readdirSync(spendDirPath(dir))).toEqual([`${localDay(new Date(Date.now() - HOUR))}.jsonl`]);
   });
 });
 

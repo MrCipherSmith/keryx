@@ -84,6 +84,7 @@ import type { AgentIO } from "./agent";
 import { VERSION } from "../cli-registry";
 import { getProjectPermissionMode } from "../lib/permission-mode-config";
 import { optionValue } from "../lib/args";
+import { recordSpend } from "../assistant/spend-ledger";
 import { saveFullResult } from "../harness/external/run-result-store";
 import { TerminalSafeTracker, terminalSafe, terminalSafeBlock } from "../lib/terminal-safe";
 import { helpOptions, helpTitle, helpUsage, style } from "../lib/ui";
@@ -579,6 +580,15 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     onWarning: (warning: string) => console.error(`warning: ${plain(warning)}`),
   };
 
+  /** The spend ledger's line of a run that reached the agent (`argv` is there once it was started). */
+  const recordRunSpend = (outcome: ExternalChildOutcome): void => {
+    if (outcome.argv === undefined) return;
+    recordSpend(
+      { sessionId: null, projectRoot: cwd, surface: "external", provider: id, model: perAgent.model ?? "default", usage: outcome.usage, estimate: false },
+      { env, dataDir: seams.dataDir, onError: (message) => console.error(`warning: ${plain(message)}`) },
+    );
+  };
+
   // A claude or codex write run owns its worktree: the diff is captured just before the
   // worktree is removed, and stored for `keryx agents external review`.
   if (write && CODEC_WRITE_AGENT_IDS.includes(id)) {
@@ -614,6 +624,7 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
     } finally {
       process.off("SIGINT", onSigint);
     }
+    recordRunSpend(result.outcome);
     seams.onOutcome?.(result.outcome);
     if (json) {
       log(JSON.stringify({ ...result.outcome, write: result.run }, null, 2));
@@ -640,6 +651,7 @@ async function runCommand(args: string[], deps: AgentsExternalDeps, log: (line: 
       ...(requestApproval === undefined ? {} : { requestApproval }),
     },
   });
+  recordRunSpend(outcome);
   seams.onOutcome?.(outcome);
 
   if (json) {

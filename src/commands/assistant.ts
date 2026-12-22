@@ -13,6 +13,8 @@
 //   rights show [--json] | rights set [--expected-revision <n>] (JSON on stdin)
 //   audit [--since <iso|30m|24h|7d|2w>] [--project <path|name>] [--from chat|subagent|<label>] [--json]
 //         (the assistant chat's shell_exec and its subagents', ADR-0003)
+//   spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
+//         (what the assistant, the sessions it drives and the operator's own sessions spent, ADR-0006)
 //   run (hidden, foreground loop the detached child executes)
 //
 // `status --json` and `pending --json` print the view shapes of src/assistant/display.ts exactly, the
@@ -32,6 +34,8 @@ import { readHiddenLine } from "../lib/hidden-input";
 import { buildPendingView, buildStatusView, renderPendingText, renderStatusText } from "../assistant/display";
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
+import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
+import { pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
 import { revokeDecision } from "../assistant/journal";
 import { answerRequest, ANSWER_VERBS, type AnswerInput, type AnswerVerb } from "../assistant/request-answer";
@@ -300,6 +304,41 @@ function runAudit(args: string[]): void {
     return;
   }
   console.log(renderShellAuditText(listed, problems).trimEnd());
+}
+
+const SPEND_WINDOW_FLAGS = ["--since", "--day", "--days"] as const;
+
+/** `spend`: what was spent per project, session or day, from the spend ledger (ADR-0006 S1). */
+async function runSpend(args: string[], deps: AssistantCommandDeps): Promise<void> {
+  const valueFlags = [...SPEND_WINDOW_FLAGS, "--by", HIDDEN_DIR_FLAG];
+  rejectUnknownFlags(args, ["--json", ...valueFlags], "assistant spend", { valueFlags });
+  const by = optionValue(args, "--by") ?? "project";
+  if (!(SPEND_BY as readonly string[]).includes(by)) return fail(`--by takes ${SPEND_BY.join(", ")}, not "${by}".`);
+  const [since, day, days] = SPEND_WINDOW_FLAGS.map((flag) => optionValue(args, flag));
+  if ([since, day, days].filter((value) => value !== undefined).length > 1) return fail("Give one of --since, --day and --days.");
+  const now = new Date();
+  let window = lastDaysWindow(1, now);
+  if (since !== undefined) {
+    const from = parseSince(since, now);
+    if (from === undefined) return fail(`--since takes an ISO date or time (2026-12-20, 2026-12-20T10:00:00Z) or a duration (30m, 24h, 7d, 2w), not "${since}".`);
+    window = { since: from, until: now };
+  } else if (day !== undefined) {
+    const of = dayWindow(day);
+    if (of === undefined) return fail(`--day takes a date (2026-12-20), not "${day}".`);
+    window = of;
+  } else if (days !== undefined) {
+    const count = /^\d+$/.test(days) ? Number(days) : 0;
+    if (count < 1 || count > SPEND_KEEP_DAYS) return fail(`--days takes a whole number from 1 to ${SPEND_KEEP_DAYS} (older days are deleted), not "${days}".`);
+    window = lastDaysWindow(count, now);
+  }
+  const report = await readSpend(window, { dir: dirOf(args) });
+  const recording = spendLedgerOn(deps.env ?? process.env);
+  if (args.includes("--json")) {
+    console.log(JSON.stringify({ recording, ...report }));
+    return;
+  }
+  console.log(renderSpendText(report, by as SpendBy).trimEnd());
+  if (!recording) console.log(`note: the spend ledger is off in this shell. Only a keryx started with ${SPEND_LEDGER_ENV}=1 records what it spends.`);
 }
 
 /**
@@ -964,6 +1003,7 @@ async function runForeground(args: string[], deps: AssistantCommandDeps): Promis
   rejectUnknownFlags(args, [HIDDEN_DIR_FLAG], "assistant run", { valueFlags: [HIDDEN_DIR_FLAG] });
   const dir = dirOf(args);
   trimAssistantLog(dir);
+  pruneSpendLedger({ dataDir: dir });
   const chatHost = assistantServiceHost(dir, deps.env ?? process.env);
   const controller = new AbortController();
   const target = deps.signalTarget ?? process;
@@ -997,6 +1037,7 @@ export async function assistantCommand(args: string[] = [], deps: AssistantComma
   if (command === "history") return runHistory(rest);
   if (command === "revoke") return runRevoke(rest);
   if (command === "audit") return runAudit(rest);
+  if (command === "spend") return runSpend(rest, deps);
   if (command === "capabilities") return runCapabilities(rest);
   if (command === "answer") return runAnswer(rest, deps);
   if (command === "telegram") return runTelegram(rest, deps);
@@ -1027,6 +1068,7 @@ Usage:
   keryx assistant history [--json]
   keryx assistant revoke <request-id> --reason "<why>"
   keryx assistant audit [--since <iso|30m|24h|7d|2w>] [--project <folder|name>] [--from chat|subagent|<label>] [--json]
+  keryx assistant spend [--since <iso|30m|24h|7d|2w>|--day <date>|--days <n>] [--by project|session|day] [--json]
   keryx assistant capabilities [--json]
   keryx assistant answer <request-id> allow|deny|answer [--json]   (answer: the text on stdin)
   keryx assistant telegram set-token
@@ -1081,6 +1123,14 @@ started since an ISO date or time or a duration back from now; --project keeps t
 folder (a path) or a project of that name; --from keeps the chat's own (chat), every subagent's
 (subagent) or one subagent's (its label or id). --json prints the records with the output's byte
 count and its redacted tail. The journal is <config dir>/assistant/journal/shell-audit.jsonl.
+
+spend adds up the model calls recorded in the spend ledger: the assistant chat's, the project sessions'
+it drives (from its first send to a session on), and your own sessions', which are only shown. The window
+is today, or --since (as in audit), one local --day, or the last --days days; --by lists it per project
+(the default), session or day. A call whose price keryx does not know is counted as unpriced with its
+tokens, never as $0, and a ledger file that cannot be read is named. Unattended runs keep their own ledger
+and are listed apart. A keryx records only when it was started with ${SPEND_LEDGER_ENV}=1; the files are
+<data dir>/spend/<date>.jsonl, kept ${SPEND_KEEP_DAYS} days, with no prompt, reply or key in them.
 
 telegram set-token reads the bot token from standard input (pipe it) or asks for it without
 echo, and stores it in an owner-only file. The token is never printed. telegram set-chat saves

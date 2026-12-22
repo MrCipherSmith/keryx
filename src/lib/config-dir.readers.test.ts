@@ -565,6 +565,12 @@ const READ_EXEMPTIONS: ReadonlyArray<Exemption> = [
     calls: ["readdirSync("],
   },
   {
+    file: "assistant/spend-ledger.ts",
+    reason:
+      "pruneSpendLedger's readdirSync enumerates the ledger's day files by name to delete the old ones and reads no file contents, so no bound applies to it; the ledger is read in assistant/spend.ts through readTurnFileFrom",
+    calls: ["readdirSync("],
+  },
+  {
     file: "lib/serve-approvals-store.ts",
     reason:
       "approvalIds' readdirSync enumerates approval record names and reads no file contents, so no bound applies to it; every file read in this module is NOT excused and goes through the bounded helpers",
