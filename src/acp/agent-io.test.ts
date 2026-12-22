@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { ACP_TOOL_KIND_OTHER_EXCEPTIONS, createAcpAgentIo, toolKindFor, type AcpPermissionRequest } from "./agent-io";
+import { ACP_TOOL_KIND_OTHER_EXCEPTIONS, AcpPermissionUnanswered, createAcpAgentIo, toolKindFor, type AcpPermissionRequest } from "./agent-io";
 import { ACP_PERMISSION_OPTION_IDS } from "./permission";
 import type { AcpSessionUpdate } from "./protocol";
 
@@ -510,4 +510,12 @@ describe("createAcpAgentIo — project_session_send is not a command", () => {
     expect(asked[0]?.toolCall.title).toBe("project_request_answer");
     expect(JSON.stringify(asked[0]?.toolCall)).toContain("Allow alpha: keryx update");
   });
+});
+
+test("a request withdrawn unanswered is a denial marked as unanswered; one that could not be asked is a plain denial", async () => {
+  const card = { fingerprint: "fp", destructive: false, alwaysAsk: true, card: ["Accept failing readiness item 3?"] };
+  const timedOut = createAcpAgentIo("s1", () => undefined, async () => new AcpPermissionUnanswered("30 min"));
+  expect(await timedOut.requestApproval?.("review_waive_readiness", "{}", card)).toEqual({ approved: false, unanswered: "30 min" });
+  const notAsked = createAcpAgentIo("s1", () => undefined, async () => undefined);
+  expect(await notAsked.requestApproval?.("review_waive_readiness", "{}", card)).toBe(false);
 });

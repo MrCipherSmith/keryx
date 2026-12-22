@@ -1,5 +1,5 @@
 {
-  "sha": "ebf8594c5a42402fc99a5e905c0ed619ca452e129d54b6460774698533e5da0a",
+  "sha": "083a786cd9f59d84869ae2ff4efe310835fb3683f94d61eae53e082a099978b4",
   "tools": [
     "apply_patch",
     "get_cwd",
@@ -14,6 +14,7 @@
     "project_session_set_model",
     "projects_list",
     "read_file",
+    "review_dispatch",
     "sessions_list",
     "shell_exec",
     "shell_job_kill",
