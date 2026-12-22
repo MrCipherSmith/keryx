@@ -151,21 +151,21 @@ function parseState(text: string): DeliveryState {
   }
 }
 
-/** What identifies the damage of a stored delivery state that cannot be used in full; undefined when it is sound or absent. */
-export async function deliveryStateDamage(projectRoot: string, name: string): Promise<string | undefined> {
+/** The damage of a stored delivery state: what identifies it, and whether nothing of it can be used. Undefined when it is sound or absent. */
+export async function deliveryStateDamage(projectRoot: string, name: string): Promise<{ readonly what: string; readonly unusable: boolean } | undefined> {
   let text: string;
   try {
     text = await readFile(deliveryPath(projectRoot, name), "utf8");
   } catch (error) {
-    return isNotFound(error) ? undefined : "unreadable";
+    return isNotFound(error) ? undefined : { what: "unreadable", unusable: true };
   }
   try {
     const raw = JSON.parse(text) as { pending?: unknown; last?: unknown } | null;
     const kept = parseState(text);
     const sound = raw !== null && Array.isArray(raw.pending) && raw.pending.length === kept.pending.length && (raw.last === undefined) === (kept.last === undefined);
-    return sound ? undefined : text;
+    return sound ? undefined : { what: text, unusable: false };
   } catch {
-    return text;
+    return { what: text, unusable: true };
   }
 }
 

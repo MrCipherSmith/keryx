@@ -73,6 +73,29 @@ async function startAssistantAt(at: string, digest: RunAssistantOptions["digest"
 
 const digests = (): string[] => cardsSent(api).map((message) => message.text).filter((text) => text.startsWith("Daily digest"));
 
+test("a stop in the middle of a send waits for the message, so the day marked as done has its digest", async () => {
+  expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok).toBe(true);
+  const send = api.sendMessage.bind(api);
+  let sending = false;
+  let sent = false;
+  api.sendMessage = async (...args: Parameters<typeof send>) => {
+    if (!JSON.stringify(args).includes("slow digest")) return send(...args);
+    sending = true;
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    const result = await send(...args);
+    sent = true;
+    return result;
+  };
+  const assistant = await startAssistantAt("2026-12-21T20:00:00Z", { read: async () => ({ text: "slow digest", quiet: false, problems: [] }) });
+  await assistant.moveTo("2026-12-22T08:00:00Z");
+  await until(() => sending, "the send to start");
+  expect(sent).toBe(false);
+  await stop?.();
+  expect(sent).toBe(true);
+  // Finished, not only sent: the window of the next digest starts here.
+  expect(readDigestState(dir)).toMatchObject({ day: "2026-12-22", until: "2026-12-22T08:00:00.000Z" });
+});
+
 test("project folders that hang hold neither the polls nor a stop", async () => {
   expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok).toBe(true);
   let reads = 0;

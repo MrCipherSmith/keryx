@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { deliveryPath } from "../scheduler/digest-delivery";
 import { createSession } from "../session/store";
@@ -183,16 +184,56 @@ describe("damage is news once", () => {
     const first = await collectDigest(options());
     expect(first.problems.map((problem) => `${problem.where}: ${problem.reason}`).sort()).toEqual([
       "app: 1 session the assistant drives cannot be read",
-      "app: the delivery record of its digest morning is damaged",
+      "app: the delivery record of its digest morning cannot be read",
       "driven sessions: their list is damaged, so sessions may be missing here",
       "request inbox: 1 waiting request cannot be read",
       "request journal: it is damaged, so requests may be missing here",
-      "shell audit journal: it is damaged or cannot be read, so shell commands may be missing here",
+      "shell audit journal: it is damaged, so shell commands may be missing here",
     ]);
     const text = await readDigest(options());
     expect(text.text).toContain("app · morning digest ran, delivery unknown");
-    expect((await next(text.problems)).problems).toEqual([]);
-    expect((await next(text.problems)).quiet).toBe(true);
+    // A file that gave nothing stays named; the rest is in the digest, so its damage is not said again.
+    const second = await next(text.problems);
+    expect(second.quiet).toBe(true);
+    expect(second.problems.map((key) => key.split(":")[0])).toEqual(["missing", "missing", "missing"]);
+    for (const still of ["delivery record", "waiting request", "session the assistant drives cannot"]) expect(second.text).toContain(still);
+  });
+
+  test("a delivery record with one bad row is damage, named once", async () => {
+    const app = project("app");
+    book({ path: app });
+    await ran(app, "morning", { action: { kind: "agent-task", digest: {} }, agentTask: { runId: "d1" } });
+    mkdirSync(path.dirname(deliveryPath(app, "morning")), { recursive: true });
+    writeFileSync(deliveryPath(app, "morning"), JSON.stringify({ version: 1, pending: [{}] }));
+    const first = await readDigest(options());
+    expect(first.text).toContain("the delivery record of its digest morning is damaged");
+    expect((await next(first.problems)).problems).toEqual([]);
+  });
+
+  test.each([
+    ["request journal", () => assistantRequestsJournalPath(dir)],
+    ["shell audit journal", () => assistantShellAuditJournalPath(dir)],
+    ["driven sessions", () => path.join(dir, "assistant", "session-topics.json")],
+  ])("%s that cannot be read as a whole stays named in later digests", async (where, file) => {
+    book();
+    ensureAssistantDir(dir, JOURNAL_DIRNAME);
+    // A folder in its place: there, and not readable, whoever runs the test.
+    mkdirSync(file());
+    const first = await readDigest(options());
+    expect(first.quiet).toBe(false);
+    const second = await next(first.problems);
+    expect(second.quiet).toBe(true);
+    expect(second.text).toContain(`- ${where}: `);
+    expect(second.problems.map((key) => key.split(":")[0])).toEqual(["missing"]);
+  });
+
+  test("a delivery record that cannot be read as a whole stays named too", async () => {
+    const app = project("app");
+    book({ path: app });
+    await ran(app, "morning", { action: { kind: "agent-task", digest: {} }, agentTask: { runId: "d1" } });
+    mkdirSync(deliveryPath(app, "morning"), { recursive: true });
+    const first = await readDigest(options());
+    expect((await next(first.problems)).text).toContain("- app: the delivery record of its digest morning cannot be read");
   });
 
   test("a whole session-topics file that is no JSON is named too", async () => {
@@ -332,6 +373,15 @@ describe("spend and secrets", () => {
     expect(text).toContain("spend: $0.50 (2 model calls)");
     expect((await readDigest(options())).text).toContain("spend: not tracked yet");
     expect((await readDigest(options({ spend: () => { throw new Error("x"); } }))).text).toContain("spend: could not be read");
+  });
+
+  test("the project's folder and the home folder are shortened in what a run wrote", async () => {
+    const app = project("app");
+    book({ path: app });
+    await ran(app, "nightly", { detail: `opened ${app}/.metaproject/flows/7 from ${os.homedir()}/notes` });
+    const { text } = await readDigest(options());
+    expect(text).toContain("opened .metaproject/flows/7 from ~/notes");
+    expect(text).not.toContain(os.homedir());
   });
 
   test("a credential of this environment is scrubbed, as in a run's own notification", async () => {

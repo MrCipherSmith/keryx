@@ -55,17 +55,17 @@ function parse(value: unknown): SessionTopicRecord | undefined {
   return { sessionId, project, name, chatId: chatId as number, threadId: threadId as number, ...(closed === true ? { closed: true as const } : {}) };
 }
 
-/** The stored records, and `damage` (what identifies it) when the file or part of it cannot be used. */
-export function readSessionTopics(dir: string | undefined): { readonly records: SessionTopicRecord[]; readonly damage?: string } {
+/** The stored records, and what identifies the damage: `unusable` when the file gave none, `damage` when only some rows are bad. */
+export function readSessionTopics(dir: string | undefined): { readonly records: SessionTopicRecord[]; readonly damage?: string; readonly unusable?: string } {
   const read = readConfigFile(storePath(dir));
-  if (!read.ok) return isDefiniteAbsence(read.reason) ? { records: [] } : { records: [], damage: read.reason };
+  if (!read.ok) return isDefiniteAbsence(read.reason) ? { records: [] } : { records: [], unusable: read.reason };
   try {
     const stored = (JSON.parse(read.text) as { records?: unknown } | null)?.records;
-    if (!Array.isArray(stored)) return { records: [], damage: read.text };
+    if (!Array.isArray(stored)) return { records: [], unusable: read.text };
     const records = stored.map(parse).filter((record) => record !== undefined);
     return { records, ...(records.length === stored.length ? {} : { damage: read.text }) };
   } catch {
-    return { records: [], damage: read.text };
+    return { records: [], unusable: read.text };
   }
 }
 
