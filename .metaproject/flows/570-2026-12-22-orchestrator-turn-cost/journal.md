@@ -1,0 +1,27 @@
+# Flow Journal
+
+- 2026-12-22T12:34:48.845Z - flow created
+- 2026-12-22T12:34:49.215Z - task-added: T5: Transcript reader and fixtures (AC1, AC5)
+- 2026-12-22T12:34:49.498Z - task-added: T6: Step table and verdict rules (AC2, AC3)
+- 2026-12-22T12:34:49.760Z - task-added: T7: keryx skills cost command and docs (AC4, AC6)
+- 2026-12-22T12:34:50.021Z - task-added: T8: Baseline for both orchestrators; owner picks the steps (AC7)
+- 2026-12-22T12:34:50.297Z - task-added: T9: review-orchestrator: approved steps, after flows 566 and 567 (AC8)
+- 2026-12-22T12:34:50.566Z - task-added: T10: flow-orchestrator: approved steps (AC9)
+- 2026-12-22T12:34:50.831Z - task-added: T11: Second measurement and subagent report (AC10, AC11)
+- 2026-12-22T12:34:51.096Z - task-added: T12: CHANGELOG, CLI reference, CI (AC12)
+- 2026-12-22T12:40:35.430Z - task-done: T1: Collect remaining context
+- 2026-12-22T12:40:35.745Z - task-done: T2: Implement per plan
+- 2026-12-22T12:40:36.060Z - task-done: T3: Add/adjust tests and make them pass
+- 2026-12-22T12:40:36.364Z - task-done: T4: Self-review and prepare draft PR
+- 2026-12-22T12:40:36.672Z - frozen: 12 criteria; checksum recorded
+- 2026-12-22T12:40:36.984Z - started
+
+## 2026-12-22 Boundaries confirmed by the review session
+- No overlap with `src/metrics/skill-runs/` and `src/commands/skills-cost.ts`. PRs 1729-1732 are merged; 1733 (flow 567) is a draft with a conflict; flow 566 is paused and far from merge.
+- Merging the plan / dispatch-check / next / ingest / ledger / verify-run chain, and shrinking the skill or the reviewer context, stay in this flow. After 1733 `review_dispatch` also covers input building, validation, model choice, saving replies and the following `review next`, so T8 measures before and after it separately.
+- Reported, not checked here: a keryx shell round with 92 spawns in 52 messages, 36 of them single. keryx shell sessions keep tool calls and times in `transcript.jsonl` but no tokens were counted from them; that adapter stays out of scope.
+
+## 2026-12-22 Execution
+- The owner accepted the criteria and asked to start ("Да, начинай").
+- T5, T6 and T7 go to one worker, because they share one data model; each still gets its own boundary commit.
+- Execution metrics not collected. Tests are not run locally (owner's rule): CI is the signal, so red/green is not shown locally.
