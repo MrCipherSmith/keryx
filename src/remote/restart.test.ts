@@ -104,6 +104,19 @@ describe("restart", () => {
     expect(h.deliveries.map((d) => d.line)).toEqual([`${FORWARDED_TAG} /stop`, "/stop"]);
   });
 
+  test("a forwarded command for another bot is text for the session; the operator's own one is dropped", async () => {
+    h = makeHarness();
+    const hub = h.makeHub();
+    const reg = await hub.register({ sessionId: "sess-one-0001", project: "/w/app", name: "release" });
+    if (!reg.ok) throw new Error("register failed");
+    await hub.start();
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/model@someotherbot", threadId: reg.threadId });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "/model@someotherbot", threadId: reg.threadId, forwarded: true });
+    h.api.pushMessage({ fromId: OWNER_ID, text: "after them", threadId: reg.threadId });
+    await until(() => h.deliveries.some((d) => d.line === "after them"), "the last line");
+    expect(h.deliveries.map((d) => d.line)).toEqual([`${FORWARDED_TAG} /model@someotherbot`, "after them"]);
+  });
+
   test("a voice note, forwarded or not, is not read in a session topic", async () => {
     h = makeHarness();
     const hub = h.makeHub();

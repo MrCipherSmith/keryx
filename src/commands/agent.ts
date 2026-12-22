@@ -2807,8 +2807,9 @@ export async function runAgentTurn(
   options: RunAgentTurnOptions = {},
 ): Promise<RunAgentTurnResult> {
   // A message forwarded in Telegram is outside text on whatever path its line got here. A host that already split it
-  // (the ACP server) says so with `untrustedPrompt`.
-  if (options.untrustedPrompt !== true) {
+  // (the ACP server) says so with `untrustedPrompt`. An agent message that quotes the tag stays whole: none of it is the
+  // operator's text, and its turn is latched by its origin.
+  if (options.untrustedPrompt !== true && options.origin !== "agent-message") {
     const forwarded = forwardedTurn(userLine);
     userLine = forwarded.line;
     options = { ...options, ...forwarded.options };
