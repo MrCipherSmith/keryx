@@ -11,7 +11,7 @@
   "title": "Review runtime: whole-wave dispatch, gate before final reply, bounded waits, Desktop publish record",
   "status": "in-progress",
   "createdAt": "2026-12-22T10:40:46.652Z",
-  "updatedAt": "2026-12-22T10:51:39.519Z",
+  "updatedAt": "2026-12-22T10:52:11.532Z",
   "source": {
     "type": "description",
     "ref": null
@@ -134,7 +134,7 @@
       "id": "T7",
       "title": "Bounded waits: permission request cap, absolute paused-time cap",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
         "count": 1,
@@ -148,7 +148,8 @@
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
@@ -288,6 +289,11 @@
       "at": "2026-12-22T10:51:39.519Z",
       "event": "task-done",
       "detail": "T8: Desktop publish records the publication in review.json"
+    },
+    {
+      "at": "2026-12-22T10:52:11.532Z",
+      "event": "task-done",
+      "detail": "T7: Bounded waits: permission request cap, absolute paused-time cap"
     }
   ],
   "acKinds": {

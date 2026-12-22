@@ -919,7 +919,12 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
       return;
     }
     if (command === "next") {
-      await runNext(args.slice(1), SLICE_DEPS);
+      // `--run` resolves each reviewer's model with `review tier`, in this process (the code of this build); the wave's
+      // tier lookups share one session and provider catalogue, as `review plan`'s do.
+      let catalog: ReturnType<typeof tierCatalog> | undefined;
+      const nextSeams = { ...seams, tierCatalog: (flags: string[], session: SessionModelContext, dir?: string) =>
+        catalog ??= (seams?.tierCatalog ?? tierCatalog)(flags, session, dir) };
+      await runNext(args.slice(1), { ...SLICE_DEPS, runReviewStep: (stepArgs) => captureReviewStep(stepArgs, nextSeams) });
       await tickSessionReviewStage(command, args.slice(1));
       return;
     }

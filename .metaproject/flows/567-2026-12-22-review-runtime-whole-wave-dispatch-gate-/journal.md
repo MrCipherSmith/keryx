@@ -38,3 +38,11 @@
 - Paused time capped by KERYX_SUBAGENT_MAX_PAUSED_MS (default 60 min absolute, 0 disables) in reviewerDeadline, the spawn backstop and the child deadline.
 - Concern: the model sees the generic denial text, not "timed out" (needs agent.ts denialOutput change; follow-up). Real short timers in tests may flake under load.
 - Tests not run locally (CI rule).
+- 2026-12-22T10:52:11.532Z - task-done: T7: Bounded waits: permission request cap, absolute paused-time cap
+
+## T5 (2026-12-22) DONE_WITH_CONCERNS
+- dispatch-wave core (reviewNext apply → inputs/<reviewer>-w<n>.json validated by checkDispatch → driver model from review tier → planWaves/executeWaves up to maxParallel → save reply → one backoff retry for empty/rate_limited → reviewNext) with review_dispatch tool and keryx review next --run (keryx shell --print child per reviewer).
+- maxParallel: option > plan.json launchOptions > desk/session review options > 10.
+- review_dispatch is excluded from unattended runs and denied with spawn_subagent.
+- Concerns: ACP server wraps spawn_subagent with host toolCallId/subagent observer after the roster is built, review_dispatch held the unwrapped tool (fix task T11); agent-loop spawn_subagent special-cases do not apply (one delegate approval per wave in ask mode); inputs omit optional brief fields (layers, known_findings, pr/memory/rules); wave-batched not sliding window; --run child not tested end to end.
+- Tests not run locally (CI rule).
