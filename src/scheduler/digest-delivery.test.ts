@@ -32,7 +32,8 @@ import {
   TestClock,
   type DigestTestEnv,
 } from "./digest.test-helpers";
-import { backoffMs, DELIVERY_MAX_ATTEMPTS, deliveryPath, enqueueDelivery, flushDeliveries, hubSink, readDeliveryState } from "./digest-delivery";
+import { backoffMs, CLAIM_BATCH_SIZE, DELIVERY_MAX_ATTEMPTS, deliveryPath, enqueueDelivery, flushDeliveries, hubSink, readDeliveryState } from "./digest-delivery";
+import { readSnapshot } from "./digest-snapshot";
 import { createDigestTicker } from "./digest-ticker";
 
 let env: DigestTestEnv;
@@ -551,3 +552,74 @@ describe("AC6: through serve's own Telegram path (a real hub over the fake Bot A
 async function rmBoard(): Promise<void> {
   await rm(indexPath(env.root), { force: true });
 }
+
+describe("flow 562 round 2: a busy delivery lock is not a queued message", () => {
+  const lockOf = (): string => path.join(path.dirname(deliveryPath(env.root, name)), "delivery.lock");
+  const changedGh = (): FakeGh => new FakeGh().set("pr", prJson([{ ...PR12, title: "NEWCHANGE retry button", updatedAt: "2026-10-02T11:00:00Z" }])).set("issue", issueJson([])).set("review", "[]").set("ci", "[]");
+
+  test("M-3: a digest whose message could not be queued keeps its snapshot, and the record and report say it was not queued", async () => {
+    await run(quietGh());
+    const before = JSON.stringify(await readSnapshot(env.root, name));
+    clock.set("2026-10-03T12:00:00Z");
+    const busy = new FakeSink();
+    await mkdir(path.dirname(lockOf()), { recursive: true });
+    await withFileLock(lockOf(), () => run(changedGh(), { sink: busy }));
+
+    expect(JSON.stringify(await readSnapshot(env.root, name))).toBe(before);
+    expect(busy.sent).toEqual([]);
+    const record = await lastRecord();
+    expect(record.outcome).toBe("failed");
+    expect(record.detail).toContain("NOT queued");
+    expect(await reportText()).toContain("NOT queued");
+    expect((await readDeliveryState(env.root, name)).pending).toEqual([]);
+
+    // the next run still carries the change
+    clock.set("2026-10-04T12:00:00Z");
+    const next = new FakeSink();
+    await run(changedGh(), { sink: next });
+    expect(next.sent[0]?.text).toContain("NEWCHANGE");
+    expect((await lastRecord()).outcome).toBe("ok");
+  }, 20_000);
+
+  test("M-3: a refusal's status line that could not be queued is said so in the record", async () => {
+    await ensureLocksDir(env.root);
+    await mkdir(path.dirname(lockOf()), { recursive: true });
+    await withFileLock(dispatchLockPath(env.root, `schedule-${name}`), () => withFileLock(lockOf(), () => run(quietGh())), { timeoutMs: 1000 });
+    const record = await lastRecord();
+    expect(record.agentTask?.refusal).toBe("dispatch-locked");
+    expect(record.detail).toContain("status line was NOT queued");
+    expect(sink.sent).toEqual([]);
+  }, 20_000);
+
+  test("N-5: a flush that throws after the digest was queued leaves the run ok, with the problem noted", async () => {
+    const broken: FakeSink = Object.assign(new FakeSink(), {
+      sessionFor: (): string | undefined => {
+        throw new Error("the delivery queue of \"morning\" stayed locked for 30s");
+      },
+    });
+    await run(quietGh(), { sink: broken });
+    const record = await lastRecord();
+    expect(record.outcome).toBe("ok");
+    expect(record.detail).toContain("delivery flush problem: the delivery queue of");
+    expect(await reportText()).toContain("delivery flush problem");
+    expect(await readSnapshot(env.root, name)).toBeDefined();
+  });
+
+  test("F-001: a long backlog is claimed in small batches, so no lease covers more than one batch", async () => {
+    for (let i = 0; i < CLAIM_BATCH_SIZE * 2 + 5; i += 1) await enqueueDelivery(env.root, name, { runId: `r-${i}`, text: `m${i}`, topic: "Digest" }, clock.now());
+    let widest = 0;
+    const watching: FakeSink = Object.assign(new FakeSink(), {
+      sendToTopic: async (topic: string, text: string) => {
+        const held = (await readDeliveryState(env.root, name)).pending.filter((p) => p.claimedUntil !== undefined).length;
+        widest = Math.max(widest, held);
+        sink.sent.push({ via: "topic", to: topic, text });
+        return { ok: true as const, state: "sent" as const };
+      },
+    });
+    const results = await flushDeliveries(env.root, name, watching, clock.now);
+    expect(results).toHaveLength(CLAIM_BATCH_SIZE * 2 + 5);
+    expect(sink.sent).toHaveLength(CLAIM_BATCH_SIZE * 2 + 5);
+    expect(widest).toBeLessThanOrEqual(CLAIM_BATCH_SIZE);
+    expect((await readDeliveryState(env.root, name)).pending).toEqual([]);
+  });
+});
