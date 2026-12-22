@@ -82,7 +82,7 @@ async function startDaemon(machine: Machine, children: readonly Round[][], backo
             // reaches only the outer process while the chat ends cleanly and gives its session back.
             argv: [process.execPath, ...SAFE_BUN_SPAWN_ARGS, ACP_CLI, "acp", "--profile", "assistant", "--fixture", fixture, "--data-dir", machine.dataDir],
             cwd: machine.base,
-            env: { ...process.env, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec, KERYX_SESSION_LEASE_STALE_MS: "4000" },
+            env: { ...process.env, KERYX_HOME: machine.base, XDG_DATA_HOME: machine.base, APPDATA: machine.base, KERYX_ASSISTANT_PERMISSION_WAIT_SEC: waitSec, KERYX_SESSION_LEASE_STALE_MS: "4000" },
           });
         },
       });

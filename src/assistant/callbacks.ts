@@ -79,6 +79,7 @@ import {
   type TelegramEventSink,
 } from "./escalation";
 import { answerDoneCard } from "./done-card";
+import { answerLimitCard, isLimitChoice } from "./limit-card";
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -624,6 +625,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (parsed.verb === "continue" || parsed.verb === "dismiss") {
       const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
       await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
+      return;
+    }
+    if (isLimitChoice(parsed.verb)) {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram" }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);

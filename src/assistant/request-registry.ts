@@ -25,7 +25,7 @@ import { redactSensitiveText } from "../security/service";
 export type RequestState = "open" | "answered" | "withdrawn" | "expired";
 export type SettledState = Exclude<RequestState, "open">;
 export type RequestKind = "question" | "permission";
-export type RequestSourceKind = "assistant-chat" | "project-session" | "relay" | "telegram-escalation";
+export type RequestSourceKind = "assistant-chat" | "project-session" | "relay" | "telegram-escalation" | "spend-limit";
 
 export interface RequestSource {
   readonly kind: RequestSourceKind;
@@ -174,7 +174,7 @@ function entryOf(value: unknown): RequestHistoryEntry | undefined {
 function sourceOf(value: unknown): RequestSource | undefined {
   if (!isRecord(value) || !isString(value["sessionId"])) return undefined;
   const kind = value["kind"];
-  if (kind !== "assistant-chat" && kind !== "project-session" && kind !== "relay" && kind !== "telegram-escalation") return undefined;
+  if (kind !== "assistant-chat" && kind !== "project-session" && kind !== "relay" && kind !== "telegram-escalation" && kind !== "spend-limit") return undefined;
   return {
     kind,
     sessionId: value["sessionId"],

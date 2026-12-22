@@ -300,6 +300,9 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
     // Assistant v2 P5 (ADR-0006 S1): the spend ledger's report.
     "  keryx assistant spend [--since <iso|duration>|--day <date>|--days <n>] [--by project|session|day] [--json]\n",
     "                                               What the assistant, the sessions it drives and your own sessions spent\n",
+    // Assistant v2 P5 (ADR-0006 S3): the daily spend limit.
+    "  keryx assistant limits show [--json]|set --daily <usd>|clear\n",
+    "                                               The assistant's daily spend limit in dollars: show, set or remove it\n",
     // Assistant v2 P4 (ADR-0004): the capability inventory.
     "  keryx assistant capabilities [--json]        What each assistant action is: read, change-with-card or never\n",
     // Assistant v2 P5 (AV-5.3): the daily digest.

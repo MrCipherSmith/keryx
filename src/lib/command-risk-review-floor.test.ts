@@ -223,6 +223,17 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "echo '{}' | keryx assistant rights set",
       "keryx assistant rights se''t --expected-revision 3",
       "keryx assistant rights $VERB",
+      // The daily spend limit (ADR-0006 §3), and starting a keryx that does not check it.
+      "keryx assistant limits set --daily 1000",
+      "keryx assistant limits cl''ear",
+      "bash -c 'keryx assistant limits clear'",
+      "keryx assistant limits $VERB",
+      "KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      "KERYX_SPEND_LEDGER= keryx assistant autostart on",
+      "export KERYX_ASSISTANT_LIMITS=off; keryx assistant start",
+      "unset KERYX_ASSISTANT_LIMITS && keryx assistant start",
+      "env -u KERYX_SPEND_LEDGER keryx assistant start",
+      "env KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -230,7 +241,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 keryx assistant start", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

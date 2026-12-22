@@ -42,9 +42,19 @@ describe("a shell command", () => {
       "cd ../../../data && cp /tmp/p.json keryx/assistant/preferences.json",
       "cp /tmp/rights.json ../../../data/keryx/assistant",
       "sh -c 'rm ../memory/decisions/x.md'",
+      // The daily limit, and the ledger it is checked against (ADR-0006 §3).
+      "chmod +w ../../../data/keryx/assistant/limits.json",
+      "cd ../../../data/keryx && rm assistant/lim*.json",
+      "rm ../../../data/keryx/spend/2026-12-22.jsonl",
+      "cd ../../../data/keryx/spend && rm *.jsonl",
     ]) {
       expect({ command, asks: commandTouchesOwnerFiles(command, workspace, deps) }).toEqual({ command, asks: true });
     }
+  });
+
+  test("a path glued to an option is seen where nothing climbs", () => {
+    expect(commandTouchesOwnerFiles("sort x -omemory/decisions/x.md", path.join(base, "home", ".keryx"), deps)).toBe(true);
+    expect(commandTouchesOwnerFiles("sort x -oout.txt", project, deps)).toBe(false);
   });
 
   test("through a link that is already there is seen too", () => {
@@ -61,7 +71,7 @@ describe("a shell command", () => {
 });
 
 test("the names ask from any folder, whatever the config dir is", () => {
-  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
+  for (const command of ["rm ~/.keryx/memory/decisions/x.md", "cp a keryx/assistant/preferences.json", "cat x > keryx/assistant/rights.json", "cp a keryx/assistant/limits.json", "rm keryx/assistant/limits-state.json", "rm -r keryx/spend"]) expect(commandTouchesOwnerFiles(command, project, deps)).toBe(true);
 });
 
 describe("as the gate asks it: plain reads and mentions are taken out first", () => {
@@ -83,6 +93,12 @@ describe("as the gate asks it: plain reads and mentions are taken out first", ()
       "git commit -m 'docs: ~/.keryx/memory asks'",
       'git add -A && git commit -m "fix: ask" -m "a write to ~/.keryx/memory\nasks"',
       "rg '.keryx/memory' src && bun test src/lib",
+      "head -n5 ../memory/decisions/x.md",
+      "git diff main../memory",
+      "sed -n '1,5p' notes.md",
+      "sort x -o../out.txt",
+      "tar -xzf../archive.tgz",
+      "cc -I../include -o../bin/app main.c",
     ]) {
       for (const cwd of [workspace, project]) expect({ command, cwd, asks: asks(command, cwd) }).toEqual({ command, cwd, asks: false });
     }
@@ -101,6 +117,13 @@ describe("as the gate asks it: plain reads and mentions are taken out first", ()
       "find ../memory -fprint out",
       "sort x -o ../memory/decisions/x.md",
       "uniq x ../memory/decisions/x.md",
+      // The path is glued to an option or to a script's command.
+      "sort x -o../memory/decisions/x.md",
+      "sort x -uo../memory/decisions/x.md",
+      "cd .. && sort x -omemory/decisions/x.md",
+      "sed -n 'w../memory/decisions/x.md' x",
+      "sed 's/a/b/w../memory/decisions/x.md' x",
+      "less -O../memory/decisions/x.md x",
       "touch ../memory/decisions/x.md",
       "rg x ../memory --pre ./run.sh",
       "cat ../memory/x.md && rm $_",
@@ -128,6 +151,7 @@ test("a patch into either folder is flagged; one inside the project is not", () 
   // Applied in the folder above, so the target needs no `..`.
   expect(classifyPatchRisk(patchOf("memory/decisions/x.md"), path.join(base, "home", ".keryx"), deps).credentials).toBe(true);
   expect(classifyPatchRisk(patchOf("assistant/preferences.json"), path.join(base, "data", "keryx"), deps).credentials).toBe(true);
+  expect(classifyPatchRisk(patchOf("assistant/limits.json"), path.join(base, "data", "keryx"), deps).credentials).toBe(true);
   expect(classifyPatchRisk(patchOf("memory/decisions/x.md"), project, deps).credentials).toBe(false);
   symlinkSync(path.join(base, "home", ".keryx", "memory"), path.join(workspace, "m"));
   expect(pathsTouchOwnerFiles(["m/decisions/x.md"], workspace, deps)).toBe(true);

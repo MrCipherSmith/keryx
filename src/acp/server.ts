@@ -21,6 +21,7 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
+import { createLimitCards, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
@@ -247,6 +248,7 @@ import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
 import { createChildPermissionGate } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
+import type { LimitDeps } from "../assistant/limits";
 import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-message";
 import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
@@ -813,6 +815,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       })
     : undefined;
 
+  /** Assistant profile: where the daily spend limit (ADR-0006 §3) is read, and its card in the chat. */
+  const limitDeps: LimitDeps = { dir: options.assistant?.dir, dataDir: options.dataDir ?? options.shellConfigDir, env: options.assistant?.env ?? process.env };
+  const limitCards = profile === "assistant"
+    ? createLimitCards({
+        registry: requestBridge.registry,
+        canAsk: (sessionId) => !stopping && registry.canPersist(sessionId) && clientAnswersAskUser(registry.get(sessionId)?.clientCapabilities),
+        ask: (params, onId) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, params, onId),
+        withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
+        sendUpdate,
+        refused: (sessionId, message) => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META }),
+        logError: (message) => options.logError(`acp: ${message}`),
+      })
+    : undefined;
+
   /**
    * Assistant v2 P4 (AV-4.3, ADR-0003): the assistant chat's own `shell_exec` is written to the shell audit journal.
    * Only the assistant profile; a project session's commands are not. A failed write is logged, never the command's.
@@ -890,6 +906,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     hubPreview?: string;
     /** What started the turn, when the server knows better than the share: a wake from a child agent is nobody's. */
     readonly hubTurnOrigin?: "automatic";
+    /** Assistant profile: the owner allowed this one turn over the daily spend limit. */
+    readonly overLimit?: boolean;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1180,6 +1198,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   /** The session finished opening: its held follow-up, if any, starts right after the open's answer is written. */
   const followUpAfterOpen = (sessionId: string): void => {
     doneCards?.reopened(sessionId);
+    limitCards?.reopened(sessionId);
     if (!projectReplies.holds(sessionId)) return;
     const pending = followUpRetries.get(sessionId);
     if (pending !== undefined) clearTimeout(pending);
@@ -3370,7 +3389,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (!Array.isArray(ids) || ids.length > REQUEST_QUERY_MAX_IDS || ids.some((id) => typeof id !== "string" || id.length === 0 || id.length > 200)) {
       refuse(invalidParams(`${method}: requestIds must be at most ${REQUEST_QUERY_MAX_IDS} non-empty strings`));
     }
-    return { requests: [...requestBridge.states(sessionId, ids as string[]), ...(doneCards?.states(sessionId, ids as string[]) ?? [])] };
+    return { requests: [...requestBridge.states(sessionId, ids as string[]), ...(doneCards?.states(sessionId, ids as string[]) ?? []), ...(limitCards?.states(sessionId, ids as string[]) ?? [])] };
   }
 
   /** `_keryx/info` (any profile): what a client checks before it relies on a keryx extension. */
@@ -3627,7 +3646,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     // AV-4.4, last, so nothing added above escapes it: what the assistant chat's tools read back is somebody else's text
     // unless `assistant-outside-text.ts` says not.
-    return assistantWorkspace === undefined ? tools : tools.map(markOutsideText);
+    if (assistantWorkspace === undefined) return tools;
+    const limit: ToolLimit = {
+      deps: limitDeps,
+      allowed: () => activeTurns.get(sessionId)?.overLimit === true,
+      // The done card whose Continue asked for the send says it was not continued.
+      sendRefused: () => {
+        const target = continueTargetOf(activeTurns.get(sessionId)?.task);
+        if (target !== undefined) doneCards?.continueSent(sessionId, target.cardId, { why: "not-taken" });
+      },
+    };
+    return tools.map((tool) => markOutsideText(withSpendLimit(tool, limit)));
   }
 
   /**
@@ -4268,6 +4297,11 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const serviceTurn = profile === "assistant" && origin === undefined && wake === undefined &&
       (clientCapabilities?._meta?.["keryx"] as { assistantService?: unknown } | undefined)?.assistantService === true &&
       (obj["_meta"] as { keryx?: { unwatched?: unknown } } | undefined)?.keryx?.unwatched === true;
+    // The service's queue checked the daily limit for this turn, or the owner allowed it over the limit. Any other client's
+    // word on that is ignored, and its turn is checked like one the queue never saw.
+    const limitMark = origin === undefined && wake === undefined && servesAssistantService()
+      ? turnLimitMark((obj["_meta"] as { keryx?: { limit?: unknown } } | undefined)?.keryx?.limit)
+      : undefined;
     const deadline = (obj["_meta"] as { keryx?: { reviewDeadline?: unknown } } | undefined)?.keryx?.reviewDeadline;
     if (deadline !== undefined && (!shellProfile || typeof deadline !== "number" || !Number.isSafeInteger(deadline)
       || deadline <= Date.now() || deadline - Date.now() > 2_147_483_647)) {
@@ -4480,6 +4514,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // client starts by itself to hand back the results of commands the operator ran, and a project's reply.
       ...(wake !== undefined || terminalResults !== undefined || projectReply !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
+      overLimit: limitMark === "allowed",
     };
     activeTurns.set(sessionId, turn);
     // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
@@ -4691,6 +4726,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         };
       }
       spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
+      const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps) : undefined;
+      if (limited !== undefined) io.haltBeforeModelCall = limited;
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -5422,7 +5459,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const recovery = await recoveryMeta(state);
       refuseIfStopping(method);
       // The view that showed the session's open done cards may be gone; this one is asked.
-      onReplied(requestId, () => doneCards?.reopened(sessionId));
+      onReplied(requestId, () => {
+        doneCards?.reopened(sessionId);
+        limitCards?.reopened(sessionId);
+      });
       return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
     });
   }
@@ -5793,6 +5833,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     chatBridge?.close();
     // Stops tailing the request journal; the records stay in the journal for the next process.
     doneCards?.dispose();
+    limitCards?.dispose();
     requestBridge.dispose();
     // Flow 306 (W6, T15): ACP advertises no `session/close` (see the
     // `SharedMcpSet` doc comment above) — the connection itself is the only

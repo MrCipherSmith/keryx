@@ -517,6 +517,11 @@ export interface AgentIO {
    * cancelled, cut or never reported (the spend ledger). A host that drops a stale turn's output must still pass this on.
    */
   onModelCall?: ModelCallListener;
+  /**
+   * Asked before each round's model call, never during one or while a tool runs. A text ends the turn there: it is shown
+   * and stored as the turn's last message (the assistant chat's daily spend limit). `first`: no model call was made yet.
+   */
+  haltBeforeModelCall?: (first: boolean) => string | undefined;
   /** A model tool call is about to run (raw JSON input string). */
   onToolCall?: (name: string, input: string) => void;
   /** A tool finished; `hostTool` identifies the separately registered budget wrap-up tool. */
@@ -4252,7 +4257,14 @@ async function runAgentTurnCore(
   // round completes without an error, so a later round can recover again but a
   // retry that overflows a second time ends the turn instead of looping.
   let overflowRetried = false;
-  for (;;) {
+  for (let first = true; ; first = false) {
+    const halt = io.haltBeforeModelCall?.(first);
+    if (halt !== undefined) {
+      io.write(halt);
+      history.push({ role: "assistant", content: halt, provenance: "harness", ts: now() });
+      io.onHistoryChange?.("assistant_final");
+      return {};
+    }
     if (roundState.round >= roundState.maxRounds) {
       if (subagentBudget !== undefined) {
         return finishSubagentWithSubmitResult("budget", {

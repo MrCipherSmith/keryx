@@ -15,6 +15,7 @@ import { redactSensitiveText } from "../security/service";
 import { listPending } from "./broker";
 import { requestDetailView, type RequestDetailView } from "./request-answer";
 import { loadAssistantConfig } from "./config";
+import { type LimitDeps, limitVerdict, limitWords } from "./limits";
 import { assistantStatus, type AssistantStatusOptions } from "./process";
 import { readServiceState, type ServiceChildState } from "./service-state";
 import type { TelegramStatus } from "./telegram-config";
@@ -97,6 +98,8 @@ export interface AssistantStatusView {
    */
   projects: string[] | null;
   pending: PendingView[];
+  /** Today's spend against the daily limit, in words. Absent when limits are off in this process or none is set. */
+  dailyLimit?: string;
 }
 
 function clean(text: string): string {
@@ -161,8 +164,9 @@ function knownProjects(dir: string | undefined, sessionProjects: readonly string
 }
 
 /** Read-only snapshot for the Shell and the Desktop: running, Telegram, sources, sessions, pending. */
-export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> = {}): Promise<AssistantStatusView> {
+export async function buildStatusView(dir?: string, options: Omit<AssistantStatusOptions, "dir"> & { readonly limits?: Omit<LimitDeps, "dir"> } = {}): Promise<AssistantStatusView> {
   const status = await assistantStatus({ ...options, ...(dir === undefined ? {} : { dir }) });
+  const dailyLimit = limitWords(limitVerdict({ ...options.limits, dir }));
   return {
     running: status.running,
     pid: status.pid,
@@ -180,6 +184,7 @@ export async function buildStatusView(dir?: string, options: Omit<AssistantStatu
     })),
     projects: knownProjects(dir, status.sessions.map((row) => row.project)),
     pending: status.pending.map(pendingViewOf),
+    ...(dailyLimit === undefined ? {} : { dailyLimit }),
   };
 }
 
@@ -217,6 +222,7 @@ export function renderStatusText(view: AssistantStatusView): string {
     lines.push(`Telegram: ${telegramErrorLine(error)}`);
   }
   lines.push(`Telegram chat: ${view.chatId ?? "(not set)"}`);
+  if (view.dailyLimit !== undefined) lines.push(`Daily limit: ${view.dailyLimit}`);
   lines.push(`Sources covered: ${view.sourcesCovered.length === 0 ? "none" : view.sourcesCovered.join(", ")}`);
   lines.push(`Sessions: ${view.sessions.length}`);
   for (const session of view.sessions) {

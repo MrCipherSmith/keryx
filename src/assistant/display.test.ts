@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { buildStatusView, chatServiceViewOf, renderStatusText, telegramViewOf, TELEGRAM_HOST, VIEW_TEXT_MAX, type AssistantStatusView } from "./display";
 import { writeServiceState } from "./service-state";
 import type { TelegramStatus } from "./telegram-config";
@@ -94,6 +95,23 @@ describe("buildStatusView projects", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+test("a daily limit is in the status with the calls it does not count, and only where limits are on", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-display-limit-"));
+  try {
+    const view = (env: Record<string, string>) => buildStatusView(dir, { feed: { projects: () => [], remote: () => [] }, limits: { env, dataDir: dir } });
+    expect(await view(LIMITS_ON)).not.toHaveProperty("dailyLimit");
+    limitOf(dir, 1);
+    chatSpent(dir, 0.4);
+    chatSpent(dir, undefined);
+    expect(renderStatusText(await view(LIMITS_ON))).toContain("\nDaily limit: $0.40 of $1.00 spent today, plus 1 call unpriced (10 in, 10 out tokens), not counted in dollars\n");
+    damageLedger(dir);
+    expect((await view(LIMITS_ON)).dailyLimit).toContain("$1.00, today's spend is unknown: ");
+    expect(await view({})).not.toHaveProperty("dailyLimit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // Assistant v2 P3 (ADR-0002): the service and the apps attached to it.
