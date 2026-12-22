@@ -66,12 +66,14 @@ function testGate(
   state: { ceiling: number; refuse?: string },
   binding: { allowedUserIds?: () => readonly number[] | undefined; now?: () => Date; localVia?: "tui-card" | "desktop-card" } = {},
   autoModeGrant = false,
+  autoModeLimit?: string,
 ) {
   const applied: { input: Record<string, unknown>; confirmation: OperatorConfirmation; prepared: { ceiling: number } | undefined }[] = [];
   const spec: OperatorConfirmSpec<{ ceiling: number }> = {
     name: "test_lift_ceiling",
     description: "Lift the test ceiling.",
     ...(autoModeGrant ? { autoModeGrant: true } : {}),
+    ...(autoModeLimit === undefined ? {} : { autoModeLimit: () => autoModeLimit }),
     inputSchema: {
       type: "object",
       properties: { to: { type: "integer" } },
@@ -107,8 +109,9 @@ async function turn(options: {
   trustedMcpTools?: Map<string, string>;
   allowedUserIds?: readonly number[];
   autoModeGrant?: boolean;
+  autoModeLimit?: string;
 }) {
-  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED }, options.autoModeGrant);
+  const gate = testGate(options.state ?? { ceiling: 25 }, { allowedUserIds: () => options.allowedUserIds ?? ALLOWED }, options.autoModeGrant, options.autoModeLimit);
   const asked: { tool: string; meta: ApprovalMeta | undefined }[] = [];
   const autoApproved: string[] = [];
   const history: NormalizedMessage[] = [];
@@ -253,6 +256,25 @@ describe("Auto mode answers a card that allows it, and only that card, only in a
     });
   }
 
+  test("a card past the tool's own limit is put to the operator in auto mode, with the reason", async () => {
+    const refused = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: () => false });
+    expect(refused.asked).toHaveLength(1);
+    expect(refused.asked[0]!.meta?.card).toEqual([...CARD, "Auto mode leaves this to you: 31 is more than 30"]);
+    expect(refused.autoApproved).toEqual([]);
+    expect(refused.applied).toEqual([]);
+    const confirmed = await turn({ mode: "auto", autoModeGrant: true, autoModeLimit: "31 is more than 30", answer: yes });
+    expect(confirmed.applied.map((entry) => entry.confirmation.confirmedVia)).toEqual(["tui-card"]);
+  });
+
+  test("an invoke marked as answered by Auto mode applies nothing past the limit either", async () => {
+    const gate = testGate({ ceiling: 25 }, {}, true, "31 is more than 30");
+    const confirmation = await gate.tool.confirmation!({ to: 31 });
+    if ("error" in confirmation) throw new Error(confirmation.error);
+    const result = await gate.tool.invoke({ to: 31 }, { confirmationToken: confirmation.token!, confirmationVia: "auto" });
+    expect(result.isError).toBe(true);
+    expect(gate.applied).toEqual([]);
+  });
+
   test("an invoke marked as answered by Auto mode applies nothing for a card that does not allow it", async () => {
     const gate = testGate({ ceiling: 25 });
     const confirmation = await gate.tool.confirmation!({ to: 31 });
@@ -263,10 +285,10 @@ describe("Auto mode answers a card that allows it, and only that card, only in a
     expect(gate.applied).toEqual([]);
   });
 
-  test("of the review cards, only the GitHub writes keep asking in auto mode", () => {
+  test("of the review cards, the GitHub writes and what says the review is not whole keep asking in auto mode", () => {
     const review = operatorConfirmTools({ projectRoot: "/nonexistent-root" }).filter((tool) => tool.definition.name.startsWith("review_"));
     const asking = review.filter((tool) => tool.autoModeGrant !== true).map((tool) => tool.definition.name).sort();
-    expect(asking).toEqual(["review_comments_reply", "review_publish"]);
+    expect(asking).toEqual(["review_comments_reply", "review_override_reviewers", "review_publish", "review_waive_readiness"]);
     expect(review.length).toBeGreaterThan(asking.length);
   });
 });
