@@ -329,6 +329,11 @@ export interface OpenRoundInput {
   reopen?: boolean;
   /** Replace the last round on the same base and head (not published) by a new one; it is marked `abandoned`. */
   fresh?: boolean;
+  /**
+   * When this account was asked to review again (flow 566, R4). Needed to open the next round on the head a round was
+   * published on, and only a request made after that publication counts.
+   */
+  requestedAt?: string;
 }
 
 /** `passed` (flow 566): a new head on an unpublished round opened the round's next pass instead of a new round. */
@@ -345,6 +350,9 @@ export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; act
  *   same round and pass (flow 566, R4), `reused`; the new settings are kept and the pass starts over;
  * - another range on a last round that is not published or abandoned, whatever the settings: the round's next pass (flow
  *   566, R1), `passed`; the round number stays and the review goes back to `reviewing`;
+ * - the same range on an unpublished working round whose time budget is over (and no replay of its deadline): a new
+ *   attempt of the same round and pass, `reused`, on a renewed budget;
+ * - the published head on a published round: refused unless `requestedAt` is after the publication (flow 566, R4);
  * - otherwise round N+1 with previousRound N, `advanced`, and the review goes back to `reviewing` (also out of stale).
  * `fresh` on a last round with the same base and head (not published) marks that round `abandoned` and opens N+1
  * (`advanced`), whatever the settings; on another range it changes nothing. A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
@@ -357,6 +365,9 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
   const settingsKey = input.settingsKey?.trim() || null;
   if (input.deadline !== undefined && (!Number.isFinite(Date.parse(input.deadline)) || new Date(input.deadline).toISOString() !== input.deadline)) {
     throw new ReviewStateError("invalid", "deadline must be an ISO UTC timestamp");
+  }
+  if (input.requestedAt !== undefined && (!Number.isFinite(Date.parse(input.requestedAt)) || new Date(input.requestedAt).toISOString() !== input.requestedAt)) {
+    throw new ReviewStateError("invalid", "requestedAt must be an ISO UTC timestamp");
   }
   const sessionId = input.sessionId?.trim() || null;
   const id = reviewStateId(input.pr.repo, input.pr.number, viewer);
@@ -397,10 +408,19 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
     // A round already published is finished: a new review of the same revision starts the next round instead of
     // writing its plan, findings and sessions into the record of what was posted.
     const previousDeadline = last && sessionRoundDeadline(last.openedAt, sessionBudget(last.settingsKey), last.deadline);
-    // A fresh launch after expiry is a new round even on the same commit and settings.
+    // A fresh launch after expiry is a new attempt of the same unpublished round (R4), never a new round number.
     // Replaying the original deadline remains idempotent.
     const restartExpired = last && last.state !== "ready" && last.state !== "paused" && previousDeadline !== undefined
       && previousDeadline <= Date.parse(at) && (!input.deadline || input.deadline !== last.deadline);
+    // R4: a published round is answered by a new head or a later review request, not by opening its head again.
+    const publication = last && review.publications.filter((entry) => entry.round === last.number).sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+    if (last && publication && last.state !== "abandoned" && publication.headSha === headSha
+      && !(input.requestedAt !== undefined && Date.parse(input.requestedAt) > Date.parse(publication.at))) {
+      throw new ReviewStateError(
+        "refused",
+        `round ${last.number} is published; a new round opens after the author responds — keryx review advance, or state open --requested-at <ISO> for a review request made after ${publication.at}`,
+      );
+    }
     const sameRange = last !== undefined && last.baseSha === baseSha && last.headSha === headSha && !isPublished(review, last);
     const abandoned = input.fresh === true && sameRange ? last : undefined;
     if (abandoned) {
@@ -425,22 +445,27 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       };
     }
 
-    // R4: other settings on the same range relaunch the unpublished round; its number changes only after publication
-    // and an author response.
-    if (last && !abandoned && sameRange && !restartExpired && last.state !== "abandoned" && !roundPublished(review, last)) {
+    // R4: other settings or an expired budget on the same range relaunch the unpublished round; its number changes only
+    // after publication and an author response.
+    if (last && !abandoned && sameRange && last.state !== "abandoned" && !roundPublished(review, last)) {
       const passes = [...passesOf(last)];
       passes[passes.length - 1]!.attempts += 1;
       passes[passes.length - 1]!.mode = null;
       last.passes = passes;
       restartWork(last, at);
-      last.settingsKey = settingsKey;
+      if (settingsKey !== null) last.settingsKey = settingsKey;
       if (input.deadline) last.deadline = input.deadline;
+      if (restartExpired) {
+        // The time budget counts from `openedAt` and stops at `deadline`: the new attempt starts both again.
+        last.openedAt = at;
+        if (!input.deadline) delete last.deadline;
+      }
       syncLastPass(last);
       if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
       review.state = "reviewing";
       return {
         next: review,
-        summary: `round ${last.number} relaunched with other settings${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
+        summary: `round ${last.number} relaunched ${restartExpired ? "after its time budget" : "with other settings"}${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
         result: { review, round: last, action: "reused" },
       };
     }

@@ -287,11 +287,26 @@ describe("publish, mark, note, list", () => {
     expect((await markReview(root, ID, "ready", opts)).review.state).toBe("published");
   });
 
-  test("a new open of the published revision starts the next round; the published one keeps its sessions", async () => {
+  test("flow 566 R4: the published head opens no round without a later review request", async () => {
+    await open();
+    await recordPublication(root, ID, { verdict: "comment" }, opts);
+    const before = readFileSync(reviewStatePath(root, ID), "utf8");
+    await refused(open({ sessionId: "s2" }), "refused", /^round 1 is published; a new round opens after the author responds — keryx review advance/);
+    await refused(open({ baseSha: sha("d") }), "refused", /round 1 is published/);
+    await refused(open({ fresh: true }), "refused", /round 1 is published/);
+    await refused(open({ requestedAt: "2026-11-24T00:00:00.000Z" }), "refused", /round 1 is published/);
+    await refused(open({ requestedAt: "yesterday" }), "invalid", /requestedAt/);
+    expect(readFileSync(reviewStatePath(root, ID), "utf8")).toBe(before);
+    const next = await open({ requestedAt: "2026-11-25T01:00:00.000Z" });
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2 } });
+    expect((await open({ requestedAt: "2026-11-25T01:00:00.000Z" })).action).toBe("reused");
+  });
+
+  test("a review request after publication starts the next round on the published revision; the published one keeps its sessions", async () => {
     await open();
     await updateReviewRound(root, ID, { state: "ready", verdict: "request-changes" }, opts);
     await recordPublication(root, ID, { verdict: "request-changes" }, opts);
-    const again = await open({ sessionId: "s2" });
+    const again = await open({ sessionId: "s2", requestedAt: "2026-11-25T01:00:00.000Z" });
     expect(again.action).toBe("advanced");
     expect(again.round).toMatchObject({ number: 2, baseSha: sha("a"), headSha: sha("b"), sessionId: "s2" });
     expect(again.review.rounds[0]!.sessions.map((session) => session.id)).toEqual(["s1"]);
@@ -410,14 +425,26 @@ describe("lock and atomic write (AC3)", () => {
   });
 });
 
-test("an expired range can start a new round while a repeated open from the old launch stays idempotent", async () => {
+test("an expired range restarts the same round and pass while a repeated open from the old launch stays idempotent", async () => {
   const deadline = "2026-11-25T00:00:01.000Z";
   await open({ deadline });
   expect((await open({ deadline })).action).toBe("reused");
   const next = await open({ deadline: "2026-11-25T00:05:00.000Z" });
-  expect(next.action).toBe("advanced");
-  expect(next.round.number).toBe(2);
-  expect(next.review.rounds[0]!.deadline).toBe(deadline);
+  expect(next.action).toBe("reused");
+  expect(next.round).toMatchObject({ number: 1, state: "planning", deadline: "2026-11-25T00:05:00.000Z" });
+  expect(next.review.rounds).toHaveLength(1);
+  expect(next.round.passes?.map((pass) => [pass.number, pass.attempts])).toEqual([[1, 2]]);
+});
+
+test("a round over its maxMinutes budget restarts on a renewed one, with a new session and no new number", async () => {
+  const settingsKey = JSON.stringify({ mode: "manual", adaptive: true, modelPools: { strong: [], middle: [], light: [] }, maxMinutes: 1 });
+  const { round: first } = await open({ settingsKey });
+  tick = 120;
+  const next = await open({ settingsKey, sessionId: "s2" });
+  expect(next).toMatchObject({ action: "reused", round: { number: 1, sessionId: "s2" } });
+  expect(next.round.openedAt > first.openedAt).toBe(true);
+  expect(next.round.deadline).toBeUndefined();
+  expect(journal().at(-1)).toMatch(/round 1 relaunched after its time budget/);
 });
 
 test("Stop writes only the explicitly targeted active round of the session holding the lease", async () => {
@@ -458,7 +485,7 @@ describe("open --fresh", () => {
     expect(moved.action).toBe("passed");
     expect(moved.review.rounds[0]!.state).toBe("planning");
     await recordPublication(root, ID, { verdict: "comment" }, opts);
-    const published = await open({ fresh: true, headSha: sha("c") });
+    const published = await open({ fresh: true, headSha: sha("d") });
     expect(published.action).toBe("advanced");
     expect(published.review.rounds.map((r) => r.state)).toEqual(["planning", "planning"]);
   });

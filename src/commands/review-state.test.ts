@@ -74,6 +74,17 @@ describe("verbs and --json shape (AC4)", () => {
     expect(advanced).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
   });
 
+  test("open on the published head needs --requested-at after the publication", async () => {
+    await stateJson(...openArgs());
+    await stateJson("publish", "--review", ID, "--verdict", "comment");
+    const refusal = await state(...openArgs());
+    expect(refusal.code).toBe(1);
+    expect(refusal.stderr).toStartWith("error: round 1 is published; a new round opens after the author responds — keryx review advance");
+    expect((await state(...openArgs(sha("b"), "--requested-at", "2020-01-01T00:00:00.000Z"))).code).toBe(1);
+    const next = await stateJson(...openArgs(sha("b"), "--requested-at", "2999-01-01T00:00:00.000Z"));
+    expect(next).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
+  });
+
   test("open takes --session from KERYX_REVIEW_SESSION_ID when not given", async () => {
     process.env.KERYX_REVIEW_SESSION_ID = "env-session";
     const result = await stateJson(...openArgs());
