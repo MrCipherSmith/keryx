@@ -121,6 +121,28 @@ describe("AC1: the whole wave is built, validated, written and spawned by keryx"
     expect(driver.result).toBe("raw/review-logic-w1.txt");
   });
 
+  test("a reviewer-input payload left in drivers/ is not taken for the driver", async () => {
+    const manifest = JSON.parse(await readFile(path.join(pkg, "slices", "manifest.json"), "utf8")) as SliceManifest;
+    const slices = manifest.slices.map((entry) => entry.id);
+    await mkdir(path.join(pkg, "drivers"), { recursive: true });
+    const payloadPath = path.join(pkg, "drivers", "review-logic-w1-input.json");
+    const payload = JSON.stringify({ reviewer: "review-logic", review_context: {}, scope_mode: "diff", slices });
+    await writeFile(payloadPath, payload);
+    await writeFile(path.join(pkg, "drivers", "review-logic-w1.json"), JSON.stringify({ reviewer: "review-logic", wave: 1, slices, result: "raw/review-logic-w1.txt" }));
+    const { dispatches } = await reviewNext({ packageDir: pkg, reviewers: ["review-logic"] });
+    expect(dispatches.map((dispatch) => dispatch.driver)).toEqual(["drivers/review-logic-w1.json"]);
+
+    await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
+      spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }),
+      runWave,
+      resolveModel,
+      wait: noWait,
+    });
+    expect(await readFile(payloadPath, "utf8")).toBe(payload);
+    const driver = JSON.parse(await readFile(path.join(pkg, "drivers", "review-logic-w1.json"), "utf8")) as Record<string, unknown>;
+    expect(driver.model).toEqual(MODEL);
+  });
+
   test("each reply is saved to the driver's result, then `review next` runs and the shape is {results, notRun, next}", async () => {
     const result = await dispatchWave({ packageDir: pkg, reviewers: ["review-logic"] }, {
       spawn: async (request) => ({ text: reply(request.reviewer, request.slices) }),
