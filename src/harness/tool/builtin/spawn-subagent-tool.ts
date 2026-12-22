@@ -31,7 +31,7 @@ import type { InteractiveTool, InteractiveToolContext, SubagentIdentity } from "
 import { builtinReadOnlyTools, confineToRoot } from "./interactive-tools";
 import { MAX_TIMER_DELAY_MS } from "./background-job-registry";
 import { makeKeryxRunner, builtinMetaprojectTools } from "./metaproject-tools";
-import { desktopReviewerDispatchRoute, preparedDesktopReviewer, ReviewerActivity, reviewerDeadline, type ReviewerActivityEvent } from "./reviewer-activity";
+import { desktopReviewerDispatchRoute, pausedCapReason, preparedDesktopReviewer, ReviewerActivity, reviewerDeadline, type OperatorWaitSource, type ReviewerActivityEvent } from "./reviewer-activity";
 import type { AskReviewerContext } from "../../../review/desk-reviewer-question";
 import { reviewerCallerId, withOrchestratorLog } from "../../../review/orchestrator-log";
 import { slateWriteSeedTool } from "./slate-tool";
@@ -626,12 +626,14 @@ export async function invokeWithBackstop(
   input: Record<string, unknown>,
   ctx: InteractiveToolContext | undefined,
   capMs: number = resolveSubagentHardCapMs(input),
-  activity?: ReviewerActivity,
+  activity?: OperatorWaitSource,
+  /** Absolute cap on the time the backstop stays paused on operator waits; `resolveSubagentMaxPausedMs` otherwise. */
+  maxPausedMs?: number,
 ): Promise<StructuredSubagentResult> {
   if (capMs <= 0) return invoke(input, ctx);
   const cap = new AbortController();
   const composed = composeAbortSignals(ctx?.signal, cap.signal);
-  const deadline = reviewerDeadline(capMs, activity);
+  const deadline = reviewerDeadline(capMs, activity, undefined, maxPausedMs === undefined ? {} : { maxPausedMs });
   tracePhase(`spawn backstop armed ${capMs}ms`);
   callDiagnostics.event("backstop.armed", `${capMs}ms`);
   const run = invoke(input, { ...ctx, signal: composed.signal });
@@ -644,6 +646,15 @@ export async function invokeWithBackstop(
     void run.catch(() => {
       // abandoned call; its result is ignored once the backstop has answered
     });
+    if (deadline.cause() === "paused-cap") {
+      callDiagnostics.event("backstop.paused-cap", `${deadline.maxPausedMs}ms`);
+      return {
+        status: "Timeout",
+        output: `spawn_subagent was abandoned by the harness backstop: ${pausedCapReason(deadline.maxPausedMs)}. ` +
+          "Retry the pass on a smaller slice instead of waiting.",
+        isError: true,
+      };
+    }
     return {
       status: "Timeout",
       output:
@@ -743,6 +754,11 @@ export interface SpawnSubagentToolDeps {
   onReviewerActivity?: (event: ReviewerActivityEvent) => void;
   observeProvider?: (port: ProviderPort, reviewer: string, provider: string, model: string, sessionId?: string) => ProviderPort;
   onNativeTurn?: (turn: Promise<RunAgentTurnResult>) => void;
+  /**
+   * Absolute cap on the time a child's deadline stays paused on operator waits, summed over every pause (flow 567,
+   * T7). `KERYX_SUBAGENT_MAX_PAUSED_MS` otherwise, else 60 min; `0` = no cap. A test seam.
+   */
+  maxPausedMs?: number;
   /**
    * The PARENT's working directory. Parent-scoped on purpose: the routing
    * config location (`routing.config.json`), the external-runtime settings
@@ -3051,7 +3067,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         // or any `io.on*` callback.
         let turnResult: RunAgentTurnResult | undefined;
         if (deadlineMs > 0) {
-          const deadline = reviewerDeadline(deadlineMs, activity, approvalWaits);
+          const deadline = reviewerDeadline(deadlineMs, activity, approvalWaits, deps.maxPausedMs === undefined ? {} : { maxPausedMs: deps.maxPausedMs });
           let outcome: "done" | "timeout";
           try {
             outcome = await Promise.race([turn.then(() => "done" as const), deadline.expired]);
@@ -3080,11 +3096,13 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
             // partial, because the request in flight at the deadline had not reported its tokens yet.
             const partialSaved = await saveRecord(partial, { final: false, partial: true });
             const partialSaveNote = recordSaveNote(partialSaved, partial.length > 0 ? "partial result" : "empty result", String(input.save_result_to), { quietWhenSaved: partial.length === 0 });
+            const stoppedBy = deadline.cause() === "paused-cap"
+              ? `was stopped and abandoned: ${pausedCapReason(deadline.maxPausedMs)}`
+              : `timed out after ${deadlineMs}ms and was abandoned (tighten or disable with ${ENV_SUBAGENT_TIMEOUT_MS})`;
             return {
               status: "Timeout",
               output:
-                `subagent ${label} (${workerId}) timed out after ${deadlineMs}ms and was abandoned ` +
-                `(tighten or disable with ${ENV_SUBAGENT_TIMEOUT_MS})` +
+                `subagent ${label} (${workerId}) ${stoppedBy}` +
                 (foldedPartial.length > 0 ? `\n--- partial output ---\n${boundSummary(foldedPartial)}` : "") +
                 partialSaveNote,
               isError: true,

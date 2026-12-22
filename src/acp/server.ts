@@ -273,6 +273,7 @@ import {
   type ShellCommandHost,
   type ShellCommandOutcome,
 } from "./shell-command-runners";
+import { permissionTimeoutNote, resolveAcpPermissionTimeoutMs } from "./permission-timeout";
 import { createMetaprojectAdapter } from "../harness/tool/metaproject-adapter";
 import type { MetaprojectPort } from "../harness/tool/metaproject-port";
 
@@ -283,6 +284,11 @@ export interface AcpServerOptions {
   readonly telegramSessionEnabled?: boolean;
   /** Operator assistant seam (flow 540). Opt-in is `KERYX_ASSISTANT=1`; these are test seams. */
   readonly assistant?: AcpAssistantOptions;
+  /**
+   * Wall-clock cap on one `session/request_permission` of a turn the app watches; past it the request is withdrawn
+   * and the call denied. `KERYX_ACP_PERMISSION_TIMEOUT_MS` otherwise, else 30 minutes (`resolveAcpPermissionTimeoutMs`).
+   */
+  readonly permissionTimeoutMs?: number;
   readonly input: AsyncIterable<Uint8Array | string>;
   readonly write: (chunk: string) => void;
   readonly logError: (line: string) => void;
@@ -2308,6 +2314,17 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     );
   }
 
+  const desktopPermissionTimeoutMs = resolveAcpPermissionTimeoutMs(options.permissionTimeoutMs);
+  /** The permission wait of a watched turn: the Desktop cap, with the operator told why the call was denied. */
+  const desktopPermissionWait = (sessionId: string): NonNullable<AcpActiveTurn["permissionWait"]> => ({
+    ms: desktopPermissionTimeoutMs,
+    timedOut: (subject) => {
+      const note = permissionTimeoutNote(subject, desktopPermissionTimeoutMs);
+      sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+      options.logError(`acp: session ${sessionId}: ${note}`);
+    },
+  });
+
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
   /** `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003). */
   const askPermissionFor = (sessionId: string, turn: AcpActiveTurn, cardRaised?: (tool: string, input: string, requestId: string) => void): AcpPermissionAsker => {
@@ -2449,8 +2466,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         : hubShares.present(sessionId, turn, { ...ask.approval, options: ask.options });
       let own: { requestId?: string } = {};
       try {
-        const wait = turn.permissionWait;
-        if (wait === undefined) return await askClient(ask, hub, own);
+        // A turn the app watches waits for its operator, but not without bound (flow 567, T7): past the cap the ask
+        // is denied as an unwatched turn's is. The timer is unref'd and cleared on every exit (`raceWithPermissionWait`);
+        // an answer that arrives after the withdrawal is absorbed by the request table, never applied.
+        const wait = turn.permissionWait ?? desktopPermissionWait(sessionId);
         // Nobody answered in time: this ask's own request is closed (the app's card too) and the call is denied.
         return await raceWithPermissionWait({
           ms: wait.ms,
@@ -4374,7 +4393,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         : undefined;
     // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
     // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
-    // waits for its operator, who is there.
+    // waits for its operator, who is there, up to the Desktop permission cap (`desktopPermissionWait`).
     const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
     if (unwatchedBy !== undefined) {
       const ms = permissionWaitMsOf(options.assistant);

@@ -32,3 +32,9 @@
 - Noticed, not fixed: stale comment publish.ts:361; prepare() reads receipt.url directly.
 - Tests not run locally (CI rule).
 - 2026-12-22T10:51:39.519Z - task-done: T8: Desktop publish records the publication in review.json
+
+## T7 (2026-12-22) DONE_WITH_CONCERNS
+- Desktop permission asks capped by KERYX_ACP_PERMISSION_TIMEOUT_MS (default 30 min, clamped 1 s..24 h): on expiry the request is withdrawn and the call denied; late answer absorbed.
+- Paused time capped by KERYX_SUBAGENT_MAX_PAUSED_MS (default 60 min absolute, 0 disables) in reviewerDeadline, the spawn backstop and the child deadline.
+- Concern: the model sees the generic denial text, not "timed out" (needs agent.ts denialOutput change; follow-up). Real short timers in tests may flake under load.
+- Tests not run locally (CI rule).
