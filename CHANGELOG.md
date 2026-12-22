@@ -9,6 +9,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 - A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once. From a plain terminal, `--run` needs `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL` and says so once if they are missing; its reviewers' sessions are temporary and their token use is counted in the round's spend.
 
+### Changed
+
+- Auto mode no longer accepts holes in a review for you. It never waives a failing readiness item or leaves out a required reviewer, accepts at most 20 unreviewed files (and 20% of the scope) and 10 unrun mutants, and dismisses only minor findings the premise judge held. Past that keryx shows you the card, with the reason. What Auto mode did accept is counted in the readiness line and listed at the top of the published review, and is no longer recorded as the operator's decision. A review in Auto mode can therefore wait for your answer. Run `keryx skills install` in a project to update its review instructions.
+
 ### Fixed
 
 - A review that is still open no longer ends on a "paused" summary. A reply without tool calls is checked by the review gate first: if the review is not complete, it stays an interim message and keryx's reminder follows. A blocked plan item no longer stops the plan while the review is open.

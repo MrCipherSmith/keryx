@@ -6,6 +6,7 @@ import path from "node:path";
 import { withFileLock, writeFileAtomic } from "../lib/fs";
 import { readJsonFileOr } from "../lib/json";
 import { firstLineSaysMoved, isPrBound, type PrSnapshot } from "./complete-head-gate";
+import { autoDecisionsNote } from "./auto-decisions";
 import { beginPublicationReceipt, confirmPublicationReceipt, dropPublicationReceipt, headMovedLine, publicationMarker, readPublicationReceipt, receiptPublished } from "./publication-guard";
 import { readRunProfile } from "./run-profile";
 import { publicProjectReport } from "./report-overlay";
@@ -300,7 +301,7 @@ export async function publishReview(packageDir: string, options: PublishOptions)
   const movedLine = moved === undefined || firstLineSaysMoved(report, reviewedHead)
     ? "" : `${headMovedLine({ reviewedHead: reviewedHead!, currentHead: moved })}\n\n`;
   const [verdict, { decisions }] = await Promise.all([computeVerdict(packageDir), premiseRecords(packageDir)]);
-  const head = `${movedLine}${partial ? `${partialPublishHeader(readiness).join("\n")}\n` : ""}${runModeHeader(packageDir)}${report}\n${heldSection(verdict.held, decisions)}`;
+  const head = `${movedLine}${partial ? `${partialPublishHeader(readiness).join("\n")}\n` : ""}${readiness.autoDecisions === undefined ? "" : `${autoDecisionsNote(readiness.autoDecisions)}\n\n`}${runModeHeader(packageDir)}${report}\n${heldSection(verdict.held, decisions)}`;
   const foot = runModeFooter(packageDir);
   // A finding collected from someone else's pull-request comment is theirs, already on GitHub: it is not listed as ours.
   const minors = minorSection(verdict.minors.filter((finding) => finding.external !== true), report, PUBLISHED_BODY_LIMIT - head.length - foot.length - ROUND_BLOCK_LIMIT);
