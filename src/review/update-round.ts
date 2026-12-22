@@ -106,14 +106,17 @@ const inProgress = (item: RoundPlacement): boolean => item.state === "queued" ||
 /**
  * The highest round of the same Review after `current`'s and its status, or undefined when `current` is its Review's
  * latest round. A deleted or archived attempt is withdrawn here as in {@link earlierRoundAttempts}: a newer round whose
- * attempts were all withdrawn supersedes nothing (T16 B1).
+ * attempts were all withdrawn supersedes nothing (T16 B1). An imported package (`source: "existing"`) is skipped as there
+ * too: it is never published or updated from, so it must not supersede the round a session reviewed — a stray ingest
+ * package once took round 2 and turned a merged PR's Comment into "closed or its revision moved".
  */
 export function newerRoundOf(runs: readonly RoundPlacement[], current: RoundPlacement): NewerRound | undefined {
   if (current.reviewId === undefined || current.round === undefined) return undefined;
   let newest: number | undefined;
   const rounds = new Map<number, RoundPlacement[]>();
   for (const item of runs) {
-    if (item.id === current.id || withdrawn(item) || item.reviewId !== current.reviewId || item.round === undefined || item.round <= current.round) continue;
+    if (item.id === current.id || item.source === "existing" || withdrawn(item) || item.reviewId !== current.reviewId ||
+      item.round === undefined || item.round <= current.round) continue;
     rounds.set(item.round, [...rounds.get(item.round) ?? [], item]);
     if (newest === undefined || item.round > newest) newest = item.round;
   }
