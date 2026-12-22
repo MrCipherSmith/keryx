@@ -44,6 +44,7 @@
  * not a verification method and does not appear in {@link VERIFICATION_METHODS}.
  */
 
+import { claimTargetsById } from "./finding-key";
 import {
   DEFAULT_VERIFICATION_MODE,
   REASONING_CAPPED_VERDICT,
@@ -211,9 +212,7 @@ export function mergeVerifications<T extends StructuredReviewFinding>(
       continue;
     }
 
-    const matches = findings.filter(
-      (finding) => finding.global_id === claim.finding || finding.id === claim.finding,
-    );
+    const matches = claimTargetsById(findings, claim.finding);
     if (matches.length === 0) {
       rejections.push({
         finding: name,

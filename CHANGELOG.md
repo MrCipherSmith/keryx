@@ -7,6 +7,10 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Fixed
 
+- Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once, and a claim also finds its finding by the reviewer's short id when only one finding carries it; two candidates are refused as ambiguous with their full ids.
+- A reviewer-input payload saved in a review package's `drivers/` folder is no longer counted as a second dispatch of that reviewer.
+- The "optional roles not run" line keryx adds to a review report is English. The Russian line made every review that skipped an optional role fail the English check at publication; a report that still carries it gets the line replaced.
+
 - A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
 - Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 
