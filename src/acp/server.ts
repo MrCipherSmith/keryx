@@ -177,6 +177,7 @@ import { createMcpRuntime, within, type McpRuntime } from "../mcp-servers/runtim
 import { acpMcpBinds, mergeAcpMcp } from "./merged-mcp";
 import { getExecutionPlan, subscribeExecutionPlans, type ExecutionPlan } from "../session/execution-plan";
 import { askUserAnswerFromResult, askUserParams, clientAnswersAskUser, desktopAskAnswered } from "./ask-user";
+import { createNativeQuestionJournal, DESKTOP_DECISION_CHANNEL } from "../session/question-journal";
 import {
   acpModeState,
   DEFAULT_ACP_PROFILE,
@@ -457,6 +458,8 @@ const SHUTDOWN_TURN_GRACE_MS = 2_000;
 const VETTED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the question was settled; it was not used" } as const;
 /** `raceProjectedApproval`'s Desktop answer that its claim could not use (slice 5): the record follows what the tool got. */
 const RACED_ANSWER_UNUSED = { by: "keryx", where: "session", reason: "the Desktop answer came after the decision was settled; it was not used" } as const;
+/** Shown in the chat when the decision journal failed; the journal's own message can name local paths, so it is not passed on. */
+const DESKTOP_JOURNAL_NOTE = "The decision journal could not record this question; it was asked without a journal record.";
 
 /**
  * Shell profile: the most sessions one connection holds before an idle one is
@@ -1226,9 +1229,12 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
 
   // Only this exact, non-sensitive presentation question is eligible; free-form,
   // model-supplied action/policy flags and every other question remain Desktop-only.
+  // The decision journal's arm may reorder the two options, so they are matched by label; the Telegram poll always
+  // shows them in this order, and its index names the label here, never the option at that position.
+  const VETTED_FORMAT_LABELS = ["Concise", "Detailed"] as const;
   function vettedFormatQuestion(request: Parameters<AskUserFn>[0]): boolean {
     return request.question === "Which response format do you prefer?" && request.options.length === 2 &&
-      request.options[0]?.label === "Concise" && request.options[1]?.label === "Detailed" &&
+      VETTED_FORMAT_LABELS.every((label) => request.options.some((option) => option.label === label)) &&
       request.options.every((option) => /^[A-Za-z0-9_-]{1,64}$/.test(option.id)) && request.options[0]?.id !== request.options[1]?.id &&
       !request.allowFreeform && !request.irreversible && !request.untrustedContent && request.action === undefined && request.policy === undefined && request.source === undefined;
   }
@@ -1350,7 +1356,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         if (projected || projection.signal.aborted || !telegramBindings.isCurrent(sessionId, generation)) return false;
         projected = telegramBindings.projectChoice(sessionId, generation, projection.signal, (index, actor) => {
           if (!Number.isSafeInteger(actor) || actor <= 0 || (index !== 0 && index !== 1)) return false;
-          const option = request.options[index];
+          const option = request.options.find((candidate) => candidate.label === VETTED_FORMAT_LABELS[index]);
           return option !== undefined && decision.claim("telegram", option.id);
         });
         return projected;
@@ -1461,6 +1467,29 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return askUserAnswerFromResult(outcome.result, request);
   };
 
+  /**
+   * `askClientFor` through the recommendation journal, as the TUI and native sessions journal theirs: the record is opened,
+   * with its arm, before the card is raised; the arm sets the options' order, the mark and `_meta.keryx.preselected`; the
+   * answer is recorded after it. The assistant chat has no project to keep a journal in, so its questions go unrecorded.
+   */
+  const journaledClientFor = (sessionId: string): AskUserFn => {
+    const ask = askClientFor(sessionId);
+    const cwd = registryProjectOf(sessionId);
+    if (cwd === undefined) return ask;
+    const systemNote = (text: string): void => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${text}\n`), _meta: SYSTEM_NOTE_META });
+    return createNativeQuestionJournal({
+      cwd,
+      session: sessionId,
+      channel: DESKTOP_DECISION_CHANNEL,
+      ask,
+      // A question to a cancelled turn is declined unshown, so it opens no record.
+      admissible: () => activeTurns.get(sessionId)?.cancelled !== true,
+      // The reveal after an answer. `/decisions change` is not offered over ACP, so the blind arm's hint to it is left out.
+      notify: (text) => systemNote(text.replace(/\s*To change your answer: \/decisions change <option>\.$/, "")),
+      note: () => systemNote(DESKTOP_JOURNAL_NOTE),
+    }).ask;
+  };
+
   const openIssueAsks = new Map<string, ReturnType<AskUserFn>>();
   const askUserFor = (sessionId: string): AskUserFn => async (request) => {
     // AV-0.5: the assistant chat repeating a project question it was handed (already shown to the operator) opens no second card.
@@ -1470,13 +1499,13 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     const state = registry.get(sessionId);
     const bound = state && issueContextForSession(state.handle.dir, options.dataDir);
-    if (!state || !bound?.launch.flow) return askClientFor(sessionId)(request);
+    if (!state || !bound?.launch.flow) return journaledClientFor(sessionId)(request);
     const saved = rememberIssueQuestion(state.handle.dir, bound, request);
     if (saved.answer !== undefined) return saved.answer;
     const key = sessionId + "/" + saved.id;
     const waiting = openIssueAsks.get(key);
     if (waiting) return waiting;
-    const ask = askClientFor(sessionId)(request);
+    const ask = journaledClientFor(sessionId)(request);
     openIssueAsks.set(key, ask);
     try {
       const answer = await ask;
@@ -1867,7 +1896,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const answers = [];
     try {
       for (const q of questions) {
-        const answer = q.answer ?? await askClientFor(sessionId)(q.request);
+        const answer = q.answer ?? await journaledClientFor(sessionId)(q.request);
         if (answer === ASK_USER_CANCEL || slot.cancelled || stopping || !registry.canPersist(sessionId)) return { stopReason: "cancelled" };
         if (q.answer === undefined) answerIssueQuestion(state.handle.dir, q, answer, true);
         answers.push({ question: q.request.question, answer });

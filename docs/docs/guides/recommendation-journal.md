@@ -44,7 +44,7 @@ assignment can be replayed:
 
 The TUI shows preselection exactly as the arm records it: only arm A opens with the recommended answer selected; in B, C and D nothing is selected and one Enter answers nothing.
 
-Questions in Keryx Desktop do not go through the journal yet: they have no arm and write no record. There a recommended answer opens selected (the same fallback as the TUI when no journal flag is present), except on an irreversible question, where nothing is selected. A card that does receive the `preselected` flag from the CLI follows it.
+Questions in a Keryx Desktop project session go through the journal too, recorded with channel `desktop`. Desktop shows the arm's preselection the same way: only arm A opens with the recommended answer selected, and an irreversible question, always asked in arm A, opens with nothing selected. After a deviation, and after any answer in arm D, the reveal is a note in the chat. Desktop does not ask for a reason after the answer, and `/decisions reason` and `/decisions change` are not available there yet. A question that carries no preselection flag (from the assistant chat, which has no project to keep the journal in, or from an older keryx) opens with the recommended answer selected, the same fallback as the TUI, except on an irreversible question, where nothing is selected.
 
 Change the weights under `arms` in `.metaproject/decisions.config.json`, for example
 `{ "arms": { "A": 0.4, "B": 0.2, "C": 0.2, "D": 0.2 } }`. A weight is any
