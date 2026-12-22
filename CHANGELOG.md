@@ -15,6 +15,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
 - Schedule notifications: a host name or IP address wrapped in `_`, `-` or a letter (`_evil.example/c_`, `x_203.0.113.5`) is now link-defanged too; a gate run that finds no work clears the block key, so a recurring block on a gated schedule is told again; an over-long report field is cut after scrubbing instead of dropping the report and its notification (lengths in code points); a queue write that fails records its cause, and a failed state rollback is recorded. Gates: a timeout during the exit grace keeps the real exit code, Python's `HTTP Error 403` / `403 Client Error` count as unreachable, and the failure text loses terminal escapes and invisible characters.
 
 ## [0.7.0] - 2026-12-22

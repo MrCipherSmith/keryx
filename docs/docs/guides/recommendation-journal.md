@@ -44,7 +44,7 @@ assignment can be replayed:
 
 The TUI shows preselection exactly as the arm records it: only arm A opens with the recommended answer selected; in B, C and D nothing is selected and one Enter answers nothing.
 
-Questions in Keryx Desktop do not go through the journal yet: they have no arm and write no record. There a recommended answer opens selected, except on an irreversible question, where nothing is selected.
+Questions in Keryx Desktop do not go through the journal yet: they have no arm and write no record. There a recommended answer opens selected (the same fallback as the TUI when no journal flag is present), except on an irreversible question, where nothing is selected. A card that does receive the `preselected` flag from the CLI follows it.
 
 Change the weights under `arms` in `.metaproject/decisions.config.json`, for example
 `{ "arms": { "A": 0.4, "B": 0.2, "C": 0.2, "D": 0.2 } }`. A weight is any

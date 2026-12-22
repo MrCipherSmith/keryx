@@ -1,12 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { flowsAction, type FlowAction } from "../platform/commands";
 import { errMessage } from "../lib/format";
 import { useToast } from "../components/Toasts";
 
 type CommandResult = Awaited<ReturnType<typeof flowsAction>>;
 
-/** Flows with an action in flight, by project and package: one action at a time per flow, whoever started it (the detail panel or the board's badge). */
-const inFlight = new Set<string>();
+/** Flows with an action in flight (the action type), by project and package: one action at a time per flow, whoever started it (the detail panel or the board's badge). Every caller of the flow sees it as `busy`, so its controls disable. */
+const inFlight = new Map<string, string>();
+const listeners = new Set<() => void>();
+const setInFlight = (key: string, action: string | null) => {
+  if (action === null) inFlight.delete(key); else inFlight.set(key, action);
+  for (const l of listeners) l();
+};
+const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
 interface RunOptions {
   /** Called with a successful result; return true to show it yourself instead of the success toast. */
@@ -20,7 +26,8 @@ interface RunOptions {
  */
 export function useFlowAction(cwd: string, dir: string, id: string, onChanged: () => void) {
   const toast = useToast();
-  const [busy, setBusy] = useState<string | null>(null);
+  const key = JSON.stringify([cwd, dir]);
+  const busy = useSyncExternalStore(subscribe, () => inFlight.get(key) ?? null);
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -28,10 +35,8 @@ export function useFlowAction(cwd: string, dir: string, id: string, onChanged: (
   }, []);
 
   const run = useCallback(async (action: FlowAction, label: string, options: RunOptions = {}): Promise<boolean> => {
-    const key = JSON.stringify([cwd, dir]);
     if (inFlight.has(key)) return false;
-    inFlight.add(key);
-    setBusy(action.type);
+    setInFlight(key, action.type);
     try {
       const r = await flowsAction(cwd, dir, action);
       onChanged();
@@ -53,10 +58,9 @@ export function useFlowAction(cwd: string, dir: string, id: string, onChanged: (
       toast({ level: "error", title: `${label} failed · Flow #${id}`, detail: errMessage(e) });
       return false;
     } finally {
-      inFlight.delete(key);
-      if (alive.current) setBusy(null);
+      setInFlight(key, null);
     }
-  }, [cwd, dir, id, toast, onChanged]);
+  }, [key, cwd, dir, id, toast, onChanged]);
 
   return { run, busy };
 }
