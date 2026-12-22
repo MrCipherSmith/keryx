@@ -286,6 +286,8 @@ pub struct DeliveryRequest {
     /// for that session only. The view sends no prompt and watches no reply.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub set_model: bool,
+    /// The session a switch or a stop is for. On a plain text: the only session that may take it; the view refuses the
+    /// text when it shows another.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target_session: Option<String>,
     /// An ask, not a text (`project_session_ask`): the shown session answers `question` on its Side path. Nothing is
@@ -342,6 +344,16 @@ pub(crate) fn check_switch(project: &str, target_session: Option<&str>, model: O
         return Err(SendOutcome::refused(format!("path-missing: {project} is not a folder on this machine")));
     }
     Ok((session.to_string(), model.to_string()))
+}
+
+/// The one session a plain text is for, when it names one, or why the send is refused: a malformed id, or one beside a new
+/// session, is never dropped, since the text would then reach whichever session is shown.
+pub(crate) fn check_target(target_session: Option<&str>, new_session: bool) -> Result<Option<String>, SendOutcome> {
+    match target_session.map(str::trim) {
+        None => Ok(None),
+        Some(session) if !new_session && plain(session, SESSION_ID_MAX) => Ok(Some(session.to_string())),
+        Some(_) => Err(SendOutcome::refused("invalid: the session the text is for is not an open session's id; nothing was sent")),
+    }
 }
 
 /// The most characters a question for a session's Side path may have; keryx's own bound.
@@ -826,6 +838,14 @@ impl ChatInner {
         if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
             delivery.request.mode = session_mode(mode);
             delivery.request.model = delivery_model(model, delivery.request.new_session);
+        }
+    }
+
+    /// Delivery `id` to `target` is a text for `session` only, when it names one.
+    fn set_delivery_target(&mut self, target: &str, id: u64, session: Option<String>) {
+        let Some(waiting) = self.deliveries.get_mut(target) else { return };
+        if let Some(delivery) = waiting.iter_mut().find(|d| d.request.id == id && !d.taken()) {
+            delivery.request.target_session = session;
         }
     }
 
@@ -1434,8 +1454,8 @@ pub async fn assistant_send_to_project(
     let answer = if ask || stop {
         control_claimed(&app, &key, project, text, ask, question, stop, target_session).await
     } else {
-        let switch = set_model.unwrap_or(false).then_some(target_session);
-        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch).await
+        let (switch, only) = if set_model.unwrap_or(false) { (Some(target_session), None) } else { (None, target_session) };
+        send_claimed(&app, webview, &key, project, text, new_session.unwrap_or(false), mode, model, switch, only).await
     };
     answer_keryx(&app, &key, generation, &answer).await;
     Ok(true)
@@ -1483,7 +1503,12 @@ async fn send_claimed(
     mode: Option<String>,
     model: Option<String>,
     switch: Option<Option<String>>,
+    only: Option<String>,
 ) -> SendAnswer {
+    let only = match check_target(only.as_deref(), new_session) {
+        Ok(only) => only,
+        Err(refused) => return SendAnswer::Outcome(refused),
+    };
     // A model switch carries no text: its session and model are checked instead.
     let switching = match &switch {
         Some(session) => match check_switch(&project, session.as_deref(), model.as_deref()) {
@@ -1508,7 +1533,10 @@ async fn send_claimed(
         if let Ok((id, _)) = &queued {
             match switching {
                 Some((session, model)) => inner.set_delivery_switch(&target, *id, session, model),
-                None => inner.set_delivery_mode(&target, *id, mode, model),
+                None => {
+                    inner.set_delivery_mode(&target, *id, mode, model);
+                    inner.set_delivery_target(&target, *id, only);
+                }
             }
         }
         queued
@@ -1893,6 +1921,22 @@ mod tests {
         let plain = serde_json::to_value(inner.take_delivery("project-4", PAGE).unwrap()).unwrap();
         assert_eq!(plain["id"], plain_id);
         assert!(plain.get("setModel").is_none() && plain.get("targetSession").is_none());
+    }
+
+    #[test]
+    fn a_text_for_one_session_names_it_to_the_view_and_a_malformed_id_is_refused_never_dropped() {
+        assert_eq!(check_target(None, true), Ok(None));
+        assert_eq!(check_target(Some(" s-1 "), false), Ok(Some("s-1".to_string())));
+        assert!(check_target(Some("s\n1"), false).is_err());
+        assert!(check_target(Some(""), false).is_err());
+        assert!(check_target(Some("s-1"), true).is_err());
+        let mut inner = ChatInner::default();
+        let (id, _w) = inner.queue_delivery("project-3", "Continue.".into(), false).unwrap();
+        inner.set_delivery_target("project-3", id, Some("s-1".into()));
+        assert_eq!(
+            serde_json::to_value(inner.take_delivery("project-3", PAGE).unwrap()).unwrap(),
+            json!({ "id": id, "text": "Continue.", "newSession": false, "targetSession": "s-1" })
+        );
     }
 
     #[test]

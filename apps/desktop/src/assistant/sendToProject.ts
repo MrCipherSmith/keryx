@@ -44,9 +44,10 @@ export const SEND_TO_PROJECT_METHOD = "_keryx/assistant/send_to_project";
  * The `initialize` `clientCapabilities._meta.keryx` flags: keryx may send `send_to_project` to this client, and this
  * client returns the project session's reply to it (`_keryx/assistant/project_reply`, sent by the host once the turn
  * the text started ends: see `watchedTurnOutcome`). `assistantSetSessionModel`: keryx may pass `setModel` on a send to
- * a project, which Desktop applies, and gates `project_session_set_model` on this flag.
+ * a project, which Desktop applies, and gates `project_session_set_model` on this flag. `assistantSendTargetSession`: a
+ * text may name the one session it is for (`projectSessionId`), and is refused when the project shows another.
  */
-export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true, assistantSessionControl: true } as const;
+export const ASSISTANT_CLIENT_META = { assistantSendToProject: true, assistantProjectReplies: true, assistantSetSessionModel: true, assistantSessionControl: true, assistantSendTargetSession: true } as const;
 
 /**
  * The `_meta.keryx` key under which this client states the host's answer bound for a send, in milliseconds (review r1
@@ -72,6 +73,7 @@ export interface SendToProjectParams {
   model?: string;
   /** A model switch, not a text (`project_session_set_model`): held session `projectSessionId` goes onto `model`. */
   setModel?: true;
+  /** The held session a switch or stop is for; on a plain text, the only session that may take it (else it is refused). */
   projectSessionId?: string;
   /** A question for the shown session's Side path (`project_session_ask`): no text. */
   ask?: true;
@@ -113,6 +115,8 @@ function modelValue(value: unknown): string | undefined {
   return trimmed && trimmed.length <= MODEL_VALUE_MAX && !CONTROL.test(trimmed) ? trimmed : undefined;
 }
 
+const isSessionId = (value: unknown): value is string => typeof value === "string" && value.trim() !== "" && value.length <= 200 && !CONTROL.test(value);
+
 /** The request's params, or what is wrong with them. */
 export function parseSendToProject(params: unknown): SendToProjectParams | { invalid: string } {
   if (typeof params !== "object" || params === null || Array.isArray(params)) return { invalid: "the params are not an object" };
@@ -126,7 +130,7 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   }
   if (p.stop === true) {
     const target = p.projectSessionId;
-    if (target !== undefined && (typeof target !== "string" || !target.trim() || target.length > 200 || CONTROL.test(target))) return { invalid: "`projectSessionId` is not a session id" };
+    if (target !== undefined && !isSessionId(target)) return { invalid: "`projectSessionId` is not a session id" };
     if (p.text !== undefined && typeof p.text !== "string") return { invalid: "`text` is not a string" };
     const text = typeof p.text === "string" && p.text.trim() ? p.text : "";
     return { sessionId, project: p.project, text, newSession: false, stop: true, ...(typeof target === "string" ? { projectSessionId: target.trim() } : {}) };
@@ -152,6 +156,9 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
   const mode = SESSION_MODES.find((known) => known === p.mode);
   // A model is for a new session only; a value that is not a plain short string is dropped likewise.
   const newSession = p.newSession === true;
+  // A text for one session is never sent on without it: a malformed id is refused, not dropped.
+  const target = p.projectSessionId;
+  if (target !== undefined && (newSession || !isSessionId(target))) return { invalid: "`projectSessionId` is not an open session's id" };
   const model = newSession ? modelValue(p.model) : undefined;
   return {
     sessionId: typeof p.sessionId === "string" ? p.sessionId : "",
@@ -160,6 +167,7 @@ export function parseSendToProject(params: unknown): SendToProjectParams | { inv
     newSession,
     ...(mode ? { mode } : {}),
     ...(model ? { model } : {}),
+    ...(target !== undefined ? { projectSessionId: target.trim() } : {}),
   };
 }
 
@@ -180,6 +188,8 @@ export async function answerSendToProject(params: unknown, id: RequestId, forwar
       await forward(parsed.project, parsed.text, false, id, undefined, undefined, undefined, control);
     } else if (parsed.setModel && parsed.projectSessionId !== undefined) {
       await forward(parsed.project, "", false, id, undefined, parsed.model, { projectSessionId: parsed.projectSessionId });
+    } else if (parsed.projectSessionId !== undefined) {
+      await forward(parsed.project, parsed.text, false, id, parsed.mode, undefined, undefined, { projectSessionId: parsed.projectSessionId });
     } else if (parsed.model !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode, parsed.model);
     else if (parsed.mode !== undefined) await forward(parsed.project, parsed.text, parsed.newSession, id, parsed.mode);
     else await forward(parsed.project, parsed.text, parsed.newSession, id);
@@ -301,7 +311,9 @@ export function refusalFor(readiness: DeliveryReadiness, delivery: AssistantDeli
  * that queue is paused: then it waits until the operator resumes it). A prompt is sent only when the slot is free, so
  * "sent" is never said of a turn keryx then refuses. Just before the text goes anywhere the host is asked whether it is
  * still wanted, so a text whose assistant chat ended meanwhile is not submitted. The answer is final: a queued text
- * dropped later (the view or session closed first) is not reported again.
+ * dropped later (the view or session closed first) is not reported again. A delivery that names its session
+ * (`targetSession`) goes to that one only: when the view shows another, nothing is sent and the report names the open one
+ * (keryx reads the id out of the `other-session:` reason).
  */
 export async function deliverToSession(delivery: AssistantDelivery, surface: DeliverySurface): Promise<AssistantDeliveryReport> {
   const ended = { error: "cancelled: the assistant chat that sent the text ended before it was submitted; nothing was sent" };
@@ -311,6 +323,9 @@ export async function deliverToSession(delivery: AssistantDelivery, surface: Del
   if (delivery.newSession) return deliverToNewSession(delivery, surface, ended);
   const sessionId = surface.shownSessionId();
   if (!sessionId) return { error: "not-ready: the project has no open session; nothing was sent" };
+  if (delivery.targetSession !== undefined && delivery.targetSession !== sessionId) {
+    return { error: `other-session: ${sessionId} is the session open in this project; nothing was sent` };
+  }
   if (!(await surface.stillWanted(delivery.id))) return ended;
   if (surface.canStartTurn(sessionId) && surface.sendPrompt(delivery.text, sessionId)) return { sessionId };
   if (surface.queuePrompt(delivery.text, sessionId)) {

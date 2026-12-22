@@ -20,6 +20,14 @@ test("with nothing saved the address book and the service are on, capabilities a
   expect([assistantSwitchOn("addressBook", {}, dir), assistantSwitchOn("service", {}, dir), assistantSwitchOn("capabilities", {}, dir)]).toEqual([true, true, false]);
 });
 
+test("the done card is off until it is turned on, by setting or environment", () => {
+  expect(assistantSwitchOn("doneCard", {}, fresh())).toBe(false);
+  expect(assistantSwitchOn("doneCard", { KERYX_ASSISTANT_DONE_CARD: "1" }, fresh())).toBe(true);
+  const dir = fresh();
+  expect(setAssistantConfigValue("switches.doneCard", "on", dir, "false").ok).toBe(true);
+  expect(assistantSwitchOn("doneCard", {}, dir)).toBe(true);
+});
+
 test("a saved switch applies at the next start, not in the process that already read it", () => {
   const dir = fresh();
   expect(setAssistantConfigValue("switches.service", "off", dir).ok).toBe(true);
