@@ -34,6 +34,7 @@ import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
 import { createDoneCardPublisher } from "./done-card";
+import { createErrandBook } from "./errand-book";
 import { createErrandPublisher } from "./errand-publisher";
 import { type ErrandDeps, errandsEnabled } from "./errands";
 import { createLimitGuard, type LimitGate, type LimitGuard } from "./limit-guard";
@@ -311,9 +312,11 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     const errands: ErrandDeps = { dir: options.dir, ...options.errands };
+    /** The errands as their own limits need them (ADR-0006 S5). */
+    const errandBook = errandsEnabled(errands.env ?? process.env) ? createErrandBook(errands, options.onTelegramEvent) : undefined;
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
     // press reads the record fresh from it. It writes only the records of the done cards, of the errands' idle cards and of
-    // the daily limit's card, which it opens itself (done-card.ts, errand-publisher.ts, limit-guard.ts); every other record
+    // the limits' cards, which it opens itself (done-card.ts, errand-publisher.ts, limit-guard.ts); every other record
     // is its session's (ADR-0001, slice 3).
     const requests = RequestRegistry.load(fileRequestStore(options.dir), {
       onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
@@ -323,6 +326,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     });
     stopFollowing = requests.follow();
     limits = createLimitGuard({
+      ...(errandBook === undefined ? {} : { errands: errandBook }),
       ...(options.dir === undefined ? {} : { dir: options.dir }),
       ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
       ...options.limits,
@@ -394,6 +398,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     /** The errands' reports and idle cards (errand-publisher.ts); undefined with errands off: nothing is read. */
     const errandPublisher = errandsEnabled(errands.env ?? process.env) ? createErrandPublisher() : undefined;
     const digestClock = createDigestClock({
+      ...(errandBook === undefined ? {} : { errands: errandBook }),
       isAlive,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.dir === undefined ? {} : { dir: options.dir }),

@@ -8,6 +8,7 @@ import { BotApiError } from "../remote/types";
 import { setAssistantConfigValue } from "./config-write";
 import { createDigestClock, digestDue, digestStatePath, digestWindow, readDigestState, type DigestTick } from "./digest-clock";
 import type { DigestWindow } from "./digest-sources";
+import { chatSpent } from "./limits.test-helpers";
 import { ensureAssistantDir } from "./paths";
 import { spendDirPath } from "./spend-ledger";
 import { makeDir, TELEGRAM } from "./telegram.test-helpers";
@@ -57,6 +58,25 @@ function start(timeZone = "UTC"): { at(iso: string): Promise<DigestTick> } {
 }
 
 const sent = (): string[] => api.sent.map((message) => message.text);
+
+test("the errands it is given are in the digest it reads: those at their own limit", async () => {
+  const before = process.env["KERYX_ASSISTANT_LIMITS"];
+  process.env["KERYX_ASSISTANT_LIMITS"] = "1";
+  try {
+    const errands = { open: () => [{ id: "e-1", name: "Notes", state: "paused", limitUsd: 2 }], spend: () => ({ usd: 2.1, unpricedCalls: 0, unpricedText: "" }) };
+    const clock = createDigestClock({ dir, timeZone: "UTC", now: () => now, errands });
+    now = new Date("2026-12-21T20:00:00Z");
+    await clock.tick({ bot: api, telegram: TELEGRAM });
+    // Something to report, or no digest goes out.
+    chatSpent(dir, 0.5, new Date("2026-12-22T08:00:00Z"));
+    now = new Date("2026-12-22T09:00:00Z");
+    expect(await clock.tick({ bot: api, telegram: TELEGRAM })).toBe("sent");
+    expect(sent()[0]).toContain("errand limits: Notes $2.10 of $2.00, at its limit");
+  } finally {
+    if (before === undefined) delete process.env["KERYX_ASSISTANT_LIMITS"];
+    else process.env["KERYX_ASSISTANT_LIMITS"] = before;
+  }
+});
 
 describe("once a day at the set time", () => {
   test("nothing before 09:00, one digest at 09:00 into the assistant's topic, no second one that day, one the next", async () => {

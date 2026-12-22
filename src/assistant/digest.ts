@@ -70,6 +70,8 @@ export interface DigestProblem {
 export interface DigestSpend {
   /** The total in the words of `keryx assistant spend` (`spendWords`): unpriced calls and an incomplete ledger are said in it. */
   readonly words: string;
+  /** The same total by project. Absent, or one entry: it would only repeat the total. */
+  readonly byProject?: readonly { readonly name: string; readonly words: string }[];
   /** No call: no reason to send a digest. What is missing is in `problems`, which are news once. */
   readonly quiet: boolean;
 }
@@ -98,6 +100,8 @@ export interface DigestInput {
   readonly spend?: DigestSpend | "unreadable";
   /** Today's spend against the daily limit (`limitWords`). Absent: no limit is checked. */
   readonly limit?: string;
+  /** The open errands at their own limit, or whose spend it cannot see in full (`errandLimitRows`). */
+  readonly errandLimits?: readonly { readonly name: string; readonly words: string }[];
 }
 
 export interface Digest {
@@ -223,6 +227,13 @@ function spendLine(spend: DigestInput["spend"]): string {
   return `spend: ${spend.words}`;
 }
 
+/** `title: a $1.00; b $0.50; and 2 more`, on one line; none without entries. */
+function listLine(title: string, entries: readonly { readonly name: string; readonly words: string }[], limit: number, clean: (text: string) => string): string[] {
+  if (entries.length === 0) return [];
+  const left = entries.length - limit;
+  return [`${title}: ${entries.slice(0, limit).map(({ name, words }) => `${clean(name)} ${words}`).join("; ")}${left > 0 ? `; and ${left} more` : ""}`];
+}
+
 /** The runs of one schedule in one section: the newest, and how many there were. */
 interface RunGroup {
   readonly run: DigestRun;
@@ -330,6 +341,7 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
   const news = input.problems.some((problem) => problem.known !== true);
   const quiet = waitingCount + failureCount + work.length + (hiddenSessions?.count ?? 0) === 0 && !news && !undelivered && !spent;
 
+  const byProject = typeof input.spend === "object" ? (input.spend.byProject ?? []) : [];
   const since = localStamp(input.since, input.timeZone);
   const render = (limit: number): string =>
     [
@@ -338,7 +350,9 @@ export function buildDigest(input: DigestInput, redact: (text: string) => string
       ...sections.flatMap((section) => renderSection(section, limit)),
       "",
       spendLine(input.spend),
+      ...listLine("by project", byProject.length > 1 ? byProject : [], limit, name),
       ...(input.limit === undefined ? [] : [`daily limit: ${input.limit}`]),
+      ...listLine("errand limits", input.errandLimits ?? [], limit, name),
     ].join("\n");
   // Whole lines are left out, and counted, until it fits: a cut in the middle could end a line on half a fact.
   let limit = ITEMS_MAX;

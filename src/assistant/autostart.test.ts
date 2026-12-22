@@ -62,6 +62,20 @@ function fakeSystem(platform: "darwin" | "linux", over: { refuse?: string; linge
 
 const ENV = { PATH: "/opt/bin:/usr/bin", KERYX_ASSISTANT_SERVICE: "1", KERYX_ASSISTANT_PREFERENCES: "1", KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_LIMITS: "1", KERYX_SPEND_LEDGER: "1", XAI_API_KEY: "xai-secret-value", KERYX_ASSISTANT_ANSWER_FROM: "desktop", HOME: "/home/me" };
 
+test("every assistant switch is kept in the unit: a new one is a switch here, or is named as something else", async () => {
+  /** Not switches: values and marks a shell sets for one run, and a protocol word. */
+  const others = new Set(["ANSWER_FROM", "PERMISSION_WAIT_SEC", "TURN_OUTPUT_KB", "SERVICE_PARENT", "PROJECT_TURN_UPDATE"].map((name) => `KERYX_ASSISTANT_${name}`));
+  const src = path.join(import.meta.dir, "..");
+  const named = new Set<string>(["KERYX_SPEND_LEDGER"]);
+  for (const file of new Bun.Glob("**/*.ts").scanSync(src)) {
+    if (/\.test(?:-helpers)?\.ts$/.test(file)) continue;
+    for (const [name] of readFileSync(path.join(src, file), "utf8").matchAll(/\bKERYX_ASSISTANT(?:_[A-Z]+)*\b/g)) if (!others.has(name)) named.add(name);
+  }
+  expect(named.size).toBeGreaterThan(8);
+  const on = await turnAutostartOn({ host: fakeSystem("linux").host, env: { PATH: "/usr/bin", ...Object.fromEntries([...named].map((name) => [name, "1"])) } });
+  expect(on.switches.sort()).toEqual([...named].map((name) => `${name}=1`).sort());
+});
+
 describe.each([
   ["darwin" as const, `agents/${LAUNCHD_LABEL}.plist`],
   ["linux" as const, `units/${SYSTEMD_UNIT}`],

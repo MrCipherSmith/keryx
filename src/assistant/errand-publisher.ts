@@ -84,6 +84,13 @@ function continueErrandText(errand: Errand): string {
   );
 }
 
+/** The owner's Finish or Cancel on a card: the errand ends with its last note, as nobody wrote a summary. */
+export function endByOwner(errand: Errand, choice: "finish" | "cancel", where: string, deps: ErrandDeps): ReturnType<typeof finishErrand> {
+  const note = errand.notes.at(-1);
+  const summary = `${choice === "finish" ? "Finished" : "Cancelled"} by you ${where}.${note === undefined ? "" : ` Last note: ${note.text}`}`;
+  return finishErrand(errand.id, { outcome: choice === "finish" ? "done" : "cancelled", summary, by: "owner", outside: note?.outside === true }, deps);
+}
+
 export interface ErrandAnswerInput {
   readonly errands: ErrandDeps;
   readonly registry: RequestRegistry;
@@ -120,9 +127,7 @@ export async function answerErrandCard(input: ErrandAnswerInput): Promise<{ read
     }
     return { ok: true, message: "Continuing." };
   }
-  const note = read.value.notes.at(-1);
-  const summary = `${choice === "finish" ? "Finished" : "Cancelled"} by you in Telegram.${note === undefined ? "" : ` Last note: ${note.text}`}`;
-  const ended = await finishErrand(id, { outcome: choice === "finish" ? "done" : "cancelled", summary, by: "owner", outside: note?.outside === true }, input.errands);
+  const ended = await endByOwner(read.value, choice, "in Telegram", input.errands);
   if (!ended.ok) return { ok: false, message: `Not changed: ${ended.error}.` };
   // Not written, or overtaken: the next look closes the card of an ended errand.
   settle();

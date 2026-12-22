@@ -4,8 +4,9 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
+import { listMirror } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { continueText, createDoneCardPublisher, queueDoneCard } from "../assistant/done-card";
+import { continueText, createDoneCardPublisher, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { newLimitCard, openLimitRecord } from "../assistant/limit-card";
 import { limitVerdict } from "../assistant/limits";
 import { chatSpent, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
@@ -52,7 +53,7 @@ afterEach(async () => {
   rmSync(box.base, { recursive: true, force: true });
 });
 
-function connect(provider: ProviderPort, profile: "assistant" | "shell" = "assistant"): ShellHarness {
+function connect(provider: ProviderPort, profile: "assistant" | "shell" = "assistant", env: Record<string, string> = {}): ShellHarness {
   open = shellHarness({
     clientCapabilities: { _meta: { keryx: { askUser: true, [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } } },
     serverOptions: {
@@ -62,7 +63,7 @@ function connect(provider: ProviderPort, profile: "assistant" | "shell" = "assis
       shellConfigDir: box.dir,
       dataDir: box.dataDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { dir: box.dir, env: { ...LIMITS_ON, KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 },
+      assistant: { dir: box.dir, env: { ...LIMITS_ON, KERYX_ASSISTANT_DONE_CARD: "1", ...env }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 },
     },
   });
   return open;
@@ -148,6 +149,29 @@ test("a chat that is loaded again is shown the open card", async () => {
 }, 20_000);
 
 describe("the done card", () => {
+  for (const doneCard of [true, false]) {
+    test(`Telegram is told once of a follow-up turn the limit stopped (done card ${doneCard ? "on" : "off"})`, async () => {
+      limitOf(box.dir, 1);
+      expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, box.dir).ok).toBe(true);
+      const model = recordingProvider([toolRound("t1", "project_session_send", { project: "alpha", text: "run the tests" }), textRound("Sent."), textRound("never said")]);
+      const h = connect(model.provider, "assistant", { KERYX_ASSISTANT_DONE_CARD: doneCard ? "1" : "0" });
+      const sessionId = await chatOf(h);
+      const prompt = h.prompt(sessionId, "have alpha run the tests");
+      const send = await h.waitFor((f) => f.method === SEND);
+      h.respond(send.id, { result: { opened: true, sessionId: "alpha-s1" } });
+      await h.waitFor((f) => f.id === prompt && f.method === undefined);
+      chatSpent(box.dataDir, 1.5);
+      h.notify(REPLY, { requestId: send.id, status: "answered", projectSessionId: "alpha-s1", text: "All pass." });
+      await until(() => updates(h.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((update) => update["phase"] === "finished"), "the follow-up turn");
+      const stops = listMirror(box.dir).filter((entry) => entry.text.includes(STOPPED));
+      expect(stops).toMatchObject([{ kind: doneCard ? "note" : "assistant", session: "alpha-s1" }]);
+      expect(stops[0]?.text).toContain("the daily limit of $1.00 is reached");
+      expect(stops[0]?.text.includes("is kept in the assistant chat")).toBe(doneCard);
+      expect(listDoneCards(box.dir)).toHaveLength(doneCard ? 1 : 0);
+      expect(model.requests).toHaveLength(2);
+    }, 20_000);
+  }
+
   test("whose Continue the limit refused says it was not continued", async () => {
     limitOf(box.dir, 1);
     expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, box.dir).ok).toBe(true);

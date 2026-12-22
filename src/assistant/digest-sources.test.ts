@@ -19,7 +19,7 @@ import { createErrandPublisher, ERRAND_IDLE_MS } from "./errand-publisher";
 import { startErrand } from "./errands";
 import { createLimitGuard } from "./limit-guard";
 import { chatSpent, limitOf, LIMITS_ON } from "./limits.test-helpers";
-import { localDay, recordSpend, spendDirPath } from "./spend-ledger";
+import { localDay, recordDrivenSession, recordSpend, spendDirPath } from "./spend-ledger";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { makeDir, request, TELEGRAM } from "./telegram.test-helpers";
 import { setAssistantConfigValue } from "./config-write";
@@ -412,10 +412,10 @@ describe("spend and secrets", () => {
     for (const at of [SINCE, UNTIL]) spent(at, "assistant-chat");
     spent(UNTIL, "acp");
     const next = new Date(UNTIL.getTime() + 60_000);
-    expect((await collectDigest(options())).spend).toEqual({ words: "$1.00 (1 call)", quiet: false });
+    expect((await collectDigest(options())).spend).toMatchObject({ words: "$1.00 (1 call)", quiet: false });
     // The process that sends the digest does not record now, and nothing was recorded for its window.
     expect((await collectDigest(options({ since: UNTIL, until: next }))).spend).toBeUndefined();
-    expect((await collectDigest(options({ since: UNTIL, until: next, env: { KERYX_SPEND_LEDGER: "1" } }))).spend).toEqual({ words: "$0.00 (no calls)", quiet: true });
+    expect((await collectDigest(options({ since: UNTIL, until: next, env: { KERYX_SPEND_LEDGER: "1" } }))).spend).toMatchObject({ words: "$0.00 (no calls)", quiet: true });
   });
 
   describe("a damaged ledger", () => {
@@ -445,6 +445,26 @@ describe("spend and secrets", () => {
       limitOf(dir, 1);
       expect((await readDigest(options({ env }))).text).toMatch(/\nspend: .*\ndaily limit: \$0\.40 of \$1\.00 spent today, plus 1 call unpriced \(10 in, 10 out tokens\), not counted in dollars$/);
       expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" } }))).text).not.toContain("daily limit");
+    });
+
+    test("the spend is said by project, and the errands at their limit under it", async () => {
+      book();
+      chatSpent(data(), 0.4, new Date(IN));
+      expect((await readDigest(options({ env: LIMITS_ON }))).text).not.toContain("by project");
+      recordDrivenSession({ at: new Date(IN), sessionId: "s-alpha", project: "/work/alpha" }, { env: LIMITS_ON, dataDir: data(), dir });
+      for (const cost of [1.5, undefined]) {
+        recordSpend(
+          { sessionId: "s-alpha", projectRoot: "/work/alpha", surface: "acp", provider: "p", model: "m", usage: { inputTokens: 10, outputTokens: 10, ...(cost === undefined ? {} : { cost: { amount: cost, currency: "USD" } }) } },
+          { env: LIMITS_ON, dataDir: data(), now: () => new Date(IN) },
+        );
+      }
+      const row = (id: string, name: string, usd: number, more: object = {}) => ({ id, name, state: "active", limitUsd: 2, spend: { usd, unpricedCalls: 0, unpricedText: "", ...more } });
+      const rows = [row("a", "Notes", 2.1), row("b", "Docs", 0.5), row("c", "Fixes", 0.5, { unpricedCalls: 1, unpricedText: "1 call unpriced" }), row("d", "Lost", 0, { problem: "x" })];
+      const errands = { open: () => rows, spend: (id: string) => (rows.find((entry) => entry.id === id) as (typeof rows)[number]).spend };
+      expect((await readDigest(options({ env: LIMITS_ON, errands }))).text).toEndWith(
+        "\nby project: alpha $1.50 and 1 unpriced call; assistant chat $0.40\nerrand limits: Notes $2.10 of $2.00, at its limit; Fixes $0.50 of $2.00, plus 1 call unpriced; Lost (limit $2.00) spend unknown",
+      );
+      expect((await readDigest(options({ env: { KERYX_SPEND_LEDGER: "1" }, errands }))).text).not.toContain("errand limits");
     });
 
     test("the limit's own card is not a request that waits on the owner", async () => {

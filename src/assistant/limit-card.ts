@@ -1,4 +1,4 @@
-// The card of the daily spend limit (assistant v2, AV-6.3; ADR-0006 §3): its words, its buttons and its answer.
+// The cards of the daily spend limit and of an errand's own limit (assistant v2, AV-6.3; ADR-0006 §3): words, buttons, answers.
 //
 // The card is one record of the request registry (source `spend-limit`), opened by the assistant process. Telegram shows it
 // (limit-guard.ts posts it, callbacks.ts takes the press) and so does Keryx Desktop (src/acp/assistant-limits.ts). An answer
@@ -7,33 +7,45 @@
 // the same moment, or a restart in between, cannot make it happen twice.
 
 import { randomBytes } from "node:crypto";
-import { LIMIT_COUNTS, type KnownSpend, type LimitCard, type LimitCardKind, type UnknownSpend, usd } from "./limits";
+import { type ErrandCard, LIMIT_COUNTS, type KnownSpend, type LimitCard, type LimitCardKind, type UnknownSpend, usd } from "./limits";
 import { lateAnswerNotice } from "./registry-closure";
 import type { RequestRecord, RequestRegistry } from "./request-registry";
 
-export const LIMIT_CHOICES = ["once", "raise", "stop", "resume"] as const;
+export const LIMIT_CHOICES = ["once", "raise", "stop", "resume", "finish", "cancel"] as const;
 export type LimitChoice = (typeof LIMIT_CHOICES)[number];
 
-/** The record's `reason` for each answer: how the choice travels in the journal, and what every surface closes the card with. */
-const DONE: Readonly<Record<LimitChoice, string>> = { once: "allowed for one turn", raise: "raised for today", stop: "stopped for today", resume: "resumed" };
+interface ChoiceWords {
+  /** The record's `reason`: how the choice travels in the journal, and what every surface closes the card with. */
+  readonly done: string;
+  /** What the owner is told at once. */
+  readonly told: string;
+  readonly described: string;
+}
+type CardWords = Readonly<Partial<Record<LimitChoice, ChoiceWords>>>;
 
-const TOLD: Readonly<Record<LimitChoice, string>> = {
-  once: "One turn may run.",
-  raise: "Today's limit goes up.",
-  stop: "Stopped for today. Waiting messages stay in the queue.",
-  resume: "Resumed. The daily limit still holds.",
+const DAY_WORDS: CardWords = {
+  once: { done: "allowed for one turn", told: "One turn may run.", described: "The next waiting message runs; the one after it asks again." },
+  raise: { done: "raised for today", told: "Today's limit goes up.", described: "For today only. Tomorrow your daily limit holds again." },
+  stop: {
+    done: "stopped for today",
+    told: "Stopped for today. Waiting messages stay in the queue.",
+    described: "Nothing more runs until tomorrow, or until you resume or raise the limit. Waiting messages stay in the queue.",
+  },
+  resume: { done: "resumed", told: "Resumed. The daily limit still holds.", described: "Takes back Stop for today. At the limit you are asked again what to do." },
 };
 
-const DESCRIBED: Readonly<Record<LimitChoice, string>> = {
-  once: "The next waiting message runs; the one after it asks again.",
-  raise: "For today only. Tomorrow your daily limit holds again.",
-  stop: "Nothing more runs until tomorrow, or until you resume or raise the limit. Waiting messages stay in the queue.",
-  resume: "Takes back Stop for today. At the limit you are asked again what to do.",
+const ERRAND_WORDS: CardWords = {
+  raise: { done: "raised", told: "The errand's limit goes up, and it goes on.", described: "The errand goes on, up to the higher limit. At that one you are asked again." },
+  finish: { done: "finished", told: "The errand ends as done. Its report follows.", described: "The errand ends as done, and you get its report." },
+  cancel: { done: "cancelled", told: "The errand is cancelled. Its report follows.", described: "The errand ends as cancelled, and you get its report." },
 };
+
+const ERRAND_CARD = "errand-limit-";
+const wordsOf = (cardId: string): CardWords => (cardId.startsWith(ERRAND_CARD) ? ERRAND_WORDS : DAY_WORDS);
 
 export const isLimitChoice = (value: unknown): value is LimitChoice => (LIMIT_CHOICES as readonly unknown[]).includes(value);
 export const isLimitRecord = (record: Pick<RequestRecord, "source">): boolean => record.source.kind === "spend-limit";
-export const describeLimitChoice = (id: string): string => (isLimitChoice(id) ? DESCRIBED[id] : "");
+export const describeLimitChoice = (id: string, cardId: string): string => (isLimitChoice(id) ? (wordsOf(cardId)[id]?.described ?? "") : "");
 
 export function limitChoicesOf(card: Pick<LimitCard, "kind" | "raiseTo">): { readonly id: LimitChoice; readonly label: string }[] {
   if (card.kind === "stopped") return [{ id: "resume", label: "Resume" }];
@@ -47,14 +59,14 @@ export function limitChoicesOf(card: Pick<LimitCard, "kind" | "raiseTo">): { rea
 /** What a settled card was answered with; undefined when it was closed without an answer. */
 export function limitChoiceOf(record: RequestRecord): LimitChoice | undefined {
   const { reason } = record.history.at(-1) ?? {};
-  return record.state === "answered" ? LIMIT_CHOICES.find((choice) => DONE[choice] === reason) : undefined;
+  return record.state === "answered" ? LIMIT_CHOICES.find((choice) => reason !== undefined && wordsOf(record.id)[choice]?.done === reason) : undefined;
 }
 
-/** The next limit offered: whole daily limits above the spend, with at least a fifth of one left to use. In whole cents, so that the button says what is written. */
-const raisedLimit = ({ dailyUsd, spentUsd, limitUsd }: KnownSpend): number => {
-  const steps = Math.max(Math.ceil(spentUsd / dailyUsd + 0.2), Math.floor(limitUsd / dailyUsd + 1e-9) + 1);
-  return Math.ceil(dailyUsd * steps * 100 - 1e-6) / 100;
-};
+/** The next limit offered: whole steps of `stepUsd` above the spend, with at least a fifth of one left to use. In whole cents, so that the button says what is written. */
+export function nextLimit(stepUsd: number, spentUsd: number, limitUsd: number): number {
+  const steps = Math.max(Math.ceil(spentUsd / stepUsd + 0.2), Math.floor(limitUsd / stepUsd + 1e-9) + 1);
+  return Math.ceil(stepUsd * steps * 100 - 1e-6) / 100;
+}
 
 /** The card for where the spend stands. `waiting`: messages the queue holds. */
 export function newLimitCard(kind: LimitCardKind, spend: KnownSpend | UnknownSpend, options: { readonly waiting: number; readonly now: number; readonly note?: string }): LimitCard {
@@ -78,7 +90,7 @@ export function newLimitCard(kind: LimitCardKind, spend: KnownSpend | UnknownSpe
     text: lines.join("\n"),
     limitUsd: spend.limitUsd ?? 0,
     // A higher limit does not make an unknown spend known.
-    ...(spend.kind !== "unknown" && kind === "over" ? { raiseTo: raisedLimit(spend) } : {}),
+    ...(spend.kind !== "unknown" && kind === "over" ? { raiseTo: nextLimit(spend.dailyUsd, spend.spentUsd, spend.limitUsd) } : {}),
   };
 }
 
@@ -93,6 +105,24 @@ export function openLimitRecord(registry: RequestRegistry, card: LimitCard): Req
   });
 }
 
+/** Opened by the assistant process for an errand paused at its limit. */
+export function openErrandLimitRecord(registry: RequestRegistry, errandId: string, card: ErrandCard): RequestRecord {
+  return registry.open({
+    id: card.id,
+    source: { kind: "spend-limit", sessionId: errandId },
+    kind: "question",
+    question: { text: card.text, options: errandChoicesOf(card) },
+    by: "keryx",
+    where: "keryx",
+  });
+}
+
+export const errandChoicesOf = (card: Pick<ErrandCard, "raiseTo">): { readonly id: LimitChoice; readonly label: string }[] => [
+  { id: "raise", label: `Raise its limit to ${usd(card.raiseTo)}` },
+  { id: "finish", label: "Finish" },
+  { id: "cancel", label: "Cancel" },
+];
+
 /** The owner answered the card on one surface. `message` is what they are told. */
 export function answerLimitCard(input: { readonly registry: RequestRegistry; readonly id: string; readonly choice: LimitChoice; readonly where: "telegram" | "desktop" }): { readonly ok: boolean; readonly message: string } {
   const { registry, id, choice, where } = input;
@@ -100,7 +130,8 @@ export function answerLimitCard(input: { readonly registry: RequestRegistry; rea
   const record = registry.get(id);
   if (record === undefined || !isLimitRecord(record)) return { ok: false, message: "Unknown request." };
   if (record.state !== "open") return { ok: false, message: lateAnswerNotice(record) };
-  if (record.question?.options.some((option) => option.id === choice) !== true) return { ok: false, message: "That answer is not offered for this request." };
-  const settled = registry.settle(id, "answered", { by: "owner", where, reason: DONE[choice] });
-  return settled.ok ? { ok: true, message: TOLD[choice] } : { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
+  const words = wordsOf(id)[choice];
+  if (words === undefined || record.question?.options.some((option) => option.id === choice) !== true) return { ok: false, message: "That answer is not offered for this request." };
+  const settled = registry.settle(id, "answered", { by: "owner", where, reason: words.done });
+  return settled.ok ? { ok: true, message: words.told } : { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
 }

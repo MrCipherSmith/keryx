@@ -33,7 +33,7 @@ export function limitsOn(env: Env = process.env): boolean {
 export interface AssistantLimits {
   readonly version: 1;
   readonly dailyUsd?: number;
-  /** The limit of one errand (slice S5). Read and kept here, used by nothing yet. */
+  /** The limit an errand starts with (`errand-limit.ts`). Its own card may set another. */
   readonly perErrandUsd?: number;
   /** The share of the daily limit the owner is warned at. */
   readonly warnAt: number;
@@ -158,10 +158,11 @@ export function limitVerdict(deps: LimitDeps = {}): LimitVerdict {
   }
   const spentUsd = assistantTotal.usd ?? 0;
   const unpriced = assistantTotal.unpricedCalls;
-  return { kind: spentUsd >= limitUsd - EPSILON ? "over" : "under", day, limitUsd, dailyUsd, spentUsd, warnAt, unpriced, unpricedText: unpriced === 0 ? "" : unpricedWords(assistantTotal) };
+  return { kind: reached(spentUsd, limitUsd) ? "over" : "under", day, limitUsd, dailyUsd, spentUsd, warnAt, unpriced, unpricedText: unpriced === 0 ? "" : unpricedWords(assistantTotal) };
 }
 
-export const reachesWarning = ({ spentUsd, limitUsd, warnAt }: KnownSpend): boolean => spentUsd >= limitUsd * warnAt - EPSILON;
+export const reached = (spentUsd: number, limitUsd: number): boolean => spentUsd >= limitUsd - EPSILON;
+export const reachesWarning = ({ spentUsd, limitUsd, warnAt }: KnownSpend): boolean => reached(spentUsd, limitUsd * warnAt);
 
 // ---- what the assistant process did today ----
 
@@ -195,8 +196,30 @@ export interface ToldOnce {
   readonly telegram?: "sending" | "done";
 }
 
+/** The open card of an errand at its limit. */
+export interface ErrandCard {
+  /** The registry record's id. */
+  readonly id: string;
+  readonly text: string;
+  /** The limit when the card was raised. */
+  readonly limitUsd: number;
+  /** What "Raise" sets. */
+  readonly raiseTo: number;
+  readonly message?: LimitCardMessage;
+}
+
+/** What was done about one errand's limit. Its lines are told once in its life; the pause itself is on the errand. */
+export interface ErrandLimitState {
+  readonly card?: ErrandCard;
+  readonly warned?: ToldOnce;
+  readonly unpriced?: ToldOnce;
+  readonly unknown?: ToldOnce;
+}
+
 export interface LimitState {
   readonly version: 1;
+  /** By errand id; an errand that ended is taken out. */
+  readonly errands?: Readonly<Record<string, ErrandLimitState>>;
   readonly card?: LimitCard;
   /** Cards settled in the registry whose Telegram message still shows its buttons. */
   readonly closing?: readonly { readonly id: string; readonly message: LimitCardMessage }[];
@@ -254,6 +277,9 @@ export function limitStop(deps: LimitDeps = {}): string | undefined {
 /** What the chat says when a turn ends on the limit. */
 export const turnStoppedText = (why: string): string =>
   `⏸ This turn stops here: ${why}. Its last step finished; no further model call is made. Change the limit with \`keryx assistant limits set --daily <usd>\`.`;
+
+/** The same for a turn about an errand that is at its own limit. */
+export const errandTurnStoppedText = (why: string): string => `⏸ This turn stops here: ${why}. Its last step finished; no further model call is made in it.`;
 
 /** The result of a tool that would start model work. */
 export const toolRefusedText = (tool: string, why: string): string => `${tool} refused: ${why}. Nothing was started. Tell the operator, and do not try another way`;

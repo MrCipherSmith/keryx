@@ -21,7 +21,7 @@ import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../
 import { type BotApi, isBotApiError, isRetryable } from "../remote/types";
 import { loadAssistantConfig } from "./config";
 import { type Digest, localStamp } from "./digest";
-import { type DigestWindow, readDigest } from "./digest-sources";
+import { type DigestSourceOptions, type DigestWindow, readDigest } from "./digest-sources";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import type { AssistantTelegramConfig } from "./telegram-config";
 import { sendToAssistantTopic } from "./telegram-topic";
@@ -117,6 +117,8 @@ export interface DigestClockOptions {
   readonly dir?: string;
   readonly isAlive?: (pid: number) => boolean;
   readonly onEvent?: (kind: string, detail: string) => void;
+  /** The errands, for the line of those at their own limit; absent with errands off. */
+  readonly errands?: DigestSourceOptions["errands"];
   /** Test seams. */
   readonly now?: () => Date;
   readonly timeZone?: string;
@@ -151,6 +153,7 @@ export function createDigestClock(options: DigestClockOptions = {}): DigestClock
         ...window,
         reported,
         ...(dir === undefined ? {} : { dir }),
+        ...(options.errands === undefined ? {} : { errands: options.errands }),
         ...(timeZone === undefined ? {} : { timeZone }),
         ...(options.isAlive === undefined ? {} : { isAlive: options.isAlive }),
       }));

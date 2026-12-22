@@ -3,8 +3,9 @@
 // named and blocking nothing; the spend of an errand's own calls.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { createAcpSpend } from "../acp/spend-tap";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
 import { BotApiError } from "../remote/types";
@@ -24,6 +25,7 @@ import {
   errandSpend,
   errandTakesWork,
   finishErrand,
+  limitErrand,
   linkErrandSend,
   linkErrandTurn,
   markReportSent,
@@ -32,12 +34,13 @@ import {
   pauseErrand,
   readErrand,
   readErrands,
-  resumeErrand,
   saveIdleMessage,
   settleErrandSend,
   startErrand,
+  startLimit,
 } from "./errands";
-import { assistantErrandsDir, assistantErrandsJournalPath } from "./paths";
+import { setErrandLimit } from "./limits-write";
+import { assistantErrandsDir, assistantErrandsJournalPath, assistantLimitsPath } from "./paths";
 import { runAssistant } from "./process";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { localDay, type SpendLine } from "./spend-ledger";
@@ -57,8 +60,8 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const deps = () => ({ dir, dataDir: dir, env: {} as Record<string, string>, now: () => new Date(clock) });
 
-function started(name = "Release notes", goal = "Write the notes for 1.2"): Errand {
-  const result = startErrand({ name, goal, createdFrom: { surface: "telegram", requestId: "req-1" } }, deps());
+function started(name = "Release notes", goal = "Write the notes for 1.2", limitUsd?: number): Errand {
+  const result = startErrand({ name, goal, limitUsd, createdFrom: { surface: "telegram", requestId: "req-1" } }, deps());
   if (!result.ok) throw new Error(result.error);
   return result.value;
 }
@@ -127,17 +130,63 @@ describe("the record", () => {
     expect(readErrands(dir).problems).toHaveLength(1);
   });
 
-  test("only an active errand takes work; a pause says why and a resume opens it again", async () => {
+  test("only an active errand takes work; a pause says why and a higher limit opens it again", async () => {
     const { id } = started();
     expect(errandTakesWork(id, dir).ok).toBe(true);
     expect(pauseErrand(id, "its limit is reached", deps()).ok).toBe(true);
     expect(errandTakesWork(id, dir)).toMatchObject({ ok: false, error: `errand ${id} is paused: its limit is reached` });
     expect(pauseErrand(id, "again", deps()).ok).toBe(false);
-    expect(resumeErrand(id, deps()).ok).toBe(true);
+    expect(limitErrand(id, 5, deps()).ok).toBe(true);
     expect(errandTakesWork(id, dir).ok).toBe(true);
     await finish(id);
     expect(errandTakesWork(id, dir).ok).toBe(false);
-    expect(resumeErrand(id, deps()).ok).toBe(false);
+    expect(limitErrand(id, 9, deps()).ok).toBe(false);
+    expect(get(id).limitUsd).toBe(5);
+  });
+
+  test("a card's Raise is one write, never lowers a limit set since, gives none to an errand without one, and changes nothing twice", () => {
+    const { id } = started(undefined, undefined, 2);
+    const raise = (usd: number) => limitErrand(id, usd, deps(), { atLeast: true });
+    pauseErrand(id, "its limit is reached", deps());
+    clock += 60_000;
+    expect(raise(4)).toMatchObject({ ok: true, value: { state: "active", limitUsd: 4, activityAt: new Date(clock).toISOString() } });
+    expect(get(id).paused).toBeUndefined();
+    const after = readFileSync(path.join(assistantErrandsDir(dir), `${id}.json`), "utf8");
+    clock += 60_000;
+    raise(4);
+    raise(3);
+    expect(readFileSync(path.join(assistantErrandsDir(dir), `${id}.json`), "utf8")).toBe(after);
+    expect(readFileSync(assistantErrandsJournalPath(dir), "utf8").match(/"event":"limit"/g)).toHaveLength(1);
+    limitErrand(id, undefined, deps());
+    raise(8);
+    expect(get(id).limitUsd).toBeUndefined();
+    // The owner's own word may lower it.
+    limitErrand(id, 1, deps());
+    expect(get(id).limitUsd).toBe(1);
+  });
+
+  test("an errand starts with the owner's limit, only while limits are on; a limit file that cannot be used starts none", () => {
+    const on = { ...deps(), env: { KERYX_ASSISTANT_LIMITS: "1" } };
+    expect(startLimit(undefined, on)).toEqual({ ok: true, value: undefined });
+    expect(setErrandLimit(2, dir).ok).toBe(true);
+    expect([startLimit(undefined, on), startLimit(5, on), startLimit(undefined, deps())]).toEqual([{ ok: true, value: 2 }, { ok: true, value: 5 }, { ok: true, value: undefined }]);
+    for (const bad of [0, -1, "5", Number.NaN, null]) expect(startLimit(bad, on).ok).toBe(false);
+    expect(startLimit(5, deps())).toMatchObject({ ok: false, error: expect.stringContaining("KERYX_ASSISTANT_LIMITS") as string });
+    chmodSync(assistantLimitsPath(dir), 0o600);
+    expect(startLimit(undefined, on)).toMatchObject({ ok: false, error: expect.stringContaining("limits.json has a write bit set") as string });
+  });
+
+  test("a limit in the file that is no amount makes the errand damaged, not unlimited; a file without one has none", () => {
+    const { id } = started(undefined, undefined, 2);
+    const file = path.join(assistantErrandsDir(dir), `${id}.json`);
+    for (const bad of [0, -2, "2", null]) {
+      writeFileSync(file, JSON.stringify({ ...get(id), limitUsd: bad }));
+      expect(readErrand(id, dir)).toMatchObject({ ok: false, error: expect.stringContaining("is damaged") as string });
+      writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), limitUsd: 2 }));
+    }
+    const { limitUsd: _limit, ...old } = get(id);
+    writeFileSync(file, JSON.stringify(old));
+    expect(get(id).limitUsd).toBeUndefined();
   });
 
   test("a send links the session once; its turn's end clears the send and keeps how it ended", () => {
@@ -633,6 +682,37 @@ describe("the spend", () => {
 
   test("with no ledger it is not tracked, never $0", () => {
     mkdirSync(path.join(dir, "spend"), { recursive: true });
-    expect(errandSpend(started(), deps())).toEqual({ usd: null, unpricedCalls: 0, words: "not tracked" });
+    expect(errandSpend(started(), deps())).toEqual({ usd: null, unpricedCalls: 0, unpricedText: "", words: "not tracked", problem: "the spend ledger is off (KERYX_SPEND_LEDGER=1 turns it on)" });
+  });
+
+  test("a line that cannot be read makes it unknown for a limit, with the repair; an appended call is seen at once", () => {
+    const { id } = started();
+    link(id);
+    clock += 1_000;
+    call("alpha-s1", 1);
+    const now = () => errandSpend(get(id), { ...deps(), env: on });
+    expect(now()).toMatchObject({ usd: 1, unpricedText: "" });
+    call("alpha-s1", null);
+    expect(now()).toMatchObject({ usd: 1, unpricedCalls: 1, unpricedText: expect.stringContaining("1 call unpriced") as string });
+    expect(now().problem).toBeUndefined();
+    const file = path.join(dir, "spend", `${localDay(new Date(clock))}.jsonl`);
+    const good = readFileSync(file, "utf8");
+    appendFileSync(file, "{ not json\n");
+    expect(now().problem).toContain("1 line(s) could not be read and are missing here; to repair it, delete the lines of that file");
+    writeFileSync(file, good);
+    expect(now().problem).toBeUndefined();
+    call("alpha-s1", 4);
+    expect(now().usd).toBe(5);
+  });
+
+  test("the runs of external agents its session starts are its spend: with a price in dollars, without one as unpriced", () => {
+    const { id } = started();
+    link(id);
+    clock += 1_000;
+    const spend = createAcpSpend({ assistant: false, env: on, dataDir: dir, configDir: dir, now: () => new Date(clock) });
+    const session = { sessionId: "alpha-s1", projectRoot: ALPHA };
+    spend.external(session, { agent: "agent", model: "big", usage: { inputTokens: 1, outputTokens: 1, cost: { amount: 3, currency: "USD" } } } as never);
+    spend.external(session, { agent: "agent", model: undefined, usage: undefined } as never);
+    expect(errandSpend(get(id), { ...deps(), env: on })).toMatchObject({ usd: 3, unpricedCalls: 1 });
   });
 });

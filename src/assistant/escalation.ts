@@ -99,8 +99,8 @@ export type TelegramEventSink = (kind: string, detail: string) => void;
  * option the button showed or nothing. `alt` is a card's second yes (`AssistantRequest.cardChoice`).
  */
 export type CallbackVerb = "allow" | "deny" | "ask" | "other" | "opt" | "alt";
-/** The buttons of a card that is a registry request of its own (done-card.ts, errand-publisher.ts and limit-card.ts): their id is the record's, not an inbox row's. */
-export type CardVerb = "continue" | "dismiss" | "finish" | "cancel" | LimitChoice;
+/** The buttons of a card that is a registry request of its own (done-card.ts, errand-publisher.ts, limit-card.ts): their id is the record's, not an inbox row's. */
+export type CardVerb = "continue" | "dismiss" | LimitChoice;
 export const CALLBACK_PREFIX = "ast";
 /** Telegram's limit for `callback_data`. */
 export const CALLBACK_DATA_MAX_BYTES = 64;

@@ -9,7 +9,7 @@
 //     Desktop and settles it with the answer; what the answer does is the assistant process's.
 
 import { answerLimitCard, describeLimitChoice, isLimitChoice, isLimitRecord } from "../assistant/limit-card";
-import { type LimitDeps, limitStop, toolRefusedText, turnStoppedText } from "../assistant/limits";
+import { errandTurnStoppedText, type LimitDeps, limitStop, toolRefusedText, turnStoppedText } from "../assistant/limits";
 import { placePhrase } from "../assistant/registry-closure";
 import type { RequestRecord, RequestRegistry } from "../assistant/request-registry";
 import type { AskUserRequest } from "../harness/tool/builtin/ask-user-tool";
@@ -24,15 +24,25 @@ export type TurnLimitMark = "checked" | "allowed";
 
 export const turnLimitMark = (value: unknown): TurnLimitMark | undefined => (value === "checked" || value === "allowed" ? value : undefined);
 
-/** `AgentIO.haltBeforeModelCall` for one turn of the chat; undefined for the turn the owner allowed. */
-export function turnLimit(mark: TurnLimitMark | undefined, deps: LimitDeps): ((first: boolean) => string | undefined) | undefined {
-  if (mark === "allowed") return undefined;
+/**
+ * `AgentIO.haltBeforeModelCall` for one turn of the chat; undefined for the turn the owner allowed. `errand`: why the errand
+ * this turn is about may start no more work; it holds in the allowed turn too, which is about the day's limit only.
+ */
+export function turnLimit(mark: TurnLimitMark | undefined, deps: LimitDeps, errand?: () => string | undefined): ((first: boolean) => string | undefined) | undefined {
+  if (mark === "allowed" && errand === undefined) return undefined;
   return (first) => {
-    if (first && mark === "checked") return undefined;
-    const why = limitStop(deps);
+    const day = mark === "allowed" || (first && mark === "checked") ? undefined : limitStop(deps);
+    if (day === undefined) {
+      const stopped = errand?.();
+      if (stopped !== undefined) return errandTurnStoppedText(stopped);
+    }
+    const why = day;
     return why === undefined ? undefined : turnStoppedText(why);
   };
 }
+
+/** What Telegram is told when a limit stops the turn about a session's end, whose own words the done card replaces there. */
+export const followUpStoppedNote = (stopText: string): string => `${stopText} What the session replied is kept in the assistant chat for its next turn.`;
 
 /** Tools that put work into a project session: its turns are the assistant's spend, and "Allow one turn" is not about them. */
 const REACHES_A_SESSION: ReadonlySet<string> = new Set(["project_session_send", "project_session_ask", "project_session_stop"]);
@@ -44,6 +54,8 @@ export interface ToolLimit {
   readonly deps: LimitDeps;
   /** This turn is the one the owner allowed. */
   readonly allowed: () => boolean;
+  /** Why the limit of an errand stops this call (`stoppedByErrand`); absent with errands off. */
+  readonly errand?: ((tool: string, input: Record<string, unknown>) => string | undefined) | undefined;
   /** A send was refused here, so it will not reach the session it was meant for. */
   readonly sendRefused?: () => void;
 }
@@ -56,8 +68,8 @@ export function withSpendLimit(tool: InteractiveTool, limit: ToolLimit): Interac
   const refusal = (input: Record<string, unknown>): InteractiveToolResult | undefined => {
     // A stop that sends nothing after it starts no work, and stopping is what the limit is for.
     if (name === "project_session_stop" && input["thenSend"] === undefined) return undefined;
-    if (!reaches && limit.allowed()) return undefined;
-    const why = limitStop(limit.deps);
+    // The day first: while it holds, raising an errand's limit would start nothing.
+    const why = (!reaches && limit.allowed() ? undefined : limitStop(limit.deps)) ?? limit.errand?.(name, input);
     if (why === undefined) return undefined;
     if (name === "project_session_send") limit.sendRefused?.();
     return { output: toolRefusedText(name, why), isError: true };
@@ -92,7 +104,7 @@ export interface LimitCards {
 
 function questionOf(record: RequestRecord): AskUserRequest | undefined {
   if (record.question === undefined) return undefined;
-  return { question: record.question.text, options: record.question.options.map(({ id, label }) => ({ id, label, description: describeLimitChoice(id) })) };
+  return { question: record.question.text, options: record.question.options.map(({ id, label }) => ({ id, label, description: describeLimitChoice(id, record.id) })) };
 }
 
 /**

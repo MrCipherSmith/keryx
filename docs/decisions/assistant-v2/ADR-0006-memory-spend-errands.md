@@ -219,13 +219,10 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   chat and a voice recap. §3 stops the queue, a turn's next call and the tools that start work, and these are none.
 - **A damaged `driven.jsonl`** makes the spend unknown on every later day with a call of an owner session: the lost line
   may name that session, and a session is driven from its first send on, so no later day can be ruled out. The guide has the repair. A ledger line that could not be written (a full disk) leaves no trace to find.
-- `perErrandUsd` is read and kept, and used by nothing until S5.
 
 ### As built: S4 (errands)
 
-- `limitUsd` is not a field yet: nothing enforces it before S5, and a limit on the card that does not hold would mislead.
-  S5's place is ready: `pauseErrand` / `resumeErrand` in `src/assistant/errands.ts`, and `errandTakesWork`, the one check a
-  send with `errand` passes before its approval and again before it leaves.
+- `limitUsd` came with S5, not here: a limit on the card that does not hold would mislead.
 - At the daily limit (S3) an errand gets no way past it: a send for it is refused like any other, the idle card's Continue
   joins the held queue, and the turn about a session's reply is checked before its first call, also right after a turn the
   owner allowed. That reply stays in the chat's history; nothing runs again by itself when the limit is lifted, so the
@@ -257,6 +254,38 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   queued or runs: the chat renews a 15-minute hold, so the card goes out by itself when the chat is gone, and at the latest after 12 hours. If that turn ends the errand, the report replaces the card, or the chat's mirrored words when the card is off.
 - The idle card is in Telegram only.
 - Ended errands and `journal/errands.jsonl` are not deleted.
+
+### As built: S5 (the limit of an errand)
+
+- **Where the limit comes from.** `limits set --per-errand` sets what an errand starts with; the errand then keeps its own
+  `limitUsd`, so a later change of the file does not touch it. The start card shows the limit, and its yes is for that
+  limit only. A limit file that cannot be used starts no errand. The operator changes the limit of an open errand with
+  `errands limit <id> <usd>|none`, at a terminal only and on the operator floor like `limits.json`.
+- **Who pauses.** The assistant process, on its poll. The chat looks at the spend itself before each send, so an errand over
+  its limit sends nothing before that look either, nor in Keryx Desktop without the process. There nobody pauses it and no
+  card asks: the refused tool result gives the reason and the command that raises the limit.
+- **What is refused.** A call that names the errand; any call in a turn about it; and a call to a session it was the last to
+  send to, also when only the project is named and that session may be the one shown. `newSession` and another session pass.
+- **Which turns end.** A turn about a session's reply makes no model call while its errand is stopped; the text stays in the
+  chat's history. A turn the owner began goes on, only its sends for the errand are refused: it may be about
+  anything else, and stopping it would stop the owner's own work.
+- **A stopped turn is said in Telegram.** With the done card on, the turn about a session's end is not mirrored. When the daily
+  limit or the errand's stops it, one note goes to the session's topic, once per stopped turn.
+- **What counts.** As in S4, plus the chat turn that sends for the errand (the first errand, when it sends for two). External
+  runs that the errand's sessions start are in it by the session's id. Chat turns of the owner that only talk about the
+  errand are not, and the guide and the card say what is counted.
+- **Unknown spend** (a damaged ledger, or one switched off) refuses the sends and is said once, with the repair, but does not
+  pause: a Raise would not make the spend known, and the work goes on by itself after the repair. Unpriced calls warn once
+  per errand and stand next to the figure on the card and in the digest (Q6.4).
+- **Raise** is one write of the limit and the state. It never lowers a limit the operator set meanwhile. The chat is then
+  told through the kept-message queue, so the daily limit holds that turn like any other. A crash between the write and the
+  mark can tell it twice. An errand that ended meanwhile is neither raised nor told. `errands limit` tells the chat nothing.
+- **Both limits at once.** The daily card comes first and names the errands that are paused; an errand's card opens when the
+  day goes on, because its Raise would start nothing before.
+- **The warnings** at 80 %, for unpriced calls and for unknown spend are each said once in an errand's life, also after a
+  Raise. They are marked before they are sent, as for the day.
+- **The digest** gives an errand a line when it is at its limit, when its spend is unknown, or when it has unpriced calls.
+- **Open.** `keryx assistant spend --by errand` does not exist; `errands show <id>` prints one errand's spend.
 
 ## Consequences
 

@@ -21,7 +21,7 @@ import { ChannelsClient } from "../remote/channels-client";
 import { raceProjectedApproval } from "./telegram-approval";
 import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards } from "./assistant-done-cards";
-import { createLimitCards, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
+import { createLimitCards, followUpStoppedNote, type ToolLimit, turnLimit, turnLimitMark, withSpendLimit } from "./assistant-limits";
 import { answerRequest, checkAnswer, type AnswerInput } from "../assistant/request-answer";
 import { readRequest } from "../assistant/store";
 import { listPending } from "../assistant/broker";
@@ -76,6 +76,8 @@ import { selfAnsweredLine } from "../lib/terminal-safe";
 import { sessionTurnMarker } from "../lib/session-turn-mark";
 import { createAcpAgentIo, toolKindFor, tryParseJson, type AcpPermissionAsker } from "./agent-io";
 import { createShellAuditTap, withSubagentToolObserver } from "./assistant-shell-audit";
+import { errandStops } from "../assistant/errand-book";
+import type { WorkCall } from "../assistant/errand-limit";
 import { errandsEnabled } from "../assistant/errands";
 import { spendLedgerOn } from "../assistant/spend-ledger";
 import { type ChatErrands, createErrandLinks, type RestoredErrandSession } from "./assistant-errands";
@@ -209,6 +211,7 @@ import {
   type ProjectRequestsPort,
   type SendToProjectFn,
   type SetSessionModelFn,
+  resolveProject,
 } from "./assistant-tools";
 import { loadShellConfig } from "../lib/shell-config";
 import {
@@ -857,6 +860,30 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     ? { dir: options.assistant?.dir, dataDir: options.dataDir, env: options.assistant?.env ?? process.env }
     : undefined;
   const errandLinks = errandStore === undefined ? undefined : createErrandLinks(errandStore, (message) => options.logError(`acp: ${message}`));
+  /** Why an errand's own limit stops work (ADR-0006 S5); undefined with errands or limits off. */
+  const errandLimit = errandStore === undefined ? undefined : errandStops(errandStore);
+  /** What the turn costs is the errand's too: the ledger knows the turn by its id. A turn counts for one errand, the first. */
+  const countTurnFor = (turn: AcpActiveTurn, errandId: string): void => {
+    if (turn.hubTurnId === undefined || turn.countedFor !== undefined || !spendLedgerOn(options.assistant?.env ?? process.env)) return;
+    turn.countedFor = errandId;
+    errandLinks?.turn(errandId, turn.hubTurnId);
+  };
+  /** Where a call that puts work into a project session goes, as far as it says. A new session is no errand's yet. */
+  const workCallOf = (sessionId: string, tool: string, input: Record<string, unknown>): WorkCall => {
+    const turn = activeTurns.get(sessionId);
+    const about: WorkCall = { turnErrand: turn?.errandId };
+    if (!tool.startsWith("project_session_")) return about;
+    const text = (key: string): string | undefined => (typeof input[key] === "string" ? input[key].trim() : undefined);
+    const named = tool === "project_session_send" ? text("errand") : undefined;
+    if (tool === "project_session_send" && input["newSession"] === true) return { ...about, named };
+    const resolved = resolveProject(withStoredBook(lastKnownAssistantProjects(options.shellConfigDir, desktopProjects, () => undefined)), text("project") ?? "");
+    return {
+      ...about,
+      named,
+      sessionId: tool === "project_session_ask" ? undefined : text("sessionId") ?? (tool === "project_session_send" ? continueTargetOf(turn?.task)?.sessionId : undefined),
+      project: resolved.ok ? resolved.value.path : undefined,
+    };
+  };
   const chatErrandsFor = (sessionId: string): { errands?: ChatErrands } =>
     errandStore === undefined ? {} : { errands: { store: errandStore, finished: (id) => void activeTurns.get(sessionId)?.finishedErrands?.add(id) } };
   /** The session a call outside the turn loop belongs to, with the turn that is running, if any. */
@@ -920,6 +947,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly finishedErrands?: Set<string>;
     /** Assistant profile: the errand of the project follow-up that started this turn. */
     readonly errandId?: string;
+    /** Assistant profile: the errand whose spend this turn's calls are. */
+    countedFor?: string;
     /** Assistant profile: the owner allowed this one turn over the daily spend limit. */
     readonly overLimit?: boolean;
     /**
@@ -1733,6 +1762,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       // Before anything the session raises is handed over: its errand is read from this link.
       const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask } : {}) });
       spend.driven(sentAt, projectSessionId, project, errand);
+      if (errand !== undefined && turn !== undefined) countTurnFor(turn, errand);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
       chatBridge?.drivenSession({ sessionId: projectSessionId, project, ...(title === undefined ? {} : { title }) });
@@ -3746,6 +3776,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const limit: ToolLimit = {
       deps: limitDeps,
       allowed: () => activeTurns.get(sessionId)?.overLimit === true,
+      ...(errandLimit === undefined ? {} : { errand: (tool: string, input: Record<string, unknown>) => errandLimit.call(workCallOf(sessionId, tool, input)) }),
       // The done card whose Continue asked for the send says it was not continued.
       sendRefused: () => {
         const target = continueTargetOf(activeTurns.get(sessionId)?.task);
@@ -4615,8 +4646,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       overLimit: limitMark === "allowed",
     };
     activeTurns.set(sessionId, turn);
-    // What this turn costs is the errand's too: the ledger knows the turn by this id.
-    if (projectReply?.errand !== undefined && spendLedgerOn(options.assistant?.env ?? process.env)) errandLinks?.turn(projectReply.errand.id, hubTurnId);
+    if (turn.errandId !== undefined) countTurnFor(turn, turn.errandId);
     // A client's own prompt is not echoed (its app shows what it typed); an app attaching to the service mid-turn is
     // shown the line that began it with the rest of the turn.
     if (telegram === undefined && hubText === undefined && projectReply === undefined) {
@@ -4679,6 +4709,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     turnMark.open(registry.canPersist(sessionId) ? state.handle.dir : undefined);
     /** Whether the turn came back without an error: the chat mirror's status says failed otherwise. */
     let turnReturned = false;
+    /** What the chat said when a spend limit ended this turn. */
+    let limitStopText: string | undefined;
     try {
       // The operator continues a review that a Stop or a turn end left paused: it is in progress again, in review.json
       // and in the Reviews list. Best effort; a round this session does not own is left as it is.
@@ -4826,8 +4858,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         };
       }
       spend.tap(io, { sessionId, projectRoot: state.resolvedRoot, turnId: hubTurnId });
-      const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps) : undefined;
-      if (limited !== undefined) io.haltBeforeModelCall = limited;
+      const turnErrand = turn.errandId;
+      const limited = profile === "assistant" ? turnLimit(limitMark, limitDeps, turnErrand === undefined || errandLimit === undefined ? undefined : () => errandLimit.turn(turnErrand)) : undefined;
+      if (limited !== undefined) io.haltBeforeModelCall = (first) => (limitStopText = limited(first));
       // Flow 387 review r1 F-001 / r2 F-021: `persistHistory` without an archive writes the
       // CONTEXT as the archive, so this host keeps the originals itself (`state.archive`). It is
       // synced on every history change (the shells' `onHistoryChange` contract) and its cursor is
@@ -4968,6 +5001,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         const errandFinished = projectReply.errand !== undefined && turn.finishedErrands?.has(projectReply.errand.id) === true;
         // The errand's report tells Telegram of this end: the turn's own words stay in the chat.
         if (errandFinished) chatTurn?.reported();
+        // Telegram has the session's done card only, which reads as if the chat went on from there.
+        else if (limitStopText !== undefined && doneCards?.carried(projectReply) === true) chatTurn?.note(followUpStoppedNote(limitStopText));
         doneCards?.followUpEnded(projectReply, errandFinished);
       }
       // A Continue whose turn ends with no send (held back by a waiting card, declined, never tried) is not "Continued".

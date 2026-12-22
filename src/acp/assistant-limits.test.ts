@@ -7,7 +7,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { listMirror, queueIncoming } from "../assistant/chat-mailbox";
 import { answerErrandCard, createErrandPublisher, ERRAND_IDLE_MS } from "../assistant/errand-publisher";
 import { readErrand, startErrand } from "../assistant/errands";
-import { answerLimitCard, type LimitChoice, newLimitCard, openLimitRecord } from "../assistant/limit-card";
+import { answerLimitCard, type LimitChoice, newLimitCard, openErrandLimitRecord, openLimitRecord } from "../assistant/limit-card";
 import { createLimitGuard, type LimitGate, type LimitGuard } from "../assistant/limit-guard";
 import type { LimitDeps } from "../assistant/limits";
 import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
@@ -153,6 +153,24 @@ describe("the queue", () => {
     queueIncoming(box.dir, "under it");
     await until(() => mirrored("Two.") === 1, "the turn under the limit");
     expect(limitCards()).toEqual([]);
+  }, 20_000);
+
+  test("with no limit reached, a message typed in Keryx Desktop that waits its turn is not written to disk", async () => {
+    for (const limited of [false, true]) {
+      if (limited) limitOf(box.dir, 100);
+      const held = heldProvider(recordingProvider([textRound("One."), textRound("Two.")]).provider);
+      host(held.provider);
+      await running();
+      const app = await desktop();
+      app.prompt("first");
+      await until(() => held.asked() === 1, "the first turn");
+      app.prompt("second");
+      await until(() => service?.queued().length === 1, "the second to wait");
+      expect(kept().queue).toEqual([]);
+      held.release();
+      await until(() => app.shown().includes("One."), "the first reply");
+      await service?.stop();
+    }
   }, 20_000);
 
   test("what waits is kept across a restart, a message typed in Keryx Desktop too, and a closed app takes nothing with it", async () => {
@@ -418,6 +436,17 @@ describe("inside a turn", () => {
     expect(turnLimit("allowed", deps)).toBeUndefined();
     expect(turnLimit(undefined, { ...deps, env: {} })?.(true)).toBeUndefined();
   });
+
+  test("a turn about an errand at its limit makes no model call, the allowed one included; the day is named first", () => {
+    const deps: LimitDeps = { dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON };
+    let stopped: string | undefined = 'errand e-1 "Notes" is paused';
+    for (const mark of [undefined, "checked", "allowed"] as const) expect(turnLimit(mark, deps, () => stopped)?.(true)).toContain('This turn stops here: errand e-1 "Notes" is paused');
+    overLimit();
+    expect(turnLimit(undefined, deps, () => stopped)?.(true)).toContain("the daily limit of $1.00 is reached");
+    expect(turnLimit("allowed", deps, () => stopped)?.(false)).toContain('errand e-1 "Notes"');
+    stopped = undefined;
+    expect(turnLimit("allowed", deps, () => stopped)?.(false)).toBeUndefined();
+  });
 });
 
 describe("tools that start model work", () => {
@@ -448,6 +477,24 @@ describe("tools that start model work", () => {
     expect(ran).toEqual([]);
     // Only a refused send is told to the done card that asked for it.
     expect(refused).toBe(2);
+  });
+
+  test("an errand at its limit refuses the calls it is asked about, with the errand named; every other call runs", async () => {
+    const asked: string[] = [];
+    let refused = 0;
+    const errand = (name: string, input: Record<string, unknown>) => (asked.push(name), input["errand"] === "e-1" ? 'errand e-1 "Notes" is paused: its limit of $2.00 is reached ($2.10 spent)' : undefined);
+    const wrap = (name: string, allowed = false) => withSpendLimit(tool(name), { deps: { dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON }, allowed: () => allowed, errand, sendRefused: () => (refused += 1) });
+    for (const name of ["project_session_send", "spawn_subagent"]) {
+      const out = await wrap(name, true).invoke({ errand: "e-1" }, ctx);
+      expect(out).toMatchObject({ isError: true, output: expect.stringContaining(`${name} refused: errand e-1 "Notes" is paused: its limit of $2.00 is reached ($2.10 spent). Nothing was started.`) as string });
+      expect(wrap(name).refuseBeforeApproval?.({ errand: "e-1" })).toMatchObject({ isError: true });
+      expect((await wrap(name).invoke({ errand: "e-2" }, ctx)).output).toBe("ran");
+    }
+    expect(refused).toBe(2);
+    await wrap("projects_list").invoke({ errand: "e-1" }, ctx);
+    await wrap("project_session_stop").invoke({ errand: "e-1" }, ctx);
+    expect(asked).not.toContain("projects_list");
+    expect(asked).not.toContain("project_session_stop");
   });
 
   test("a stop still stops, unless it also sends", async () => {
@@ -513,6 +560,20 @@ describe("the card in Keryx Desktop", () => {
     const card = newLimitCard("over", { kind: "over", day: "2026-12-22", limitUsd: 1, dailyUsd: 1, spentUsd: 1.5, warnAt: 0.8, unpriced: 0, unpricedText: "" }, { waiting: 1, now: Date.now() });
     return { registry, asked, sent, told, cards, card };
   }
+
+  test("an errand's card is shown with its own words, and settles the same way", async () => {
+    const { registry, asked, cards } = adapter();
+    cards.reopened("chat-1");
+    openErrandLimitRecord(registry, "e-20261222-aaaa", { id: "errand-limit-000000000000001-00000000", text: "The errand is paused.", limitUsd: 2, raiseTo: 4 });
+    expect(asked[0]?.params.options).toMatchObject([
+      { label: "Raise its limit to $4.00", description: expect.stringContaining("The errand goes on") as string },
+      { label: "Finish", description: expect.stringContaining("ends as done") as string },
+      { label: "Cancel", description: expect.stringContaining("ends as cancelled") as string },
+    ]);
+    await asked[0]?.settle(pick("Finish"));
+    expect(registry.get("errand-limit-000000000000001-00000000")?.history.at(-1)).toMatchObject({ to: "answered", where: "desktop", reason: "finished" });
+    cards.dispose();
+  });
 
   test("is shown in the open chat, and the answer settles the request", async () => {
     const { registry, asked, cards, card } = adapter();

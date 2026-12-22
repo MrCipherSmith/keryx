@@ -193,9 +193,27 @@ describe("keryx assistant limits", () => {
     expect(loadLimits(dir)).toEqual({ kind: "none" });
   });
 
+  test("the limit an errand starts with is set and cleared apart from the day's", async () => {
+    expect((await run(["set", "--per-errand", "2"])).text).toBe("Limit of an errand: $2.00, for errands started from now on.");
+    expect(loadLimits(dir)).toMatchObject({ limits: { perErrandUsd: 2, warnAt: 0.8 } });
+    limitOf(dir, 1);
+    raiseToday("2026-12-22", 3, dir);
+    await run(["set", "--per-errand", "2.5"]);
+    expect(loadLimits(dir)).toMatchObject({ limits: { dailyUsd: 1, perErrandUsd: 2.5, today: { usd: 3 } } });
+    expect((await run(["show"])).text).toContain("An errand starts with a limit of $2.50.");
+    expect((await run(["set", "--per-errand", "2", "--daily", "4"])).code).toBe(1);
+    expect((await run(["clear", "--per-errand"])).text).toBe("Errands started from now on have no limit of their own.");
+    expect(loadLimits(dir)).toMatchObject({ limits: { dailyUsd: 1, today: { usd: 3 } } });
+    await run(["clear"]);
+    expect(loadLimits(dir)).toEqual({ kind: "none" });
+    await run(["set", "--per-errand", "2"]);
+    await run(["clear", "--per-errand"]);
+    expect(loadLimits(dir)).toEqual({ kind: "none" });
+  });
+
   test("a value that is no amount changes nothing", async () => {
     limitOf(dir, 1);
-    for (const args of [["set"], ["set", "--daily", "0"], ["set", "--daily", "-1"], ["set", "--daily", "1e9"], ["set", "--daily", "ten"], ["raise"]]) expect((await run(args)).code).toBe(1);
+    for (const args of [["set"], ["set", "--daily", "0"], ["set", "--daily", "-1"], ["set", "--daily", "1e9"], ["set", "--daily", "ten"], ["set", "--per-errand", "0"], ["raise"]]) expect((await run(args)).code).toBe(1);
     expect(loadLimits(dir)).toMatchObject({ limits: { dailyUsd: 1 } });
   });
 });
