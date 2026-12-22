@@ -16,6 +16,7 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 ### Fixed
 
 - Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
+- **Digest delivery.** A digest whose message could not be queued (the delivery queue's lock stayed busy) no longer marks its changes as reported: the snapshot is kept, the run is recorded as failed with "NOT queued", and the next digest carries the changes. A delivery flush that cannot write back no longer turns a sent digest into a failed run, and a long backlog is claimed in batches of ten so a second flusher cannot send a message twice.
 
 ## [0.7.0] - 2026-12-22
 
