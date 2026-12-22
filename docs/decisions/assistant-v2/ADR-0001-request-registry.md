@@ -375,6 +375,14 @@ No change to the registry was needed. What the record needs elsewhere:
   "Continued in Telegram". No field was added.
 - **Only the winner acts.** Continue queues its chat message after its own settle returned `ok`. A crash between the two
   loses the Continue; the reverse order could send it twice.
+- **Only the card's session is continued.** The settle comes before the send, so the send can still be refused: the
+  project may show another session by then. The turn a Continue starts is held to the card's session
+  (`continueTargetOf`), Desktop refuses the text when it shows another one (`assistantSendTargetSession`), and the chat's
+  process leaves the correction beside the card, which the daemon keeps for an hour after a Continue. The record stays
+  `continued`: it says what the owner chose, the card says what became of it.
+- **A restart of the chat's process loses the card of a turn still running.** The wait for a driven turn's reply is in
+  memory, and Desktop drops the replies meant for a keryx process that was replaced. Persisting the wait alone would not
+  bring the reply back, so this is a documented limit.
 
 ### Next slices
 

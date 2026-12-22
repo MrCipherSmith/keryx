@@ -15,11 +15,12 @@
 // settle won has an effect, so a second press, or a press after Dismiss or expiry, is refused in the record's words.
 //
 // The summary is text a project session wrote. It leaves the machine only through the run report's rules
-// (`sanitiseNotifyText`: controls out, secrets scrubbed, links defanged) and it is shown to the owner only: neither the
+// (`sanitiseNotifyText`: controls out, secrets scrubbed, links defanged), with the project and home folders shortened, and it is shown to the owner only: neither the
 // record nor the text Continue puts into the chat carries any of it.
 
 import { randomBytes } from "node:crypto";
 import { readdirSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { escapeHtml, isNotModified } from "../remote/format-html";
@@ -27,6 +28,7 @@ import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types
 import { redactSensitiveText } from "../security/service";
 import { RUN_REPORT_BLOCK_REASON_MAX, RUN_REPORT_SUMMARY_MAX, sanitiseNotifyText } from "../trigger/run-report";
 import { queueIncoming } from "./chat-mailbox";
+import { shortenFolders } from "./digest";
 import { callbackData, type TelegramEventSink } from "./escalation";
 import { assistantDirPath, ensureAssistantDir } from "./paths";
 import { lateAnswerNotice, registryClosure } from "./registry-closure";
@@ -193,7 +195,9 @@ const isOld = (at: string, now: number): boolean => !(now - Date.parse(at) <= DO
 export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now: number = Date.now()): DoneCard {
   // Nobody posts them while the assistant process is off: the ones too old to post go here.
   for (const old of listDoneCards(dir)) if (old.message === undefined && isOld(old.at, now)) removeCard(dir, old.id);
-  const reason = input.reason === undefined ? "" : clean(input.reason, RUN_REPORT_BLOCK_REASON_MAX);
+  // An absolute path names the owner's account, so it leaves the machine as the digest writes it.
+  const short = (text: string): string => shortenFolders(text, { projects: [input.project], home: os.homedir() });
+  const reason = input.reason === undefined ? "" : clean(short(input.reason), RUN_REPORT_BLOCK_REASON_MAX);
   const card: DoneCard = {
     id: `done-${String(now).padStart(15, "0")}-${randomBytes(4).toString("hex")}`,
     at: new Date(now).toISOString(),
@@ -201,7 +205,7 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
     project: input.project,
     ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
     chatSession: input.chatSession,
-    summary: clean(input.text, RUN_REPORT_SUMMARY_MAX),
+    summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
     ...(reason === "" ? {} : { reason }),
   };
   writeCard(dir, card);
@@ -378,9 +382,9 @@ function readNotContinued(dir: string | undefined, id: string): string | undefin
 /**
  * The assistant process's step for the done cards, once per poll: post the new ones, close the ones settled on any
  * surface, expire the old ones. Built once per process: it holds the retry waits, and what a card file could not be
- * brought up to (a full or read-only disk), so a message already in Telegram is never sent again for it.
+ * brought up to (a full or read-only disk), so a message already in Telegram is never sent again for it. `disk`: test seam.
  */
-export function createDoneCardPublisher(): { flush(deps: DoneFlushDeps): Promise<void> } {
+export function createDoneCardPublisher(disk: { write: typeof writeCard; remove: typeof removeCard } = { write: writeCard, remove: removeCard }): { flush(deps: DoneFlushDeps): Promise<void> } {
   /** No post before this time: Telegram asked to wait, or could not be reached. */
   let postAfter = 0;
   let postFailures = 0;
@@ -392,7 +396,7 @@ export function createDoneCardPublisher(): { flush(deps: DoneFlushDeps): Promise
 
   const save = (dir: string | undefined, card: DoneCard): void => {
     try {
-      writeCard(dir, card);
+      disk.write(dir, card);
       unsaved.delete(card.id);
     } catch {
       unsaved.set(card.id, card);
@@ -401,7 +405,7 @@ export function createDoneCardPublisher(): { flush(deps: DoneFlushDeps): Promise
   const drop = (dir: string | undefined, id: string): void => {
     unsaved.delete(id);
     closing.delete(id);
-    if (removeCard(dir, id)) undeleted.delete(id);
+    if (disk.remove(dir, id)) undeleted.delete(id);
     else undeleted.add(id);
   };
 

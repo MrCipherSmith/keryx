@@ -2,7 +2,8 @@
 // may carry; Continue and Dismiss from Telegram and from another process, each taking effect once.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
@@ -11,6 +12,7 @@ import { createCallbackHandler } from "./callbacks";
 import { listIncoming, writeChatListener } from "./chat-mailbox";
 import { saveAssistantTelegramConfig } from "./config-write";
 import { answerDoneCard, clearNotContinued, continueTargetOf, continueText, CONTINUE_NOT_OPEN, CONTINUE_WATCH_MS, createDoneCardPublisher, DONE_CARD_TTL_MS, type DoneCardInput, listDoneCards, noteNotContinued, queueDoneCard } from "./done-card";
+import { assistantDirPath } from "./paths";
 import { runAssistant } from "./process";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
@@ -35,9 +37,9 @@ beforeEach(async () => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /** What a process that starts now holds: a registry read from the journal and a publisher with no memory. */
-function processNow() {
+function processNow(disk?: Parameters<typeof createDoneCardPublisher>[0]) {
   const registry = RequestRegistry.load(fileRequestStore(dir), { now: () => new Date(clock) }).registry;
-  const publisher = createDoneCardPublisher();
+  const publisher = createDoneCardPublisher(disk);
   return { registry, flush: () => publisher.flush({ bot: api, telegram: TELEGRAM, registry, dir, now: () => clock }) };
 }
 
@@ -140,34 +142,53 @@ describe("the post", () => {
     expect(listDoneCards(dir)).toEqual([]);
   });
 
+  test("the project and home folders are shortened: an absolute path would name the owner's account", async () => {
+    const card = queue({ status: "failed", text: `Edited ${ALPHA}/src/app and ${homedir()}/.zshrc`, reason: `no ${homedir()}/x` });
+    await processNow().flush();
+    expect(card.summary).toBe("Edited src/app and ~/.zshrc");
+    expect(card.reason).toBe("no ~/x");
+    expect(api.sent[0]?.text).not.toContain(homedir());
+  });
+
   test("a card file that cannot be written or deleted never posts the message again, and does not stop the pass", async () => {
     const card = queue();
-    const { registry, flush } = processNow();
-    const folder = path.join(dir, "assistant", "done-cards");
-    chmodSync(folder, 0o500);
-    try {
-      for (let i = 0; i < 5; i += 1) await flush();
-      expect(api.sent).toHaveLength(1);
-      // The buttons work meanwhile, and the closed card is not posted again either.
-      await pressed(registry, "dismiss", card.id);
-      for (let i = 0; i < 3; i += 1) await flush();
-      expect(api.sent).toHaveLength(1);
-      expect(api.sent[0]?.text).toContain("Dismissed in Telegram");
-    } finally {
-      chmodSync(folder, 0o700);
-    }
+    let broken = true;
+    const { registry, flush } = processNow({
+      write: (folder, value) => {
+        if (broken) throw new Error("ENOSPC");
+        writeFileSync(path.join(assistantDirPath(folder), "done-cards", `${value.id}.json`), JSON.stringify(value));
+      },
+      remove: (folder, id) => {
+        if (!broken) rmSync(path.join(assistantDirPath(folder), "done-cards", `${id}.json`));
+        return !broken;
+      },
+    });
+    for (let i = 0; i < 5; i += 1) await flush();
+    expect(api.sent).toHaveLength(1);
+    // Once the disk takes it, the message id is saved: a restart then repeats nothing.
+    broken = false;
+    await flush();
+    await processNow().flush();
+    expect(api.sent).toHaveLength(1);
+    broken = true;
+    await pressed(registry, "dismiss", card.id);
+    for (let i = 0; i < 3; i += 1) await flush();
+    expect(api.sent).toHaveLength(1);
+    expect(api.edits.filter((edit) => edit.messageId === api.sent[0]?.messageId)).toHaveLength(1);
+    expect(api.sent[0]?.text).toContain("Dismissed in Telegram");
+    broken = false;
     await flush();
     expect(listDoneCards(dir)).toEqual([]);
   });
 
-  test("the message id is saved once the disk takes it, so a restart then repeats nothing", async () => {
-    queue();
-    const { flush } = processNow();
-    const folder = path.join(dir, "assistant", "done-cards");
-    chmodSync(folder, 0o500);
-    await flush().finally(() => chmodSync(folder, 0o700));
+  test("a card closed before it was posted is posted once, also when its file cannot be deleted", async () => {
+    const card = queue();
+    const { registry, flush } = processNow({ write: () => undefined, remove: () => false });
+    api.rateLimitNext("sendMessage", 1);
     await flush();
-    await processNow().flush();
+    await pressed(registry, "dismiss", card.id);
+    clock += 1_001;
+    for (let i = 0; i < 5; i += 1) await flush();
     expect(api.sent).toHaveLength(1);
   });
 

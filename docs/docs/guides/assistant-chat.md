@@ -125,13 +125,13 @@ When the chat sends text to a project session with `project_session_send`, Deskt
 
 With **One Telegram card when a session finishes** on ([Features](#features), off by default), the end of such a turn is one Telegram message instead of the chat's own words: a card in the session's topic (the machine topic when it has none).
 
-- **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and session, and the first 500 characters of the session's final message. Links in it are made unclickable and secrets are masked, as in schedule notifications. The chat in Keryx Desktop still gets the reply and comments on it there.
-- **Continue** puts a fixed line into the assistant chat, which then sends "Continue." to that session. Nothing of the session's message goes into it. If the chat is not open, the card says so and stays open.
+- **What it says.** How the turn ended (Done, Failed, Stopped, Closed before it answered), the project and session, and the first 500 characters of the session's final message. Links in it are made unclickable and secrets are masked, as in schedule notifications, and the project and home folders are written short. The chat in Keryx Desktop still gets the reply and comments on it there.
+- **Continue** puts a fixed line into the assistant chat, which then sends "Continue." to that session. Nothing of the session's message goes into it. If the chat is not open, the card says so and stays open. The text can reach only that session: when the project shows another one in Keryx Desktop, nothing is sent, and the card changes from "Continued" to "Not continued" with the name of the session that is open. A Keryx Desktop that cannot check this is sent nothing either.
 - **Dismiss** closes the card and does nothing else.
 - **Where to answer.** The same card shows in the assistant chat in Keryx Desktop; the first answer wins, and the Telegram message then says what was chosen and where. A second press is refused with that text. In Desktop, **Decline** only hides the card there.
 - **When it closes by itself.** After a day, or when the same session finishes again: only its newest result can be continued.
 
-A card written while the background assistant is off is posted when it starts, up to a day later. If the assistant is killed in the instant between Telegram taking the message and the assistant noting it, the card can be posted twice.
+A card written while the background assistant is off is posted when it starts, up to a day later. If the assistant is killed in the instant between Telegram taking the message and the assistant noting it, the card can be posted twice. If the assistant chat's own process restarts while the session is still working, that turn gets no card: the chat no longer waits for its reply, and the result is only in the session itself.
 
 ### Sessions the assistant drives
 
@@ -281,7 +281,7 @@ The chat works without this process. You need it only to relay approvals to Tele
 
 **Send requests from app sessions to Telegram** is on by default. While the assistant runs with Telegram set up, a permission request or question from a project session in Keryx Desktop is also posted to the assistant's topic. The card in the app stays and the first answer wins.
 
-With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request.
+With it on, the text of the request (the command or question, the project and session names) leaves this machine for Telegram, and for the model that writes the suggestion. To stop that, clear the box, run `keryx assistant config set relayDesktopSessions false`, or start the app with `KERYX_ASSISTANT=0`. A change applies from the next request. With it off, the daily digest only counts these requests and the sessions the assistant drives, with no text or project name. It still names the projects of your scheduled runs.
 
 ### Start it when Keryx Desktop opens, or at login
 
@@ -305,7 +305,7 @@ Four parts of the assistant can be turned on and off. A change applies after the
 
 From the CLI: `keryx assistant config set switches.service off` turns the background chat off (it is on by default since assistant v2 P3). An environment variable (`KERYX_ASSISTANT_ADDRESS_BOOK`, `KERYX_ASSISTANT_SERVICE`, `KERYX_ASSISTANT_CAPABILITIES`, `KERYX_ASSISTANT_DONE_CARD`), set to `1` or `0`, wins over the setting; the tab then shows its value and says so.
 
-An older keryx refuses a `config.json` that holds `switches`. Before you go back to one, remove that block.
+An older keryx refuses a `config.json` that holds `switches` or `digest`. Before you go back to one, remove those blocks.
 
 #### Run the chat in the background
 
@@ -380,6 +380,7 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | What it decided | `keryx assistant history` (relayed requests, outcome, where answered). |
 | What it ran in the shell | `keryx assistant audit [--since 24h] [--project <folder>] [--from chat\|subagent\|<label>] [--json]`: every `shell_exec` of the chat and of the subagents it spawned (named on the record), newest first, with the mode, how it was let run (by the mode or on a card, and where), and how it ended. Secrets are redacted; only the output's tail is kept. |
 | What it may do | `keryx assistant capabilities [--json]`: each of the chat's tools and operator cards, each keryx command in a project and each kind of project-session request, as `read` (it does it unasked), `change-with-card` (you confirm it on a card) or `never`. With `switches.capabilities` on (off by default) the capability, not the command's text, decides which project-session requests it answers itself: shell commands and edits then go to your card. |
+| Daily digest | At 09:00 local time the background assistant posts one message to its general Telegram topic: what waits on you, what failed, what ran and the spend. Nothing comes on a day with nothing to report. Change the time with `keryx assistant config set digest.time 08:30`, turn it off with `keryx assistant config set digest.enabled false`; both apply at once. `keryx assistant digest --now` prints it, `--send` posts it now. |
 | What waits now | `keryx assistant pending --session <id>` or the Status panel. |
 | The model ran out of money or a key broke | The chat and Telegram show "The model call failed: …". Switch the provider in the chat's model menu, or set the default with `keryx assistant config set-chat-model <provider> <model>`, then **New chat**. |
 | Turn everything off | Start the app with `KERYX_ASSISTANT=0`, or stop the background assistant. Nothing leaves the machine for Telegram then. |

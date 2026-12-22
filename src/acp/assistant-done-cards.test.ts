@@ -3,9 +3,10 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
+import path from "node:path";
 import { listIncoming, listMirror, writeChatListener } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, listDoneCards } from "../assistant/done-card";
+import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { makeDir, TELEGRAM } from "../assistant/telegram.test-helpers";
 import { listTurnStatuses } from "../assistant/turn-status";
@@ -14,7 +15,8 @@ import { createChatBridge } from "./assistant-chat-bridge";
 import { createDoneCards, type DoneCards } from "./assistant-done-cards";
 import type { ProjectFollowUp, ProjectReply } from "./assistant-project-replies";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
-import type { AcpSessionUpdate } from "./protocol";
+import { type AcpSessionUpdate, KERYX_REQUESTS_METHOD } from "./protocol";
+import { removeFixtureFiles, shellHarness } from "./shell-profile.test-helpers";
 
 const CHAT = "chat-1";
 let dir: string;
@@ -211,3 +213,39 @@ describe("the card in Keryx Desktop", () => {
     expect(asked).toEqual([]);
   });
 });
+
+test("a new connection that loads the stored chat is asked about its open card, and `_keryx/requests` tells it what closed", async () => {
+  const connect = () =>
+    shellHarness({
+      clientCapabilities: { _meta: { keryx: { askUser: true } } },
+      serverOptions: {
+        profile: "assistant",
+        assistantWorkspace: path.join(dir, "workspace"),
+        shellConfigDir: path.join(dir, "config"),
+        dataDir: path.join(dir, "data"),
+        assistant: { dir, env: { KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10 },
+      },
+    });
+  const first = connect();
+  await first.initialize();
+  const { sessionId } = await first.newSession();
+  await first.end();
+  const assistant = daemon();
+  const card = queueDoneCard(dir, { status: "answered", project: "/work/alpha", sessionId: "alpha-s1", chatSession: sessionId, text: "ok" });
+  await assistant.flush();
+
+  const second = connect();
+  try {
+    await second.initialize();
+    second.request("session/load", { sessionId, cwd: second.projectDir, mcpServers: [] });
+    const question = await second.waitFor((f) => f.method === "_keryx/ask_user");
+    expect(question.params).toMatchObject({ sessionId, _meta: { keryx: { standing: true } } });
+    expect(answerDoneCard({ dir, registry: assistant.registry, id: card.id, choice: "dismiss", where: "telegram", chatTakesMessages: () => true }).ok).toBe(true);
+    await second.waitFor((f) => f.method === "$/cancel_request");
+    const query = second.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [question.id] });
+    expect((await second.waitFor((f) => f.id === query)).result).toMatchObject({ requests: [{ requestId: question.id, request: { state: "answered", settled: { where: "telegram" } } }] });
+  } finally {
+    await second.end();
+    removeFixtureFiles();
+  }
+}, 20_000);
