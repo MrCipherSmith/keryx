@@ -50,8 +50,6 @@ export interface WorldOptions {
   readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
   readonly permissionWaitMs?: number;
-  /** The request registry (ADR-0001) is on, as in the product; `false` runs the v1 close paths (`KERYX_REQUEST_REGISTRY=0`). */
-  readonly requestRegistry?: boolean;
   /** The owner's preferences are on (ADR-0006, `KERYX_ASSISTANT_PREFERENCES=1`). */
   readonly preferences?: boolean;
 }
@@ -176,7 +174,6 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       assistant: {
         // The owner's home is always the scenario's own: nothing here reads or writes the real one.
         env: {
-          KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1",
           KERYX_HOME: path.join(base, "home"),
           ...(options.preferences === true ? { KERYX_ASSISTANT_PREFERENCES: "1" } : {}),
         },

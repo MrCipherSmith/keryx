@@ -36,7 +36,7 @@ function tempDir(): string {
 // A provider id the child-routing policy knows (an unknown one is refused by it, whatever the host).
 const KNOWN_PROVIDER = { providerId: "ollama", modelId: "fixture" } as const;
 
-function chat(rounds: readonly Round[], options: { registry?: boolean; store?: ShellAuditStore; subagents?: boolean } = {}) {
+function chat(rounds: readonly Round[], options: { store?: ShellAuditStore; subagents?: boolean } = {}) {
   const base = tempDir();
   const configDir = path.join(base, "config");
   mkdirSync(configDir);
@@ -52,7 +52,6 @@ function chat(rounds: readonly Round[], options: { registry?: boolean; store?: S
       assistantSessionFeed: NO_FEED,
       ...(options.store !== undefined ? { shellAuditStoreTestOnly: options.store } : {}),
       assistant: {
-        env: { KERYX_REQUEST_REGISTRY: options.registry === false ? "0" : "1" },
         dir: assistantDir,
         relayAvailable: () => false,
         followUpGraceMs: 0,
@@ -135,20 +134,6 @@ describe("the assistant chat's shell_exec is audited", () => {
         approval: { via: "card", requestId: asks[0]!.id, where: "desktop", decision: "deny" },
         end: { status: "refused", isError: true, outputBytes: 0 },
       });
-    } finally {
-      await h.end();
-    }
-  }, TIMEOUT_MS);
-
-  test("registry off: the card is still linked by its client request id", async () => {
-    const { h, assistantDir } = chat([toolRound("x1", "shell_exec", { command: "true" }), textRound("done")], { registry: false });
-    try {
-      await h.initialize();
-      const { sessionId } = await h.newSession();
-      const { asks } = await driveTurn(h, sessionId, "go");
-      const [record] = audit(assistantDir).records;
-      expect(record?.approval).toEqual({ via: "card", requestId: asks[0]!.id as string });
-      expect(record?.end).toMatchObject({ status: "exited", exitCode: 0 });
     } finally {
       await h.end();
     }

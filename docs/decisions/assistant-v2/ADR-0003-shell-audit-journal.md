@@ -46,8 +46,8 @@ every card it raised (`cardRaised(tool, input, requestId)`); the tap finds the r
 `ClientRequestBridge.states(sessionId, [requestId])`, which keeps answering after the record settled. The record gives
 `recordId`, who settled it, where (`desktop`, `telegram`, `hub`, `assistant-chat`, …), when and the decision (slice 5).
 The card is read when the command is let run; if it is still `open` then (a race settles its record right after the
-claim), it is read again at the end and the end line carries the settled card. With the registry off
-(`KERYX_REQUEST_REGISTRY=0`) only `requestId` is recorded.
+claim), it is read again at the end and the end line carries the settled card. (Until ADR-0001 slice 7 removed the
+switch, a registry turned off with `KERYX_REQUEST_REGISTRY=0` recorded only `requestId`.)
 
 ### Two lines per command (decision)
 
