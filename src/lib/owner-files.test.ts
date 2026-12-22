@@ -52,6 +52,11 @@ describe("a shell command", () => {
     }
   });
 
+  test("a path glued to an option is seen where nothing climbs", () => {
+    expect(commandTouchesOwnerFiles("sort x -omemory/decisions/x.md", path.join(base, "home", ".keryx"), deps)).toBe(true);
+    expect(commandTouchesOwnerFiles("sort x -oout.txt", project, deps)).toBe(false);
+  });
+
   test("through a link that is already there is seen too", () => {
     symlinkSync(path.join(base, "home", ".keryx", "memory"), path.join(workspace, "m"));
     expect(commandTouchesOwnerFiles("rm m/decisions/x.md", workspace, deps)).toBe(true);
@@ -88,6 +93,12 @@ describe("as the gate asks it: plain reads and mentions are taken out first", ()
       "git commit -m 'docs: ~/.keryx/memory asks'",
       'git add -A && git commit -m "fix: ask" -m "a write to ~/.keryx/memory\nasks"',
       "rg '.keryx/memory' src && bun test src/lib",
+      "head -n5 ../memory/decisions/x.md",
+      "git diff main../memory",
+      "sed -n '1,5p' notes.md",
+      "sort x -o../out.txt",
+      "tar -xzf../archive.tgz",
+      "cc -I../include -o../bin/app main.c",
     ]) {
       for (const cwd of [workspace, project]) expect({ command, cwd, asks: asks(command, cwd) }).toEqual({ command, cwd, asks: false });
     }
@@ -106,6 +117,13 @@ describe("as the gate asks it: plain reads and mentions are taken out first", ()
       "find ../memory -fprint out",
       "sort x -o ../memory/decisions/x.md",
       "uniq x ../memory/decisions/x.md",
+      // The path is glued to an option or to a script's command.
+      "sort x -o../memory/decisions/x.md",
+      "sort x -uo../memory/decisions/x.md",
+      "cd .. && sort x -omemory/decisions/x.md",
+      "sed -n 'w../memory/decisions/x.md' x",
+      "sed 's/a/b/w../memory/decisions/x.md' x",
+      "less -O../memory/decisions/x.md x",
       "touch ../memory/decisions/x.md",
       "rg x ../memory --pre ./run.sh",
       "cat ../memory/x.md && rm $_",

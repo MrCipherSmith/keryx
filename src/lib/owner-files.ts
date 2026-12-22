@@ -79,6 +79,13 @@ export function pathsTouchOwnerFiles(paths: readonly string[], root: string, dep
   return paths.some((target) => reachesOwnerFiles(path.resolve(root, target), roots));
 }
 
+/** The paths a word may carry behind an option letter (`-o../memory/x`) or a script's command (sed's `w../memory/x`). */
+function gluedPaths(word: string): string[] {
+  const climbing = /[^./\\]((?:\.\.\/).*)$/.exec(word)?.[1];
+  const attached = /^-[A-Za-z](?=.)(?!-)(.*)$/.exec(word)?.[1];
+  return [climbing, attached].filter((part) => part !== undefined);
+}
+
 /** True when a word of `command`, run in `cwd`, names a path that reaches the owner's files. */
 export function commandTouchesOwnerFiles(command: string, cwd: string, deps: OwnerFilesDeps = {}): boolean {
   if (command.trim().length === 0) return false;
@@ -107,7 +114,8 @@ export function commandTouchesOwnerFiles(command: string, cwd: string, deps: Own
     if (entering && word.startsWith("-")) continue;
     const local = word === "~" || word.startsWith("~/") ? path.join(home, word.slice(1)) : word;
     const targets = [...bases].map((base) => path.resolve(base, local));
-    if (targets.some((target) => reachesOwnerFiles(target, roots))) return true;
+    const glued = gluedPaths(word).flatMap((part) => [...bases].map((base) => path.resolve(base, part)));
+    if ([...targets, ...glued].some((target) => reachesOwnerFiles(target, roots))) return true;
     // Bounded: a command with many `cd`s keeps the first folders it names.
     if (entering && bases.size < 64) for (const target of targets) bases.add(target);
     entering = false;
