@@ -11,6 +11,7 @@
 //     narration ("let me look") and is dropped, exactly as a live Telegram reply drops it.
 // Tool calls, tool output and reasoning are never part of it.
 
+import { forwardedReplayText } from "../assistant/forwarded-message";
 import type { NormalizedMessage } from "../harness/provider/types";
 import { isOperatorMessage } from "../session/compact";
 import { looksLikeSecret, redactSensitiveText } from "../security/service";
@@ -86,7 +87,7 @@ export function qualifyingHistory(
     }
     if (isOperatorMessage(message) && message.content.trim().length > 0) {
       flush();
-      items.push({ role: "user", text: message.content });
+      items.push({ role: "user", text: forwardedReplayText(message.content) });
     }
   }
   // While a turn is running its assistant message is still being written: the streaming loop

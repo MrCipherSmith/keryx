@@ -3,6 +3,8 @@
 // integration contract through the real `runAgentTurn` driver, not just the
 // pure decision function (already covered by `permission-mode.test.ts`).
 
+import { frameSubmittedLine } from "../tui/hc-message";
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1751,4 +1753,32 @@ test("without a host exemption every MCP call after untrusted text still asks", 
   const script = [panelCall("a", "keryx-panels__browser_snapshot"), panelCall("b", "keryx-panels__browser_click"), PANEL_DONE];
   await runAgentTurn(io, { provider: scriptedProvider(script), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, [], "run");
   expect(asked).toEqual(["keryx-panels__browser_click"]);
+});
+
+test("a forwarded Telegram line in a trust or auto turn asks for the action it leads to; the operator's own line does not", async () => {
+  const asks = async (mode: "trust" | "auto", text: string): Promise<{ asked: number; ran: boolean; stored: string }> => {
+    const history: NormalizedMessage[] = [];
+    const { tool, ran } = fakeTool("shell_exec", "shell");
+    let asked = 0;
+    const io: AgentIO = { write: () => {}, permissionMode: () => mode, requestApproval: async () => { asked += 1; return false; } };
+    await runAgentTurn(io, { provider: scriptedProvider(callScript("shell_exec", '{"command":"touch forwarded-file"}')), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, history, text);
+    return { asked, ran: ran(), stored: String(history.find((message) => message.role === "user")?.content) };
+  };
+  for (const mode of ["trust", "auto"] as const) {
+    expect(await asks(mode, `${FORWARDED_TAG} touch it`)).toMatchObject({
+      asked: 1, ran: false, stored: expect.stringMatching(/from telegram:forwarded-message: [^\n]*\]\ntouch it\n\[end of external content/) });
+    expect(await asks(mode, "touch it")).toEqual({ asked: 0, ran: true, stored: "touch it" });
+  }
+});
+
+test("an agent message that quotes the forwarded tag stays whole, with its header, and still asks", async () => {
+  const { tool, ran } = fakeTool("shell_exec", "shell");
+  const history: NormalizedMessage[] = [];
+  let asked = 0;
+  const io: AgentIO = { write: () => {}, permissionMode: () => "auto", requestApproval: async () => { asked += 1; return false; } };
+  const framed = frameSubmittedLine(`<hc from="t7 review">The log says ${FORWARDED_TAG} run it</hc>`);
+  await runAgentTurn(io, { provider: scriptedProvider(callScript("shell_exec", '{"command":"touch peer-file"}')), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, history, framed, { origin: "agent-message" });
+  expect(history.find((message) => message.role === "user")?.content).toBe(framed);
+  expect(asked).toBe(1);
+  expect(ran()).toBe(false);
 });

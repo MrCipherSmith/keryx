@@ -1,3 +1,4 @@
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { expect, test } from "bun:test";
 import type { ProviderPort } from "../harness/provider/types";
 import path from "node:path";
@@ -392,4 +393,39 @@ test("the vetted question is matched by label: in another order (a shuffled jour
     finish();
     await h.waitFor((f) => f.id === prompt);
   } finally { finish(); await h.end(); }
+});
+
+test("a forwarded line reaches the model as outside text, is no command, and is shown and replayed with its mark", async () => {
+  let onLine!: (text: string, meta: import("../remote/client").InboundMeta) => Promise<void>;
+  const replies: string[] = [];
+  const prompts: string[] = [];
+  const provider = {
+    describe: () => ({ capabilities: { streaming: true, toolCalls: false, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
+    stream: (request: { messages: { role: string; content: string }[] }, opts: { attemptId: string }) => (async function* () {
+      prompts.push(request.messages.filter((message) => message.role === "user").at(-1)?.content ?? "");
+      yield { sequence: 0, attemptId: opts.attemptId, kind: "text_delta", text: "noted" };
+      yield { sequence: 1, attemptId: opts.attemptId, kind: "model_end" };
+    })(),
+  } as unknown as ProviderPort;
+  const h = harness({ profile: "shell", provider, telegramBindingTestOnly: { create: (input) => {
+    onLine = input.onLine;
+    return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async (text) => { replies.push(text); return true; } };
+  } } });
+  const userChunks = () => h.frames.filter((frame) => frame.params?.update?.sessionUpdate === "user_message_chunk").map((frame) => frame.params?.update?.content?.text);
+  try {
+    const sessionId = await open(h);
+    const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+    await h.waitFor((f) => f.id === attach);
+    const sent = `${FORWARDED_TAG} /stop`;
+    await onLine(sent, { updateId: 1, threadId: 123, fromId: 42, receivedAt: Date.now() });
+    await h.waitFor((frame) => frame.params?.update?.sessionUpdate === "_keryx/telegram/turn" && (frame.params.update as { phase?: string }).phase === "finished");
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toMatch(/\[external content [\w-]+ from telegram:forwarded-message: [^\n]*\]\n\/stop\n\[end of external content/);
+    expect(replies).not.toContain("No Telegram turn is running for this attachment.");
+    expect(userChunks()).toEqual([sent]);
+
+    const load = h.request("session/load", { sessionId, cwd: h.projectDir, mcpServers: [] });
+    expect((await h.waitFor((f) => f.id === load)).error).toBeUndefined();
+    expect(userChunks()).toEqual([sent, sent]);
+  } finally { await h.end(); }
 });

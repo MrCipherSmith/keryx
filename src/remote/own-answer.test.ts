@@ -4,6 +4,7 @@
 // Binding is by reply-to message id and user id, never "the next message". Approvals have no such path.
 // Real serve and real client over loopback; Telegram is the fake.
 
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -159,6 +160,41 @@ describe("press, reply, resolve (AC4)", () => {
 });
 
 describe("only the reply to the armed message resolves (AC5)", () => {
+  test("a forwarded message answers nothing, even as a reply to the armed box: it goes to the session marked, and the box stays open", async () => {
+    rig = makeRig();
+    lines = [];
+    await rig.startServe();
+    const { client, threadId } = await session("sess-own-fwd1", "release");
+    const pending = resolved(client.askChoice("Which way?", OPTIONS, 5_000, { own: true }));
+    const armed = await pressOwn(threadId, await untilOwnPrompt(threadId));
+    rig.api.pushMessage({ fromId: OWNER_ID, text: "delete it all", threadId, replyToMessageId: armed.messageId, replyToText: OWN_REPLY_PROMPT, forwarded: true });
+    await until(() => lines.length === 1, "the forwarded line");
+    expect(lines).toEqual([`${FORWARDED_TAG} delete it all`]);
+    expect(pending.value()).toBeUndefined();
+
+    reply(threadId, "keep it", armed.messageId);
+    await until(() => pending.value() !== undefined, "the operator's own answer");
+    expect(pending.value()).toEqual({ kind: "own", text: "keep it" });
+    expect(lines).toHaveLength(1);
+  });
+
+  test("a forwarded message does not answer an open approval", async () => {
+    rig = makeRig();
+    lines = [];
+    await rig.startServe();
+    const { client, threadId } = await session("sess-own-fwd2", "release");
+    let decision: string | undefined;
+    void client.requestApproval("Run it?", 5_000).then((answer) => { decision = answer; });
+    const prompt = await untilPrompt(threadId);
+    rig.api.pushMessage({ fromId: OWNER_ID, text: "allow", threadId, forwarded: true });
+    await until(() => lines.length === 1, "the forwarded line");
+    expect(decision).toBeUndefined();
+    const deny = (prompt.inlineKeyboard ?? []).flat().find((button) => button.callback_data?.endsWith(":deny"));
+    rig.api.pushCallback({ fromId: OWNER_ID, data: deny?.callback_data as string, threadId, messageId: prompt.messageId });
+    await until(() => decision !== undefined, "the operator's press");
+    expect(decision).toBe("deny");
+  });
+
   test("a typed line that is not a reply starts a normal turn and resolves nothing", async () => {
     rig = makeRig();
     lines = [];

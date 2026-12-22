@@ -21,6 +21,7 @@ import { redactSensitiveText } from "../security/service";
 import { SESSION_LEASE_HEARTBEAT_MS, SESSION_LEASE_STALE_MS } from "../session/lease";
 import { loadRemoteConfig, type RemoteConfig } from "./config";
 import { isNotModified } from "./format-html";
+import { FORWARDED_TAG, isForwarded } from "../assistant/forwarded-message";
 import { InboundQueues, type InboundEntry, inboundEntryId, MAX_INBOUND_PER_TOPIC, PollerState } from "./inbound";
 import { RejectedJournal } from "./journal";
 import { checkName, checkServiceTopicName, defaultNameCandidates, nameKey } from "./naming";
@@ -1375,17 +1376,20 @@ export class RemoteHub {
       if (typeof message.text !== "string" || message.text.length === 0) {
         return undefined;
       }
-      if (isAddressedToOtherBot(message.text, this.botUsername)) {
+      // Somebody else's text: tagged for every hop after this one, never a command for a bot, and never a reply to a
+      // question of ours, so no reply target is kept.
+      const forwarded = isForwarded(message);
+      if (!forwarded && isAddressedToOtherBot(message.text, this.botUsername)) {
         // In a group with several bots, /model@otherbot is that bot's command, not this session's.
         this.event("update-unrouted", `update ${update.update_id}: command addressed to another bot`);
         return undefined;
       }
-      const replyTo = message.reply_to_message?.message_id;
+      const replyTo = forwarded ? undefined : message.reply_to_message?.message_id;
       const replyToText = message.reply_to_message?.text;
       const appended = this.inbound.append(key, {
         ...base,
         kind: "text",
-        text: message.text,
+        text: forwarded ? `${FORWARDED_TAG} ${message.text}` : message.text,
         messageId: message.message_id,
         ...(typeof replyTo === "number" ? { replyToMessageId: replyTo } : {}),
         ...(typeof replyTo === "number" && typeof replyToText === "string" ? { replyToText: replyToText.slice(0, MAX_REPLY_TO_TEXT_CHARS) } : {}),
