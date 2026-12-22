@@ -422,7 +422,7 @@ describe("the channel's review floor (§2.6, §3)", () => {
       const root = await repo();
       const h = harness(root, { spawn: scriptedSpawn((call) => doneTurn(call)) });
       cleanups.push(() => h.channel.release());
-      const started = await h.channel.start({ runtime: { kind: "external", agent: "claude", managed: true }, brief: BRIEF, workerId: "run-review-1" });
+      const started = await h.channel.start({ runtime: { kind: "external", agent: "claude", managed: true }, brief: BRIEF, workerId: "run-review-1", workOrigin: "session" });
       expect("refused" in started).toBe(false);
       const end = Date.now() + 20_000;
       let branch: string | null = null;

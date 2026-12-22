@@ -49,6 +49,7 @@ import type { SearchProviderController } from "../harness/search";
 import type { AskUserFn } from "../harness/tool/builtin/ask-user-tool";
 import type { JobRegistry } from "../harness/tool/builtin/background-job-registry";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
+import type { WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import { createSpawnSubagentTool, type SpawnSubagentToolDeps } from "../harness/tool/builtin/spawn-subagent-tool";
 import { buildSessionSpawnDeps, type SessionSpawnDepsInput } from "../commands/spawn-deps";
 import type { ScheduleToolBinding } from "../commands/schedule-tools";
@@ -62,8 +63,7 @@ import { scopeAssistantTools } from "./assistant-project-scope";
 import { acpAwareReadFileTool, type AcpFsReader } from "./capability-tools";
 import { prepareReviewTool, type RequestReviewDraft } from "./prepare-review";
 import type { AcpClientCapabilities } from "./protocol";
-import type { PermissionMode } from "../commands/permission-mode";
-import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch } from "./terminal-child-shell";
+import { withInteractiveKeryxShellPromotion, type TerminalChildLaunch, type TerminalChildShellDeps } from "./terminal-child-shell";
 
 /**
  * What `spawn_subagent` needs from the ACP host, per session. `nativeOnly` and `runExternal` are not here: a
@@ -115,10 +115,10 @@ export interface AcpShellRosterInput {
    */
   readonly promoteInteractiveKeryxShell?: (launch: TerminalChildLaunch) => void;
   /**
-   * Parent session permission mode for a promoted nested shell. Required with
+   * The calling turn's permission mode for a promoted nested shell. Required with
    * `promoteInteractiveKeryxShell` so the child inherits ask/trust/auto.
    */
-  readonly permissionMode?: () => PermissionMode;
+  readonly permissionMode?: TerminalChildShellDeps["permissionMode"];
 }
 
 /**
@@ -201,5 +201,19 @@ export function withHostToolCallId(
       const toolCallId = idFor(tool.definition.name, input);
       return tool.invoke(input, toolCallId === undefined ? ctx : { ...ctx, toolCallId });
     },
+  };
+}
+
+/** Tools whose work outlives the call or brings back a child's: they are told where the turn began. */
+const CARRIES_ORIGIN: ReadonlySet<string> = new Set(["spawn_subagent", "shell_exec", "child_send", "child_wait"]);
+
+/** `tool` with its turn's origin passed as `InteractiveToolContext.workOrigin`: bound to the turn, so a call that outlives it still says the same. */
+export function withWorkOrigin(tool: InteractiveTool, workOrigin: WorkOriginRef): InteractiveTool {
+  if (!CARRIES_ORIGIN.has(tool.definition.name)) return tool;
+  const { refuseBeforeApproval } = tool;
+  return {
+    ...tool,
+    invoke: (input, ctx) => tool.invoke(input, { ...ctx, workOrigin }),
+    ...(refuseBeforeApproval === undefined ? {} : { refuseBeforeApproval: (input) => refuseBeforeApproval(input, { workOrigin }) }),
   };
 }

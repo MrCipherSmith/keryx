@@ -303,3 +303,18 @@ export function fakeClient(answer: (request: AcpRequestPermissionRequest, n: num
 
 export const ALLOW: AcpRequestPermissionResponse = { outcome: { outcome: "selected", optionId: "allow_once" } };
 export const REJECT: AcpRequestPermissionResponse = { outcome: { outcome: "selected", optionId: "reject_once" } };
+
+/** A claude turn that asks for each of `commands` in order, waits for each answer, then ends with `answer` as its text. */
+export function claudeAsking(sessionRef: string, commands: readonly string[], answer: string): string[] {
+  return [
+    JSON.stringify({ type: "system", subtype: "init", session_id: sessionRef, tools: ["Bash"] }),
+    ...commands.map((command, i) =>
+      JSON.stringify({
+        type: "control_request",
+        request_id: `request-${i}`,
+        request: { subtype: "can_use_tool", tool_name: "Bash", input: { command, description: "a command" }, tool_use_id: `toolu_${i}` },
+      }),
+    ),
+    JSON.stringify({ type: "result", subtype: "success", is_error: false, result: answer, session_id: sessionRef, total_cost_usd: 0.01, permission_denials: [] }),
+  ];
+}

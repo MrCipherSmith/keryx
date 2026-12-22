@@ -1,0 +1,316 @@
+// Work that began with a Telegram message asks to its end, over the real `keryx acp --profile shell` server: the child it
+// starts or messages, the turn that answers the child, and a nested shell. The child is a fake process that asks for one
+// command; Telegram is a fake binding. The Hub's half is in `child-channel-hub-share.test.ts`.
+
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { listPending, resolveRequest } from "../assistant/broker";
+import type { PermissionMode } from "../commands/permission-mode";
+import type { NormalizedRequest, ProviderPort } from "../harness/provider/types";
+import type { InboundMeta } from "../remote/client";
+import { BRIEF, claudeSessionOf, report, testConfig } from "./child-channel.test-helpers";
+import { claudeAnswers, claudeAsking, interactiveClaude } from "./child-channel-gate.test-helpers";
+import { KERYX_ACP_EXTENSION_METHODS as M } from "./profile";
+import { ACP_CLIENT_METHODS } from "./protocol";
+import type { AcpServerOptions } from "./server";
+import type { Frame } from "./server-harness.test-helpers";
+import { callsOf, driveTurn, removeFixtureFiles, shellHarness, textRound, toolRound, updateOf } from "./shell-profile.test-helpers";
+import { ACP_TELEGRAM_SESSION_METHOD } from "./telegram-session";
+
+const T = 60_000;
+const cleanups: (() => Promise<void> | void)[] = [];
+afterEach(async () => {
+  while (cleanups.length > 0) await cleanups.pop()!();
+  removeFixtureFiles();
+});
+
+type Call = readonly [tool: string, input: unknown];
+/** One call, or several of one turn, each after the result of the one before. */
+type Script = Call | readonly Call[];
+const isCall = (script: Script): script is Call => typeof script[0] === "string";
+const managed = (agent = "claude"): Call => ["spawn_subagent", { task: "notes", brief: BRIEF, runtime: { kind: "external", agent, managed: true } }];
+const tellChild: Call = ["child_send", { to: "@claude-1", message: { contract_version: "1.0.0", kind: "continue", body: "go on" } }];
+const shell = (command: string): Call => ["shell_exec", { command }];
+/** What the turn that answers a child runs: the session's mode allows it even right after a child's text, which is outside text. */
+const STATUS = "git status --short";
+const ranStatus = (frames: readonly Frame[]): boolean => callsOf(frames, "shell_exec").updates.some((update) => update.status === "completed");
+
+/**
+ * A model that answers by what it was just told, so the order in which turns interleave does not matter: a line in
+ * `script` gets its call, a child's message gets `onChild`, a tool result gets a closing word.
+ */
+function scriptedModel(script: Readonly<Record<string, Script>>, onChild: (nth: number) => Call | undefined): ProviderPort {
+  let calls = 0;
+  let messages = 0;
+  let rest: readonly Call[] = [];
+  const reply = (request: NormalizedRequest) => {
+    const last = request.messages.at(-1);
+    const said = typeof last?.content === "string" ? last.content : JSON.stringify(last?.content ?? "");
+    let call: Call | undefined;
+    if (last?.role !== "user") [call, ...rest] = rest;
+    else if (said.includes("<child-message")) call = onChild(messages++);
+    else {
+      const next = script[said.trim()];
+      [call, ...rest] = next === undefined ? [] : isCall(next) ? [next] : next;
+    }
+    return call === undefined ? textRound("ok") : toolRound(`call-${++calls}`, call[0], call[1]);
+  };
+  return {
+    describe: () => ({ capabilities: { streaming: true, toolCalls: true, parallelToolCalls: false, structuredOutput: false, reasoningMetadata: false, promptCaching: false, vision: false, tokenCounting: false, modelListing: false }, descriptor: { providerId: "test" } }),
+    stream: (request: NormalizedRequest, opts: { attemptId: string }) =>
+      (async function* () {
+        for (const [sequence, event] of reply(request).entries()) yield { ...event, sequence, attemptId: opts.attemptId };
+      })(),
+  } as unknown as ProviderPort;
+}
+
+const isAsk = (frame: Frame): boolean => frame.method === ACP_CLIENT_METHODS.sessionRequestPermission;
+const titleOf = (frame: Frame): string => ((frame.params as { toolCall?: { title?: string } } | undefined)?.toolCall?.title ?? "");
+/** The command a question of the session itself is about. */
+const commandOf = (frame: Frame): unknown => (frame.params as { toolCall?: { rawInput?: { command?: unknown } } } | undefined)?.toolCall?.rawInput?.command;
+
+async function connect(input: {
+  mode: PermissionMode;
+  script: Readonly<Record<string, Script>>;
+  onChild?: (nth: number) => Call | undefined;
+  assistant?: AcpServerOptions["assistant"];
+}) {
+  let onLine!: (text: string, meta: InboundMeta) => Promise<void>;
+  const topic: string[] = [];
+  const spawn = interactiveClaude((call, n) => ({ lines: claudeAsking(claudeSessionOf(call.argv) ?? "s", [`touch child-${n + 1}`], JSON.stringify(report("DONE"))) }));
+  const h = shellHarness({
+    storedMode: input.mode,
+    clientCapabilities: { _meta: { keryx: { managedChildren: true, terminal: true } } },
+    serverOptions: {
+      provider: scriptedModel(input.script, input.onChild ?? (() => undefined)),
+      ...(input.assistant === undefined ? {} : { assistant: input.assistant }),
+      childChannelDeps: { spawn, env: { PATH: process.env.PATH ?? "" }, gate: async () => ({ ok: true, config: testConfig({ isolation: "shared" }) }) },
+      telegramBindingTestOnly: { create: (binding) => {
+        onLine = binding.onLine;
+        return { start: async () => ({ ok: true, threadId: 123 }), close: async () => {}, reply: async (text) => { topic.push(text); return true; } };
+      } },
+    },
+  });
+  cleanups.push(() => h.end());
+  expect(Bun.spawnSync(["git", "-C", h.projectDir, "init", "-q"]).exitCode).toBe(0);
+  await h.initialize();
+  const { sessionId } = await h.newSession();
+  const attach = h.request(ACP_TELEGRAM_SESSION_METHOD, { operation: "attach", sessionId });
+  await h.waitFor((frame) => frame.id === attach);
+
+  const answered = new Set<unknown>();
+  let updateId = 0;
+  const asks = (): string[] => h.frames.filter(isAsk).map(titleOf);
+  /** The next question nobody answered yet. */
+  const nextAsk = async (): Promise<Frame> => {
+    const ask = await h.waitFor((frame) => isAsk(frame) && !answered.has(frame.id));
+    answered.add(ask.id);
+    return ask;
+  };
+  const answer = (ask: Frame, optionId: "allow_once" | "reject_once"): void => h.respond(ask.id, { result: { outcome: { outcome: "selected", optionId } } });
+  return {
+    h, sessionId, topic, spawn, asks, nextAsk, answer,
+    /** A prompt typed in the app, its questions allowed; how many there were. */
+    desktop: async (text: string): Promise<number> => {
+      const { asks: raised } = await driveTurn(h, sessionId, text);
+      for (const ask of raised) answered.add(ask.id);
+      return raised.length;
+    },
+    /** A Telegram message; its turn runs on, and `done` waits for its end. */
+    telegram: (text: string): { done: Promise<void> } => {
+      const id = ++updateId;
+      const turn = onLine(text, { updateId: id, threadId: 123, fromId: 42, receivedAt: Date.now() });
+      return { done: turn.then(async () => { await h.waitFor((frame) => { const update = updateOf(frame); return update.sessionUpdate === "_keryx/telegram/turn" && update["phase"] === "finished" && update["updateId"] === id; }); }) };
+    },
+    /** What the n-th child turn was told about its command. */
+    childTold: async (n: number): Promise<string | undefined> => {
+      await until(() => spawn.calls[n] !== undefined && claudeAnswers(spawn.calls[n]!).size > 0);
+      return claudeAnswers(spawn.calls[n]!).get("request-0")?.behavior;
+    },
+    childWakesDone: (n: number): Promise<void> => until(() => h.frames.filter((frame) => frame.method === M.childWake && (frame.params as { finished?: boolean } | undefined)?.finished === true).length >= n),
+  };
+}
+
+async function until(ready: () => boolean): Promise<void> {
+  const end = Date.now() + 15_000;
+  while (!ready()) {
+    if (Date.now() > end) throw new Error("condition not reached");
+    await Bun.sleep(5);
+  }
+}
+
+for (const mode of ["trust", "auto"] as const) {
+  describe(`a Desktop session set to ${mode}`, () => {
+    test("a Telegram message that starts a child asks for the start, for the child's command and in the turn that answers the child", async () => {
+      const c = await connect({ mode, script: { "start a child": managed() }, onChild: (n) => (n === 0 ? shell(STATUS) : undefined) });
+      const turn = c.telegram("start a child");
+      c.answer(await c.nextAsk(), "allow_once");
+      await turn.done;
+      // The turn is over; the child's question still comes, in the app and as a notice in the topic.
+      const childAsk = await c.nextAsk();
+      expect(titleOf(childAsk)).toBe("@claude-1: run touch child-1");
+      expect((childAsk.params as { toolCall: { _meta: { keryx: { child: unknown } } } }).toolCall._meta.keryx.child).toMatchObject({ name: "claude-1" });
+      expect(c.topic.filter((text) => text.includes("Waiting for the Desktop operator"))).toHaveLength(2);
+      expect(claudeAnswers(c.spawn.calls[0]!).size).toBe(0);
+      c.answer(childAsk, "reject_once");
+      expect(await c.childTold(0)).toBe("deny");
+
+      const wakeAsk = await c.nextAsk();
+      expect(commandOf(wakeAsk)).toBe(STATUS);
+      c.answer(wakeAsk, "reject_once");
+      await c.childWakesDone(1);
+      expect(ranStatus(c.h.frames)).toBe(false);
+      expect(c.asks()).toHaveLength(3);
+    }, T);
+
+    test("the same work started in Desktop runs without a question, a Telegram turn in the same session or not", async () => {
+      const c = await connect({ mode, script: { "start a child": managed(), "from telegram": shell("touch from-telegram") }, onChild: (n) => (n === 0 ? shell(STATUS) : undefined) });
+      expect(await c.desktop("start a child")).toBe(0);
+      expect(await c.childTold(0)).toBe("allow");
+      await until(() => ranStatus(c.h.frames));
+      await until(() => c.h.frames.filter((frame) => frame.method === M.childWake).length % 2 === 0);
+      expect(c.asks()).toHaveLength(0);
+
+      const turn = c.telegram("from telegram");
+      const ask = await c.nextAsk();
+      expect(commandOf(ask)).toBe("touch from-telegram");
+      c.answer(ask, "allow_once");
+      await turn.done;
+      // Desktop to the same child, after the Telegram turn: still the session's mode.
+      const [runId] = childIds(c.h.frames);
+      c.h.request(M.childSend, { sessionId: c.sessionId, runId, text: "go on" });
+      expect(await c.childTold(1)).toBe("allow");
+      expect(c.asks()).toHaveLength(1);
+    }, T);
+
+    test("a Telegram message to a child started in Desktop asks for that turn of the child and what follows it, and for no other", async () => {
+      const c = await connect({ mode, script: { "start a child": managed(), "tell it": tellChild }, onChild: (n) => (n === 1 ? shell(STATUS) : undefined) });
+      await c.desktop("start a child");
+      expect(await c.childTold(0)).toBe("allow");
+      await until(() => c.h.frames.some((frame) => (frame.params as { event?: { status?: string } } | undefined)?.event?.status === "idle"));
+      await until(() => !c.h.frames.some((frame) => frame.method === M.childWake) || c.h.frames.filter((frame) => frame.method === M.childWake).length % 2 === 0);
+      expect(c.asks()).toHaveLength(0);
+
+      const turn = c.telegram("tell it");
+      c.answer(await c.nextAsk(), "allow_once");
+      await turn.done;
+      const childAsk = await c.nextAsk();
+      expect(titleOf(childAsk)).toBe("@claude-1: run touch child-2");
+      c.answer(childAsk, "allow_once");
+      expect(await c.childTold(1)).toBe("allow");
+      const wakeAsk = await c.nextAsk();
+      expect(commandOf(wakeAsk)).toBe(STATUS);
+      const before = c.asks().length;
+      c.answer(wakeAsk, "reject_once");
+      await until(() => c.h.frames.filter((frame) => frame.method === M.childWake).length % 2 === 0);
+
+      const [runId] = childIds(c.h.frames);
+      c.h.request(M.childSend, { sessionId: c.sessionId, runId, text: "go on" });
+      expect(await c.childTold(2)).toBe("allow");
+      expect(c.asks()).toHaveLength(before);
+    }, T);
+
+    test("a turn typed in Desktop keeps the session's mode when it reads the answer of a child Telegram started", async () => {
+      const c = await connect({ mode, script: { "start a child": managed(), "wait for it": [["child_wait", { timeoutSec: 10 }], shell(STATUS)] } });
+      const turn = c.telegram("start a child");
+      c.answer(await c.nextAsk(), "allow_once");
+      await turn.done;
+      const childAsk = await c.nextAsk();
+      const typed = c.h.request("session/prompt", { sessionId: c.sessionId, prompt: [{ type: "text", text: "wait for it" }] });
+      await until(() => callsOf(c.h.frames, "child_wait").announced.length > 0);
+      c.answer(childAsk, "allow_once");
+      await c.h.waitFor((frame) => frame.id === typed);
+      expect(callsOf(c.h.frames, "child_wait").updates.map((update) => JSON.stringify(update)).join("")).toContain("claude-1");
+      expect(ranStatus(c.h.frames)).toBe(true);
+      expect(c.asks()).toHaveLength(2);
+    }, T);
+
+    test("a nested keryx shell opens in the session's mode from Desktop and asks from Telegram", async () => {
+      const c = await connect({ mode, script: { "open one": shell("keryx shell"), "open one from telegram": shell("keryx shell --auto") } });
+      const opened = () => c.h.frames.filter((frame) => frame.method === M.delegateTerminal).map((frame) => (frame.params as { argv: string[] }).argv);
+      await c.desktop("open one");
+      expect(opened()).toEqual([["keryx", "shell", `--${mode}`]]);
+      const turn = c.telegram("open one from telegram");
+      c.answer(await c.nextAsk(), "allow_once");
+      await turn.done;
+      expect(opened()[1]).toEqual(["keryx", "shell", "--ask"]);
+    }, T);
+
+    test("an agent that cannot ask is refused to a Telegram message with the reason, and nobody is asked", async () => {
+      const c = await connect({ mode, script: {
+        "antigravity": managed("antigravity-cli"),
+        "grok": managed("grok-build"),
+        "one shot": ["spawn_subagent", { task: "look around", runtime: { kind: "external", agent: "claude", sandbox: "read-only" } }],
+      } });
+      for (const text of ["antigravity", "grok", "one shot"]) await c.telegram(text).done;
+      expect(c.asks()).toHaveLength(0);
+      expect(c.spawn.calls).toHaveLength(0);
+      const said = callsOf(c.h.frames, "spawn_subagent").updates.map((update) => JSON.stringify(update)).join("\n");
+      expect(said).toContain("antigravity-cli has no way to ask for permission");
+      expect(said).toContain("grok-build has no way to ask for permission");
+      expect(said).toContain("a one-shot external agent cannot ask for permission");
+    }, T);
+  });
+}
+
+test("in a session set to ask a managed start is refused before anyone is asked, as it was", async () => {
+  const c = await connect({ mode: "ask", script: { "start a child": managed() } });
+  await c.telegram("start a child").done;
+  expect(c.asks()).toHaveLength(0);
+  expect(c.spawn.calls).toHaveLength(0);
+}, T);
+
+test("a child's question nobody answers is denied after the Telegram turn's own wait, and its card and the topic are told", async () => {
+  const c = await connect({ mode: "trust", script: { "start a child": managed() }, assistant: { env: { KERYX_ASSISTANT: "0" }, permissionWaitMs: 400 } });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "allow_once");
+  await turn.done;
+  const childAsk = await c.nextAsk();
+  expect(await c.childTold(0)).toBe("deny");
+  await until(() => c.h.frames.some((frame) => frame.method === "$/cancel_request" && JSON.stringify(frame.params).includes(JSON.stringify(childAsk.id))));
+  expect(c.topic.some((text) => text.includes("was not answered in time"))).toBe(true);
+  expect(claudeAnswers(c.spawn.calls[0]!).get("request-0")?.message).toContain("nobody answered");
+  // An answer that comes now changes nothing.
+  c.answer(childAsk, "allow_once");
+  await Bun.sleep(20);
+  expect(claudeAnswers(c.spawn.calls[0]!).get("request-0")?.behavior).toBe("deny");
+}, T);
+
+test("a child's question can be answered where the turn's are, and the first answer closes the card", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "keryx-work-origin-"));
+  cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
+  const c = await connect({ mode: "trust", script: { "start a child": managed() }, assistant: { env: { KERYX_ASSISTANT: "1" }, dir, pollMs: 5, deadlineMs: 10_000 } });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "allow_once");
+  await turn.done;
+  const childAsk = await c.nextAsk();
+  await until(() => listPending(dir).some((row) => JSON.stringify(row.args).includes("touch child-1")));
+  const row = listPending(dir).find((pending) => JSON.stringify(pending.args).includes("touch child-1"))!;
+  // It is a child's text: the operator is told so, and only the operator answers it.
+  expect(row).toMatchObject({ tool: "shell_exec", untrustedOrigin: true, reason: "@claude-1: run touch child-1" });
+  resolveRequest(row.id, { status: "answered", answer: { decision: "allow" }, decidedBy: "operator" }, dir);
+  expect(await c.childTold(0)).toBe("allow");
+  await until(() => c.h.frames.some((frame) => frame.method === "$/cancel_request" && JSON.stringify(frame.params).includes(JSON.stringify(childAsk.id))));
+}, T);
+
+test("stopping the child withdraws its open question", async () => {
+  const c = await connect({ mode: "trust", script: { "start a child": managed() } });
+  const turn = c.telegram("start a child");
+  c.answer(await c.nextAsk(), "allow_once");
+  await turn.done;
+  const childAsk = await c.nextAsk();
+  const [runId] = childIds(c.h.frames);
+  c.h.request(M.childStop, { sessionId: c.sessionId, runId });
+  await until(() => c.h.frames.some((frame) => frame.method === "$/cancel_request" && JSON.stringify(frame.params).includes(JSON.stringify(childAsk.id))));
+  expect(claudeAnswers(c.spawn.calls[0]!).get("request-0")?.behavior).not.toBe("allow");
+}, T);
+
+/** The run ids of the managed children the client was shown. */
+function childIds(frames: readonly Frame[]): string[] {
+  const ids = frames
+    .map((frame) => (frame.params as { event?: { id?: string; managed?: boolean } } | undefined)?.event)
+    .flatMap((event) => (event?.managed === true && event.id !== undefined ? [event.id] : []));
+  return [...new Set(ids)];
+}

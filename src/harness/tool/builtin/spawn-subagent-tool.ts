@@ -29,6 +29,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import type { InteractiveTool, InteractiveToolContext, SubagentIdentity } from "./interactive-tools";
 import { builtinReadOnlyTools, confineToRoot } from "./interactive-tools";
+import type { WorkOrigin } from "./work-origin";
 import { MAX_TIMER_DELAY_MS } from "./background-job-registry";
 import { makeKeryxRunner, builtinMetaprojectTools } from "./metaproject-tools";
 import { desktopReviewerDispatchRoute, preparedDesktopReviewer, ReviewerActivity, reviewerDeadline, type ReviewerActivityEvent } from "./reviewer-activity";
@@ -895,7 +896,11 @@ export interface SpawnSubagentToolDeps {
     readonly mode: SubagentMode;
     readonly workerId: string;
     readonly label: string;
+    /** Where the dispatching turn began (`InteractiveToolContext.workOrigin`). Absent: the host does not say. */
+    readonly workOrigin?: WorkOrigin;
   }) => Promise<StructuredSubagentResult>;
+  /** Why {@link runExternal} would refuse a dispatch from a turn of this origin. Read before the call's approval. */
+  externalStartRefusal?: (workOrigin: WorkOrigin | undefined) => string | undefined;
   /**
    * keryx-external-child-channel §5.1: a MANAGED start — `runtime.kind:
    * "external"` with `runtime.managed: true` and a `brief` instead of a free
@@ -909,14 +914,16 @@ export interface SpawnSubagentToolDeps {
     readonly brief: unknown;
     readonly workerId: string;
     readonly parentToolCallId?: string;
+    /** Where the dispatching turn began (`InteractiveToolContext.workOrigin`). Absent: the host does not say. */
+    readonly workOrigin?: WorkOrigin;
   }) => Promise<StructuredSubagentResult>;
   /**
    * keryx-external-child-channel D-11: why a managed start cannot run in the session as it is now (its permission
-   * mode is `ask`), or undefined. Read before the call's approval (`InteractiveTool.refuseBeforeApproval`), so the
+   * mode is `ask`, or the agent has no way to ask in a turn that must), or undefined. Read before the call's approval (`InteractiveTool.refuseBeforeApproval`), so the
    * operator is not asked to approve a start that {@link startManagedChild} would then refuse. Never read for a
    * dispatch without `managed`.
    */
-  managedStartRefusal?: () => string | undefined;
+  managedStartRefusal?: (request: { readonly runtime: Record<string, unknown>; readonly workOrigin?: WorkOrigin }) => string | undefined;
   /**
    * OPTIONAL lifecycle hook runtime (flow 306 / W6, task T6). Absent ⇒
    * byte-identical to today: neither `SubagentStart` nor `SubagentStop` ever
@@ -1466,14 +1473,21 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
       },
       risk: "delegate",
     },
-    refuseBeforeApproval: (input): StructuredSubagentResult | undefined => {
-      if (readManagedRuntimeRequest(input) === undefined) return undefined;
-      const reason = deps.managedStartRefusal?.();
+    refuseBeforeApproval: (input, ctx): StructuredSubagentResult | undefined => {
+      const workOrigin = ctx?.workOrigin?.current();
+      const managed = readManagedRuntimeRequest(input);
+      const reason =
+        managed !== undefined
+          ? deps.managedStartRefusal?.({ runtime: managed, ...(workOrigin !== undefined ? { workOrigin } : {}) })
+          : readExternalRuntimeRequest(input) !== undefined
+            ? deps.externalStartRefusal?.(workOrigin)
+            : undefined;
       return reason === undefined ? undefined : { status: "Denied", isError: true, output: reason };
     },
     invoke: async (input, toolCtx, activity?: ReviewerActivity): Promise<StructuredSubagentResult> => {
       // Every upsert of this dispatch names the call that spawned it, when the host gave one.
       const parentToolCallId = toolCtx?.toolCallId;
+      const workOrigin = toolCtx?.workOrigin?.current();
       const emitFleetEvent = (event: SpawnSubagentFleetEvent): void =>
         emitHostFleetEvent(parentToolCallId === undefined || event.kind !== "upsert" ? event : { ...event, parentToolCallId });
       // A managed child (keryx-external-child-channel §5.1) is the host channel's, not a spawn of this tool:
@@ -1488,6 +1502,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
           brief: input.brief,
           workerId: idSeq(),
           ...(parentToolCallId !== undefined ? { parentToolCallId } : {}),
+          ...(workOrigin !== undefined ? { workOrigin } : {}),
         });
       }
       if (deps.nativeOnly === true && readExternalRuntimeRequest(input) !== undefined) return { status: "Denied", isError: true, output: "external-runtime-not-authorized: this host supports native children only" };
@@ -2272,7 +2287,7 @@ export function createSpawnSubagentTool(deps: SpawnSubagentToolDeps): SpawnSubag
         }
         try {
           const finishUsage = deps.observeExternal?.(activity?.reviewer ?? fallbackReviewer, externalAgentId ?? "external");
-          const external = await deps.runExternal({ runtime: externalRuntime, task, mode, workerId, label });
+          const external = await deps.runExternal({ runtime: externalRuntime, task, mode, workerId, label, ...(workOrigin !== undefined ? { workOrigin } : {}) });
           if (external.status === "Completed") activity?.observeResult(external.output);
           finishUsage?.(external.usage);
           emitFleetEvent({

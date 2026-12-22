@@ -18,6 +18,7 @@ import type { NormalizedToolDefinition } from "../../provider/types";
 import type { AgentDeps, AgentIO } from "../../../commands/agent";
 import type { CardChoice, ConfirmedCard } from "../../../lib/operator-card";
 import { resolveSpillReadable } from "../output-spill";
+import type { WorkOriginRef } from "./work-origin";
 
 /** The content-returning result of an interactive tool invocation. */
 export interface InteractiveToolResult {
@@ -109,6 +110,11 @@ export interface InteractiveToolContext {
    */
   toolCallId?: string;
   /**
+   * Where the turn this call runs in began (`keryx acp`, `work-origin.ts`): a tool that starts work outliving the call
+   * (a managed child, a message to one, a nested shell) hands it on, so that work asks as its turn does.
+   */
+  workOrigin?: WorkOriginRef;
+  /**
    * `spawn_subagent` only: the parent turn's own gate — its approver, permission mode, plan posture and
    * auto-approval notice, read live. A `general` child answers its mutating calls through exactly these,
    * so it has the parent's permissions and no more. Every other tool ignores it.
@@ -199,7 +205,10 @@ export interface InteractiveTool {
    * keryx-external-child-channel D-11) and a `write`-risk tool (the assistant's `project_session_send` to a
    * project the registry does not hold, flow 541); synchronous, with no side effect.
    */
-  refuseBeforeApproval?: (input: Record<string, unknown>) => InteractiveToolResult | undefined;
+  refuseBeforeApproval?: (
+    input: Record<string, unknown>,
+    ctx?: Pick<InteractiveToolContext, "workOrigin">,
+  ) => InteractiveToolResult | undefined;
   /**
    * One line, in keryx's words, saying what a `write`-risk call acts on, shown on its approval (`ApprovalMeta.summary`):
    * the assistant's `project_request_answer` names the request it answers. Synchronous, with no side effect.

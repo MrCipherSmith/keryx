@@ -3,7 +3,8 @@
 // Ordinary shell_exec stays local (capability-tools TERMINAL note); only this spawn path
 // is handed to the client as `_keryx/delegate_terminal`.
 //
-// The child's permission mode is the parent session's mode (never the model's `--ask` /
+// The child's permission mode is the parent turn's: the session's mode, or ask when the turn
+// began with a message from Telegram or the Hub (never the model's `--ask` /
 // `--trust` / `--auto` on the command line, and never the project default alone).
 
 import {
@@ -11,7 +12,7 @@ import {
   parseInteractiveKeryxShellCommand,
 } from "../lib/interactive-keryx-shell";
 import type { PermissionMode } from "../commands/permission-mode";
-import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
+import type { InteractiveTool, InteractiveToolContext, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import type { DelegateTerminalLaunch } from "./shell-delegate";
 
 /** A nested keryx shell opened in the client's terminal (not a vendor `/delegate` run). */
@@ -23,8 +24,8 @@ export type TerminalChildLaunch = DelegateTerminalLaunch & {
 export interface TerminalChildShellDeps {
   /** Open the nested shell in the client's terminal (same notification as model-started `/delegate`). */
   readonly openTerminal: (launch: TerminalChildLaunch) => void;
-  /** Parent session permission mode, read at promote time. */
-  readonly permissionMode: () => PermissionMode;
+  /** The mode the nested shell opens in, read at promote time: the calling turn's, so a turn that must ask opens one that asks. */
+  readonly permissionMode: (ctx: InteractiveToolContext | undefined) => PermissionMode;
   /** Fresh run ids (`term:…`). */
   readonly idSeq?: () => string;
 }
@@ -48,7 +49,7 @@ export function withInteractiveKeryxShellPromotion(
       const plan = command.length > 0 ? parseInteractiveKeryxShellCommand(command, projectRoot) : null;
       if (plan === null) return base.invoke(input, ctx);
       const runId = (deps.idSeq ?? newId)();
-      const mode = deps.permissionMode();
+      const mode = deps.permissionMode(ctx);
       const launch: TerminalChildLaunch = {
         runId,
         agentId: "keryx-shell",

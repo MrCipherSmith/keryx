@@ -39,7 +39,7 @@ The service is shared across projects in the same Keryx configuration profile. C
 
 ![Connected bot card with the bot name, the group, Open group, Test connection, Change bot token, and Disconnect](assets/desktop-telegram/connected-bot.png)
 
-The card at the top of **Bot connection** shows which bot is connected and to which group, how many Telegram accounts may write to it, and the permission mode. **Open group** opens the group in Telegram. The mode is the default for Telegram messages to a session shared from a terminal, until `/mode` changes it in that session: in **Trust mode** ordinary commands in the project run without a question and dangerous ones still ask, see [Permissions in a topic](drive-keryx-remotely.md#permissions-in-a-topic). A Telegram message to a Desktop session always asks, also when that session is in Trust or Auto. What you type in Desktop follows the mode of the session.
+The card at the top of **Bot connection** shows which bot is connected and to which group, how many Telegram accounts may write to it, and the permission mode. **Open group** opens the group in Telegram. The mode is the default for Telegram messages to a session shared from a terminal, until `/mode` changes it in that session: in **Trust mode** ordinary commands in the project run without a question and dangerous ones still ask, see [Permissions in a topic](drive-keryx-remotely.md#permissions-in-a-topic). A Telegram message to a Desktop session always asks, also when that session is in Trust or Auto, and so does everything that message leads to: see [What a Telegram message leads to](#what-a-telegram-message-leads-to). What you type in Desktop follows the mode of the session.
 
 The local service checks the bot in the background, about once a minute while Settings is open. **Connected** means that Telegram answered, the bot is an administrator with **Manage Topics**, and Topics are on. While the service starts, or before Telegram has answered, the card says **Checking…**. Otherwise it says **Not working** and why. A bot you paired earlier shows its group too; you do not need to pair it again.
 
@@ -66,11 +66,26 @@ You can attach several sessions in the same project. Each session gets a separat
 | Send another message while the session is busy | Telegram gets a busy reply. Wait for the current turn, then resend the message. |
 | Forward somebody else's message to the topic | The session reads it as outside text, not as your words. It is never a command such as `/stop`, and what it leads to needs your approval. Desktop shows **Forwarded** on it. |
 | Send `/status` in the topic | Check whether the attached session is idle or working. |
-| Send `/stop` in the topic | Request cancellation of that topic's current Telegram-origin turn. A turn started in Desktop stays under Desktop control. |
+| Send `/stop` in the topic | Request cancellation of that topic's current Telegram-origin turn. A turn started in Desktop stays under Desktop control, and so do a child agent and the turn that reads its answer: stop those in Desktop. |
 | Answer a question | Use Desktop for privileged, destructive, credential-related or other Desktop-only decisions. For a question with **Send to Telegram**, you can explicitly send the offered choices to the topic. The first valid answer settles the question. |
 | Choose **Detach** in Desktop | Detach this session and close its topic for new work. Existing Telegram messages remain readable. To resume from Telegram, attach the session again. |
 
 The integration sends final answers and limited progress messages. Tool inputs, tool results, internal reasoning and earlier history stay out of the mirrored stream. Keep the forum private and grant access to people who can read the session's replies. Telegram turns use Ask mode and remain subject to project policies and Desktop confirmations.
+
+### What a Telegram message leads to
+
+Work that began with a Telegram message asks to its end, whatever the mode of the session:
+
+- **A child agent it starts.** You approve the start, and then each command and file change of the child, in all of its later turns, also when you write to that child from Desktop. In a session in Ask mode a managed child cannot be started at all, from Telegram or from Desktop.
+- **A message it sends to a child you started in Desktop.** The child asks for that turn, and for what goes on with it until the child reports it done. Your own messages to the child follow the mode of the session again after that.
+- **The turn that reads the child's answer,** and whatever that turn starts.
+- **A `keryx shell` it opens** in the Desktop terminal: it opens in Ask mode.
+
+The questions are cards in Desktop, and the topic says that one waits. They wait as long as the questions of the Telegram message itself, five minutes by default, and are then denied. If you allowed the assistant to relay Desktop requests, you can answer them there too; the first answer counts.
+
+Some external agents cannot ask: Antigravity, Grok Build, and a one-shot external run. A Telegram message cannot start or address them, and the reply says why. Claude and Codex run a few commands they know to be read-only, such as `git status`, without asking Keryx; nothing in Keryx can turn that into a question.
+
+Work you start in Desktop is not affected, also while a Telegram message is worked on in the same session. When Keryx cannot tell where a child's work began, as for a child started before this version, it asks.
 
 ## 5. Change the bot or disconnect
 

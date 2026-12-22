@@ -59,9 +59,9 @@ export function childChannelTools(channel: () => ChildChannel, maxWaitMs: () => 
         },
         risk: "write",
       },
-      invoke: async (input) => {
+      invoke: async (input, ctx) => {
         const to = typeof input["to"] === "string" ? input["to"] : "";
-        const result = await channel().send(to, input["message"], "parent");
+        const result = await channel().send(to, input["message"], "parent", ctx?.workOrigin?.current() ?? "unknown");
         return isRefused(result) ? refusal(result) : { output: JSON.stringify(result), isError: false };
       },
     },
@@ -90,6 +90,8 @@ export function childChannelTools(channel: () => ChildChannel, maxWaitMs: () => 
         const timeoutMs = Math.min(requested, maxWaitMs());
         const result = await channel().wait(of, timeoutMs, ctx?.signal);
         if (isRefused(result)) return refusal(result);
+        // A turn nobody typed that takes over the answer to a Telegram message asks from here on.
+        if ("text" in result) ctx?.workOrigin?.join(result.origin);
         if ("text" in result) return { output: result.text, isError: false, untrusted: true };
         return { output: JSON.stringify(result), isError: false };
       },

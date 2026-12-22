@@ -41,6 +41,7 @@ import { confineToRoot } from "../harness/tool/builtin/interactive-tools";
 import { hcAgentLaunchesOf, isDestructiveCommand, isPublishCommand, touchesAgentCredentials, touchesHumanConfirmation } from "../lib/command-risk";
 import { commandTouchesOwnerFiles, pathsTouchOwnerFiles } from "../lib/owner-files";
 import { withoutPlainReads } from "../assistant/shell-answerable";
+import type { WorkOrigin } from "../harness/tool/builtin/work-origin";
 import { splitWords, stripAssignments, structuralCommands, withoutRedirections } from "../lib/shell-syntax";
 import { ACP_PERMISSION_OPTION_IDS, approvalFromPermissionResponse } from "./permission";
 import type { AcpPermissionOption, AcpRequestPermissionRequest, AcpRequestPermissionResponse, AcpToolKind } from "./protocol";
@@ -84,9 +85,11 @@ export interface ChildGateContext {
   readonly agent: string;
   /** The child's worktree: every path must stay under it. */
   readonly worktree: string;
-  /** The session's permission mode, read when the request arrives (§2.4). */
+  /** The session's permission mode, read when the request arrives (§2.4); `ask` in a turn whose origin always asks. */
   readonly mode: PermissionMode;
-  /** `externalAgents.managed.approvalTimeoutMs`. */
+  /** Where the child's running turn began: how the question is asked follows it. Absent: the session's own app. */
+  readonly origin?: WorkOrigin;
+  /** How long a question waits: `externalAgents.managed.approvalTimeoutMs`, or the wait a remote turn's own questions have. */
   readonly approvalTimeoutMs: number;
   /** Aborted when the child is stopped or the session released: a pending question is withdrawn. */
   readonly signal: AbortSignal;
@@ -99,11 +102,23 @@ export interface ChildPermissionGate {
   decide(request: ChildPermissionRequest, context: ChildGateContext): Promise<ChildGateVerdict>;
 }
 
+/** What one question to a human is about. */
+export interface ChildAsked {
+  readonly request: ChildPermissionRequest;
+  readonly classification: ChildRequestClassification;
+  readonly context: ChildGateContext;
+}
+
 /** How the gate reaches the client: the server's `session/request_permission` and its withdrawal. */
 export interface ChildGateClientPort {
   readonly sessionId: string;
-  /** Sends one request; `onSent` gets its id. `undefined` = the client could not be asked. */
-  ask(request: AcpRequestPermissionRequest, onSent: (requestId: string) => void): Promise<AcpRequestPermissionResponse | undefined>;
+  /**
+   * Sends one request; `onSent` gets its id. `undefined` = the client could not be asked; `"expired"` = a port that keeps
+   * the time itself ({@link keepsTime}) got no answer in it.
+   */
+  ask(request: AcpRequestPermissionRequest, onSent: (requestId: string) => void, asked: ChildAsked): Promise<AcpRequestPermissionResponse | "expired" | undefined>;
+  /** The port ends this question itself, after `approvalTimeoutMs` and when `signal` aborts, everywhere it was shown. */
+  keepsTime?(context: ChildGateContext): boolean;
   /** Withdraws a request still open on the client. */
   withdraw(requestId: string, reason: string): void;
 }
@@ -494,13 +509,14 @@ async function askHuman(
   ctx.onHumanWait?.(true);
   try {
     const expired = new Promise<"timeout">((resolve) => {
+      if (client.keepsTime?.(ctx) === true) return;
       timer = setTimeout(() => resolve("timeout"), Math.max(1, ctx.approvalTimeoutMs));
     });
     const withdrawn = new Promise<"withdrawn">((resolve) => {
       onAbort = () => resolve("withdrawn");
       ctx.signal.addEventListener("abort", onAbort, { once: true });
     });
-    const answered = client.ask(params, (id) => (requestId = id)).catch(() => undefined);
+    const answered = client.ask(params, (id) => (requestId = id), { request, classification, context: ctx }).then((answer) => (answer === "expired" ? ("timeout" as const) : answer)).catch(() => undefined);
     const settled = await Promise.race([answered, expired, withdrawn]);
     if (settled === "timeout" || settled === "withdrawn") {
       if (requestId !== undefined) client.withdraw(requestId, settled === "timeout" ? "no answer within approvalTimeoutMs" : "the child was stopped");
