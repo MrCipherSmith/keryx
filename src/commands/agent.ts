@@ -1019,6 +1019,11 @@ export interface InteractiveRecovery {
   random?: () => number;
   /** A host with a spend/time ceiling can refuse the next paid request. */
   canRequest?: () => boolean;
+  /**
+   * Retries of one round before its failure ends the turn as any provider error does. Absent: keep probing until the
+   * operator cancels, which suits a terminal somebody watches.
+   */
+  maxRetries?: number;
 }
 
 export const RECOVERY_MAX_DELAY_MS = 60_000;
@@ -4581,6 +4586,10 @@ async function runAgentTurnCore(
             return { finishReason: "interrupted" };
           }
           if (!attemptUsageKnown) system("\n[recovery usage] Failed-attempt usage unknown; provider may have billed it.\n");
+          if (retryable && recovery.maxRetries !== undefined && recoveryAttempt >= recovery.maxRetries) {
+            system(`\n[recovering] Gave up after ${recoveryAttempt} retries.\n`);
+            retryable = false;
+          }
           if (retryable) {
             if (attemptError?.detail?.transientOverload403 === true) {
               if (overload403Retries >= 3) {
