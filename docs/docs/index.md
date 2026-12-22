@@ -17,7 +17,7 @@ the one that describes shipped behaviour.
 - [desktop-app.md](./desktop-app.md) — Keryx for macOS (preview): install the `.dmg` or build it, choose which keryx it runs, sessions, approvals, permission modes, the Flows board, shortcuts and troubleshooting.
 - [desktop-telegram-module.md](./desktop-telegram-module.md) — Desktop Telegram setup, bot credentials, and session sharing internals.
 - [shell-preservation.md](./shell-preservation.md) — What `keryx shell` preserves on a handled exit: checkpoint, immutable snapshot, and how local preservation differs from workspace delivery.
-- [shell-recovery.md](./shell-recovery.md) — How the interactive shell waits and retries a temporary model-provider failure within the original turn.
+- [shell-recovery.md](./shell-recovery.md) — How the interactive shell and Keryx Desktop wait and retry a temporary model-provider failure within the original turn.
 - [integrations.md](./integrations.md) — The harness adapter registry: `keryx integrations install|doctor|uninstall|matrix`, install-state and drift, the generated capability matrix, and per-harness notes (Gemini CLI, Kiro, GitHub Copilot agent, Zed).
 - [hooks.md](./hooks.md) — The `keryx shell` lifecycle hook runtime: the ten events, config files, composition with the policy engine, built-ins, the `keryx hooks` CLI, and the W3/W8 extension points.
 - [modules.md](./modules.md) — Per-module reference: purpose, CLI surface, key files, mechanics, and data paths.
