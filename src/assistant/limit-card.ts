@@ -11,29 +11,32 @@ import { LIMIT_COUNTS, type KnownSpend, type LimitCard, type LimitCardKind, type
 import { lateAnswerNotice } from "./registry-closure";
 import type { RequestRecord, RequestRegistry } from "./request-registry";
 
-export const LIMIT_CHOICES = ["once", "raise", "stop"] as const;
+export const LIMIT_CHOICES = ["once", "raise", "stop", "resume"] as const;
 export type LimitChoice = (typeof LIMIT_CHOICES)[number];
 
 /** The record's `reason` for each answer: how the choice travels in the journal, and what every surface closes the card with. */
-const DONE: Readonly<Record<LimitChoice, string>> = { once: "allowed for one turn", raise: "raised for today", stop: "stopped for today" };
+const DONE: Readonly<Record<LimitChoice, string>> = { once: "allowed for one turn", raise: "raised for today", stop: "stopped for today", resume: "resumed" };
 
 const TOLD: Readonly<Record<LimitChoice, string>> = {
   once: "One turn may run.",
   raise: "Today's limit goes up.",
   stop: "Stopped for today. Waiting messages stay in the queue.",
+  resume: "Resumed. The daily limit still holds.",
 };
 
 const DESCRIBED: Readonly<Record<LimitChoice, string>> = {
   once: "The next waiting message runs; the one after it asks again.",
   raise: "For today only. Tomorrow your daily limit holds again.",
-  stop: "Nothing more runs until tomorrow, or until you raise the limit. Waiting messages stay in the queue.",
+  stop: "Nothing more runs until tomorrow, or until you resume or raise the limit. Waiting messages stay in the queue.",
+  resume: "Takes back Stop for today. At the limit you are asked again what to do.",
 };
 
 export const isLimitChoice = (value: unknown): value is LimitChoice => (LIMIT_CHOICES as readonly unknown[]).includes(value);
 export const isLimitRecord = (record: Pick<RequestRecord, "source">): boolean => record.source.kind === "spend-limit";
 export const describeLimitChoice = (id: string): string => (isLimitChoice(id) ? DESCRIBED[id] : "");
 
-export function limitChoicesOf(card: Pick<LimitCard, "raiseTo">): { readonly id: LimitChoice; readonly label: string }[] {
+export function limitChoicesOf(card: Pick<LimitCard, "kind" | "raiseTo">): { readonly id: LimitChoice; readonly label: string }[] {
+  if (card.kind === "stopped") return [{ id: "resume", label: "Resume" }];
   return [
     { id: "once", label: "Allow one turn" },
     ...(card.raiseTo === undefined ? [] : [{ id: "raise" as const, label: `Raise today's limit to ${usd(card.raiseTo)}` }]),
@@ -47,17 +50,20 @@ export function limitChoiceOf(record: RequestRecord): LimitChoice | undefined {
   return record.state === "answered" ? LIMIT_CHOICES.find((choice) => DONE[choice] === reason) : undefined;
 }
 
-/** The next limit offered: whole daily limits above the spend, with at least a fifth of one left to use. */
+/** The next limit offered: whole daily limits above the spend, with at least a fifth of one left to use. In whole cents, so that the button says what is written. */
 const raisedLimit = ({ dailyUsd, spentUsd, limitUsd }: KnownSpend): number => {
   const steps = Math.max(Math.ceil(spentUsd / dailyUsd + 0.2), Math.floor(limitUsd / dailyUsd + 1e-9) + 1);
-  return Number((dailyUsd * steps).toFixed(6));
+  return Math.ceil(dailyUsd * steps * 100 - 1e-6) / 100;
 };
 
 /** The card for where the spend stands. `waiting`: messages the queue holds. */
 export function newLimitCard(kind: LimitCardKind, spend: KnownSpend | UnknownSpend, options: { readonly waiting: number; readonly now: number; readonly note?: string }): LimitCard {
   const waits = options.waiting === 0 ? "" : ` ${options.waiting} message${options.waiting === 1 ? " waits" : "s wait"} for your choice.`;
   const lines: string[] = [];
-  if (spend.kind === "unknown") {
+  if (kind === "stopped") {
+    const n = options.waiting;
+    lines.push(`You stopped the assistant for today. ${n === 1 ? "1 message waits" : `${n} messages wait`} until tomorrow. Resume takes the stop back; it does not lift the limit.`);
+  } else if (spend.kind === "unknown") {
     lines.push(`Today's assistant spend is unknown${spend.limitUsd === undefined ? "" : `, so your limit of ${usd(spend.limitUsd)} cannot be checked`}.${waits}`, `Why: ${spend.why}.`);
   } else {
     lines.push(`The assistant's daily limit of ${usd(spend.limitUsd)} is reached: ${usd(spend.spentUsd)} spent today.${waits}`);
@@ -72,7 +78,7 @@ export function newLimitCard(kind: LimitCardKind, spend: KnownSpend | UnknownSpe
     text: lines.join("\n"),
     limitUsd: spend.limitUsd ?? 0,
     // A higher limit does not make an unknown spend known.
-    ...(spend.kind !== "unknown" ? { raiseTo: raisedLimit(spend) } : {}),
+    ...(spend.kind !== "unknown" && kind === "over" ? { raiseTo: raisedLimit(spend) } : {}),
   };
 }
 

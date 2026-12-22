@@ -184,7 +184,7 @@ describe("at the limit", () => {
     expect(how(guard.check(1))).toBe("hold");
   });
 
-  test("stop for today: held with no new card until the next day, across a restart", async () => {
+  test("stop for today: held until the next day, across a restart, and said once with a way back", async () => {
     overLimit();
     const first = start();
     first.guard.check(1);
@@ -192,10 +192,50 @@ describe("at the limit", () => {
     expect(how(first.guard.check(1))).toBe("hold");
     await first.tick();
     const second = start();
-    expect(how(second.guard.check(1))).toBe("hold");
-    expect(cards()).toHaveLength(1);
+    expect(how(second.guard.check(3))).toBe("hold");
+    await second.tick();
+    expect(cards()).toHaveLength(2);
+    expect(openCard().question?.text).toContain("You stopped the assistant for today. 1 message waits until tomorrow.");
+    expect(sent("You stopped the assistant")[0]?.inlineKeyboard?.flat().map((button) => button.text)).toEqual(["Resume"]);
+    expect(sent("You stopped the assistant")).toHaveLength(1);
     clock = dec(23);
     expect(how(second.guard.check(1))).toBe("under");
+    expect(cards("open")).toEqual([]);
+  });
+
+  test("resume takes the stop back and asks about the limit again; it lets no turn through", () => {
+    overLimit();
+    const { guard } = start();
+    guard.check(1);
+    answer("stop");
+    guard.check(1);
+    expect(answer("resume")).toEqual({ ok: true, message: "Resumed. The daily limit still holds." });
+    expect(how(start().guard.check(1))).toBe("hold");
+    expect(buttons(openCard())).toEqual(["once", "raise", "stop"]);
+    expect(limitVerdict({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock })).toMatchObject({ kind: "over", limitUsd: 1 });
+  });
+
+  test("a stop pressed while the spend was unknown keeps its one card once the ledger reads again", () => {
+    limitOf(dir, 1);
+    const damaged = { ...LIMITS_ON, KERYX_SPEND_LEDGER: "0" };
+    start(damaged).guard.check(1);
+    answer("stop");
+    start(damaged).guard.check(1);
+    const { guard } = start();
+    for (let i = 0; i < 3; i += 1) expect(how(guard.check(1))).toBe("hold");
+    expect(cards()).toHaveLength(2);
+    answer("resume");
+    expect(how(guard.check(1))).toBe("under");
+  });
+
+  test("the raise on the button is the one written, in whole cents", () => {
+    limitOf(dir, 1.234);
+    chatSpent(dir, 1.3, clock);
+    start().guard.check(1);
+    expect(openCard().question?.options[1]?.label).toBe("Raise today's limit to $2.47");
+    answer("raise");
+    start().guard.check(1);
+    expect(limitVerdict({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock })).toMatchObject({ limitUsd: 2.47 });
   });
 
   test("a higher limit set by the operator ends the stop, and closes an open card", () => {

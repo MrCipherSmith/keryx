@@ -199,6 +199,9 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   does not make the spend known.
 - **`limits.json` has one more field**, `today: { day, usd }`, so that "Raise today's limit" ends with the day.
   `limits set` drops it. An unknown key or a write bit refuses the file.
+- **"Stop for today" can be taken back.** §3 has no way back. The next waiting message is said once, on a card with one
+  button, "Resume": it drops the stop and the limit's own card comes back. It allows no turn and lifts no limit. A limit
+  set no higher than the one it was pressed at leaves the stop, and `limits set` says so.
 - **A press only settles the registry record**; the first settle line in the journal wins. The assistant process alone
   applies it, once, and records the effect in `limits-state.json` before it uses it: the allowance is gone from the file
   before the turn is sent. A crash there costs the owner that turn's allowance; it never gives two.
@@ -211,8 +214,11 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **What asks the operator** in every mode: `limits set|clear`, the limit and state files, the spend ledger (deleting it
   would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but `1`.
   Not seen, besides S2's list: `env -i keryx assistant start`.
-- **Not limited:** a subagent already running finishes, and the assistant process's own calls that judge a session's
-  request go on (they count). A ledger line that could not be written (a full disk) leaves no trace to find.
+- **Not limited** (they count): a subagent already running finishes; the assistant process's own calls that judge a
+  session's request go on; so do the single calls the owner asks for outside a turn: a side question in the assistant
+  chat and a voice recap. §3 stops the queue, a turn's next call and the tools that start work, and these are none.
+- **A damaged `driven.jsonl`** makes the spend unknown on every later day with a call of an owner session: the lost line
+  may name that session, and a session is driven from its first send on, so no later day can be ruled out. The guide has the repair. A ledger line that could not be written (a full disk) leaves no trace to find.
 - `perErrandUsd` is read and kept, and used by nothing until S5.
 
 ## Consequences

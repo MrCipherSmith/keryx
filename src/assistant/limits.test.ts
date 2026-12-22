@@ -1,6 +1,6 @@
 // The daily limit's file and what it says of today's spend (ADR-0006 §3).
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { assistantCommand } from "../commands/assistant";
@@ -9,6 +9,7 @@ import { dailyLimitOn, limitStop, limitVerdict, limitWords, loadLimits, parseLim
 import { clearDailyLimit, raiseToday, setDailyLimit } from "./limits-write";
 import { chatSpent, damageLedger, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
 import { assistantLimitsPath, assistantLimitsStatePath, ensureAssistantDir } from "./paths";
+import { localDay } from "./spend-ledger";
 import { makeDir } from "./telegram.test-helpers";
 
 let dir: string;
@@ -24,6 +25,24 @@ function rawLimits(text: string, mode = 0o400): void {
   writeFileSync(assistantLimitsPath(dir), text);
   chmodSync(assistantLimitsPath(dir), mode);
 }
+
+test("limits set says when Stop for today still holds, and what ends it", async () => {
+  ensureAssistantDir(dir);
+  const now = new Date();
+  writeFileSync(assistantLimitsStatePath(dir), JSON.stringify({ version: 1, stopped: { day: localDay(now), limitUsd: 10 } }));
+  const said = async (daily: string): Promise<string> => {
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    try {
+      await assistantCommand(["limits", "set", "--daily", daily, "--dir", dir], { env: LIMITS_ON });
+    } finally {
+      log.mockRestore();
+    }
+    return lines.join("\n");
+  };
+  expect(await said("10")).toContain('The assistant stays stopped for today: you pressed "Stop for today" at $10.00. Press Resume on its card, or set a limit above that.');
+  expect(await said("12")).not.toContain("stays stopped");
+});
 
 describe("limits.json", () => {
   test("set writes it with no write bit, and clear takes it away", () => {

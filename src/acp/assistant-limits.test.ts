@@ -169,16 +169,38 @@ describe("the queue", () => {
     expect(service?.queued()).toEqual(["from Telegram"]);
   }, 20_000);
 
-  test("stop for today keeps the queue and asks no more", async () => {
+  test("while the one allowed turn runs, a message typed in Keryx Desktop stays on disk and outlives the app", async () => {
+    overLimit();
+    const held = heldProvider(recordingProvider([textRound("First done.")]).provider);
+    host(held.provider);
+    await running();
+    const app = await desktop();
+    app.prompt("first");
+    app.prompt("second");
+    await until(() => kept().queue.length === 2, "both to be on disk");
+    await answer("once");
+    await until(() => held.asked() === 1, "the allowed turn");
+    expect(kept().queue).toEqual(["second"]);
+    // One typed now waits behind the limit as well.
+    app.prompt("third");
+    await until(() => kept().queue.length === 2, "the new one to be on disk");
+    app.attachment.detach();
+    expect(service?.queued()).toEqual(["second", "third"]);
+    await service?.stop();
+    expect(kept().queue).toEqual(["second", "third"]);
+    held.release();
+  }, 20_000);
+
+  test("stop for today keeps the queue and asks no more than how to resume", async () => {
     overLimit();
     const model = recordingProvider([textRound("Later.")]);
     host(model.provider);
     await running();
     queueIncoming(box.dir, "work");
     await answer("stop");
-    await until(() => limitCards().length === 0, "the answer to be taken");
+    await until(() => limitCards()[0]?.question?.options[0]?.id === "resume", "the way back");
     await Bun.sleep(150);
-    expect(limitCards()).toEqual([]);
+    expect(requests().list().filter((record) => record.source.kind === "spend-limit")).toHaveLength(2);
     expect(kept().queue).toEqual(["work"]);
     expect(model.requests).toHaveLength(0);
     limitOf(box.dir, 100);

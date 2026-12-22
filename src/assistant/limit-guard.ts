@@ -147,6 +147,10 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
       save(rest);
     } else if (choice === "once") save({ ...rest, allow: { id: card.id, day } });
     else if (choice === "stop") save({ ...rest, stopped: { day, limitUsd: card.limitUsd } });
+    else if (choice === "resume") {
+      const { stopped: _stopped, ...resumed } = rest;
+      save(resumed);
+    }
     else save(rest);
     if (choice !== undefined) event("limit-answer", `${choice} ${card.id}`);
   };
@@ -182,7 +186,7 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
         const { allow: _allow, stopped: _stopped, ...rest } = state;
         save(rest);
       }
-    } else if (spend.kind === "under" && state.card !== undefined) withdraw("the assistant is under its limit again");
+    } else if (spend.kind === "under" && state.card !== undefined && !(state.card.kind === "stopped" && stopHolds(state, spend))) withdraw("the assistant is under its limit again");
     return spend;
   };
 
@@ -196,7 +200,11 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     if (spend.kind === "off") return { go: true, how: "unlimited" };
     // The next poll warns, not one up to WATCH_MS later: the owner hears of the warning before the limit.
     if (spend.kind !== "unknown" && dueWarnings(spend).some(({ mark }) => state[mark]?.day !== spend.day)) watchedAt = -Infinity;
-    if (stopHolds(state, spend)) return HOLD;
+    if (stopHolds(state, spend)) {
+      // Said once, with the way back: a stop pressed by mistake would else hold every later message without a word.
+      raise("stopped", spend, waiting);
+      return HOLD;
+    }
     const { allow, ...rest } = state;
     if (spend.kind === "under") {
       // Kept, an allowance nobody needed would let a second turn through later today.

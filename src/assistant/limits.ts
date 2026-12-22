@@ -161,8 +161,8 @@ export const reachesWarning = ({ spentUsd, limitUsd, warnAt }: KnownSpend): bool
 
 // ---- what the assistant process did today ----
 
-/** `over`: the limit is reached. `unknown`: the spend cannot be known. */
-export type LimitCardKind = "over" | "unknown";
+/** `over`: the limit is reached. `unknown`: the spend cannot be known. `stopped`: the owner stopped the day, and may resume. */
+export type LimitCardKind = "over" | "unknown" | "stopped";
 
 export interface LimitCardMessage {
   readonly chatId: number;

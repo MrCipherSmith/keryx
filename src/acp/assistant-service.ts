@@ -165,6 +165,8 @@ interface ChatState {
 interface Turn {
   readonly text: string;
   readonly from?: { readonly app: number; readonly id: Id; readonly params: Record<string, unknown> };
+  /** The daily limit made it wait, maybe for hours: until it runs, an app's text is kept on disk like a Telegram one. */
+  held?: boolean;
 }
 
 interface App {
@@ -238,10 +240,13 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
   const chat = readChatState(dir);
   /** The queue: Telegram turns from the file first, apps' prompts join it as they come. */
   const queue: Turn[] = chat.queue.map((text) => ({ text }));
-  /** The daily limit holds the queue: it may wait for hours, so an app's prompt is kept on disk like a Telegram one. */
+  /** The daily limit holds the queue: no turn starts. */
   let limitHeld = false;
+  /** The limit is reached, also while the one turn the owner allowed runs: a message that joins now waits behind it. */
+  let overLimit = false;
+  const keptOnDisk = (turn: Turn): boolean => turn.from === undefined || (turn.held === true && turn.text.trim() !== "");
   const persist = (): void => {
-    chat.queue = queue.filter((turn) => turn.from === undefined || (limitHeld && turn.text.trim() !== "")).map((turn) => turn.text);
+    chat.queue = queue.filter(keptOnDisk).map((turn) => turn.text);
     try {
       writeOwnerOnlyFileAtomic(serviceChatPath(dir), `${JSON.stringify(chat)}\n`);
     } catch (error) {
@@ -365,13 +370,15 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       logError(`assistant service: the daily limit could not be checked: ${error instanceof Error ? error.message : String(error)}`);
       pass = { go: false };
     }
-    if (pass.go) {
-      limitHeld = false;
-      return pass;
-    }
-    if (!limitHeld) {
-      limitHeld = true;
+    const wasHeld = limitHeld;
+    limitHeld = !pass.go;
+    overLimit = !pass.go || pass.how === "allowed";
+    if (overLimit && queue.some((turn) => turn.held !== true)) {
+      for (const turn of queue) turn.held = true;
       persist();
+    }
+    if (pass.go) return pass;
+    if (!wasHeld) {
       event("limit-held", `${queue.length} waiting`);
     }
     limitTimer = setTimeout(drain, options.limitRetryMs ?? DEFAULT_LIMIT_RETRY_MS);
@@ -442,6 +449,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
 
   const enqueue = (turn: Turn): void => {
     if (turn.from === undefined && turn.text.trim() === "") return;
+    if (overLimit) turn.held = true;
     queue.push(turn);
     persist();
     drain();
@@ -765,7 +773,7 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
         for (let i = queue.length - 1; i >= 0; i -= 1) {
           const turn = queue[i];
           if (turn?.from?.app !== app.no) continue;
-          if (limitHeld && turn.text.trim() !== "") queue[i] = { text: turn.text };
+          if (keptOnDisk(turn)) queue[i] = { text: turn.text };
           else queue.splice(i, 1);
         }
         for (const [key, route] of forwarded) if (route.app === app.no && !route.load) forwarded.delete(key);

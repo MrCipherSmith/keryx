@@ -37,7 +37,7 @@ import { buildPendingView, buildStatusView, renderPendingText, renderStatusText 
 import { expectSettings, saveAssistantTelegramConfig, setAssistantChatModel, setAssistantConfigValue, setAssistantTelegramUsers, SETTABLE_CONFIG_KEYS } from "../assistant/config-write";
 import { buildHistoryView, renderHistoryText } from "../assistant/history";
 import { dayWindow, lastDaysWindow, readSpend, renderSpendText, SPEND_BY, type SpendBy } from "../assistant/spend";
-import { isLimitUsd, LIMIT_COUNTS, LIMITS_ENV, limitsOn, limitVerdict, loadLimits, usd } from "../assistant/limits";
+import { isLimitUsd, LIMIT_COUNTS, LIMITS_ENV, limitsOn, limitVerdict, loadLimits, readLimitState, stopHolds, usd } from "../assistant/limits";
 import { clearDailyLimit, setDailyLimit } from "../assistant/limits-write";
 import { localDay, pruneSpendLedger, SPEND_KEEP_DAYS, SPEND_LEDGER_ENV, spendLedgerOn } from "../assistant/spend-ledger";
 import { fileShellAuditStore, listShellAudit, parseSince, readShellAudit, renderShellAuditText } from "../assistant/shell-audit";
@@ -398,6 +398,10 @@ function runLimits(args: string[], deps: AssistantCommandDeps): void {
     const written = setDailyLimit(daily, dir);
     if (!written.ok) return fail(`The limit was not saved: ${written.detail}.`);
     console.log(`Daily limit: ${usd(daily)}. ${LIMIT_COUNTS}`);
+    const today = limitVerdict({ dir, env });
+    const state = readLimitState(dir);
+    // The stop is the owner's own answer: only a higher limit, or Resume on its card, takes it back.
+    if (today.kind !== "off" && stopHolds(state, today)) console.log(`The assistant stays stopped for today: you pressed "Stop for today" at ${usd(state.stopped?.limitUsd ?? 0)}. Press Resume on its card, or set a limit above that.`);
     return noteLimitsOff(env);
   }
   if (verb === "clear") {
