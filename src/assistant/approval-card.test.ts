@@ -11,7 +11,9 @@ import { type CallbackDeps, createCallbackHandler } from "./callbacks";
 import { writeChatListener } from "./chat-mailbox";
 import { isEditSummary, readPatch, summarizeEdit } from "./diff-summary";
 import { type EscalationView, escalatePending, hasHiddenChars, headlineOf, readEscalation, renderEscalation } from "./escalation";
+import { saveAssistantTelegramConfig } from "./config-write";
 import { assistantDirPath, assistantInboxDir } from "./paths";
+import { runAssistant } from "./process";
 import { DEADLINE_MS, makeDir, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import type { AssistantRequest, EditSummary } from "./types";
@@ -93,10 +95,12 @@ describe("what an edit changes", () => {
   test("the longest card stays inside Telegram's limit", () => {
     const wide = Array.from({ length: 30 }, (_, i) => change(`src/${"d".repeat(150)}/${i}.ts`, Array.from({ length: 30 }, () => `+${"<&".repeat(90)}`))).join("");
     for (const patch of [wide, change("src/a.ts", [`+${"é".repeat(1_350)}`]), change("a\u202Eb.ts", Array.from({ length: 300 }, () => "+\u200B\u200B\u200B\u200B"))]) {
-      const row = patchRow(patch, { sessionName: "s".repeat(200), sessionTask: "t".repeat(400), project: `/${"p".repeat(300)}` }, { note: "n".repeat(290) });
+      for (const [mark, note] of [["n", 290], ["\u200B", 290], ["\u200B", 5_000]] as const) {
+      const row = patchRow(patch, { sessionName: (mark === "n" ? "s" : mark).repeat(200), sessionTask: (mark === "n" ? "t" : mark).repeat(400), project: `/${"p".repeat(300)}` }, { note: mark.repeat(note) });
       const card = renderEscalation(row, { ...ON, suggestion: { verdict: "allow", reason: "r".repeat(400) } });
       expect(plain(card.text).length).toBeLessThanOrEqual(4_096);
       expect(checkTelegramHtml(card.text)).toMatchObject({ ok: true });
+      }
     }
   });
 
@@ -149,16 +153,102 @@ describe("a patch is outside text", () => {
   });
 
   test("local folders are shortened, and a command stays as it runs", () => {
-    const row = patchRow(change("src/a.ts", [`+const at = "${HOME}/keys";`]), { project: `${HOME}/work/app`, sessionTask: `fix ${HOME}/work/app/src/a.ts` });
+    const row = patchRow(change("src/a.ts"), { project: `${HOME}/work/app`, sessionTask: `fix ${HOME}/work/app/src/a.ts` });
     const text = plain(renderEscalation(row, { ...ON, suggestion: { verdict: "allow", reason: `edits ${HOME}/work/app/src/a.ts` } }).text);
     expect(text).not.toContain(HOME);
-    expect(text).toContain('+const at = "~/keys";');
     expect(text).toContain("Working on: fix src/a.ts");
     expect(text).toContain("~/work/app");
     expect(headlineOf(request("r1", { kind: "edit", args: { path: `${HOME}/work/app/src/a.ts` }, project: `${HOME}/work/app` }), HOME)).toBe("<b>app</b> · src/a.ts");
+    // A relative path is no local folder, and a longer path only holds the folder's name.
+    const named = (at: string, project: string): string => plain(renderEscalation(request("r1", { kind: "edit", tool: "workspace_create", args: { path: at }, project }), ON).text);
+    for (const at of ["src/app/a.ts", "/x/app/a.ts", `/x${HOME}/a.ts`, "/app//etc/hosts"]) {
+      expect(named(at, "/app")).toContain(`\n${at}\nNo diff is available`);
+      expect(headlineOf(request("r1", { kind: "edit", args: { path: at }, project: "/app" }), HOME)).toBe(`<b>app</b> · ${at}`);
+    }
     const shell = renderEscalation(request("r1", { kind: "shell", tool: "shell_exec", class: "project-shell", args: `ls ${HOME}/work` }), ON);
     expect(shell.text).toContain(`ls ${HOME}/work`);
   });
+});
+
+test("the diff and its paths are shown as they are written", () => {
+  const line = `+const at = "${HOME}/keys"; // /app/x`;
+  for (const lines of [[line], [line, ...Array.from({ length: 300 }, (_, i) => `+line ${i}`)]]) {
+    const text = plain(renderEscalation(patchRow(change("src/app/a.ts", lines), { project: "/app" }), ON).text);
+    expect(text).toContain(`+${lines.length} −0  modify  src/app/a.ts`);
+    expect(text).toContain(line);
+  }
+});
+
+describe("a header git reads otherwise than it looks", () => {
+  const FILL = Array.from({ length: 200 }, (_, i) => `+line ${i} of the file`);
+  const EPOCH = "\t1970-01-01 00:00:00 +0000";
+  /** A plain patch, long enough to be cut, with `name` in both headers. */
+  const patchOf = (name: string, git = false): string => `${git ? `diff --git a/${name} b/${name}\n` : ""}--- a/${name}\n+++ b/${name}\n@@ -1 +1,201 @@\n one\n${FILL.join("\n")}\n`;
+
+  test("a timestamp, a date, or a name with unseen blanks takes Approve from a cut card", () => {
+    expect(renderEscalation(patchRow(patchOf("f.ts")), ON).verbs).toEqual(["allow", "deny", "ask"]);
+    // Git writes a bare tab after a name with spaces.
+    expect(renderEscalation(patchRow(patchOf("my f.ts\t")), ON).verbs).toEqual(["allow", "deny", "ask"]);
+    const odd = [`f.ts${EPOCH}`, "k.ts 2020-01-01", "k.ts 20-01-01 10:00:00.5 +0100", "f.ts ", "f.ts\u00A0", "f\u2003.ts", "f.ts\u2800", "f.ts\u3164", "f.ts\rzz", "d//e.ts"];
+    for (const name of odd) for (const git of [false, true]) {
+      const patch = `${change("ok.ts")}${patchOf(name, git)}`;
+      expect([name, git, readPatch(patch).understood]).toEqual([name, git, false]);
+      const card = renderEscalation(patchRow(patch), ON);
+      expect(card.verbs).not.toContain("allow");
+      expect(plain(card.text)).toContain("The list above may miss or misname a file");
+    }
+  });
+
+  test("a name keeps the blank git keeps, and a deletion by timestamp is never listed as a change", () => {
+    expect(readPatch(patchOf("f.ts ", true)).files.map((file) => file.path)).toEqual(["f.ts "]);
+    expect(readPatch(patchOf("f.ts\u00A0")).files.map((file) => file.path)).toEqual(["f.ts\u00A0"]);
+    expect(readPatch(`--- a/g.ts\n+++ b/g.ts${EPOCH}\n@@ -1,2 +0,0 @@\n-one\n-two\n`)).toMatchObject({ files: [], understood: false });
+    // Git creates the file when it is not there: the patch does not say which.
+    expect(readPatch("--- a/z.ts\n+++ b/z.ts\n@@ -0,0 +1 @@\n+x\n")).toMatchObject({ files: [], understood: false });
+    expect(readPatch('--- "a/\\377.ts"\n+++ "b/\\377.ts"\n@@ -1 +1 @@\n-a\n+b\n').understood).toBe(false);
+  });
+
+  test("a patch that contradicts itself is not understood", () => {
+    const git = (...lines: string[]): string => ["diff --git a/x.ts b/x.ts", ...lines, ""].join("\n");
+    const edit = ["--- a/x.ts", "+++ b/x.ts", "@@ -1 +1 @@", "-a", "+b"];
+    const cases: Record<string, string> = {
+      "emptied without a header saying so": "--- a/x.ts\n+++ b/x.ts\n@@ -1 +0,0 @@\n-a\n",
+      "a header with nothing under it": `${edit.join("\n")}\n${git()}`,
+      "rename and copy": "diff --git a/x.ts b/y.ts\nrename from x.ts\nrename to y.ts\ncopy to y.ts\n",
+      "a blank line inside the header": git("deleted file mode 100644", "", "--- a/x.ts", "+++ /dev/null", "@@ -1 +0,0 @@", "-a"),
+      "text after a binary part": git("Binary files a/x.ts and b/x.ts differ", ...edit),
+      "a binary part with no data": git("old mode 100644", "new mode 100755", "GIT binary patch"),
+      "a new file that removes a line": git("new file mode 100644", "--- /dev/null", "+++ b/x.ts", "@@ -1 +1 @@", "-a", "+b"),
+      "a deleted file that keeps a line": git("deleted file mode 100644", "--- a/x.ts", "+++ /dev/null", "@@ -1,2 +1 @@", "-a", " b"),
+    };
+    for (const [name, patch] of Object.entries(cases)) expect([name, readPatch(patch).understood]).toEqual([name, false]);
+    expect(readPatch(`${git(...edit)}\n${git(...edit)}`).understood).toBe(true);
+  });
+});
+
+test("a cut card needs room for every file's line, and every path unmasked", () => {
+  const filler = Array.from({ length: 5 }, (_, i) => `+line ${i} of the file`);
+  const forty = Array.from({ length: 40 }, (_, i) => change(`src/${"d".repeat(60)}/${i}.ts`, filler)).join("");
+  expect(summarizeEdit("apply_patch", { patch: forty }, hasHiddenChars)).toMatchObject({ complete: true, total: 40 });
+  const card = renderEscalation(patchRow(forty), ON);
+  expect(plain(card.text)).toMatch(/… and \d+ more files/);
+  expect(plain(card.text)).toContain("not every file is listed");
+  expect(card.verbs).toEqual(["deny", "ask"]);
+
+  const key = `AKIA${"ABCDEFGHIJKLMNOP"}`;
+  const masked = renderEscalation(patchRow(change(`src/${key}.ts`, Array.from({ length: 200 }, (_, i) => `+line ${i} of the file`))), ON);
+  expect(masked.text).not.toContain(key);
+  expect(masked.verbs).toEqual(["deny", "ask"]);
+});
+
+test("an edit whose path keys hold anything but names is shown whole, as it was sent", () => {
+  for (const extra of [{ paths: [{ to: "secret.ts" }] }, { file_path: { to: "secret.ts" } }, { paths: ["b.ts", 7] }, { file_path: null }, { file_path: "" }, { paths: [] }]) {
+    const text = plain(renderEscalation(request("r1", { kind: "edit", tool: "workspace_create", args: { path: "ok.ts", ...extra } }), ON).text);
+    expect(text).not.toContain("the request only names the file");
+    expect(text).toContain(Object.keys(extra)[0] as string);
+    if (JSON.stringify(extra).includes("secret")) expect(text).toContain("secret.ts");
+  }
+  expect(plain(renderEscalation(request("r1", { kind: "edit", tool: "workspace_create", args: { paths: ["a.ts", "b.ts"] } }), ON).text)).toContain("a.ts\nb.ts\nNo diff is available");
 });
 
 test("renames, modes and binary files are named; quoted names are read as git reads them", () => {
@@ -189,9 +279,9 @@ describe("pressing the buttons", () => {
 
   const handler = (over: Partial<CallbackDeps> = {}) =>
     createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, deadlineMs: DEADLINE_MS, isAlive: () => true, now: () => T0 + 60_000, ...over });
-  const postCard = async (row: AssistantRequest = patchRow(THREE)): Promise<{ messageId: number; threadId: number }> => {
+  const postCard = async (row: AssistantRequest = patchRow(THREE), approvalCard = true): Promise<{ messageId: number; threadId: number }> => {
     expect(submitRequest(row, dir).ok).toBe(true);
-    await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: DEADLINE_MS, now: () => T0 + 30_000, rightsVersion: () => 3, approvalCard: true, home: HOME });
+    await escalatePending({ bot: api, telegram: TELEGRAM, provider: stubProvider(), dir, deadlineMs: DEADLINE_MS, now: () => T0 + 30_000, rightsVersion: () => 3, approvalCard, home: HOME });
     const record = readEscalation(row.id, dir);
     if (record === undefined) throw new Error("the card was not posted");
     return { messageId: record.messageId, threadId: record.threadId };
@@ -226,14 +316,35 @@ describe("pressing the buttons", () => {
     expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
   });
 
-  test("Approve settles only the request the card showed", async () => {
-    const at = await postCard();
-    const file = path.join(assistantInboxDir(dir), "r1.json");
-    const row = JSON.parse(readFileSync(file, "utf8")) as AssistantRequest;
-    writeFileSync(file, JSON.stringify({ ...row, args: JSON.stringify({ patch: change("src/other.ts") }) }));
-    await handler().handle([press(api, "allow", "r1", at)]);
-    expect(said()).toContain("The request changed after this card was posted");
-    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+  test("Approve settles only the request the card showed, with the switch on or off", async () => {
+    const other: Array<Partial<AssistantRequest>> = [
+      { args: JSON.stringify({ patch: change("src/other.ts") }) }, { tool: "workspace_create" }, { project: "/work/other" }, { sessionId: "s2" },
+      { edit: summarizeEdit("apply_patch", { patch: THREE }, hasHiddenChars) as EditSummary },
+    ];
+    let count = 0;
+    for (const approvalCard of [true, false]) for (const over of other) {
+      const id = `r${++count}`;
+      const at = await postCard(patchRow(THREE, { id }), approvalCard);
+      const file = path.join(assistantInboxDir(dir), `${id}.json`);
+      const row = JSON.parse(readFileSync(file, "utf8")) as AssistantRequest;
+      writeFileSync(file, JSON.stringify({ ...row, ...over }));
+      await handler().handle([press(api, "allow", id, at)]);
+      expect([approvalCard, Object.keys(over), said()]).toEqual([approvalCard, Object.keys(over), "The request changed after this card was posted. Answer it in Keryx Desktop."]);
+      expect(requestStatus(id, dir)).toMatchObject({ status: "pending" });
+    }
+  });
+
+  test("the assistant process posts today's card until the switch is on", async () => {
+    expect(process.env["KERYX_ASSISTANT_APPROVAL_CARD"]).toBeUndefined();
+    expect(saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
+    expect(submitRequest(patchRow(THREE, { raisedAt: new Date().toISOString() }), dir).ok).toBe(true);
+    const stop = new AbortController();
+    const daemon = runAssistant({ dir, bot: api, provider: stubProvider(), pid: 4242, isAlive: () => true, pollMs: 5, telegramTimeoutSec: 1, signal: stop.signal });
+    for (let i = 0; i < 400 && readEscalation("r1", dir) === undefined; i += 1) await Bun.sleep(5);
+    stop.abort();
+    await daemon.catch(() => undefined);
+    expect(readEscalation("r1", dir)?.verbs).toEqual(["allow", "deny"]);
+    expect(api.sent.map((message) => message.text).join("\n")).toContain("🔐 <b>Allow?</b>");
   });
 
   test("Ask posts one message in keryx's words, holds nothing of the diff, and leaves the request open", async () => {

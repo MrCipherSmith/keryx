@@ -612,7 +612,7 @@ export function requestSummary(request: Pick<AssistantRequest, "tool" | "args">,
 export function headlineOf(request: AssistantRequest, home?: string): string {
   const { main } = readableArgs(request.args);
   // Only a path is shortened: a command must read as it runs.
-  const path = home !== undefined && request.kind === "edit" && main !== "" ? oneLine(shortenFolders(main, { projects: [request.project], home }), SUMMARY_MAX) : undefined;
+  const path = home !== undefined && request.kind === "edit" && main !== "" ? oneLine(shortPath(main, request.project, home), SUMMARY_MAX) : undefined;
   return `<b>${escapeHtml(projectTitle(request))}</b> · ${escapeHtml(path ?? requestSummary(request))}`;
 }
 
@@ -759,16 +759,21 @@ function renderAskBody(args: AskRowArgs, shownText: (text: string) => string): A
   return { blocks, questionCut, descriptionsCut: list.cut };
 }
 
+/** A file's path from the project folder, or from `~`. Only the start of the path is replaced, so it still names one file. */
+function shortPath(path: string, project: string, home: string): string {
+  if (project.length > 1 && path.startsWith(`${project}/`) && !path.startsWith(`${project}//`)) return path.slice(project.length + 1);
+  return home.length > 1 && path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
 /** What an edit changes, for its approval card. Undefined for any other request, and for one that cannot be summarised. */
 function editBody(request: AssistantRequest, home: string): EditBody | undefined {
   if (request.kind !== "edit" || isAskRow(request)) return undefined;
   const shown = (text: string): string => markHidden(redactSensitiveText(text));
-  const show = {
-    text: (text: string): string => shown(shortenFolders(text, { projects: [], home })),
-    path: (path: string): string => shown(flattenLines(shortenFolders(path, { projects: [request.project], home }))),
-  };
+  // A patch is shown as it is, its paths and its text: a path in it counts from the project folder, so there is nothing to
+  // shorten, and a changed line must read as it is written.
+  const show = { text: shown, path: (path: string): string => shown(flattenLines(path)) };
   const summary = request.edit ?? summarizeEdit(request.tool, request.args, hasHiddenChars);
-  if (summary === undefined) return renderPathsBody(request.args, show, DETAIL_MAX);
+  if (summary === undefined) return renderPathsBody(request.args, { ...show, path: (path) => show.path(shortPath(path, request.project, home)) }, DETAIL_MAX);
   return renderEditBody(summary, request.edit === undefined ? patchArgs(request.args) : undefined, show, DETAIL_MAX);
 }
 

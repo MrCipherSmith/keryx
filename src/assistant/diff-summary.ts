@@ -29,6 +29,12 @@ interface OpenFile {
   renameTo?: string;
   copyFrom?: string;
   copyTo?: string;
+  /** A plain patch whose first hunk has an empty side: git may then create or delete the file without a header saying so. */
+  emptySide?: true;
+  /** A hunk keeps a line, so the file has text on both sides. */
+  keeps?: true;
+  /** A blank line or a binary part ended the git header: git reads nothing more into this file. */
+  headerOver?: true;
   created?: true;
   deleted?: true;
   binary?: true;
@@ -62,34 +68,64 @@ function gitName(raw: string): string | undefined {
   return Buffer.concat(bytes).toString("utf8");
 }
 
-/** The path `-p1` leaves of a header's name; null for `/dev/null`, undefined when git could not use it. */
-function headerPath(raw: string): string | null | undefined {
-  const name = gitName((raw.split("\t")[0] ?? "").trimEnd());
+/** The path `-p1` leaves of a name; null for `/dev/null`, undefined when git could not use it. Nothing is trimmed: git trims nothing. */
+function namePath(raw: string): string | null | undefined {
+  const name = gitName(raw);
   if (name === "/dev/null") return null;
   const slash = name?.indexOf("/") ?? -1;
   return name === undefined || slash < 1 || slash === name.length - 1 ? undefined : name.slice(slash + 1);
 }
+
+/** A date at the end of a name: git takes it for a timestamp in a plain patch, and for part of the name in a git one. */
+const DATE_AT_END = /\s(?:\d\d)?\d\d-\d\d-\d\d[\s\d:.+-]*$/;
+
+/**
+ * The path of a `---` or `+++` line. Undefined when a timestamp follows the name: git deletes or creates a file by one
+ * (the epoch), so what the patch does can no longer be told from the names. Git ends a name that holds spaces with a tab.
+ */
+function headerPath(raw: string): string | null | undefined {
+  const [name = "", ...after] = raw.split("\t");
+  return after.join("") !== "" || DATE_AT_END.test(name) ? undefined : namePath(name);
+}
+
+/**
+ * Whether a card can show `name` as the file git means. Not when git reads it otherwise (it stops at a carriage return and
+ * joins `//`), when its bytes are no text, or when it holds blanks a reader cannot see: `f.ts` and `f.ts ` are two files.
+ */
+const isPlainName = (name: string): boolean => !/\/\/|^\s|\s$|[^\S ]|[\uFFFD\u2800]|\p{Default_Ignorable_Code_Point}/u.test(name);
 
 /** Both names of a `diff --git` line. Undefined when they differ unquoted: git then takes them from the lines below. */
 function headerNames(rest: string): { old: string; new: string } | undefined {
   const quoted = /^("(?:[^"\\]|\\.)*"|[^" ]+) ("(?:[^"\\]|\\.)*"|[^" ]+)$/.exec(rest);
   const half = (rest.length - 1) / 2;
   const pair = quoted !== null ? [quoted[1], quoted[2]] : Number.isInteger(half) && rest[half] === " " ? [rest.slice(0, half), rest.slice(half + 1)] : [];
-  const [from, to] = pair.map((name) => (name === undefined ? undefined : headerPath(name)));
+  const [from, to] = pair.map((name) => (name === undefined ? undefined : namePath(name)));
   if (typeof from !== "string" || typeof to !== "string") return undefined;
   return quoted !== null || from === to ? { old: from, new: to } : undefined;
 }
 
-/** What the headers of one file say it is; undefined when they name no file or disagree. */
+/** What one file's part of the patch does; undefined when it names no file or disagrees with itself. */
 function closeFile(open: OpenFile): DiffFile | undefined {
+  const file = headerFile(open);
+  const oldText = open.removed > 0 || open.keeps === true;
+  const newText = open.added > 0 || open.keeps === true;
+  return (file?.action === "create" && oldText) || (file?.action === "delete" && newText) ? undefined : file;
+}
+
+/** What the headers of one file say it is; undefined when they name no file or disagree. */
+function headerFile(open: OpenFile): DiffFile | undefined {
   const counts = { added: open.added, removed: open.removed, ...(open.binary === undefined ? {} : { binary: open.binary }), ...(open.mode === undefined ? {} : { mode: open.mode }) };
   const agrees = (header: string | null | undefined, name: string | undefined): boolean => header === undefined || header === null || header === name;
   if (!open.git) {
     const { old, new: next } = open;
+    if (open.emptySide === true && old !== null && next !== null) return undefined;
     if (typeof next === "string" && (old === null || old === next)) return { action: old === null ? "create" : "modify", path: next, ...counts };
     return next === null && typeof old === "string" ? { action: "delete", path: old, ...counts } : undefined;
   }
-  const moved = open.renameFrom !== undefined || open.renameTo !== undefined ? "rename" : open.copyFrom !== undefined || open.copyTo !== undefined ? "copy" : undefined;
+  const renamed = open.renameFrom !== undefined || open.renameTo !== undefined;
+  const copied = open.copyFrom !== undefined || open.copyTo !== undefined;
+  if (renamed && copied) return undefined;
+  const moved = renamed ? "rename" : copied ? "copy" : undefined;
   if (moved !== undefined) {
     const from = moved === "rename" ? open.renameFrom : open.copyFrom;
     const to = moved === "rename" ? open.renameTo : open.copyTo;
@@ -101,6 +137,8 @@ function closeFile(open: OpenFile): DiffFile | undefined {
   if (open.names === undefined || open.names.old !== open.names.new) return undefined;
   const path = open.names.new;
   if (!agrees(open.old, path) || !agrees(open.new, path)) return undefined;
+  // Git skips a header with nothing under it.
+  if (open.old === undefined && open.mode === undefined && open.created === undefined && open.deleted === undefined && open.binary === undefined) return undefined;
   const created = open.created === true;
   const deleted = open.deleted === true;
   if ((created && deleted) || (open.old !== undefined && created !== (open.old === null)) || (open.new !== undefined && deleted !== (open.new === null))) return undefined;
@@ -120,8 +158,8 @@ export function readPatch(patch: string): ReadPatch {
   const close = (): void => {
     if (open === undefined) return;
     const file = closeFile(open);
-    if (file === undefined) understood = false;
-    else files.push(file);
+    if (file === undefined || !isPlainName(file.path) || !isPlainName(file.from ?? "x")) understood = false;
+    if (file !== undefined) files.push(file);
     if (hunkOwner === open) hunk = { path: file?.path ?? "a file that could not be named", text: hunkText };
     open = undefined;
   };
@@ -138,7 +176,8 @@ export function readPatch(patch: string): ReadPatch {
     }
     const nextLine = (lines[at] ?? "").replace(/\r$/, "");
     if (line.startsWith("--- ") && nextLine.startsWith("+++ ") && (lines[at + 1] ?? "").startsWith("@@ -")) {
-      if (open === undefined || !open.git || open.old !== undefined || open.binary === true) {
+      if (open?.headerOver === true && open.old === undefined) understood = false;
+      if (open === undefined || !open.git || open.old !== undefined) {
         close();
         open = { git: false, added: 0, removed: 0 };
       }
@@ -154,6 +193,7 @@ export function readPatch(patch: string): ReadPatch {
       let old = Number(range[1] ?? 1);
       let next = Number(range[2] ?? 1);
       const start = at - 1;
+      if (!open.git && open.added + open.removed === 0 && (old === 0 || next === 0)) open.emptySide = true;
       while (at < lines.length && (old > 0 || next > 0 || (lines[at] ?? "").startsWith("\\"))) {
         const mark = (lines[at] ?? "")[0];
         if (mark === "+") {
@@ -165,6 +205,7 @@ export function readPatch(patch: string): ReadPatch {
         } else if (mark === " " || mark === undefined || lines[at] === "\r") {
           old -= 1;
           next -= 1;
+          open.keeps = true;
         } else if (mark !== "\\") break;
         at += 1;
       }
@@ -175,8 +216,11 @@ export function readPatch(patch: string): ReadPatch {
       }
       continue;
     }
-    if (line.trim() === "") continue;
-    if (open?.git === true && open.old === undefined) {
+    if (line.trim() === "") {
+      if (open !== undefined) open.headerOver = true;
+      continue;
+    }
+    if (open?.git === true && open.old === undefined && open.headerOver === undefined) {
       const mode = /^(old|new|new file|deleted file) mode (\d{6})$/.exec(line);
       const moved = /^(rename|copy) (from|to) (.+)$/.exec(line);
       const name = moved === null ? undefined : gitName(moved[3] ?? "");
@@ -193,10 +237,12 @@ export function readPatch(patch: string): ReadPatch {
       if (/^(?:similarity index|dissimilarity index|index) \S/.test(line)) continue;
       if (/^Binary files .* differ$/.test(line)) {
         open.binary = true;
+        open.headerOver = true;
         continue;
       }
-      if (line === "GIT binary patch") {
+      if (line === "GIT binary patch" && /^(?:literal|delta) \d+\r?$/.test(lines[at] ?? "")) {
         open.binary = true;
+        open.headerOver = true;
         while (at < lines.length && /^(?:(?:literal|delta) \d+|\S{0,66})\r?$/.test(lines[at] ?? "")) at += 1;
         continue;
       }
@@ -319,7 +365,7 @@ export const FULL_DIFF_AT = "Keryx Desktop → project → session → Changes";
 /** How the card prepares a text for the owner's eyes: both redact and mark hidden characters. */
 export interface EditDisplay {
   readonly text: (text: string) => string;
-  /** On one line, with local folders shortened. */
+  /** On one line. */
   readonly path: (path: string) => string;
 }
 
@@ -344,13 +390,14 @@ export function renderEditBody(summary: EditSummary, args: { readonly patch: str
   const patch = args === undefined ? undefined : show.text(args.patch);
   const allOther = args === undefined ? undefined : show.text(args.other);
   const whole = patch !== undefined && allOther !== undefined && patch.length + allOther.length <= max;
-  const other = whole ? allOther : show.text(summary.other);
+  // Marked first, then cut: one hidden character is shown as eight.
+  const other = whole ? allOther : clip(show.text(summary.other), OTHER_MAX);
   const files = filesText(summary, whole ? Math.max(FILES_TEXT_MIN, BODY_MAX - patch.length - other.length) : FILES_TEXT_MAX, show.path);
   const listed = summary.complete && files.whole;
   const head = [
     `<b>${escapeHtml(totalsText(summary))}</b>`,
     pre(files.text),
-    ...(summary.complete ? [] : [escapeHtml("The list above may miss a file: the patch could not be read to the end.")]),
+    ...(summary.complete ? [] : [escapeHtml("The list above may miss or misname a file: part of the patch could not be read for certain.")]),
   ];
   const tail = other === "" ? [] : ["Other arguments:", pre(other)];
   if (whole) return { blocks: [...head, pre(patch.replace(/\n$/, ""), "diff"), ...tail], whole, enough: true };
@@ -374,7 +421,10 @@ export function renderEditBody(summary: EditSummary, args: { readonly patch: str
 
 const PATH_KEYS: readonly string[] = ["path", "file_path", "paths"];
 
-/** The body of an edit that names its file but carries no patch. Undefined when it names none, or is longer than `max`. */
+/**
+ * The body of an edit that names its file but carries no patch. Undefined when it names none, is longer than `max`, or
+ * holds anything but names under a path key: the caller then shows the request as it is.
+ */
 export function renderPathsBody(args: unknown, show: EditDisplay, max: number): EditBody | undefined {
   let value: unknown = args;
   try {
@@ -383,8 +433,10 @@ export function renderPathsBody(args: unknown, show: EditDisplay, max: number): 
     return undefined;
   }
   if (!isRecord(value) || value["patch"] !== undefined) return undefined;
-  const paths = PATH_KEYS.flatMap((key) => value[key]).filter((path): path is string => typeof path === "string" && path !== "");
-  if (paths.length === 0) return undefined;
+  const named = PATH_KEYS.filter((key) => key in value).map((key) => value[key]);
+  if (named.some((entry) => Array.isArray(entry) && entry.length === 0)) return undefined;
+  const paths = named.flat();
+  if (paths.length === 0 || !paths.every((path): path is string => typeof path === "string" && path !== "")) return undefined;
   const files = paths.map(show.path).join("\n");
   const other = show.text(otherArgs(value, PATH_KEYS));
   if (files.length + other.length > max) return undefined;

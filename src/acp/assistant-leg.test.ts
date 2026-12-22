@@ -107,7 +107,7 @@ describe("a patch too long for the row", () => {
     turn.abort();
     return row;
   };
-  const file = (name: string, lines: number) => [`--- a/${name}`, `+++ b/${name}`, `@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, i) => `+line ${i}`), ""].join("\n");
+  const file = (name: string, lines: number) => ["--- /dev/null", `+++ b/${name}`, `@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, i) => `+line ${i}`), ""].join("\n");
 
   test("carries the summary of the whole patch, also of what the row had to cut", async () => {
     const row = await raised(file("src/a.ts", 4_000) + file("src/late.ts", 2));
