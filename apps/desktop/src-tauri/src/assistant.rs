@@ -75,6 +75,12 @@ pub async fn assistant_history() -> Result<Value, String> {
 pub enum SettingsAction {
     Start,
     Stop,
+    /// `autostart status --json`: whether the system (launchd, systemd) starts the assistant at login.
+    LoginStatus,
+    /// `autostart on`: install the login unit and start the assistant through it.
+    LoginOn,
+    /// `autostart off`: stop it and remove the login unit.
+    LoginOff,
     /// `config set`; with `expected` (the value the tab read, review r1 F-011) keryx refuses a value changed since.
     /// Never `chat.provider` or `chat.model` alone: that pair is [`SettingsAction::ConfigSetChatModel`].
     #[serde(rename_all = "camelCase")]
@@ -170,6 +176,8 @@ fn lone_chat_pair_key(key: &str) -> Result<(), String> {
 
 /// The longest any one write verb may take. `start` waits up to 5 s for the process to report ready.
 const SETTINGS_TIMEOUT: Duration = Duration::from_secs(30);
+/// `autostart on|off` wait for launchd to let the old job go (25 s) and for the assistant to report ready.
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_WORD: usize = 4096;
 const MAX_TOKEN: usize = 512;
 /// The largest rights document `rights set` takes (dev/assistantSettingsLimits.ts `MAX_RIGHTS_BYTES` mirrors it).
@@ -237,6 +245,10 @@ pub(crate) fn settings_call(action: &SettingsAction) -> Result<CliCall, String> 
     Ok(match action {
         SettingsAction::Start => call(&["assistant", "start"]),
         SettingsAction::Stop => call(&["assistant", "stop"]),
+        SettingsAction::LoginStatus => call(&["assistant", "autostart", "status", "--json"]),
+        // `on` stops a hand-started assistant, waits for the old job to go (up to 25 s), installs and starts it.
+        SettingsAction::LoginOn => CliCall { timeout: LOGIN_TIMEOUT, ..call(&["assistant", "autostart", "on"]) },
+        SettingsAction::LoginOff => CliCall { timeout: LOGIN_TIMEOUT, ..call(&["assistant", "autostart", "off"]) },
         SettingsAction::ConfigSet { key, value, expected } => {
             let mut c = call(&["assistant", "config", "set"]);
             let key = word("The setting name", key)?;
@@ -468,7 +480,7 @@ pub async fn assistant_settings(app: AppHandle, action: SettingsAction) -> Resul
         .map_err(|_| "The assistant settings command failed.".to_string())?
 }
 
-/// What the launch runs: `assistant start` when the setting is on, nothing otherwise.
+/// What the launch runs: `assistant start` unless the setting is off.
 fn autostart_action(settings: &crate::settings::Settings) -> Option<SettingsAction> {
     settings.assistant_autostart.then_some(SettingsAction::Start)
 }
@@ -496,12 +508,21 @@ mod tests {
     }
 
     #[test]
-    fn autostart_runs_start_only_when_the_setting_is_on() {
+    fn autostart_runs_start_unless_the_setting_is_off() {
         let mut settings = crate::settings::Settings::default();
-        assert!(autostart_action(&settings).is_none(), "off by default");
-        settings.assistant_autostart = true;
-        assert_eq!(autostart_action(&settings), Some(SettingsAction::Start));
+        assert_eq!(autostart_action(&settings), Some(SettingsAction::Start), "on by default");
         assert_eq!(settings_call(&autostart_action(&settings).unwrap()).unwrap().args, ["assistant", "start"]);
+        settings.assistant_autostart = false;
+        assert!(autostart_action(&settings).is_none());
+    }
+
+    #[test]
+    fn login_actions_build_the_autostart_verbs() {
+        let call = |json| settings_call(&action(json)).unwrap();
+        assert_eq!(call(serde_json::json!({"type": "loginStatus"})).args, ["assistant", "autostart", "status", "--json"]);
+        assert_eq!(call(serde_json::json!({"type": "loginOn"})).args, ["assistant", "autostart", "on"]);
+        assert_eq!(call(serde_json::json!({"type": "loginOff"})).args, ["assistant", "autostart", "off"]);
+        assert!(call(serde_json::json!({"type": "loginOn"})).timeout > Duration::from_secs(30), "on waits for launchd");
     }
 
     #[test]

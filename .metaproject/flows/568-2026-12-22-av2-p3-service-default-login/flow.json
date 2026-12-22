@@ -1,0 +1,116 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "568",
+  "slug": "av2-p3-service-default-login",
+  "title": "Assistant service on by default, start-at-login switch in Desktop (assistant v2 P3 rest)",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T09:51:35.738Z",
+  "updatedAt": "2026-12-22T09:51:59.006Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:2209eb4c428c44d67ef442b1005b5ae4f0e8c6257246c8d9d192f67fd298bded",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "todo",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:51:35.738Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:51:58.485Z",
+      "event": "frozen",
+      "detail": "3 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:51:59.006Z",
+      "event": "started"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/assistant/switches.test.ts src/assistant/service-state.test.ts src/commands/assistant-service-host.test.ts"
+    },
+    "AC2": {
+      "kind": "none",
+      "reason": "Rust test settings::tests::assistant_autostart_is_on_by_default_and_the_form_never_reverts_it, run by cargo, not by an exec command here"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test apps/desktop/src/assistant/settings/AutostartSection.dom.test.tsx"
+    }
+  }
+}
