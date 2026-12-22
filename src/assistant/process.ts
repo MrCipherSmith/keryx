@@ -238,8 +238,8 @@ export interface RunAssistantOptions {
    * the way out. Absent: started when the `addressBook` switch is on, else not at all. A test passes its own.
    */
   addressBook?: () => { stop(): Promise<void> };
-  /** The daily digest (AV-5.3): where its spend comes from, and its clock seams. */
-  digest?: Pick<DigestClockOptions, "spend" | "now" | "timeZone" | "read">;
+  /** The daily digest's clock seams (AV-5.3). */
+  digest?: Pick<DigestClockOptions, "now" | "timeZone" | "read">;
 }
 
 /** The most a tick waits for the pinned "write here" message; a slower one finishes in the background. */

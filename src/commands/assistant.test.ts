@@ -3,7 +3,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1177,6 +1177,26 @@ describe("spend (the spend ledger, ADR-0006)", () => {
     expect(printed()).toContain(`Assistant total: ${words}`);
     expect(printed()).toContain("your own sessions: $3.00 (1 call)");
     expect(printed()).not.toContain("the spend ledger is off");
+  });
+
+  test("the digest's spend line is the total `spend --since 24h` prints, and says when it is incomplete", async () => {
+    const line = async (args: string[], start: string): Promise<string | undefined> => {
+      out.length = 0;
+      await assistantCommand([...args, "--dir", dir], { env: {} });
+      return printed().split("\n").find((text) => text.startsWith(start))?.slice(start.length);
+    };
+    const both = async (): Promise<string> => {
+      const total = await line(["spend", "--since", "24h"], "Assistant total: ");
+      expect(await line(["digest"], "spend: ")).toBe(total as string);
+      return total as string;
+    };
+    spent(30, 100, chat);
+    spent(2, 0.5, chat);
+    spent(1, undefined, chat);
+    spent(1, 3);
+    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens)");
+    appendFileSync(path.join(spendDirPath(dir), `${localDay(new Date(Date.now() - HOUR))}.jsonl`), '{"v":1,"at":"20');
+    expect(await both()).toBe("$0.50 (2 calls), plus 1 call unpriced (1.2K in, 34 out tokens), incomplete");
   });
 
   test("--by lists projects (the default), sessions or days", async () => {

@@ -95,6 +95,8 @@ export interface ReadSpendOptions {
   readonly dir?: string | undefined;
   /** The data folder's seam (`keryxDataDir`), where `spend/` is. */
   readonly dataDir?: string | undefined;
+  /** `false` leaves the unattended runs out: they are read from every project's folder, and one on a dead disk would hang. */
+  readonly unattended?: boolean | undefined;
 }
 
 interface Sum {
@@ -272,8 +274,8 @@ export async function readSpend(window: SpendWindow, options: ReadSpendOptions =
   const driven = readLines(assistantDrivenPath(options.dir), "assistant/driven.jsonl", isDrivenLine);
   if (driven.problem !== undefined) problems.push(`${driven.problem}: a session the assistant drove may be shown as your own`);
 
-  const roots = new Set([...listProjects(options.dir, (message) => problems.push(message)).map((project) => project.path), ...calls.map((call) => call.projectRoot)]);
   const triggerRuns: { projectRoot: string; records: readonly TriggerRunRecord[] }[] = [];
+  const roots = options.unattended === false ? new Set<string>() : new Set([...listProjects(options.dir, (message) => problems.push(message)).map((project) => project.path), ...calls.map((call) => call.projectRoot)]);
   for (const projectRoot of [...roots].sort()) {
     const read = await readTriggerRuns(projectRoot);
     if (read.state === "present") triggerRuns.push({ projectRoot, records: read.records });
