@@ -76,7 +76,7 @@ export function withSpendLimit(tool: InteractiveTool, limit: ToolLimit): Interac
   };
   return {
     ...tool,
-    refuseBeforeApproval: (input) => refusal(input) ?? tool.refuseBeforeApproval?.(input),
+    refuseBeforeApproval: (input, ctx) => refusal(input) ?? tool.refuseBeforeApproval?.(input, ctx),
     invoke: async (input, context) => refusal(input) ?? (await tool.invoke(input, context)),
   };
 }

@@ -74,10 +74,10 @@ export function projectScopedTool(sample: InteractiveTool, build: (root: string)
       inputSchema: scopedSchema(sample.definition.inputSchema as Record<string, unknown>),
     },
     ...(sample.autoModeGrant === true ? { autoModeGrant: true } : {}),
-    refuseBeforeApproval: (input) => {
+    refuseBeforeApproval: (input, ctx) => {
       const where = resolveNow(input);
       if (!where.ok) return refusal(where.error);
-      return toolFor(where.value.root).refuseBeforeApproval?.(withoutProject(input));
+      return toolFor(where.value.root).refuseBeforeApproval?.(withoutProject(input), ctx);
     },
     approvalSummary: (input) => {
       const where = resolveNow(input);

@@ -233,6 +233,15 @@ describe("the gate's floors and its decision (§2.4)", () => {
     expect(await gate.decide(exec("make lint"), ctx)).toMatchObject({ allow: false, by: "unanswerable" });
     expect(waits).toEqual([true, false, true, false, true, false, true, false]);
   });
+
+  test("a client that keeps the time itself is not cut short, and says itself when it ran out", async () => {
+    const worktree = await scratch();
+    const slow = { ...fakeClient(() => ALLOW), keepsTime: () => true, ask: async () => { await Bun.sleep(60); return ALLOW; } };
+    const ctx = context(worktree, "ask", { approvalTimeoutMs: 10 });
+    expect(await createChildPermissionGate(slow).decide(exec("make"), ctx)).toMatchObject({ allow: true, by: "human" });
+    const expired = { ...slow, ask: async () => "expired" as const };
+    expect(await createChildPermissionGate(expired).decide(exec("make"), ctx)).toMatchObject({ allow: false, by: "timeout" });
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -267,7 +276,7 @@ describe("a gated claude child on the recorded stdio transcript (D-19)", () => {
     const spawn = interactiveClaude(() => ({ lines: recorded(STDIO), transform: answering("NEEDS_CONTEXT") }));
     const client = fakeClient(() => ALLOW);
     const h = harness(root, { spawn, permissions: createChildPermissionGate(client), config: testConfig({ isolation: "shared" }) });
-    const started = await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-a" });
+    const started = await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-a", workOrigin: "session" });
     expect(started.ok && started.output).toContain("started @claude-1 (gated)");
     await h.channel.settled();
     const call = spawn.calls[0]!;
@@ -285,7 +294,7 @@ describe("a gated claude child on the recorded stdio transcript (D-19)", () => {
     // The first request is answered; the second is never answered.
     const client = fakeClient((_r, n) => (n === 0 ? ALLOW : "never"));
     const h = harness(root, { spawn, permissions: createChildPermissionGate(client), config: testConfig({ isolation: "shared", approvalTimeoutMs: 300 }) });
-    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-b" });
+    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-b", workOrigin: "session" });
     // The session's mode is read when each request arrives (§2.4): the operator moved the session to ask.
     h.mode = "ask";
     await until(() => upserts(h.fleet).some((e) => e.status === "approval"));
@@ -312,7 +321,7 @@ describe("a gated claude child on the recorded stdio transcript (D-19)", () => {
     const client = fakeClient(() => ALLOW);
     const h = harness(root, { spawn, permissions: createChildPermissionGate(client), config: testConfig({ isolation: "shared" }) });
     h.mode = "auto";
-    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-c" });
+    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-c", workOrigin: "session" });
     await h.channel.settled();
     const answers = claudeAnswers(spawn.calls[0]!);
     expect(answers.get(GIT_ADD_ID)).toMatchObject({ behavior: "deny" });
@@ -329,7 +338,7 @@ describe("a gated claude child on the recorded stdio transcript (D-19)", () => {
     const client = fakeClient(() => ALLOW);
     const h = harness(root, { spawn, permissions: createChildPermissionGate(client), config: testConfig({ isolation: "shared" }) });
     h.mode = "auto";
-    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-d" });
+    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-d", workOrigin: "session" });
     await h.channel.settled();
     const answers = claudeAnswers(spawn.calls[0]!);
     expect(answers.get(GIT_ADD_ID)?.message).toContain("never writes git history");
@@ -342,7 +351,7 @@ describe("a gated claude child on the recorded stdio transcript (D-19)", () => {
     const spawn = interactiveClaude(() => ({ lines: recorded(STDIO), transform: answering("NEEDS_CONTEXT") }));
     const client = fakeClient(() => "never");
     const h = harness(root, { spawn, permissions: createChildPermissionGate(client), config: testConfig({ isolation: "shared", approvalTimeoutMs: 60_000 }) });
-    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-e" });
+    await h.channel.start({ runtime: { ...CLAUDE }, brief: BRIEF, workerId: "run-e", workOrigin: "session" });
     h.mode = "ask";
     await until(() => client.asked.length === 1);
     expect((await h.channel.list())[0]!.state).toBe("approval");
@@ -362,8 +371,8 @@ describe("the restricted tier (§2.4)", () => {
     let consulted = 0;
     const h = harness(root, { spawn, permissions: { decide: async () => ((consulted += 1), { allow: true, by: "policy", message: "" }) }, config: testConfig({ isolation: "shared" }) });
     h.mode = "auto";
-    const agy = await h.channel.start({ runtime: { kind: "external", agent: "antigravity-cli", managed: true }, brief: BRIEF, workerId: "run-f" });
-    const grok = await h.channel.start({ runtime: { kind: "external", agent: "grok-build", managed: true }, brief: BRIEF, workerId: "run-g" });
+    const agy = await h.channel.start({ runtime: { kind: "external", agent: "antigravity-cli", managed: true }, brief: BRIEF, workerId: "run-f", workOrigin: "session" });
+    const grok = await h.channel.start({ runtime: { kind: "external", agent: "grok-build", managed: true }, brief: BRIEF, workerId: "run-g", workOrigin: "session" });
     expect(agy.ok && agy.output).toContain("started @antigravity-1 (restricted)");
     expect(grok.ok && grok.output).toContain("started @grok-build-1 (restricted)");
     await h.channel.stop("@antigravity-1");

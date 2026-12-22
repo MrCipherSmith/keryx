@@ -67,6 +67,8 @@ export interface AdapterTurnInput {
   readonly timeoutMs: number;
   readonly model?: string;
   readonly env: Record<string, string>;
+  /** The turn must ask before every action: a CLI that decides its own edits otherwise sends them to the gate too. */
+  readonly asksForEdits?: boolean;
 }
 
 /** How a turn ended, as the adapter reads it. The channel maps it onto an envelope kind (§6.1). */
@@ -386,7 +388,7 @@ function gatedClaudeAdapter(): ChildAdapter {
     ...(input.sessionRef === null && input.assignedSessionRef !== undefined ? { sessionId: input.assignedSessionRef } : {}),
     resultSchema: input.reportSchema,
   });
-  const argvFor = (input: AdapterTurnInput): readonly string[] => buildGatedClaudeArgv(run(input), input.sessionRef);
+  const argvFor = (input: AdapterTurnInput): readonly string[] => buildGatedClaudeArgv(run(input), input.sessionRef, input.asksForEdits);
   return {
     agent,
     tier: "gated",

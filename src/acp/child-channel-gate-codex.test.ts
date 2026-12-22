@@ -190,7 +190,7 @@ describe("a gated codex child (§2.4)", () => {
       adapterFor: (id) => childAdapterFor(id, UNVERIFIED),
       config: testConfig({ isolation: "shared" }),
     });
-    const started = await h.channel.start({ runtime: { kind: "external", agent: "codex", managed: true }, brief: BRIEF, workerId: "run-codex" });
+    const started = await h.channel.start({ runtime: { kind: "external", agent: "codex", managed: true }, brief: BRIEF, workerId: "run-codex", workOrigin: "session" });
     expect(started.ok).toBe(true);
     if (!started.ok) return;
     expect(started.output).toContain("started @codex-1 (gated)");
@@ -228,7 +228,7 @@ describe("a codex child's report through the channel (§5.7, AC28)", () => {
       adapterFor: (id) => childAdapterFor(id, UNVERIFIED),
       config: testConfig({ isolation: "shared" }),
     });
-    const started = await h.channel.start({ runtime: { kind: "external", agent: "codex", managed: true }, brief: BRIEF, workerId: "run-codex-null" });
+    const started = await h.channel.start({ runtime: { kind: "external", agent: "codex", managed: true }, brief: BRIEF, workerId: "run-codex-null", workOrigin: "session" });
     expect(started.ok).toBe(true);
     await h.channel.settled();
     const envelope = h.fleet.flatMap((e) => (e.kind === "upsert" && e.envelope !== undefined ? [e.envelope] : [])).at(-1);

@@ -71,7 +71,7 @@ const preparingPort: ChildWorktreePort = {
 const CLAUDE = { kind: "external", agent: "claude", managed: true } as const;
 let runSeq = 0;
 const start = (h: ReturnType<typeof harness>, over: { brief?: unknown; runtime?: Record<string, unknown> } = {}) =>
-  h.channel.start({ runtime: over.runtime ?? { ...CLAUDE }, brief: over.brief ?? BRIEF, workerId: `run-${++runSeq}` });
+  h.channel.start({ runtime: over.runtime ?? { ...CLAUDE }, brief: over.brief ?? BRIEF, workerId: `run-${++runSeq}`, workOrigin: "session" });
 
 /** A claude turn that writes `file` with `content` and reports `status`, naming the file. */
 function editTurn(call: SpawnCall, status: string, file = "notes.txt", content = "a\n", over: Record<string, unknown> = {}): ScriptedTurn {
@@ -317,7 +317,7 @@ describe("the turn loop (§6.2)", () => {
     );
     const h = harness(root, { spawn });
     await start(h);
-    const sent = await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "correct", body: "Use two lines instead." }, "parent");
+    const sent = await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "correct", body: "Use two lines instead." }, "parent", "session");
     expect(sent).toEqual({ queued: true, position: 1 });
     hold.open();
     await h.channel.settled();
@@ -518,7 +518,7 @@ describe("child_list, child_stop and the end of a child (§5.2, §5.5, §2.5)", 
     const h = harness(root, { spawn });
     await start(h);
     await until(() => spawn.calls.length === 1);
-    await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "later" }, "parent");
+    await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "later" }, "parent", "session");
     expect((await h.channel.list())[0]!.queued).toBe(1);
     expect(await h.channel.stop("@claude-1")).toEqual({ state: "stopped" });
     expect(spawn.kills).toBe(1);
@@ -636,6 +636,7 @@ describe("child_send and the queue (§5.3)", () => {
       "@claude-1",
       { contract_version: "1.0.0", kind: "answer", body: "Here you go.", in_reply_to_turn: 1, answers: [{ question_id: "Q1", answer: "Use alpha." }] },
       "parent",
+      "session",
     );
     expect(sent).toEqual({ started: true, turn: 2 });
     await h.channel.settled();
@@ -659,8 +660,8 @@ describe("child_send and the queue (§5.3)", () => {
     const h = harness(root, { spawn });
     await start(h);
     await until(() => spawn.calls.length === 1);
-    expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "first message" }, "parent")).toEqual({ queued: true, position: 1 });
-    expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "second message" }, "operator")).toEqual({ queued: true, position: 2 });
+    expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "first message" }, "parent", "session")).toEqual({ queued: true, position: 1 });
+    expect(await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "second message" }, "operator", "session")).toEqual({ queued: true, position: 2 });
     expect(spawn.calls.length).toBe(1);
     hold.open();
     await h.channel.settled();
@@ -677,15 +678,15 @@ describe("child_send and the queue (§5.3)", () => {
     const h = harness(root, { spawn, config: testConfig({ maxQueuedPerChild: 1 }) });
     await start(h);
     const msg = { contract_version: "1.0.0", kind: "continue", body: "x" };
-    expect(await h.channel.send("@claude-1", msg, "parent")).toEqual({ queued: true, position: 1 });
-    const full = await h.channel.send("@claude-1", msg, "parent");
+    expect(await h.channel.send("@claude-1", msg, "parent", "session")).toEqual({ queued: true, position: 1 });
+    const full = await h.channel.send("@claude-1", msg, "parent", "session");
     expect("refused" in full && full.refused).toBe("queue-full");
-    const invalid = await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "repair", body: "x" }, "parent");
+    const invalid = await h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "repair", body: "x" }, "parent", "session");
     expect("refused" in invalid && invalid.refused).toBe("invalid-message");
-    const unknown = await h.channel.send("@nobody-9", msg, "parent");
+    const unknown = await h.channel.send("@nobody-9", msg, "parent", "session");
     expect("refused" in unknown && unknown.refused).toBe("unknown-child");
     await h.channel.stop("@claude-1");
-    const ended = await h.channel.send("@claude-1", msg, "parent");
+    const ended = await h.channel.send("@claude-1", msg, "parent", "session");
     expect("refused" in ended && ended.refused).toBe("child-ended");
     expect(spawn.calls.length).toBe(1);
     hold.open();
@@ -705,7 +706,7 @@ describe("child_send while a turn is settling (§5.3)", () => {
         // answers the upsert at once sends its message in that gap.
         emitFleet: (event) => {
           if (pending.sent === undefined && event.kind === "upsert" && event.status === "idle" && event.turns === 1) {
-            pending.sent = h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "go on from here" }, "operator");
+            pending.sent = h.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "go on from here" }, "operator", "session");
           }
         },
       },
@@ -732,7 +733,7 @@ describe("child_send while a turn is settling (§5.3)", () => {
     await start(h);
     await h.channel.settled();
     const message = (body: string) => ({ contract_version: "1.0.0", kind: "continue", body });
-    const [first, second] = await Promise.all([h.channel.send("@claude-1", message("one"), "parent"), h.channel.send("@claude-1", message("two"), "parent")]);
+    const [first, second] = await Promise.all([h.channel.send("@claude-1", message("one"), "parent", "session"), h.channel.send("@claude-1", message("two"), "parent", "session")]);
     expect([first, second]).toContainEqual({ started: true, turn: 2 });
     expect([first, second]).toContainEqual({ queued: true, position: 1 });
     await until(() => spawn.calls.length === 2);
@@ -891,7 +892,7 @@ describe("storage and restore (§3)", () => {
     const [entry] = await again.channel.list();
     expect(entry).toMatchObject({ name: "claude-1", state: "idle", turns: 1, branch: "keryx/child/sess1234/claude-1" });
     expect(again.fleet.some((e) => e.kind === "upsert" && e.name === "claude-1" && e.status === "idle")).toBe(true);
-    expect(await again.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "go on" }, "parent")).toEqual({ started: true, turn: 2 });
+    expect(await again.channel.send("@claude-1", { contract_version: "1.0.0", kind: "continue", body: "go on" }, "parent", "session")).toEqual({ started: true, turn: 2 });
     await again.channel.settled();
     const argv = spawn.calls[1]!.argv;
     expect(argv[argv.indexOf("--resume") + 1]).toBe(session);

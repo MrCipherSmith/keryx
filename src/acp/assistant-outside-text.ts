@@ -89,8 +89,8 @@ export function markOutsideText(tool: InteractiveTool): InteractiveTool {
     ...(refuseBeforeApproval === undefined
       ? {}
       : {
-          refuseBeforeApproval: (input) => {
-            const refused = refuseBeforeApproval(input);
+          refuseBeforeApproval: (input, ctx) => {
+            const refused = refuseBeforeApproval(input, ctx);
             return refused === undefined ? undefined : fromOutside(refused);
           },
         }),

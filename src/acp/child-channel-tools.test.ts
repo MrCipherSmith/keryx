@@ -128,7 +128,7 @@ describe("the parent tools of the child channel (§5.2–§5.5)", () => {
 
   test("AC11 child_wait marks the children's messages untrusted, and nothing else it returns", async () => {
     const text = `${CHILD_MESSAGE_BANNER}\n<child-message name="claude-1" kind="turn" turn="1" status="DONE" reasons="final">\n{}\n</child-message>`;
-    const messages = await toolsOver(waitRecorder({ text, names: ["claude-1"] }).channel).get("child_wait")!.invoke({});
+    const messages = await toolsOver(waitRecorder({ text, names: ["claude-1"], origin: "session" }).channel).get("child_wait")!.invoke({});
     expect(messages).toEqual({ output: text, isError: false, untrusted: true });
 
     const timedOut = await toolsOver(waitRecorder({ timedOut: true, children: [] }).channel).get("child_wait")!.invoke({});
@@ -142,7 +142,7 @@ describe("the parent tools of the child channel (§5.2–§5.5)", () => {
     const root = await tempDir();
     const spawn = scriptedSpawn((call) => claudeTurn(claudeSessionOf(call.argv) ?? "s", JSON.stringify(report("DONE"))));
     const h = harness(root, { spawn, config: testConfig({ isolation: "shared" }) });
-    const started = await h.channel.start({ runtime: { kind: "external", agent: "claude", managed: true }, brief: BRIEF, workerId: "run-tools-1" });
+    const started = await h.channel.start({ runtime: { kind: "external", agent: "claude", managed: true }, brief: BRIEF, workerId: "run-tools-1", workOrigin: "session" });
     expect(started.ok).toBe(true);
     const result = await toolsOver(h.channel).get("child_wait")!.invoke({ of: ["@claude-1"], timeoutSec: 30 });
     expect(result.isError).toBe(false);

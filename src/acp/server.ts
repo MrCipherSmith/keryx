@@ -230,7 +230,8 @@ import { findMentions, isMentionNote, mentionNote, resolveMention, type MentionR
 import { withAddressBook } from "./assistant-address-book";
 import { parseDesktopProjects, type DesktopProject } from "./assistant-projects";
 import { listLiveSessions, type SessionFeedDeps } from "../assistant/session-feed";
-import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, type AcpShellRosterInput } from "./shell-roster";
+import { buildAcpShellSessionTools, clientShowsOperatorCards, withHostToolCallId, withWorkOrigin, type AcpShellRosterInput } from "./shell-roster";
+import { alwaysAsks, joinOrigins, type WorkOrigin, type WorkOriginRef } from "../harness/tool/builtin/work-origin";
 import type { ShellConfirmAction, ShellView } from "./shell-views";
 import type { FlatPickerProvider } from "../harness/routing/table";
 import { createSessionRoutingCatalogue } from "../harness/routing/session-catalogue";
@@ -251,8 +252,8 @@ import { hostedReviewForTurn, readHostedSessionReview, reviewLaunchOptions, writ
 import { hasReadySoloReview, resumeSessionReview, settleSessionReviews, stopManagedReviewRound, SESSION_REVIEW_HOSTED_ENV, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "../review/session/service";
 import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSessionReviews, sessionReviewsTool } from "./session-reviews";
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
-import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
-import { createChildPermissionGate } from "./child-channel-gate";
+import { ChildChannel, clientManagesChildren, type ChildChannelDeps } from "./child-channel";
+import { createChildPermissionGate, type ChildGateContext, type ChildPermissionRequest } from "./child-channel-gate";
 import { continueTargetOf } from "../assistant/done-card";
 import { type LimitDeps, limitsOn } from "../assistant/limits";
 import { assistantProcessIsAlive, runningPid } from "../assistant/telegram-runtime";
@@ -260,7 +261,7 @@ import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-mess
 import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
 import { ChildWakeController } from "./child-channel-wake";
-import { clientRunsTerminal, createSessionExternalRuns, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
+import { clientRunsTerminal, createSessionExternalRuns, externalRunOriginRefusal, type DelegateTerminalLaunch, type DelegateTurnResult, type SessionExternalRuns } from "./shell-delegate";
 import { answerSideQuestion, SideQuestions } from "./side-question";
 import { createAcpSpend, type AcpSpendSession } from "./spend-tap";
 import { clientControlsSessions, type AskProjectFn, type StopProjectFn } from "./assistant-session-control";
@@ -1490,6 +1491,55 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     return requestId !== undefined ? requestBridge.settleFromOutcome(requestId, outcome) : outcome;
   }
 
+  /**
+   * A question of a managed child whose work began with a message from outside: asked the way that turn's own questions
+   * are (the app's card, the topic's notice, the assistant's Telegram topic, a shared Hub session), though no turn may be
+   * running any more. The first valid answer wins; past the wait it is denied and the chat and the topic are told.
+   */
+  async function askForRemoteChild(
+    sessionId: string,
+    params: AcpRequestPermissionRequest,
+    request: ChildPermissionRequest,
+    context: ChildGateContext,
+    risk: { readonly destructive: boolean; readonly credentials: boolean },
+  ): Promise<AcpRequestPermissionResponse | "expired" | undefined> {
+    let expired = false;
+    const asking: AcpActiveTurn = {
+      controller: new AbortController(),
+      cancelled: false,
+      permissionRequestIds: new Set(),
+      task: `@${context.name}, a child agent`,
+      permissionWait: {
+        ms: Math.max(1, context.approvalTimeoutMs),
+        timedOut: (subject) => {
+          expired = true;
+          const note = `Permission for ${subject} was not answered within ${permissionWaitText(context.approvalTimeoutMs)}, so it was denied.`;
+          sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${note}\n`), _meta: SYSTEM_NOTE_META });
+          options.logError(`acp: session ${sessionId}: ${note}`);
+          const generation = telegramBindings.currentGeneration(sessionId);
+          if (generation !== undefined) void telegramBindings.send(sessionId, generation, "A child agent's permission request was not answered in time, so it was denied.").catch(() => false);
+        },
+      },
+    };
+    const stop = (): void => cancelTurn(asking);
+    context.signal.addEventListener("abort", stop, { once: true });
+    try {
+      const answer = await askPermissionFor(sessionId, asking, undefined, () => !context.signal.aborted && !stopping)({
+        toolCall: params.toolCall,
+        options: params.options,
+        approval: {
+          tool: request.kind === "execute" ? "shell_exec" : request.tool,
+          input: JSON.stringify(request.kind === "execute" && request.command !== undefined ? { command: request.command } : request.paths.length > 0 ? { paths: request.paths, request: request.input } : request.input),
+          // A child's request is its own text: only the operator answers it, whatever the assistant may answer itself.
+          meta: { fingerprint: params.toolCall.toolCallId, destructive: risk.destructive, ...(risk.credentials ? { credentials: true } : {}), untrustedOrigin: true, subagent: true, subagentId: context.runId },
+        },
+      });
+      return expired ? "expired" : answer;
+    } finally {
+      context.signal.removeEventListener("abort", stop);
+    }
+  }
+
   /** Closes a child's permission request: through the registry when it tracks it, else as `fallback` did before. */
   function withdrawChildPermission(requestId: string, reason: string, fallback: "withdraw" | "cancel"): void {
     if (requestBridge.tracks(requestId)) closeRequest(requestId, reason);
@@ -2578,8 +2628,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   }
 
   /** Shapes, sends and interprets one `session/request_permission`. `undefined` = could not be asked. */
-  /** `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003). */
-  const askPermissionFor = (sessionId: string, turn: AcpActiveTurn, cardRaised?: (tool: string, input: string, requestId: string) => void): AcpPermissionAsker => {
+  /**
+   * `cardRaised` hears the client request id of every card this asker raises (the shell audit links it, ADR-0003).
+   * `live`: whether an answer can still be used; by default, while `turn` holds the session's slot.
+   */
+  const askPermissionFor = (
+    sessionId: string,
+    turn: AcpActiveTurn,
+    cardRaised?: (tool: string, input: string, requestId: string) => void,
+    live: () => boolean = () => activeTurns.get(sessionId) === turn,
+  ): AcpPermissionAsker => {
     /** `own.requestId` is this ask's own client request id, once minted: the permission wait closes that one only. */
     const askClient = async (ask: Parameters<AcpPermissionAsker>[0], hub: ReturnType<AcpHubShares["present"]>, own: { requestId?: string } = {}): Promise<AcpRequestPermissionResponse | undefined> => {
       // Flow 306 (W6, T15): wiring a real `HookRuntime` into `AgentDeps.hooks`
@@ -2667,7 +2725,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
             // assistant topic at once; the race holds for any mix of legs, and only the first valid claim settles.
             ...(hub?.answerable === true ? { projectHub: hub.project } : {}),
             ...(assistantLeg === undefined ? {} : { assistant: assistantLeg }),
-            current: (source) => !turn.cancelled && activeTurns.get(sessionId) === turn && registry.canPersist(sessionId) &&
+            current: (source) => !turn.cancelled && live() && registry.canPersist(sessionId) &&
               (source !== "telegram" || (generation !== undefined && telegramBindings.isCurrent(sessionId, generation))),
             turnSignal: turn.controller.signal,
             choices: ask.options,
@@ -3676,13 +3734,18 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       startManagedChild: async (request) => {
         const state = registry.get(sessionId);
         if (state === undefined) return { status: "Error", isError: true, output: `Unknown ACP session: ${sessionId}` };
-        const started = await childChannelFor(sessionId, state).start(request);
+        const started = await childChannelFor(sessionId, state).start({ ...request, workOrigin: request.workOrigin ?? "unknown" });
         return started.ok
           ? { status: "Completed", isError: false, output: started.output }
           : { status: "Denied", isError: true, output: started.errors === undefined ? started.message : `${started.message}\n${started.errors.join("\n")}` };
       },
       // D-11, before the approval: in `ask` the start is refused without asking the operator to approve it first.
-      managedStartRefusal: () => managedStartModeRefusal(modeOf(sessionId))?.message,
+      // A turn that must ask before every action is also refused an agent that cannot ask.
+      managedStartRefusal: ({ runtime, workOrigin }) => {
+        const state = registry.get(sessionId);
+        return state === undefined ? undefined : childChannelFor(sessionId, state).startRefusal(runtime, workOrigin ?? "unknown")?.message;
+      },
+      externalStartRefusal: externalRunOriginRefusal,
       getParentModel: parent,
       getSessionReview: () => sessionReviewOf(sessionId),
       providerFactory: (providerId, modelId, baseUrl) => {
@@ -3744,7 +3807,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
                 writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.delegateTerminal, { sessionId, ...launch }));
               }
             },
-            permissionMode: () => modeOf(sessionId),
+            permissionMode: (ctx) => (alwaysAsks(ctx?.workOrigin?.current() ?? "unknown") ? "ask" : modeOf(sessionId)),
           }
         : {}),
       // Read through the registry, not captured: `persistHistory` replaces the handle.
@@ -4104,6 +4167,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         cwd: state.resolvedRoot,
         sessionDir: () => registry.get(sessionId)?.handle.dir,
         permissionMode: () => modeOf(sessionId),
+        // As long as a question of the Telegram turn itself waits.
+        approvalWaitMs: (origin) => (origin === "telegram" ? permissionWaitMsOf(options.assistant) : undefined),
         clientShowsChildren: () => clientManagesChildren(state.clientCapabilities),
         emitFleet: (event) => {
           if (!stopping) writeMessage(notificationMessage(KERYX_ACP_EXTENSION_METHODS.subagent, { sessionId, event }));
@@ -4123,8 +4188,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // human is a `session/request_permission` naming the child, withdrawn when the child is stopped.
         permissions: createChildPermissionGate({
           sessionId,
-          ask: async (request, onSent) => {
+          keepsTime: (context) => alwaysAsks(context.origin ?? "session"),
+          ask: async (request, onSent, asked) => {
             if (!clientAnswersPermissions || stopping) return undefined;
+            if (alwaysAsks(asked.context.origin ?? "session")) return askForRemoteChild(sessionId, request, asked.request, asked.context, asked.classification);
             const outcome = await requestChildPermission(sessionId, request, onSent);
             if (outcome.kind !== "result") return undefined;
             const result = outcome.result;
@@ -4595,7 +4662,19 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       idSeq,
       // keryx-external-child-channel §6.1: the first inbox an ACP turn drains (turn start for origin
       // `child-message`, round boundary, after a plain-text answer).
-      ...(shellProfile ? { childInbox: { drain: () => sessionChildChannels.get(sessionId)?.drain() } } : {}),
+      ...(shellProfile
+        ? {
+            childInbox: {
+              drain: () => {
+                const children = sessionChildChannels.get(sessionId);
+                if (children === undefined) return undefined;
+                // Before the messages are taken: a turn started for the answer to a Telegram message asks as that message's did.
+                workOrigin.join(children.pendingOrigin());
+                return children.drain();
+              },
+            },
+          }
+        : {}),
       // keryx-external-child-channel §2.6 (lane 3B): while unreviewed child work is merged into the session's branch,
       // a publish command asks in every mode. The channel is built on demand: its record is read from the session.
       ...(shellProfile ? { publishFloor: () => childChannelFor(sessionId, state).publishFloor() } : {}),
@@ -4691,8 +4770,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     // A turn nobody watches in the app (a project's reply or request, a Telegram line) never holds the chat for hours on
     // a permission or a question: past the wait it is denied (or declined) and the chat told. A turn typed in the app
     // waits for its operator, who is there.
-    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
-    if (unwatchedBy !== undefined) {
+    const boundWait = (unwatchedBy: string): void => {
       const ms = permissionWaitMsOf(options.assistant);
       turn.permissionWait = {
         ms,
@@ -4704,7 +4782,20 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
           chatTurn?.note(`⏱ ${note}`);
         },
       };
-    }
+    };
+    const unwatchedBy = projectReply?.request !== undefined ? "A project session's request" : projectReply !== undefined ? "A project's reply" : telegram !== undefined ? "A turn started from Telegram" : serviceTurn ? "A turn the assistant service started" : undefined;
+    if (unwatchedBy !== undefined) boundWait(unwatchedBy);
+    // Where this turn's work began. It belongs to the turn: a turn typed in the app keeps the session's mode whatever runs
+    // beside it, and a turn keryx starts for its children takes the origin of what they answer.
+    let began: WorkOrigin = telegram !== undefined ? "telegram" : hubText !== undefined ? "hub" : "session";
+    const workOrigin: WorkOriginRef = {
+      current: () => began,
+      join: (origin) => {
+        if (wake === undefined) return;
+        began = joinOrigins(began, origin);
+        if (began === "telegram" && turn.permissionWait === undefined) boundWait("A turn that goes on with work started from Telegram");
+      },
+    };
     // Hub-session-sync 5.2: the session's files are written during the turn, so a sync reader in this or another
     // process must not copy them until the turn has settled. Open from here to after the turn's last write in the
     // `finally` below, on every exit path; not at all once another instance holds the lease (the files are not ours).
@@ -4792,15 +4883,15 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         // The shell's own gate semantics (`resolveApprovalDecision`, read fresh
         // per call by `executeCall`) — the mode is the only thing ACP supplies.
         // Every ask also says why it is asked (`_meta.keryx.reasons`).
-        // A turn a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
-        shellProfile ? { permissionMode: () => telegram === undefined && hubText === undefined ? modeOf(sessionId) : "ask", permissionReasons: true } : {},
+        // Work a remote surface started always asks: the mode is a grant the desktop operator gave their own prompts.
+        shellProfile ? { permissionMode: () => (alwaysAsks(workOrigin.current()) ? "ask" : modeOf(sessionId)), permissionReasons: true } : {},
       );
       shellTap?.attach(io);
       if (shellProfile) {
         // `spawn_subagent` links its subagents to THIS call: the id the client was shown is minted by
         // the turn's IO, so the tool gets it through its context (`InteractiveToolContext.toolCallId`).
         deps.tools = deps.tools.map((tool) =>
-          tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool,
+          withWorkOrigin(tool.definition.name === "spawn_subagent" ? withHostToolCallId(tool, io.toolCallIdFor) : tool, workOrigin),
         );
         // A subagent under the chat's gate reports its own calls to the turn's audit tap (ADR-0003, P4 slice 2).
         if (shellTap !== undefined) {

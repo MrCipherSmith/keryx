@@ -14,6 +14,8 @@ const HEALTHY_TTL_MS = 60_000;
 const PROBLEM_TTL_MS = 15_000;
 /** With nobody reading, an answer gets this old and says nothing about now: it is `checking` until the next one. */
 const EXPIRED_MS = 150_000;
+/** The longest a request to wait is obeyed: a wrong or huge number must not leave the card without a check for days. */
+const MAX_PAUSE_MS = 60 * 60_000;
 /** For each of the three calls of a check. The client's own request limit is shorter; this one holds for any client. */
 const CALL_TIMEOUT_MS = 8_000;
 /** Telegram's own limit for a group title. */
@@ -105,7 +107,7 @@ export class BotProbe {
   private subject: Omit<ProbeTarget, "open"> | undefined;
   private names: Omit<ProbeResult, "health"> = {};
   private last: { health: ProbeHealth; at: number } | undefined;
-  /** Telegram asked this bot to wait: no check until then. It outlives `recheck`. */
+  /** Telegram asked this bot to wait: no check until then. It outlives `recheck`; {@link resume} ends it. */
   private pause: { at: number; ms: number } | undefined;
   /** Bumped whenever a running check must no longer count. */
   private generation = 0;
@@ -150,6 +152,11 @@ export class BotProbe {
     this.running = false;
   }
 
+  /** Telegram just took a message from this bot, so the wait it asked for is over. */
+  resume(): void {
+    this.pause = undefined;
+  }
+
   /** One call to Telegram, given up after its own limit: a slow Telegram that answers every call is not a silent one. */
   private async call<T>(work: Promise<T>): Promise<T> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -176,7 +183,7 @@ export class BotProbe {
     this.running = false;
     if (typeof found === "object") {
       // What was known keeps its age, so it still expires when Telegram goes on refusing.
-      this.pause = { at: this.now(), ms: Math.max(PROBLEM_TTL_MS, found.waitMs) };
+      this.pause = { at: this.now(), ms: Math.min(MAX_PAUSE_MS, Math.max(PROBLEM_TTL_MS, found.waitMs)) };
       return;
     }
     this.pause = undefined;
