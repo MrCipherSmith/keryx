@@ -1973,7 +1973,7 @@ function printHelp(): void {
     'keryx flow recover <id> --reason "<why>"   (move a flow left in `completing` back to `in-progress`)',
     'keryx flow block <id> --reason "<why>"   /   flow unblock <id>',
     'keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]',
-    '  [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (end a flow without completing it; the operator confirms; refused when it passes its gates)',
+    '  [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (end a flow without completing it; the operator confirms; refused when it could complete normally)',
     'keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (undo a close: the flow returns to the status it was closed from)',
     "keryx flow check",
     'keryx flow renumber <dir> --to <id> --reason "<why>"   (repair a duplicate id)',

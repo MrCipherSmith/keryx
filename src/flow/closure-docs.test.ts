@@ -23,6 +23,10 @@ const STATEMENTS: ReadonlyArray<[string, RegExp]> = [
   ["the exact terminal command elsewhere", /keryx flow close <id> --kind <landed\|abandoned\|superseded> --reason "<why>"/],
   ["run it once for the exact question", /[Rr]un .*once.* prints the failing gates and the exact question/],
   ["ask that text word for word", /ask the operator that text word for word/],
+  ["never answer the prompt", /If it opens a prompt instead, never answer it: stop the command and ask the operator/],
+  ["an answer works once", /An answer closes or reopens a flow once/],
+  ["no question in an unattended run", /In an unattended run both are refused without a question/],
+  ["what a closed flow refuses", /the task verbs, `flow ac confirm`, `flow ac update`, `flow ac reseal` and `flow base set` refuse it/],
   ["pass the answer back", /`--answered-by`, `--question-text` and `--answer-text`/],
   ["landed", /`landed` when the change reached the base branch outside this flow/],
   ["abandoned", /`abandoned` when the work was dropped/],
@@ -103,4 +107,13 @@ test("AC9: the changelog and the flow guide warn that older builds read a closed
   expect(guide).toContain("`flow reopen`");
   expect(guide).toContain("`flow.package_storage`");
   expect(guide).toMatch(/Older keryx builds do not know `closed`: they read a closed package as active and allow `flow block` on it/);
+});
+
+test("the CLI reference and the flow guide name every command a closed flow refuses", async () => {
+  const reference = flat(await read("docs/docs/cli-reference.md"));
+  expect(reference).toContain(
+    "`flow task add`, `task done`, `task attempt` and `task depends`, `flow ac confirm`, `ac update` and `ac reseal`, and `flow base set` refuse it",
+  );
+  const guide = flat(await read("docs/docs/complete-setup-and-agent-workflows.md"));
+  expect(guide).toContain("`flow task add|done|attempt|depends`, `flow ac confirm|update|reseal` and `flow base set` refuse it");
 });

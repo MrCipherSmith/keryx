@@ -73,7 +73,9 @@ A `flow-next`
 action without a `dispatch` block only REPORTS the flow's next task; with one
 it DISPATCHES a keryx agent, unattended, to work that task in a throwaway
 worktree and record exactly one closing fact (`task done` only on a green
-`keryx health gate`, otherwise `attempt failed|blocked`). A killed dispatch's
+`keryx health gate`, otherwise `attempt failed|blocked`; none when the operator
+closed the flow meanwhile: the outcome is `flow-closed` and the attempt stays
+open, to be ended after a reopen). A killed dispatch's
 spend reservation is closed with `keryx trigger resolve <runId> --spent
 <usd>`. Full reference: `keryx trigger --help`.
 

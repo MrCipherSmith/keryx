@@ -102,7 +102,7 @@ export function flowCloseSpec(
     name: "flow_close",
     description:
       "Close a flow without completing it (kind landed, abandoned or superseded), recording the operator's reason, the failing gates and the transition. " +
-      "Refused for a flow that passes its gates (complete it instead), and for a done or closed flow. Gates that change after the card was shown require a new card.",
+      "Refused for a flow that could complete normally or lacks only its confirmation token (complete it instead), and for a done or closed flow. Gates that change after the card was shown require a new card.",
     inputSchema: {
       type: "object",
       properties: {

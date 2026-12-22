@@ -1,6 +1,6 @@
 # Module apps/desktop/src/review
 
-Version: 0.1.0
+Version: 0.1.1
 Type: component
 Status: draft
 
@@ -21,7 +21,7 @@ The board, the detail panel and the session cards are three entry points that sh
 - `useReviewRuns.ts` is the hook behind one pull request's runs. It sends actions through `reviewRun`, and reads status through `readRunStatus` in `runPolling.ts`, which skips an automatic read while a backoff window set by a rate-limit or `unavailable:` error is open.
 - `ReviewWorkspace.tsx` holds one pull request's runs. It renders the attempts (`ReviewRuns.tsx`), the progress (`ReviewProgress.tsx`) and the launch flow: `RunLaunchDialog` wraps `ReviewLaunchDialog.tsx`. `ReviewDetail.tsx` is the per-PR panel.
 - `SessionReviewActivity.tsx` shows the review cards that a session's turns produced, and `reviewCardPinned` decides which ones are pinned. `reviewPlacement.ts` holds `oneCardPerRange` (one card per round) and `splitReviewCards` (pinned and timeline cards). `App.tsx` calls both.
-- `reviewTurn.ts` builds the text of a review turn sent into a session (`reviewStartTurn`, `reviewContinueTurn`) and holds `assertReviewLaunch`, the launch checks for a session start. `prWork.ts` links a pull request to its sessions and Flows.
+- `reviewTurn.ts` builds the text of a review turn sent into a session (`reviewStartTurn`, `reviewContinueTurn`) and holds `assertReviewLaunch`, the launch checks for a session start. `prWork.ts` links a pull request to its sessions and Flows: `prFlowIndex` lists open Flows first, then done, then closed, and `prWorkFlow` picks the first that is not closed for a session, Fix findings or a review.
 
 ## Key concepts
 

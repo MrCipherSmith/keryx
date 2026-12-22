@@ -120,8 +120,8 @@ const HOST_VERB_OF: Readonly<Record<string, FlowHostVerb>> = { "flow close": "fl
 
 /**
  * Flow 565: the operator's yes to one `keryx flow` action (`flow close`, `flow reopen`), through the terminal or a
- * host question: the shared path exception completion also uses. `question` is the exact text the operator
- * answers; a host answer must carry it verbatim. `details` is what the operator reads beside it, one line each: above
+ * host question. Exception completion does not call it; the two share `terminalOperatorAnswer` and `flowHostAnswer`.
+ * `question` is the exact text the operator answers; a host answer must carry it verbatim. `details` is what the operator reads beside it, one line each: above
  * the question at the terminal, and with the question in every refusal an agent can act on (an unattended run gets
  * neither: its host answer would be refused too). Returns `undefined` for any terminal answer but a plain yes, and
  * throws, asking nobody, wherever no operator can be asked (`KERYX_TOOL_CALL`, `KERYX_UNATTENDED`, an autonomous

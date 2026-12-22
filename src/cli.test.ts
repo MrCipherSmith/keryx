@@ -401,7 +401,7 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       "  keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)\n",
       // Flow 565: `flow close` / `flow reopen` end and undo a flow without completing it.
       "  keryx flow close <id> --kind landed|abandoned|superseded --reason \"<why>\" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by \"<name>\"]\n",
-      "    [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (end a flow without completing it; the operator confirms; refused when it passes its gates)\n",
+      "    [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (end a flow without completing it; the operator confirms; refused when it could complete normally)\n",
       "  keryx flow reopen <id> --reason \"<why>\" [--signed-by \"<name>\"] [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (undo a close: the flow returns to the status it was closed from)\n",
     ],
   };
@@ -423,10 +423,11 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
         expect(reconstructed).toContain(newLine);
         // The pre-flow fixture is immutable; allow only this explicit change.
         reconstructed = reconstructed.replace(newLine, oldLine);
-        // Flow 565: `flow list` / `flow status` usage lines now mention the closed status.
+        // Flow 565: `flow list` / `flow status` / `flow next` usage lines now mention the closed status.
         for (const [oldUse, newUse] of [
           ["  keryx flow list\n", "  keryx flow list [--json]   (a closed flow shows [closed:<kind>] and its reason)\n"],
           ["  keryx flow status <id>\n", "  keryx flow status <id> [--json]\n"],
+          ["(first task not done whose dependsOn are all done)\n", "(first task not done whose dependsOn are all done; a closed flow answers `closed`)\n"],
         ] as const) {
           expect(reconstructed).toContain(newUse);
           reconstructed = reconstructed.replace(newUse, oldUse);

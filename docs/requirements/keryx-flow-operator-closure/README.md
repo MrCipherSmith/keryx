@@ -1,5 +1,5 @@
 # Keryx Flow: закрытие оператором и локальные пакеты
-Version: 1.4.0
+Version: 1.5.0
 
 Статус: **implemented in flow 565 (PR pending)**.
 

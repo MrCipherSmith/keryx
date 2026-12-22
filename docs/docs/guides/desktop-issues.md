@@ -14,7 +14,7 @@ Select a title to read the description, followed by the comments. Use the arrow 
 
 Each card, list row and issue panel has a Keryx work row with two slots:
 
-- **Flow.** **Flow · stage** opens the Flow linked to the issue, for example **Flow · In progress** or **Flow · Needs an answer**. Without a Flow, the slot reads **Create Flow**.
+- **Flow.** **Flow · stage** opens the Flow linked to the issue, for example **Flow · In progress** or **Flow · Needs an answer**. Without a Flow, or when every Flow of the issue is closed, the slot reads **Create Flow**.
 - **Session.** **Session** or **N sessions** counts the sessions bound to the issue and opens its linked session. Without one, the slot reads **Open in session**, or **Open question** when the Flow waits for your answer.
 
 The list and the issue panel also show the Keryx stage next to the GitHub state.
@@ -23,7 +23,7 @@ The list and the issue panel also show the Keryx stage next to the GitHub state.
 
 1. Select **Open in session** on the issue. Keryx looks for a registered checkout of the issue repository. If several match, choose the one you want. If none match, use **Choose folder** to open the checkout. The selected account needs access to the repository and the project's GitHub binding.
 2. Discuss the work in **Sessions**. **Create Flow** from the same issue uses the linked session, including its existing conversation. You may also select **Create Flow** directly. The checkout needs Task Manager and a compatible Keryx shell provider.
-3. Review the coordinator's plan, dependent tasks and acceptance criteria. When the issue says **Needs an answer**, open the session to read and answer the question. Use the Flow slot to inspect the package, including an existing package created from the same GitHub issue URL in Shell. If several packages match, choose the intended directory.
+3. Review the coordinator's plan, dependent tasks and acceptance criteria. When the issue says **Needs an answer**, open the session to read and answer the question. Use the Flow slot to inspect the package, including an existing package created from the same GitHub issue URL in Shell. If several packages match, choose the intended directory. Closed Flows are not offered in that choice.
 4. When you accept the criteria, freeze and start that Flow from its checkout. For example, with the numeric ID shown in Flows:
 
 ```bash
@@ -32,6 +32,8 @@ keryx flow freeze <id>
 keryx flow start <id>
 keryx flow next <id>
 ```
+
+**Create Flow** on an issue whose Flows are all closed makes a new package and continues in the same discussion; questions and answers of the closed Flow do not carry over. While a turn is still running in that discussion, Keryx refuses: wait for it to finish or stop it, then select **Create Flow** again. The closed package stays in the project. To work on it again instead, run `keryx flow reopen <id> --reason "<why>"` in its checkout.
 
 The GitHub state and Keryx stage are shown independently. An open issue can have a finished Flow, and work can continue on a closed issue.
 

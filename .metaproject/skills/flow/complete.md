@@ -57,14 +57,26 @@ Work that landed another way, was dropped, or was replaced is not completed:
 offer `flow close`. In keryx shell call the `flow_close` card. Elsewhere run
 it once yourself: `keryx flow close <id> --kind <landed|abandoned|superseded>
 --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]`. It writes
-nothing and prints the failing gates and the exact question. Show the gates, ask
-the operator that text word for word, and run the command again with their answer
-in `--answered-by`, `--question-text` and `--answer-text`; or give them the
-command for their own terminal. `flow reopen` works the same way. Kind: `landed` when the change reached the base branch outside
-this flow; `abandoned` when the work was dropped; `superseded` when another
-flow or PR replaces it (`--superseded-by` is required). A flow that passes its
-gates is completed, not closed. Only the operator's yes closes it;
-`keryx flow reopen <id> --reason "<why>"` undoes it.
+nothing and prints the failing gates and the exact question, with the PR's state
+and the attempts still open. If it opens a prompt instead, never answer it: stop
+the command and ask the operator. Show them what was printed, ask the operator
+that text word for word, and run the command again with their answer in
+`--answered-by`, `--question-text` and `--answer-text`, in place of any earlier
+ones; or give them the command for their own terminal. An answer closes or
+reopens a flow once: ask again for the next close or reopen. In an unattended
+run both are refused without a question: report it and stop. `flow reopen` works
+the same way.
+
+Kind: `landed` when the change reached the base branch outside this flow;
+`abandoned` when the work was dropped; `superseded` when another flow or PR
+replaces it (`--superseded-by` is required). A flow that passes its gates, or
+lacks only its confirmation token, is completed, not closed. Only the operator's
+yes closes it; `keryx flow reopen <id> --reason "<why>"` undoes it.
+
+Until it is reopened, a closed flow takes no work: `flow next` answers that it is closed,
+and the task verbs, `flow ac confirm`, `flow ac update`, `flow ac reseal` and
+`flow base set` refuse it. An attempt left open by the close is ended after a
+reopen, before its task is dispatched again.
 
 If the project keeps `.metaproject/` out of git, suggest to the operator that
 they set `flow.package_storage` to `local` in `.metaproject/tasks.config.json`.

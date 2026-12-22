@@ -1,6 +1,6 @@
 ---
 Title: Module src/review
-Version: 1.0.4
+Version: 1.0.5
 Type: component
 Status: accepted
 Summary: "`src/review` groups 6 file(s). Depends on `src/flow`, `src/commands`, `src/lib`. Exposes 18 public symbol(s)."
@@ -21,7 +21,7 @@ VerifiedScope: sha256:ecd960023b0f563a279052626cadfac61b2506485bca7bfe90471aa46c
 
 ## How it works
 
-`types.ts` defines the manifest and status vocabulary. `managed.ts` holds the package operations. `createManagedReviewPackage` (`managed.ts:364`) builds a package for the requested mode. `writeManagedReviewPackage` (`managed.ts:384`) is internal to the file and writes the package to disk. `completeManagedReview` (`managed.ts:1103`) closes a package. `package-location.ts` gives the two roots: `reviewsRoot` (`package-location.ts:18`) and `flowReviewsRoot`, which is the `reviews` folder of one flow.
+`types.ts` defines the manifest and status vocabulary. `managed.ts` holds the package operations. `createManagedReviewPackage` (`managed.ts:364`) builds a package for the requested mode. `writeManagedReviewPackage` (`managed.ts:384`) is internal to the file and writes the package to disk. `completeManagedReview` (`managed.ts:1103`) closes a package. `findRelatedFlow` picks the flow a package belongs to: the named one, else the first that matches the target, a `closed` flow only when no other matches. `package-location.ts` gives the two roots: `reviewsRoot` (`package-location.ts:18`) and `flowReviewsRoot`, which is the `reviews` folder of one flow.
 
 The other files cover one concern each:
 

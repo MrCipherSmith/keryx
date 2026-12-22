@@ -1,5 +1,5 @@
 # Спецификация — Keryx Flow: закрытие оператором и локальные пакеты
-Version: 1.4.0
+Version: 1.5.0
 
 Статус: implemented in flow 565 (PR pending). Раздел «Исходные данные» описывает код до flow 565, остальное — реализованное в нём поведение.
 
@@ -80,6 +80,7 @@ type FlowClosure = {
   confirmedVia: "terminal" | "host-question" | "shell-card" | "desktop-card";
   operatorWords: string;          // ответ оператора дословно
   hostQuestion?: HostQuestion;    // только при confirmedVia "host-question"
+  reopenHostQuestion?: HostQuestion; // только в closureHistory: вопрос хоста, ответом на который flow переоткрыли
   fromStatus: FlowStatus;         // статус до закрытия, в том числе blocked
   fromPreviousStatus?: FlowStatus;// flow.previousStatus, если fromStatus === "blocked"
   head: string | null;            // HEAD рабочего дерева на момент закрытия
@@ -102,15 +103,15 @@ type FlowClosure = {
 
 ```
 keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
-                 [--pr <url>] [--superseded-by <flow-id|url>]
-                 [--answered-by <host> --question-text "<q>" --answer-text "<a>"]
+                 [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]
+                 [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]
 ```
 
 Отказы проверяются по порядку, и при любом из них ничего не пишется:
 
 1. Неверные аргументы:
    - нет `--kind` или `--reason`;
-   - причина занимает больше одной строки;
+   - причина, `--superseded-by` или `--signed-by` пусты, занимают больше одной строки или содержат скрытые символы;
    - `--superseded-by` указан без `--kind superseded` или наоборот.
 2. Статус flow `done` или `closed`.
 3. Flow можно завершить штатно: `transition.allowed` истинно, и все гейты в состоянии `pass` или `skipped`. Ответ: `flow <id> passes its gates; run keryx flow complete <id>`. Если `transition.allowed` ложно, например flow в `blocked`, этот отказ не срабатывает, даже когда все гейты проходят. Если не хватает только токена гейта `confirmation`, flow тоже завершается штатно: отказ указывает на `keryx flow confirm <id>` и `keryx flow complete <id> --confirm-token <token>`.
@@ -124,22 +125,23 @@ keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
 
 Git, трекер и issue не меняются.
 
-Вопрос один и тот же для терминала, хоста и карточки. Он называет только имена непройденных гейтов, чтобы его можно было прочитать. Канал хоста требует дословного совпадения текста. Предложение `Superseded by` есть только при `--kind superseded`:
+Вопрос один и тот же для терминала, хоста и карточки. Он называет только имена непройденных гейтов, чтобы его можно было прочитать. Канал хоста требует дословного совпадения текста. Предложение `Superseded by` есть только при `--kind superseded`, `Signed by` — только при `--signed-by`, поэтому «да» относится и к имени, которое попадёт в запись:
 
 ```
-Close flow <id> as <kind> without completing it? Failing gates: <name, name, …>. Reason: <reason>. Superseded by: <flow-id|url>. Context: {"head":…,"pr":…,"gates":"<digest>"}
+Close flow <id> as <kind> without completing it? Failing gates: <name, name, …>. Reason: <reason>. Superseded by: <flow-id|url>. Signed by: <name>. Context: {"head":…,"pr":…,"gates":"<digest>"}
 ```
 
 - `<digest>` — первые 12 шестнадцатеричных знаков SHA-256 от имён и полных текстов непройденных гейтов и текста `transition`. Если после вопроса изменился хотя бы один текст, прежний ответ хоста не подходит.
 - Если непройденных гейтов нет, вместо списка стоит `No gate is failing.`
 
-Рядом с вопросом показываются детали: каждый непройденный гейт отдельной строкой `- <name>: <detail>`, затем `Transition: <detail>`. Инструкция по исправлению убирается, если гейт отделяет её от причины (`owner`, `folder-committed`, `confirmation`, `tasks`). В терминале детали стоят над вопросом, в карточке `flow_close` — отдельными строками. Полный снимок гейтов по-прежнему хранится в `closure`.
+Рядом с вопросом показываются детали: каждый непройденный гейт отдельной строкой `- <name>: <detail>`, затем `Transition: <detail>`, PR с его состоянием `PR: <url> (<state>)`, если он задан, и список попыток, конец которых не записан (`Open attempts (closing leaves them open):`). Состояние PR и открытые попытки только информируют: в вопрос и digest они не входят, и карточка их не сверяет. Инструкция по исправлению убирается, если гейт отделяет её от причины (`owner`, `folder-committed`, `confirmation`, `tasks`). В терминале детали стоят над вопросом, в карточке `flow_close` — отдельными строками. Полный снимок гейтов по-прежнему хранится в `closure`.
 
-Агент узнаёт точный вопрос до того, как спросит оператора: если `flow close` или `flow reopen` не может спросить (нет терминала, вызов из инструмента агента) или вопрос хоста не совпал с текущим, отказ печатает детали, точный вопрос и три флага хоста для ответа. У `flow reopen` отдельных деталей нет: всё есть в вопросе. Условия отказа не меняются, ничего не пишется. Если в вопросе или деталях есть скрытые символы, отказ их не печатает.
+Агент узнаёт точный вопрос до того, как спросит оператора: если `flow close` или `flow reopen` не может спросить (нет терминала, вызов из инструмента агента) или вопрос хоста не совпал с текущим, отказ печатает детали, точный вопрос и три флага хоста для ответа, которые заменяют прежние флаги в команде. В unattended- и autonomous-запуске вопрос и флаги не печатаются: ответ хоста там тоже отклоняется, поэтому отказ отсылает оператора к терминалу. У `flow reopen` отдельных деталей нет: всё есть в вопросе. Условия отказа не меняются, ничего не пишется. Если в вопросе или деталях есть скрытые символы, отказ их не печатает.
 
 ### Подтверждение
 
-- Общая часть для терминала и хоста выносится из `confirmCompletionExceptions` и `completionHostAnswer` в `confirmOperatorAction({ question, details, args, cwd, label })`. Отказы остаются прежними, включая `hiddenInCard` и проверку дословного вопроса хоста. Обе функции исключений переходят на неё, и их поведение не меняется (`src/commands/flow-completion-confirm.test.ts` и `src/commands/flow-completion-question.test.ts`).
+- `flow close` и `flow reopen` подтверждает `confirmOperatorAction({ question, details, args, cwd, label })`. С исключениями `flow complete` у неё общие только два нижних слоя: `terminalOperatorAnswer` (терминал) и `flowHostAnswer` (вопрос хоста). `confirmCompletionExceptions` вызывает `terminalOperatorAnswer` и `completionHostAnswer`, а та — `flowHostAnswer`; `confirmOperatorAction` они не вызывают. Отказы, включая `hiddenInCard` и проверку дословного вопроса хоста, и поведение исключений прежние (`src/commands/flow-completion-confirm.test.ts` и `src/commands/flow-completion-question.test.ts`).
+- Ответ хоста одноразовый: пара source и ref, которой этот flow уже закрывали или переоткрывали (`hostQuestion` и `reopenHostQuestion` в `closure` и `closureHistory`), отклоняется с просьбой задать новый вопрос. Без этого после `close` и `reopen` текст вопроса мог бы совпасть, и старый ответ подошёл бы снова.
 - Новые operator-confirm карточки `flow_close` и `flow_reopen` сделаны по образцу `flowExceptionSpec`:
   - `buildCard` повторяет предварительные отказы и строит карточку;
   - `apply` у `flow_close` повторно выполняет `checkComplete` и отказывает с `Gates changed; ask again.`, если с момента показа изменились HEAD, набор непройденных гейтов или `transition`.
@@ -156,14 +158,21 @@ keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by �
 ```
 
 - Работает только из `closed`, подтверждение такое же, как у `close`.
-- Текущий `closure` переносится в `closureHistory`.
+- Текущий `closure` переносится в `closureHistory`; при ответе через хост в него добавляется `reopenHostQuestion`.
+- `--signed-by` проверяется так же, как причина, и входит в вопрос.
 - Статус становится `closure.fromStatus`. Если это `blocked`, `previousStatus` восстанавливается из `fromPreviousStatus`.
 - В историю и журнал одной строкой пишется `reopened`: канал, причина, кто переоткрыл, слова оператора и вопрос хоста. Схема пакета не меняется.
 - Карточка `flow_reopen` привязана к показанному закрытию: если оно сменилось, ответ `Closure changed; ask again.`
 
 ### Действия над закрытым flow
 
-`flow task add`, `done`, `attempt` и `depends` под блокировкой flow отказывают статусу `closed`, ничего не пишут и указывают на `keryx flow reopen`. Для `done` поведение прежнее. `flow init --issue`, Desktop «Create Flow» и триггеры `open-flow` не считают закрытый flow активным и создают новый.
+- `flow task add`, `done`, `attempt` и `depends`, `flow ac confirm`, `flow ac update`, `flow ac reseal` и `flow base set` под блокировкой flow отказывают статусу `closed`, ничего не пишут и указывают на `keryx flow reopen`. Для `done` поведение прежнее.
+- `flow next` отвечает, что flow закрыт (`--json`: `kind: "closed"`, пустой `unresolved`), код выхода 0. Триггер `flow-next` без `dispatch` записывает тот же текст.
+- `flow init --issue`, Desktop «Create Flow» и триггеры `open-flow` с `skipIfOpen` не считают закрытый flow активным и создают новый.
+- Ревью без `--flow` привязывается к закрытому flow, только если другого подходящего flow нет.
+- Unattended-запуск, flow которого закрыли во время работы, ничего в него не пишет и заканчивается исходом `flow-closed`. Его попытка остаётся открытой: после `flow reopen` её нужно закончить, прежде чем задачу запустят снова. Если flow закрыли до старта задачи, исход — `dispatch-refused` с кодом `flow-not-in-progress`.
+- Сессия issue: у каждого запуска подготовки своя запись хода (`issue-preparation-turn-<launchId>.json`). Create Flow после закрытия продолжает то же обсуждение новым запуском, и вопросы и ответы закрытого flow в новый не попадают. Пока в обсуждении идёт ход, Create Flow отказывает (`session_leased`).
+- Desktop не выбирает закрытый flow для сессии PR, Fix findings и ревью; если закрыты все, Fix findings просит создать новый. В строке PR сначала стоят открытые flow, затем `done`, затем закрытые. Flow, статус которого не читается, не предлагает действий над статусом и задачами.
 
 ### Вывод
 
@@ -177,11 +186,11 @@ keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by �
 
 | Потребитель | Требование |
 |---|---|
-| `src/flow/store.ts`, `service.ts` (`list`, `next`, `check`, `recover`, `block`) | `closed` — терминальный статус, как `done`: `next` не выдаёт задач, `recover` и `block` его не трогают, проверка дублей номеров учитывает его папку. |
+| `src/flow/store.ts`, `service.ts` (`list`, `next`, `check`, `recover`, `block`) | `closed` — терминальный статус, как `done`: `next` отвечает `closed` и не выдаёт задач, `recover` и `block` его не трогают, проверка дублей номеров учитывает его папку. |
 | `src/tui/governance-flows.ts`, `governance-inspector.ts`, `governance report` | Отдельная группа и счётчик `closed` с разбивкой по видам; `closed` не считается завершённым по гейтам. Счётчик flow со `skipped` гейтом `folder-committed` в режиме `local`. |
 | Desktop Rust: `apps/desktop/src-tauri/src/flows/parse.rs`, `actions.rs` | `FlowCard` получает `closure_kind`, `closure_reason`, `closed_at`. Для `closed` действия block/unblock и прочие недоступны. Действий close и reopen в Desktop-доске нет: у подпроцесса нет TTY, поэтому оператор закрывает и переоткрывает flow карточкой в сессии агента или в терминале. Проверяется только в CI (локального Rust нет). |
 | Desktop TS: `apps/desktop/src/flows/model.ts`, `FlowDetail.tsx`, `FlowsBoard.tsx`, `session/activity.ts` | Колонка или значок `Closed`, вид и причина в деталях, без кнопок действий. |
-| `src/hub/contracts.ts`, `src/integrations/issues-contract.ts`, `src/session/issues/issues-launch.ts` | `closed` передаётся как есть. Для запуска из issue закрытый flow занимает номер, но не считается активным. |
+| `src/hub/contracts.ts`, `src/integrations/issues-contract.ts`, `src/session/issues/issues-launch.ts` | `closed` передаётся как есть. Для запуска из issue закрытый flow занимает номер, но не считается активным; его ход, вопросы и ответы не переходят к новому. |
 | `src/harness/tool/metaproject-*.ts`, `src/acp/shell-views-ops.ts`, `src/remote/progress-notes.ts` | `flow_status` показывает `closure`. Ни один встроенный инструмент не переводит flow в `closed`. |
 | `src/gdskills/bundled/.../flow-orchestrator/completion-exceptions.md`, `src/flow/templates.ts` (→ `.metaproject/skills/flow/complete.md`), `.metaproject/modules/tasks.md` | Правила R6 (см. AC6). |
 | `CHANGELOG.md [Unreleased]`, руководство по flow | Новая команда, режим `local`, поведение старых бинарников: они не отказывают в чтении пакета с `closed`, но считают его активным и разрешают `block`; схема проверяется только в `flow check`. |

@@ -1,5 +1,5 @@
 # Keryx Desktop Client — Flows Board
-Version: 0.1.1
+Version: 0.1.2
 
 Added to M1 at the owner's request on 2026-11-17: the desktop client needs a
 place to see and work with the project's flows, the way the Hub web has a
@@ -35,8 +35,8 @@ interval gives one event) and on window focus.
 ## 3. Board
 
 - Lanes in `FlowStatus` order: Initializing, Ready, In progress,
-  Implemented, Completing, Done. Done is collapsed by default and shows the
-  last 20.
+  Implemented, Completing, Done, Closed. Done and Closed are collapsed by
+  default and show the last 20.
 - `blocked` flows stay in their `previousStatus` lane with a red Blocked
   badge.
 - Card: `#id`, title, tasks done/total bar, ACs confirmed/total, owner, PR
@@ -77,6 +77,10 @@ only this allowlist and builds argv itself; no shell string is ever run.
 Free-text arguments (reason, title, detail) must be non-empty, must not start
 with `-` (the CLI would read them as a flag), contain no NUL and stay within
 4000 characters; the form and the Rust core both check this.
+
+A `closed` flow takes no action: the only command it offers to copy is `keryx flow
+reopen`. A flow whose status cannot be read takes none either, because it may be
+closed. The Rust core refuses both.
 
 Not offered, with a "copy command" button instead: `complete`, `confirm`,
 `recover`, `implemented`, `ac update`, `ac reseal`. Their gates and

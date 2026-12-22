@@ -26,7 +26,8 @@ tracker reporting.
   true`)
 - `keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
   [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]` (in keryx shell the `flow_close`
-  card; the operator confirms; the flow becomes `closed`) and `keryx flow reopen
+  card; the operator confirms; the flow becomes `closed` and takes no work: `flow next` says so, and the task
+  verbs, `ac confirm|update|reseal` and `base set` refuse it) and `keryx flow reopen
   <id> --reason "<why>" [--signed-by "<name>"]` (restores the status it was closed from)
 - `keryx flow recover <id> --reason "<why>"` (moves a flow stuck in
   `completing` back to `in-progress`)
