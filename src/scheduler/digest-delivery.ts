@@ -38,6 +38,11 @@ const BACKOFF_BASE_MS = 5 * 60_000;
 const BACKOFF_MAX_MS = 60 * 60_000;
 /** How long a flush owns the messages it claimed. A flush that dies mid-send frees them after this. */
 export const CLAIM_LEASE_MS = 10 * 60_000;
+/**
+ * How many due messages one claim takes. Each send can wait up to its transport timeout (30 s), so a
+ * batch of this size stays well inside {@link CLAIM_LEASE_MS}; a longer backlog is claimed batch by batch.
+ */
+export const CLAIM_BATCH_SIZE = 10;
 /** The enqueue and claim lock wait: file work only, so a short wait is plenty. */
 const LOCK_WAIT_MS = 2000;
 /** Writing a flush's outcomes back waits longer: giving up there would send its messages twice. */
@@ -235,12 +240,35 @@ interface SendOutcome {
  * never while a message is on its way to Telegram.
  */
 export async function flushDeliveries(projectRoot: string, name: string, sink: DigestSink, now: () => Date): Promise<FlushResult[]> {
+  // Claim and send in small batches: one lease over a long backlog would lapse before its last
+  // messages were sent, and a second flusher could then send them again. A batch that fails stays
+  // in the queue with a later `nextAt`, so the loop ends when no due message is left to claim.
+  // Only what was due when the flush began is sent by it: a message enqueued meanwhile waits for the next flush.
+  const scope: BatchScope = { only: undefined, done: new Set() };
+  const results: FlushResult[] = [];
+  for (;;) {
+    const batch = await flushBatch(projectRoot, name, sink, now, scope);
+    if (batch.length === 0) return results;
+    results.push(...batch);
+  }
+}
+
+interface BatchScope {
+  only: Set<string> | undefined;
+  readonly done: Set<string>;
+}
+
+async function flushBatch(projectRoot: string, name: string, sink: DigestSink, now: () => Date, scope: BatchScope): Promise<FlushResult[]> {
   const token = randomUUID();
   const claimed = await locked(projectRoot, name, async () => {
     const state = await readDeliveryState(projectRoot, name);
     const at = now().getTime();
-    const due = state.pending.filter((item) => Date.parse(item.nextAt) <= at && !isClaimed(item, at));
+    const allDue = state.pending.filter((item) => Date.parse(item.nextAt) <= at && !isClaimed(item, at));
+    if (scope.only === undefined) scope.only = new Set(allDue.map((item) => item.runId));
+    const only = scope.only;
+    const due = allDue.filter((item) => only.has(item.runId) && !scope.done.has(item.runId)).slice(0, CLAIM_BATCH_SIZE);
     if (due.length === 0) return [] as PendingDelivery[];
+    for (const item of due) scope.done.add(item.runId);
     const claimedUntil = new Date(at + CLAIM_LEASE_MS).toISOString();
     const ids = new Set(due.map((item) => item.runId));
     await writeState(projectRoot, name, {

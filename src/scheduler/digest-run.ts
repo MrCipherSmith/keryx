@@ -105,7 +105,9 @@ async function announceRefusal(
 ): Promise<AgentTaskResult> {
   try {
     const line = `Digest ${name} stopped — ${reason.length > REFUSAL_LINE_MAX ? `${reason.slice(0, REFUSAL_LINE_MAX)}…` : reason}`;
-    await enqueueDelivery(projectRoot, name, { runId, text: line, topic: topic ?? DIGEST_DEFAULT_TOPIC }, now());
+    const queued = await enqueueDelivery(projectRoot, name, { runId, text: line, topic: topic ?? DIGEST_DEFAULT_TOPIC }, now());
+    // The delivery lock stayed busy: nothing was written, so say so in the record instead of implying a status line went out.
+    if (!queued) return { ...result, detail: `${result.detail} (the status line was NOT queued: the delivery queue's lock stayed busy)` };
     if (deps.sink !== undefined) await flushDeliveries(projectRoot, name, deps.sink, now);
   } catch {
     // the refusal is already the run's result; a status line that could not be queued is not a second failure
@@ -334,25 +336,44 @@ async function runLocked(
     statusReason !== undefined
       ? `${scrubGrantedOutput(`Digest ${entry.name} stopped — ${statusReason}${statusDetail}`, env)}${reportPath !== undefined ? `\nReport: ${scrubDigestReportLocator(reportPath, env)}` : ""}`
       : capForDelivery(scrubGrantedOutput(summaryText !== undefined ? `Summary (written by the model)\n${summaryText}\n\n${body}` : body, env), reportPath);
-  await enqueueDelivery(projectRoot, entry.name, { runId, text: message, topic: digest.topic, ...(reportPath !== undefined ? { reportPath } : {}) }, now());
-  // Queued: only now is this run's view of the world the baseline of the next one.
+  const queued = await enqueueDelivery(projectRoot, entry.name, { runId, text: message, topic: digest.topic, ...(reportPath !== undefined ? { reportPath } : {}) }, now());
   let snapshotNote = "";
-  if (pendingSnapshot !== undefined) {
-    try {
-      await writeSnapshot(projectRoot, entry.name, pendingSnapshot);
-    } catch (error) {
-      snapshotNote = ` (snapshot NOT written: ${error instanceof Error ? error.message : String(error)})`;
+  let deliveryNote = "";
+  let notQueued = false;
+  if (!queued) {
+    // The delivery lock stayed busy and nothing was written. The snapshot is NOT advanced, so the next
+    // digest still carries these changes, and the record says the message never entered the queue.
+    notQueued = true;
+    deliveryNote = " (digest message NOT queued: the delivery queue's lock stayed busy; its changes are not marked as reported and the next run carries them)";
+    await appendDeliveryLine(projectRoot, reportPath, `${now().toISOString()} NOT queued — the delivery queue's lock stayed busy, so nothing was sent; the next run reports these changes again`);
+  } else {
+    // Queued: only now is this run's view of the world the baseline of the next one.
+    if (pendingSnapshot !== undefined) {
+      try {
+        await writeSnapshot(projectRoot, entry.name, pendingSnapshot);
+      } catch (error) {
+        snapshotNote = ` (snapshot NOT written: ${error instanceof Error ? error.message : String(error)})`;
+      }
     }
+    if (deps.sink !== undefined) {
+      try {
+        await flushDeliveries(projectRoot, entry.name, deps.sink, now);
+      } catch (error) {
+        // The message is queued and the sends may have happened; a flush whose write-back timed out must not turn a sent digest into a failed run.
+        const problem = error instanceof Error ? error.message : String(error);
+        deliveryNote = ` (delivery flush problem: ${problem})`;
+        await appendDeliveryLine(projectRoot, reportPath, `${now().toISOString()} delivery flush problem — ${problem}`);
+      }
+    } else await appendDeliveryLine(projectRoot, reportPath, `${now().toISOString()} queued — serve delivers it to the "${digest.topic}" topic (or the project's remote session) on its next tick`);
   }
-  if (deps.sink !== undefined) await flushDeliveries(projectRoot, entry.name, deps.sink, now);
-  else await appendDeliveryLine(projectRoot, reportPath, `${now().toISOString()} queued — serve delivers it to the "${digest.topic}" topic (or the project's remote session) on its next tick`);
 
   const partialNote = partial.length > 0 ? `; ${partial.length} source note(s): ${partial.map((f) => f.source).join(", ")}` : "";
+  const finalOutcome: TriggerRunOutcomeKind = notQueued ? "failed" : outcome;
   return {
-    outcome,
+    outcome: finalOutcome,
     detail:
-      `${outcome === "ok" ? (baseline ? "digest written (baseline)" : content?.quiet === true ? "digest written (nothing changed)" : `digest written (${content?.changeCount ?? 0} change(s))`) : `run ${outcome}: ${why}`}` +
-      `${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${snapshotNote} [${collected.calls.length} gh call(s)${partialNote}]`,
+      `${finalOutcome === "ok" ? (baseline ? "digest written (baseline)" : content?.quiet === true ? "digest written (nothing changed)" : `digest written (${content?.changeCount ?? 0} change(s))`) : `run ${finalOutcome}: ${why ?? "the digest message could not be queued"}`}` +
+      `${reportPath !== undefined ? ` → ${reportPath}` : ""}${reportNote}${snapshotNote}${deliveryNote} [${collected.calls.length} gh call(s)${partialNote}]`,
     cost,
     agentTask: {
       runId,
@@ -361,7 +382,7 @@ async function runLocked(
       permissionMode: dispatch.permissionMode,
       network: action.grants.network,
     },
-    exitCode: outcome === "ok" ? 0 : 1,
+    exitCode: finalOutcome === "ok" ? 0 : 1,
   };
 }
 
