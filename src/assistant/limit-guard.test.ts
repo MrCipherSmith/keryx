@@ -2,15 +2,16 @@
 // across restarts and with two surfaces answering at once. A restart is a new guard over the same folder.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { BotApiError } from "../remote/types";
 import { answerLimitCard, type LimitChoice } from "./limit-card";
 import { createLimitGuard, type LimitGuard, type LimitPass } from "./limit-guard";
 import { limitVerdict, readLimitState } from "./limits";
 import { chatSpent, damageLedger, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
-import { assistantLimitsStatePath, assistantRequestsJournalPath } from "./paths";
+import { assistantDrivenPath, assistantLimitsStatePath, assistantRequestsJournalPath, ensureAssistantDir } from "./paths";
 import { fileRequestStore, type RequestRecord, RequestRegistry } from "./request-registry";
+import { recordSpend } from "./spend-ledger";
 import { makeDir, TELEGRAM } from "./telegram.test-helpers";
 
 let dir: string;
@@ -322,6 +323,22 @@ describe("at the limit", () => {
 });
 
 describe("a spend that is not known", () => {
+  test("for a damaged list of driven sessions the card says how to repair it, and the repair works", () => {
+    limitOf(dir, 1);
+    recordSpend(
+      { sessionId: "s1", projectRoot: "/work/alpha", surface: "acp", provider: "p", model: "m", usage: { inputTokens: 1, outputTokens: 1, cost: { amount: 0.1, currency: "USD" } } },
+      { env: LIMITS_ON, dataDir: dir, configDir: dir, now: () => clock },
+    );
+    const list = assistantDrivenPath(dir);
+    ensureAssistantDir(dir);
+    writeFileSync(list, '{"v":1,"at":"2026-\n');
+    const { guard } = start();
+    expect(how(guard.check(1))).toBe("hold");
+    expect(openCard().question?.text).toContain("assistant/driven.jsonl: 1 line(s) could not be read and are missing here; to repair it, delete the lines of that file in the keryx config folder that are not complete JSON.");
+    writeFileSync(list, "");
+    expect(how(guard.check(1))).toBe("under");
+  });
+
   test("a damaged ledger holds the turn with a card that says why and offers no higher limit", () => {
     limitOf(dir, 1);
     damageLedger(dir, clock);

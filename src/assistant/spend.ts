@@ -287,7 +287,9 @@ function readCalls(window: SpendWindow, dataDir: string | undefined): { calls: S
 
 const damageWords = ({ where, reason, whole }: SpendDamage): string => `${where}${whole ? " " : ": "}${reason}`;
 
-const readDriven = (dir: string | undefined) => readLines(assistantDrivenPath(dir), "assistant/driven.jsonl", isDrivenLine);
+/** How `SpendDamage.where` names the list of driven sessions. */
+export const DRIVEN_LIST = "assistant/driven.jsonl";
+const readDriven = (dir: string | undefined) => readLines(assistantDrivenPath(dir), DRIVEN_LIST, isDrivenLine);
 
 /** What the assistant spent in `window`, read at once: the daily limit is checked with it between two steps. */
 export function readAssistantSpend(window: SpendWindow, options: Pick<ReadSpendOptions, "dir" | "dataDir"> = {}): Pick<SpendReport, "assistantTotal" | "assistantDamage"> {

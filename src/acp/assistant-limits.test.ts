@@ -14,7 +14,7 @@ import { serviceChatPath } from "../assistant/service-state";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
 import { until } from "../remote/remote.test-helpers";
 import { createLimitCards, turnLimit, withSpendLimit } from "./assistant-limits";
-import { type AssistantService, type ServiceFrame, startAssistantService } from "./assistant-service";
+import { type AssistantService, interruptedNote, type ServiceFrame, startAssistantService } from "./assistant-service";
 import { type Box, fakeChild, handshakeAnswers, heldProvider, inProcessChat, newBox } from "./assistant-service.test-helpers";
 import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
@@ -188,6 +188,42 @@ describe("the queue", () => {
     expect(service?.queued()).toEqual(["second", "third"]);
     await service?.stop();
     expect(kept().queue).toEqual(["second", "third"]);
+    held.release();
+
+    // The run ended inside the allowed turn: the next one says it was dropped, and does not run it again.
+    const never = recordingProvider([]);
+    host(never.provider);
+    await running();
+    expect(mirrored(interruptedNote("first"))).toBe(1);
+    await until(() => limitCards().length === 1, "the card for what waits");
+    expect(service?.queued()).toEqual(["second", "third"]);
+  }, 20_000);
+
+  test("the chat dies inside an allowed turn whose app was closed: the owner is told", async () => {
+    overLimit();
+    const held = heldProvider(recordingProvider([textRound("never said")]).provider);
+    const children: ReturnType<typeof inProcessChat>[] = [];
+    guard = createLimitGuard({ dir: box.dir, dataDir: box.dataDir, env: LIMITS_ON, registry: requests() });
+    service = startAssistantService({
+      ...FAST,
+      dir: box.dir,
+      cwd: box.base,
+      limits: guard,
+      spawn: () => {
+        const child = inProcessChat(box, held.provider, { assistant: { env: LIMITS_ON, dir: box.dir, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 } });
+        children.push(child);
+        return child.conn;
+      },
+    });
+    await running();
+    const app = await desktop();
+    app.prompt("a long job");
+    await until(() => kept().queue.length === 1, "it to be on disk");
+    await answer("once");
+    await until(() => held.asked() === 1, "the allowed turn");
+    app.attachment.detach();
+    children[0]?.conn.kill();
+    await until(() => mirrored(interruptedNote("a long job")) === 1, "the owner to be told");
     held.release();
   }, 20_000);
 

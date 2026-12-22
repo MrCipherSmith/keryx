@@ -157,7 +157,7 @@ export interface AssistantService {
 interface ChatState {
   sessionId?: string;
   queue: string[];
-  /** The text of the Telegram turn running now; still here on start means the last run ended inside that turn. */
+  /** The text of the turn running now, a Telegram one or one the daily limit had held; still here on start means the last run ended inside that turn. */
   running?: string;
 }
 
@@ -398,8 +398,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       return;
     }
     turnRunning = true;
-    // At most once: a Telegram text is the running one from here, and a run that ends inside it does not run it again.
-    if (turn.from === undefined) chat.running = turn.text;
+    // At most once: a text kept on disk is the running one from here, and a run that ends inside it does not run it again.
+    if (keptOnDisk(turn)) chat.running = turn.text;
     persist();
     const sessionId = chat.sessionId;
     // The apps that did not type it are shown the line that began the turn.
@@ -434,7 +434,8 @@ export function startAssistantService(options: AssistantServiceOptions): Assista
       }
       delete chat.running;
       persist();
-      if (turn.from !== undefined) {
+      // The app that typed it is told; one the limit held may outlive its app, and then the owner is.
+      if (turn.from !== undefined && (turn.held !== true || apps.has(turn.from.app))) {
         toApp(turn.from.app, { ...reply, id: turn.from.id });
       } else if (reply.error?.code === CONNECTION_LOST) {
         tellOwner(interruptedNote(turn.text));

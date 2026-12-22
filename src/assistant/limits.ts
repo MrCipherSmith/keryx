@@ -15,7 +15,7 @@
 import { statSync } from "node:fs";
 import { isDefiniteAbsence, readConfigFile } from "../lib/config-dir";
 import { assistantLimitsPath, assistantLimitsStatePath } from "./paths";
-import { dayWindow, readAssistantSpend, unpricedWords } from "./spend";
+import { DRIVEN_LIST, dayWindow, readAssistantSpend, unpricedWords } from "./spend";
 import { localDay, SPEND_LEDGER_ENV, spendLedgerOn } from "./spend-ledger";
 
 export const LIMITS_ENV = "KERYX_ASSISTANT_LIMITS";
@@ -151,7 +151,11 @@ export function limitVerdict(deps: LimitDeps = {}): LimitVerdict {
   if (!spendLedgerOn(env)) return { kind: "unknown", day, limitUsd, why: `the spend ledger is off (${SPEND_LEDGER_ENV}=1 turns it on)` };
   const { assistantTotal, assistantDamage } = readAssistantSpend(window, { dir: deps.dir, dataDir: deps.dataDir });
   const [damage] = assistantDamage;
-  if (damage !== undefined) return { kind: "unknown", day, limitUsd, why: `${damage.where}${damage.whole ? " " : ": "}${damage.reason}` };
+  if (damage !== undefined) {
+    // The one damage that does not pass with the day: every later day may miss a session until the list is repaired.
+    const repair = damage.where === DRIVEN_LIST && !damage.whole ? "; to repair it, delete the lines of that file in the keryx config folder that are not complete JSON" : "";
+    return { kind: "unknown", day, limitUsd, why: `${damage.where}${damage.whole ? " " : ": "}${damage.reason}${repair}` };
+  }
   const spentUsd = assistantTotal.usd ?? 0;
   const unpriced = assistantTotal.unpricedCalls;
   return { kind: spentUsd >= limitUsd - EPSILON ? "over" : "under", day, limitUsd, dailyUsd, spentUsd, warnAt, unpriced, unpricedText: unpriced === 0 ? "" : unpricedWords(assistantTotal) };

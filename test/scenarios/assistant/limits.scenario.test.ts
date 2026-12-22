@@ -1,7 +1,7 @@
 // Scenario (ADR-0006, slice S3): the owner has a daily limit of one dollar. The assistant process hosts the chat and talks
 // to Telegram; the chat is a real ACP server whose model's calls carry their price. The owner is warned once, then a
-// message waits behind a card in the topic; "Allow one turn" runs one message, a restart keeps what waits, and "Raise
-// today's limit" runs the rest.
+// message waits behind a card in the topic; "Allow one turn" runs one message, a restart keeps what waits, "Stop for today"
+// is taken back with "Resume", and "Raise today's limit" runs the rest.
 
 import { afterEach, expect, test } from "bun:test";
 import { rmSync } from "node:fs";
@@ -101,7 +101,14 @@ test("a daily limit: one warning, a card at the limit, one allowed turn, and the
   expect(sent("is reached")).toHaveLength(2);
   expect(model.requests).toHaveLength(3);
 
-  press(sent("is reached")[1]?.messageId ?? 0, "Raise today's limit to $2.00");
+  // A stop is taken back from the topic: the limit asks again, and nothing ran in between.
+  press(sent("is reached")[1]?.messageId ?? 0, "Stop for today");
+  await until(() => sent("You stopped the assistant for today. 1 message waits").length === 1, "the way back", 10_000);
+  press(sent("You stopped the assistant")[0]?.messageId ?? 0, "Resume");
+  await until(() => sent("is reached").length === 3, "the limit's card again", 10_000);
+  expect(model.requests).toHaveLength(3);
+
+  press(sent("is reached")[2]?.messageId ?? 0, "Raise today's limit to $2.00");
   await until(() => sent("Reply four.").length === 1, "the rest under the higher limit", 10_000);
   expect(loadLimits(b.dir)).toMatchObject({ kind: "ok", limits: { dailyUsd: 1, today: { usd: 2 } } });
   expect(sent("⚠️ The assistant has spent")).toHaveLength(1);
