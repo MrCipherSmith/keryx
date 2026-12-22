@@ -376,8 +376,9 @@ Every Settings write goes through one of these verbs. For full syntax and the st
 | Show rights | `keryx assistant rights show [--json]` |
 | Replace rights | `keryx assistant rights set < rights.json` |
 | Daily spend limit | `keryx assistant limits show [--json]`, `keryx assistant limits set --daily <usd>`, `keryx assistant limits clear` |
+| Limit of an errand | `keryx assistant limits set --per-errand <usd>`, `keryx assistant limits clear --per-errand`, `keryx assistant errands limit <id> <usd>\|none` |
 | Your preferences | `keryx assistant preferences list [--json]`, `keryx assistant preferences remove <id>` |
-| Your errands | `keryx assistant errands [list\|show <id>] [--json]`, `keryx assistant errands start "<name>" "<goal>"`, `keryx assistant errands cancel <id>` |
+| Your errands | `keryx assistant errands [list\|show <id>] [--json]`, `keryx assistant errands start "<name>" "<goal>" [--limit <usd>]`, `keryx assistant errands cancel <id>` |
 | Start, stop, status | `keryx assistant start`, `stop`, `status` |
 | Answer a pending request | `keryx assistant answer <request-id> allow\|deny\|answer` (answer text on standard input) |
 | Answer a question with an option | `keryx assistant answer <request-id> option <id\|label\|number>` |
@@ -426,13 +427,31 @@ An errand is a small goal the chat sees through for you: "get the release notes 
 - **An errand is not a permission.** What the chat sends, answers or stops for it asks you exactly as it does without one.
 - **It survives a restart.** The errand and the project sessions that work for it are kept on disk. After a restart, what those sessions ask still reaches the chat. A turn that was running when the assistant stopped is not resumed.
 - **One report.** When the errand ends you get one message in the assistant's general Telegram topic: done, failed or cancelled, the summary, the sessions and the spend. A session's end that finishes the errand brings no second message. While Telegram cannot be reached the report waits. When keryx cannot tell whether Telegram took the report (its answer was lost, or keryx stopped at that moment), it sends the report again rather than lose it, and that message says it may be a repeat. While every answer stays lost, that is about five copies in the first day and two a day after it.
-- **No limit of its own.** An errand has no spending limit yet; the [daily limit](#a-daily-limit) holds its work like any other. At that limit the chat sends nothing for the errand, **Continue** waits in the queue, and a session's reply is kept in the chat but not worked on until the next turn that may run. The report's spend reads "not tracked" without `KERYX_SPEND_LEDGER=1`, and does not include what the chat's last turn still spends after it ended the errand.
-- **What is linked.** The project sessions the chat sends work to for the errand, and flows it notes. When two errands use one session, each reply counts for the errand that sent the message it answers. Runs of external agents are not linked, and their cost is not in the errand's spend.
+- **A limit of its own**, if you want one: see [the limit of an errand](#the-limit-of-an-errand).
+- **At the daily limit.** The [daily limit](#a-daily-limit) holds an errand's work like any other. At that limit the chat sends nothing for the errand, **Continue** waits in the queue, and a session's reply is kept in the chat but not worked on until the next turn that may run. The report's spend reads "not tracked" without `KERYX_SPEND_LEDGER=1`, and does not include what the chat's last turn still spends after it ended the errand.
+- **What is linked.** The project sessions the chat sends work to for the errand, and flows it notes. When two errands use one session, each reply counts for the errand that sent the message it answers. Runs of external agents are not listed on it. What a run costs is in the errand's spend when one of its sessions started it: in dollars when the agent reports a price, else as an unpriced call.
 - **"Still working on it?"** After six hours without activity you get one card in Telegram: **Continue** tells the chat to go on, **Finish** and **Cancel** end the errand. The next one comes only after something happened and six more hours passed.
 - **Text from outside.** A note or summary is marked in the report and in `errands show` when the chat wrote it in a turn that had read a session's reply, a command's output or a page, and always once one of the errand's sessions has replied: read it as that session's word, not keryx's.
 - **Stop one** at any time by telling the chat, or with `keryx assistant errands cancel <id>`. Sessions that are still working are not stopped by it.
 - **Where it is kept.** One file per errand in `assistant/errands/` of the keryx config folder, and every step in `assistant/journal/errands.jsonl`. A damaged file is named by `keryx assistant errands` and the others go on. Ended errands and the journal are kept: keryx deletes neither.
 - **More than one chat.** While the chat that drives an errand's sessions is open, another assistant chat you open does not take them over. When it is gone, another open chat does within about half a minute, or the next one you open.
+
+### The limit of an errand
+
+Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_ASSISTANT_ERRANDS=1`, `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1`. `keryx assistant limits set --per-errand 2` gives every errand started from then on a limit of $2. The chat can propose another one when you name it; the card you confirm shows the limit the errand starts with. `keryx assistant errands limit <id> <usd>` changes the limit of an open errand, and `none` takes it away. An errand without a limit runs as before.
+
+- **At 80 %** you are told, once per errand, in the general Telegram topic and in a Keryx Desktop attached to the background assistant.
+- **At the limit** the errand is paused and a card asks:
+  - **Raise its limit to …** sets the limit the button names and tells the chat to go on with the errand.
+  - **Finish** and **Cancel** end it, with its one report.
+- **While it is paused** nothing is sent for it. A message to its session is refused too when it does not name the errand, because that session's calls would be its spend; name another session or open a new one. The refusal says which errand, which limit, and how to raise it. When its session replies, the reply is kept in the chat and no model is called for it. Your own messages, your other work and other errands go on.
+- **It can end somewhat over its limit.** A session that is already working finishes its turn, and so does a chat turn you started yourself.
+- **What counts.** The calls of its sessions from the moment the errand sent to them, the external agents those sessions start, and the chat's turns that sent for the errand or that its sessions started. A chat turn that sends for two errands counts for the first. Your other chat turns about the errand do not count.
+- **When the spend is unknown** (the ledger is damaged or off) nothing is sent for the errand and you are told once why. It is not paused, and it goes on by itself once the ledger is repaired; the message says which lines to delete. Or finish the errand, or take its limit away. Calls with no known price are not in the dollars: you are told once per errand, the card says them next to the figure, and work goes on.
+- **With the daily limit reached too** you get the daily card only, and it names the errand. The errand's own card follows when the day goes on. The message that tells the chat to go on waits behind the daily limit like any other.
+- **The digest** lists the errands that are at their limit, whose spend is unknown, or that have unpriced calls.
+- **Keryx Desktop alone**, without the background assistant: nobody pauses the errand and no card asks. Its messages are refused at the limit all the same, and the refusal the chat gets says why and gives the command that raises the limit.
+- **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal.
 
 ## Run it day to day
 

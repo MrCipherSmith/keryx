@@ -13495,7 +13495,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "c85f3480570703583c4d2477d37c6a73fb57bb738ba393773d40b2f1ba2677c7"
+      "receiptDigest": "d5ca9c4f9f704cd89775fd562868eb3bb6efac117c82c4b547e919714fa18139"
     },
     {
       "variantId": "setup.refresh",
@@ -13503,7 +13503,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "0d13ea3e6cf5afc1bf16cb3635a8114ec007609fd8c8ff0106b2a686297add0c"
+      "receiptDigest": "3047398626a2df2c13b5706fba8d48000f2ceaa2bf30a82d742182679dab22d4"
     },
     {
       "variantId": "setup.repair",
@@ -13511,7 +13511,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "6dd657ac58007ab9bd2874cbf93ba41b93ea439f841182943c4343fa7a12b87b"
+      "receiptDigest": "950ff563842c3d995a685b6d0b6ce177fc35f4b03fa993284c475d6a6bf0bb7c"
     },
     {
       "variantId": "ac.cached",
@@ -15335,7 +15335,7 @@
       "localOutcome": "applied",
       "headlessOutcome": "applied",
       "matched": true,
-      "receiptDigest": "42928ed01fa116caa0468b50deb7a7a7ace018eb4061e73c338bb20865dbaf06"
+      "receiptDigest": "0e2c7f020b3a876fca078b07bbf2dc419b90ed98147245a799772309c857ee9d"
     },
     {
       "variantId": "add-ref.folder",
