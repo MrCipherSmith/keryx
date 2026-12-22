@@ -424,6 +424,77 @@ describe("the assistant tools over injected seams", () => {
     sent.splice(0);
   });
 
+  describe("a send for one named session", () => {
+    const target = { cardId: "done-000000000000001-0123abcd", project: "/work/alpha", sessionId: "s1" };
+    const refused = (reason: string): AcpClientRequestOutcome => ({ kind: "result", result: { opened: false, reason } });
+    const TAKEN: AcpClientRequestOutcome = { kind: "result", result: { opened: true, sessionId: "s1" } };
+    function sendTool(outcome: AcpClientRequestOutcome, over: Partial<AcpAssistantToolsInput> = {}) {
+      const told: unknown[] = [];
+      const built = assistantTools({
+        listProjects: () => [entry("alpha", "/work/alpha"), entry("beta", "/work/beta")],
+        listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }),
+        sendToProject: answering(outcome),
+        sendTargetsSession: true,
+        continueSent: (_target, refusal) => void told.push(refusal),
+        ...over,
+      });
+      return { tool: built.find((candidate) => candidate.definition.name === "project_session_send")!, told };
+    }
+
+    test("the session goes with the text; another one open is an error that names it, in keryx's own words", async () => {
+      expect((await sendTool(TAKEN).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" })).isError).toBe(false);
+      expect(sent).toEqual([{ project: "/work/alpha", text: "go", newSession: false, projectSessionId: "s1" }]);
+      const other = await sendTool(refused("other-session: s2 is the session open in this project; nothing was sent")).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" });
+      expect(other).toMatchObject({ isError: true });
+      expect(other.untrusted).toBeUndefined();
+      expect(other.output).toContain("session s2 is; nothing was sent");
+      const text = await sendTool(refused("other-session: s2\u0007x is it")).tool.invoke({ project: "alpha", text: "go", sessionId: "s1" });
+      expect(text.untrusted).toBe(true);
+    });
+
+    test("a client that cannot check it is sent nothing; a new session or a malformed id is refused", () => {
+      const { sendTargetsSession: _flag, ...old } = { sendTargetsSession: true };
+      const tool = assistantTools({ listProjects: () => [entry("alpha", "/work/alpha")], listSessions: async () => ({ sessions: [], sources: [], sourcesCovered: [] }), sendToProject: answering(TAKEN), ...old }).find((candidate) => candidate.definition.name === "project_session_send")!;
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1" })?.output).toContain("cannot send to one named session");
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "go" })).toBeUndefined();
+      const { tool: capable } = sendTool(TAKEN);
+      expect(capable.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s1", newSession: true })?.output).toContain("not both");
+      expect(capable.refuseBeforeApproval?.({ project: "alpha", text: "go", sessionId: "s 1" })?.output).toContain("not a session id");
+      expect(sent).toEqual([]);
+    });
+
+    test("a Continue's turn sends to its card's session whatever the call says, and nowhere else", async () => {
+      const { tool, told } = sendTool(TAKEN, { continueTarget: () => target });
+      await tool.invoke({ project: "alpha", text: "Continue." });
+      expect(sent).toEqual([{ project: "/work/alpha", text: "Continue.", newSession: false, projectSessionId: "s1" }]);
+      expect(told).toEqual([undefined]);
+      for (const astray of [{ project: "alpha", sessionId: "s2" }, { project: "beta" }, { project: "alpha", newSession: true }]) {
+        expect(tool.refuseBeforeApproval?.({ text: "Continue.", ...astray })?.output).toContain("this turn sends to that session only");
+        expect((await tool.invoke({ text: "Continue.", ...astray })).isError).toBe(true);
+      }
+      expect(sent).toHaveLength(1);
+    });
+
+    test("a Continue that reached no session is reported: another one open, a refusal, a client too old", async () => {
+      const cases: [AcpClientRequestOutcome, Partial<AcpAssistantToolsInput>, unknown][] = [
+        [refused("other-session: s2 is the session open in this project; nothing was sent"), {}, { why: "other-session", open: "s2" }],
+        [refused("open-failed: no window"), {}, { why: "not-taken" }],
+        [{ kind: "closed", reason: "timeout" }, {}, undefined],
+      ];
+      for (const [outcome, over, refusal] of cases) {
+        const { tool, told } = sendTool(outcome, { continueTarget: () => target, ...over });
+        await tool.invoke({ project: "alpha", text: "Continue." });
+        expect(told).toEqual([refusal]);
+      }
+      sent.splice(0);
+      const { tool, told } = sendTool(TAKEN, { continueTarget: () => target, sendTargetsSession: false });
+      expect(tool.refuseBeforeApproval?.({ project: "alpha", text: "Continue." })?.isError).toBe(true);
+      expect(told).toEqual([{ why: "client-too-old" }]);
+      expect((await tool.invoke({ project: "alpha", text: "Continue." })).isError).toBe(true);
+      expect(sent).toEqual([]);
+    });
+  });
+
   test("risks: the two lists are reads, the send is a write", () => {
     const byName = tools({});
     expect(byName["projects_list"]?.definition.risk).toBe("read");

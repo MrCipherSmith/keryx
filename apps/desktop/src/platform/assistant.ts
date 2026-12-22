@@ -176,12 +176,14 @@ export const assistantSendToProject = (
     ...(model !== undefined ? { model } : {}),
     ...(switchModel !== undefined ? { setModel: true, targetSession: switchModel.projectSessionId } : {}),
     ...(control?.ask !== undefined ? { ask: true, question: control.ask } : {}),
-    ...(control?.stop === true ? { stop: true, ...(control.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}) } : {}),
+    ...(control?.stop === true ? { stop: true } : {}),
+    ...(control?.projectSessionId !== undefined ? { targetSession: control.projectSessionId } : {}),
   });
 
 /**
  * A send that controls a session instead: `ask` (a question for its Side path) or `stop` (its running turn; the send's
  * text, when there is one, goes next). The host answers these only from a view that already shows the project.
+ * `projectSessionId` alone: a plain text for that session only.
  */
 export interface SessionControl {
   ask?: string;
@@ -221,6 +223,7 @@ export interface AssistantDelivery {
    * (`project_session_set_model`). Its report names the session and the model outcome; no reply is watched.
    */
   setModel?: true;
+  /** The session a switch or stop is for; on a plain text, the only session that may take it. */
   targetSession?: string;
   /**
    * No text: ask the shown session `question` on its Side path (`project_session_ask`). The report carries the answer

@@ -453,7 +453,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await turnStatus.flush(topicDeps);
             await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
-            await doneCards.flush({ ...topicDeps, registry: requests });
+            // A card that cannot be posted must not keep the rest of the tick, the sweep included, from running.
+            await doneCards.flush({ ...topicDeps, registry: requests }).catch((error: unknown) => {
+              options.onTelegramEvent?.("done-card-flush-failed", error instanceof Error ? error.message : String(error));
+            });
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.

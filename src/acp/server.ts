@@ -195,6 +195,7 @@ import { ensureAssistantWorkspace } from "./assistant-workspace";
 import {
   clientSendsToProject,
   clientSetsSessionModel,
+  clientTargetsSession,
   lateSendToProjectNote,
   sendToProjectWaitMs,
   type AcpAssistantToolsInput,
@@ -244,6 +245,7 @@ import { recordSessionReviewRequest, readSessionReviewSummaries, readVisibleSess
 import { loadExternalAgentsConfig } from "../commands/external-agent-gates";
 import { ChildChannel, clientManagesChildren, managedStartModeRefusal, type ChildChannelDeps } from "./child-channel";
 import { createChildPermissionGate } from "./child-channel-gate";
+import { continueTargetOf } from "../assistant/done-card";
 import { forwardedReplayText, splitForwarded } from "../assistant/forwarded-message";
 import { markOutsideText } from "./assistant-outside-text";
 import { childChannelTools } from "./child-channel-tools";
@@ -860,7 +862,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     operatorStopped?: boolean;
     readonly permissionRequestIds: Set<string>;
     readonly telegramGeneration?: string;
-    /** The user prompt this turn is working on, for the assistant card's context. Display only. */
+    /** The user prompt this turn is working on: the assistant card's context, and the session a Continue is held to. */
     readonly task?: string;
     readonly managedReview?: NonNullable<ReturnType<typeof managedReviewTarget>>;
     /** A model turn's id for a shared Hub session (its Stop names it). Absent on a command's slot. */
@@ -1214,8 +1216,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     }
     // A request the session raised just before its turn ended is handed over before the reply, then the watch ends.
     if (drivenPoll !== undefined) pollDriven();
+    // A view that closed or reloaded no longer knows which session it was; the send's own answer named it.
+    const drivenId = drivenSessions.sessionOf(reply.requestId);
     drivenSessions.release(reply.requestId);
-    const followUp = projectReplies.settle(reply);
+    const followUp = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
@@ -1879,10 +1883,14 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     refreshProjects: async (onWarn) => withStoredBook(await listAssistantProjects(options.shellConfigDir, desktopProjects, onWarn, options.assistantProjectRefresh)),
     ...(addressBookEnabled() ? { addressBook: true } : {}),
     listSessions: liveSessionFeed,
+    // A turn a done card's Continue started sends to that card's session only.
+    continueTarget: () => continueTargetOf(activeTurns.get(sessionId)?.task),
+    continueSent: (target, refusal) => doneCards?.continueSent(sessionId, target.cardId, refusal),
     // The wait comes from the answer bound the client stated at `initialize` (review r1 F-034).
     ...(clientSendsToProject(state.clientCapabilities)
       ? {
           sendToProject: sendToProjectFor(sessionId),
+          ...(clientTargetsSession(state.clientCapabilities) ? { sendTargetsSession: true } : {}),
           newSessionModel: () => newSessionModelFor(sessionId),
           sendTimeoutMs: sendToProjectWaitMs(state.clientCapabilities),
           projectRequests: projectRequestsFor(sessionId),
@@ -5361,6 +5369,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const configOptions = await configOptionsFor(sessionId, method);
       const recovery = await recoveryMeta(state);
       refuseIfStopping(method);
+      // The view that showed the session's open done cards may be gone; this one is asked.
+      onReplied(requestId, () => doneCards?.reopened(sessionId));
       return { modes: acpModeState(modeOf(sessionId)), configOptions, ...recovery };
     });
   }

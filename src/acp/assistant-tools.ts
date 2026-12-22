@@ -30,6 +30,7 @@
 import path from "node:path";
 import { randomBytes } from "node:crypto";
 import { ANSWER_VERBS, type AnswerInput, type AnswerResult, type AnswerVerb } from "../assistant/request-answer";
+import type { ContinueTarget, NotContinued } from "../assistant/done-card";
 import type { ProjectRequestRow } from "./assistant-project-requests";
 import type { SessionFeed } from "../assistant/session-feed";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
@@ -51,6 +52,13 @@ export const ASSISTANT_SEND_TO_PROJECT_CAPABILITY = "assistantSendToProject";
  * switch (`setModel: true`). A client that forwards sends without it would take the switch for an empty send.
  */
 export const ASSISTANT_SET_SESSION_MODEL_CAPABILITY = "assistantSetSessionModel";
+
+/**
+ * The `initialize.clientCapabilities._meta.keryx` flag of a client that refuses a text naming its session
+ * (`projectSessionId`) when the project shows another one. An older client ignores the field and sends to whichever
+ * session is shown, so without the flag such a send is refused here.
+ */
+export const ASSISTANT_SEND_TARGET_SESSION_CAPABILITY = "assistantSendTargetSession";
 
 /**
  * The `initialize.clientCapabilities._meta.keryx` key in which a client states, in milliseconds, the longest it takes to
@@ -120,6 +128,11 @@ export function clientSetsSessionModel(capabilities: AcpClientCapabilities | und
   return keryxMeta(capabilities)?.[ASSISTANT_SET_SESSION_MODEL_CAPABILITY] === true;
 }
 
+/** True when the client declared `_meta.keryx.assistantSendTargetSession: true` at `initialize`. */
+export function clientTargetsSession(capabilities: AcpClientCapabilities | undefined): boolean {
+  return keryxMeta(capabilities)?.[ASSISTANT_SEND_TARGET_SESSION_CAPABILITY] === true;
+}
+
 /**
  * How long `project_session_send` waits for the client's answer: the bound the client stated at `initialize`
  * ({@link ASSISTANT_SEND_TO_PROJECT_ANSWER_MS}, at most {@link SEND_TO_PROJECT_MAX_ANSWER_MS}) plus the grace, so the
@@ -154,6 +167,7 @@ export interface SendToProjectRequest {
    * view's shown session when absent) and sends `text` first. Only for a client that declares session control.
    */
   readonly stop?: true;
+  /** Without `stop`: the only session that may take `text` ({@link ASSISTANT_SEND_TARGET_SESSION_CAPABILITY}). */
   readonly projectSessionId?: string;
 }
 
@@ -203,6 +217,12 @@ export interface AcpAssistantToolsInput {
   readonly addressBook?: boolean;
   /** Present only when the client advertised the capability; absent → `project_session_send` refuses. */
   readonly sendToProject?: SendToProjectFn;
+  /** The client refuses a text for one named session when another is shown; absent → such a send is refused here. */
+  readonly sendTargetsSession?: boolean;
+  /** The one session this turn may send to, when a done card's Continue started it (`assistant/done-card.ts`). */
+  readonly continueTarget?: () => ContinueTarget | undefined;
+  /** What became of that send: why it reached no session, or undefined when the session took it. */
+  readonly continueSent?: (target: ContinueTarget, refusal: NotContinued | undefined) => void;
   /**
    * The model a new session starts on when the call names none ({@link NewSessionModel}), read for each send. Absent:
    * none is sent, and the session starts on whatever its project's keryx starts on.
@@ -300,10 +320,12 @@ interface SendInput {
   readonly force: boolean;
   /** The model the call named for the new session; absent: the project's saved default, else the chat's own. */
   readonly model?: string;
+  /** The only session that may take the text. Absent: the one the project shows. */
+  readonly sessionId?: string;
 }
 
 function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
-  const { project, text, newSession, model, force } = input;
+  const { project, text, newSession, model, force, sessionId } = input;
   if (force !== undefined && typeof force !== "boolean") {
     return { ok: false, error: "project_session_send refused: `force` must be true or false" };
   }
@@ -324,7 +346,13 @@ function parseSendInput(input: Record<string, unknown>): Parsed<SendInput> {
       return { ok: false, error: "project_session_send refused: `model` applies only to a new session; pass newSession: true, or leave model out" };
     }
   }
-  const named = typeof model === "string" ? { model: model.trim() } : {};
+  if (sessionId !== undefined && (typeof sessionId !== "string" || !isPlainId(sessionId.trim()))) {
+    return { ok: false, error: "project_session_send refused: `sessionId` is not a session id; nothing was sent" };
+  }
+  if (sessionId !== undefined && newSession === true) {
+    return { ok: false, error: "project_session_send refused: pass `sessionId` or newSession: true, not both; nothing was sent" };
+  }
+  const named = { ...(typeof model === "string" ? { model: model.trim() } : {}), ...(typeof sessionId === "string" ? { sessionId: sessionId.trim() } : {}) };
   return { ok: true, value: { project: project.trim(), text, newSession: newSession === true, force: force === true, ...named } };
 }
 
@@ -383,6 +411,43 @@ function prepareSend(
   // A registry warning is not a refusal here: the lookup below fails by name when the project is absent.
   const resolved = resolveProject(projects, parsed.value.project);
   return resolved.ok ? { ok: true, value: { entry: resolved.value, send: parsed.value } } : resolved;
+}
+
+const TARGET_TOO_OLD =
+  "project_session_send refused: this Keryx Desktop cannot send to one named session (it would go to whichever is open), so nothing was sent; " +
+  "tell the operator to update Keryx Desktop, or to open that session and write to it there";
+
+/**
+ * The session `request` goes to, checked: the one it names, or in a turn a card's Continue started that card's session,
+ * whatever the call left out. Such a turn sends nowhere else.
+ */
+function sendTarget(deps: AcpAssistantToolsInput, entry: AssistantProject, request: SendInput, pinned: ContinueTarget | undefined): Parsed<string | undefined> {
+  if (pinned !== undefined) {
+    const same = path.resolve(entry.path) === path.resolve(pinned.project) && !request.newSession && (request.sessionId === undefined || request.sessionId === pinned.sessionId);
+    if (!same) {
+      return {
+        ok: false,
+        error: `project_session_send refused: the operator pressed Continue for session ${display(pinned.sessionId)} of ${display(pinned.project)}, so this turn sends to that session only; nothing was sent`,
+      };
+    }
+  }
+  const sessionId = pinned?.sessionId ?? request.sessionId;
+  return sessionId !== undefined && deps.sendTargetsSession !== true ? { ok: false, error: TARGET_TOO_OLD } : { ok: true, value: sessionId };
+}
+
+/** The id of the session a client shows instead of the one a text named (its `other-session:` refusal). */
+function otherSession(outcome: AcpClientRequestOutcome): string | undefined {
+  const answer = outcome.kind === "result" && typeof outcome.result === "object" && outcome.result !== null ? (outcome.result as Record<string, unknown>) : {};
+  const id = answer["opened"] === false && typeof answer["reason"] === "string" ? /^other-session: (\S+) /.exec(answer["reason"])?.[1] : undefined;
+  return isPlainId(id) ? id : undefined;
+}
+
+/** Why the client's answer means nothing was sent; undefined when the text was taken, or may have been. */
+function notContinued(outcome: AcpClientRequestOutcome): NotContinued | undefined {
+  const open = otherSession(outcome);
+  if (open !== undefined) return { why: "other-session", open };
+  const refused = outcome.kind === "error" || (outcome.kind === "result" && (outcome.result as { opened?: unknown } | null)?.opened === false);
+  return refused ? { why: "not-taken" } : undefined;
 }
 
 /**
@@ -622,6 +687,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
         "`sent: false, queued: false` with `pendingRequests`; answer them with project_request_answer, or pass force: true to queue it anyway. " +
         "When the result carries `reply`, the session's answer is not in it: it comes back to you by itself as a later turn of " +
         "this chat once that session's turn ends, so tell the operator you sent it and will report back. " +
+        "`sessionId` sends to that open session only: when the project shows another one nothing is sent and the result names the open one. " +
         "The operator approves the send under this session's permission mode. A project projects_list does not show is refused; so is every send from a client other " +
         "than Keryx Desktop.",
       inputSchema: {
@@ -636,6 +702,7 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
           },
           text: { type: "string", description: "The message the project's session receives as a prompt." },
           newSession: { type: "boolean", description: "Start a new session in the project instead of using its current one." },
+          sessionId: { type: "string", description: "Only this session may take the text; leave it out to use the one the project shows." },
           model: {
             type: "string",
             description: "Only with newSession: true. The provider/model value the new session runs on; leave it out to use the project's saved default (else this chat's model).",
@@ -651,9 +718,17 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       risk: "write",
     },
     refuseBeforeApproval: (input) => {
-      if (deps.sendToProject === undefined) return failure(NO_CAPABILITY);
+      const pinned = deps.continueTarget?.();
+      if (deps.sendToProject === undefined) {
+        if (pinned !== undefined) deps.continueSent?.(pinned, { why: "not-taken" });
+        return failure(NO_CAPABILITY);
+      }
       const prepared = prepareSend(deps.listProjects(() => undefined), input);
-      return prepared.ok ? undefined : failure(prepared.error);
+      if (!prepared.ok) return failure(prepared.error);
+      const target = sendTarget(deps, prepared.value.entry, prepared.value.send, pinned);
+      if (target.ok) return undefined;
+      if (pinned !== undefined && deps.sendTargetsSession !== true) deps.continueSent?.(pinned, { why: "client-too-old" });
+      return failure(target.error);
     },
     confirmationApplies: needsCard,
     confirmation: async (input) => {
@@ -687,6 +762,9 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const prepared = prepareSend(projects, input);
       if (!prepared.ok) return failure(prepared.error);
       const { entry, send: request } = prepared.value;
+      const pinned = deps.continueTarget?.();
+      const target = sendTarget(deps, entry, request, pinned);
+      if (!target.ok) return failure(target.error);
       if (needsCard(input)) {
         // Only the exact project, text and model the operator confirmed on the card are sent.
         const token = ctx?.confirmationToken;
@@ -703,7 +781,13 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
       const signal = ctx?.signal !== undefined ? AbortSignal.any([ctx.signal, timeout]) : timeout;
       const pick = request.newSession ? pickModel(request.model, deps.newSessionModel) : undefined;
       const named = pick !== undefined && "value" in pick ? { model: pick.value } : {};
-      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named }, signal);
+      const only = target.value === undefined ? {} : { projectSessionId: target.value };
+      const outcome = await send({ project: entry.path, text: request.text, newSession: request.newSession, ...named, ...only }, signal);
+      if (pinned !== undefined) deps.continueSent?.(pinned, notContinued(outcome));
+      const open = target.value === undefined ? undefined : otherSession(outcome);
+      if (open !== undefined) {
+        return failure(`project_session_send failed: session ${target.value} is not the one open in ${display(entry.path)}: session ${open} is; nothing was sent. Tell the operator which session is open`);
+      }
       return sendResult(outcome, entry, request.newSession, timeout.aborted, waitMs, deps.repliesFollow === true, pick);
     },
   };

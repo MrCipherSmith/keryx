@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "../../../src/acp/assistant-project-replies";
 import { ASSISTANT_SESSION_CONTROL_CAPABILITY } from "../../../src/acp/assistant-session-control";
-import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
+import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
 import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
@@ -172,7 +172,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
           assistantSetSessionModel: true,
           ...(options.askUser === true ? { askUser: true } : {}),
           ...(options.operatorCards === true ? { operatorCards: true } : {}),
-          ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
+          ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
           ...(options.sessionControl === true ? { [ASSISTANT_SESSION_CONTROL_CAPABILITY]: true } : {}),
         },
       },

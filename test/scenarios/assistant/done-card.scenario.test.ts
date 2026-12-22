@@ -3,7 +3,7 @@
 
 import { afterEach, expect, test } from "bun:test";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
-import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE } from "../../../src/acp/protocol";
+import { KERYX_ASSISTANT_PROJECT_TURN_UPDATE, KERYX_REQUEST_UPDATE, KERYX_REQUESTS_METHOD } from "../../../src/acp/protocol";
 import { updates } from "../../../src/acp/shell-profile.test-helpers";
 import { readSessionTopic } from "../../../src/assistant/session-topics";
 import { OWNER_ID, until } from "../../../src/remote/remote.test-helpers";
@@ -75,11 +75,15 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   expect(world.telegramTextOf(card.messageId)).toContain("Continued in Telegram");
   // Desktop's copy of the card closes from the same record.
   await until(() => updates(chat.frames, KERYX_REQUEST_UPDATE).some((u) => u["requestId"] === question.id), "Desktop's settled event");
+  // A view that was away when it closed asks, and is told the same.
+  const query = chat.request(KERYX_REQUESTS_METHOD, { sessionId, requestIds: [question.id] });
+  expect((await chat.waitFor((f) => f.id === query)).result).toMatchObject({ requests: [{ requestId: question.id, request: { state: "answered", settled: { where: "telegram" } } }] });
 
   // The chat sends the session on.
   await until(() => sends().length === 2, "the second send");
   const second = sends()[1]!;
-  expect(second.params).toMatchObject({ project: world.alpha, text: "Continue." });
+  // The recorded call names no session: keryx holds it to the card's.
+  expect(second.params).toMatchObject({ project: world.alpha, text: "Continue.", projectSessionId: "alpha-s1" });
   chat.respond(second.id, { result: { opened: true, sessionId: "alpha-s1", title: "test run" } });
   await world.turnEnded(continued);
   await until(() => api.sent.some((message) => message.text.includes("Told alpha to go on.")), "the chat's reply to Continue");
@@ -100,6 +104,43 @@ test("answered, continued from Telegram, then failed: one card per end, in the s
   await world.turnEnded(last);
   await until(() => api.sent.some((message) => message.text.includes("You're welcome.")), "the last reply");
   expect(besidesReplies(beforeFailure)).toEqual([cards("Failed")[0]!.text]);
+}, 30_000);
+
+test("Continue while the project shows another session: nothing is sent, and the card names the open session instead of Continued", async () => {
+  world = await startWorld({ scenario: "done-card", askUser: true, projects: true, doneCard: true });
+  const { chat, api, sessionId } = world;
+  const mode = chat.request("session/set_mode", { sessionId, modeId: "trust" });
+  await chat.waitFor((f) => f.id === mode);
+  const { promptId } = await world.ownerSaysInTelegram("have alpha run its tests");
+  const send = await chat.waitFor((f) => f.method === SEND);
+  chat.respond(send.id, { result: { opened: true, sessionId: "alpha-s1", title: "test run" } });
+  await world.turnEnded(promptId);
+  // The view closed: Desktop names no session, and the card still belongs to the one that took the work.
+  chat.notify(REPLY, { requestId: send.id, status: "closed", reason: "the project's view closed" });
+  const cards = () => api.sent.filter((message) => message.text.includes("<b>Closed before it answered</b>"));
+  await until(() => cards().length > 0, "the card");
+  const card = cards()[0]!;
+  expect(card.messageThreadId).toBe(readSessionTopic(world.dir, "alpha-s1", api.chatId)!.threadId);
+
+  await until(() => updates(chat.frames, KERYX_ASSISTANT_PROJECT_TURN_UPDATE).some((u) => u["phase"] === "finished"), "the follow-up turn");
+  // The view that showed the card in Desktop went away; the one that loads the chat next is asked again.
+  const question = await chat.waitFor((f) => f.method === "_keryx/ask_user");
+  chat.respond(question.id, { result: { outcome: "cancelled" } });
+  const load = chat.request("session/load", { sessionId, cwd: chat.projectDir, mcpServers: [] });
+  expect((await chat.waitFor((f) => f.id === load)).error).toBeUndefined();
+  await chat.waitFor((f) => f.method === "_keryx/ask_user" && f.id !== question.id);
+
+  const button = (card.inlineKeyboard ?? []).flat().find((candidate) => candidate.text.includes("Continue"));
+  api.pushCallback({ fromId: OWNER_ID, data: button !== undefined && "callback_data" in button ? (button.callback_data ?? "") : "", messageId: card.messageId, threadId: card.messageThreadId! });
+  const { promptId: continued } = await world.desktopTakesMessage();
+  await until(() => chat.frames.filter((f) => f.method === SEND).length === 2, "the second send");
+  const second = chat.frames.filter((f) => f.method === SEND)[1]!;
+  chat.respond(second.id, { result: { opened: false, reason: "other-session: beef0000-s2 is the session open in this project; nothing was sent" } });
+  await world.turnEnded(continued);
+  await until(() => world!.telegramTextOf(card.messageId)?.includes("Not continued") === true, "the corrected card");
+  expect(world.telegramTextOf(card.messageId)).toContain("alpha has another session open: session beef0000. Nothing was sent.");
+  expect(world.telegramTextOf(card.messageId)).not.toContain("Continued in Telegram");
+  expect(world.chatReply()).toContain("Not continued: alpha has another session open");
 }, 30_000);
 
 test("with the switch off, the end is told as before: the assistant's own words, no card", async () => {

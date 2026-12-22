@@ -10,7 +10,7 @@
 // A card the view dropped or the owner declined comes back as `cancelled`, the same word for both, so it settles
 // nothing: the card stays open in Telegram, and the view is asked again when the session is loaded.
 
-import { answerDoneCard, type DoneChoice, isDoneRecord, queueDoneCard, readDoneCard } from "../assistant/done-card";
+import { answerDoneCard, clearNotContinued, type DoneChoice, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard } from "../assistant/done-card";
 import { chatListening } from "../assistant/chat-mailbox";
 import { loadAssistantConfig } from "../assistant/config";
 import { placePhrase } from "../assistant/registry-closure";
@@ -49,6 +49,8 @@ export interface DoneCards {
   reopened(sessionId: string): void;
   /** `_keryx/requests` for the cards shown in `sessionId`. */
   states(sessionId: string, requestIds: readonly string[]): { readonly requestId: string; readonly request: AcpRequestRegistryState }[];
+  /** What became of a Continue's send in `sessionId`: refused (the owner is told, once, here and on the card), or taken. */
+  continueSent(sessionId: string, cardId: string, refusal: NotContinued | undefined): void;
   dispose(): void;
 }
 
@@ -70,6 +72,7 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
   const raised = new Map<string, { readonly recordId: string; readonly sessionId: string; readonly request: AskUserRequest }>();
   /** Record id → the client request that is on screen for it now. */
   const pending = new Map<string, string>();
+  const toldNotContinued = new Set<string>();
   const reopening = new Set<ReturnType<typeof setTimeout>>();
 
   const cardsOn = (): boolean => {
@@ -176,6 +179,20 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
         const record = entry?.sessionId === sessionId ? registry.get(entry.recordId) : undefined;
         return record === undefined ? [] : [{ requestId, request: registryState(record) }];
       });
+    },
+    continueSent(sessionId, cardId, refusal) {
+      try {
+        if (refusal === undefined) {
+          clearNotContinued(dir, cardId);
+          return;
+        }
+        const text = noteNotContinued(dir, cardId, refusal);
+        if (text === undefined || toldNotContinued.has(cardId)) return;
+        toldNotContinued.add(cardId);
+        options.refused(sessionId, text);
+      } catch (error) {
+        options.logError(`done card ${cardId} not corrected: ${error instanceof Error ? error.message : String(error)}`);
+      }
     },
     dispose() {
       unsubscribe();

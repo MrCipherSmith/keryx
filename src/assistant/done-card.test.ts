@@ -2,7 +2,7 @@
 // may carry; Continue and Dismiss from Telegram and from another process, each taking effect once.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
@@ -10,7 +10,7 @@ import { BotApiError } from "../remote/types";
 import { createCallbackHandler } from "./callbacks";
 import { listIncoming, writeChatListener } from "./chat-mailbox";
 import { saveAssistantTelegramConfig } from "./config-write";
-import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, DONE_CARD_TTL_MS, type DoneCardInput, listDoneCards, queueDoneCard } from "./done-card";
+import { answerDoneCard, clearNotContinued, continueTargetOf, continueText, CONTINUE_NOT_OPEN, CONTINUE_WATCH_MS, createDoneCardPublisher, DONE_CARD_TTL_MS, type DoneCardInput, listDoneCards, noteNotContinued, queueDoneCard } from "./done-card";
 import { runAssistant } from "./process";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
 import { saveSessionTopic } from "./session-topics";
@@ -140,7 +140,41 @@ describe("the post", () => {
     expect(listDoneCards(dir)).toEqual([]);
   });
 
-  test("a newer result of the same session closes the older card", async () => {
+  test("a card file that cannot be written or deleted never posts the message again, and does not stop the pass", async () => {
+    const card = queue();
+    const { registry, flush } = processNow();
+    const folder = path.join(dir, "assistant", "done-cards");
+    chmodSync(folder, 0o500);
+    try {
+      for (let i = 0; i < 5; i += 1) await flush();
+      expect(api.sent).toHaveLength(1);
+      // The buttons work meanwhile, and the closed card is not posted again either.
+      await pressed(registry, "dismiss", card.id);
+      for (let i = 0; i < 3; i += 1) await flush();
+      expect(api.sent).toHaveLength(1);
+      expect(api.sent[0]?.text).toContain("Dismissed in Telegram");
+    } finally {
+      chmodSync(folder, 0o700);
+    }
+    await flush();
+    expect(listDoneCards(dir)).toEqual([]);
+  });
+
+  test("the message id is saved once the disk takes it, so a restart then repeats nothing", async () => {
+    queue();
+    const { flush } = processNow();
+    const folder = path.join(dir, "assistant", "done-cards");
+    chmodSync(folder, 0o500);
+    await flush().finally(() => chmodSync(folder, 0o700));
+    await flush();
+    await processNow().flush();
+    expect(api.sent).toHaveLength(1);
+  });
+
+  test("a newer result of the same session closes the older card, and no other session's", async () => {
+    clock -= 1;
+    const other = queue({ sessionId: "other-1" });
+    clock += 1;
     const older = queue();
     const daemon = processNow();
     await daemon.flush();
@@ -148,11 +182,13 @@ describe("the post", () => {
     queue({ text: "Second result." });
     await daemon.flush();
     await daemon.flush();
-    expect(api.sent).toHaveLength(2);
+    expect(api.sent).toHaveLength(3);
     expect(recordOf(older.id)).toMatchObject({ state: "withdrawn" });
-    expect(api.sent[0]?.text).toContain("the session has a newer result");
-    expect(buttonsOf(api.sent[0]!.messageId)).toEqual([]);
-    expect(buttonsOf(api.sent[1]!.messageId)).toHaveLength(2);
+    expect(api.sent[1]?.text).toContain("the session has a newer result");
+    expect(buttonsOf(api.sent[1]!.messageId)).toEqual([]);
+    expect(buttonsOf(api.sent[2]!.messageId)).toHaveLength(2);
+    expect(recordOf(other.id)).toMatchObject({ state: "open" });
+    expect(buttonsOf(api.sent[0]!.messageId)).toHaveLength(2);
   });
 });
 
@@ -289,5 +325,76 @@ describe("the answer", () => {
     clock += 5_001;
     await flush();
     expect(buttonsOf(api.sent[0]!.messageId)).toEqual([]);
+  });
+
+  test("a closing edit under a rate limit waits as long as Telegram says, and the waits never use up the tries", async () => {
+    const card = queue();
+    const { registry, flush } = processNow();
+    await flush();
+    await pressed(registry, "dismiss", card.id);
+    for (let i = 0; i < 7; i += 1) {
+      api.rateLimitNext("editMessageText", 180);
+      await flush();
+      // Not even tried before the wait is over: the next edit would succeed.
+      clock += 179_000;
+      await flush();
+      expect(buttonsOf(api.sent[0]!.messageId)).toHaveLength(2);
+      clock += 1_001;
+    }
+    await flush();
+    expect(buttonsOf(api.sent[0]!.messageId)).toEqual([]);
+  });
+});
+
+describe("a Continue whose send was refused", () => {
+  const OTHER = "5f0c1a2b-other";
+
+  async function continued() {
+    const card = queue();
+    const daemon = processNow();
+    await daemon.flush();
+    await pressed(daemon.registry, "continue", card.id);
+    await daemon.flush();
+    expect(api.sent[0]?.text).toContain("Continued in Telegram");
+    return { card, ...daemon };
+  }
+
+  test("the card stops saying Continued and names the session that is open, once, also after a restart", async () => {
+    const { card } = await continued();
+    saveSessionTopic(dir, { sessionId: OTHER, project: ALPHA, chatId: TELEGRAM.chatId, threadId: 999, name: "alpha · push <it>" });
+    expect(noteNotContinued(dir, card.id, { why: "other-session", open: OTHER })).toBe("Not continued: alpha has another session open: alpha · push <it>. Nothing was sent.");
+    const { flush } = processNow();
+    await flush();
+    await flush();
+    expect(api.sent[0]?.text).toContain("<b>Not continued: alpha has another session open: alpha · push &lt;it&gt;. Nothing was sent.</b>");
+    expect(api.sent[0]?.text).not.toContain("Continued in Telegram");
+    expect(api.sent).toHaveLength(1);
+    expect(listDoneCards(dir)).toEqual([]);
+    expect(readdirSync(path.join(dir, "assistant", "done-cards"))).toEqual([]);
+  });
+
+  test("a session with no topic is named by the start of its id; a second try that was taken takes the correction back", async () => {
+    const { card, flush } = await continued();
+    expect(noteNotContinued(dir, card.id, { why: "other-session", open: OTHER })).toContain("session 5f0c1a2b.");
+    clearNotContinued(dir, card.id);
+    await flush();
+    expect(api.sent[0]?.text).toContain("Continued in Telegram");
+  });
+
+  test("a continued card is kept for an hour, no longer", async () => {
+    const { flush } = await continued();
+    await flush();
+    expect(listDoneCards(dir)).toHaveLength(1);
+    clock += CONTINUE_WATCH_MS + 1;
+    await flush();
+    expect(listDoneCards(dir)).toEqual([]);
+  });
+
+  test("the chat's message names its card, project and session, and only that line is read as a Continue", () => {
+    const id = "done-000000000000001-0123abcd";
+    const root = "/work/a (copy), session x/beta";
+    expect(continueTargetOf(continueText(id, root, SESSION))).toEqual({ cardId: id, project: root, sessionId: SESSION });
+    expect(continueTargetOf("Continue pressed")).toBeUndefined();
+    expect(continueTargetOf(undefined)).toBeUndefined();
   });
 });
