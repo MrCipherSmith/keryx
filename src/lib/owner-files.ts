@@ -79,11 +79,24 @@ export function pathsTouchOwnerFiles(paths: readonly string[], root: string, dep
   return paths.some((target) => reachesOwnerFiles(path.resolve(root, target), roots));
 }
 
-/** The paths a word may carry behind an option letter (`-o../memory/x`) or a script's command (sed's `w../memory/x`). */
+/** The path a word may carry behind an option letter (`-o../memory/x`) or a script's command (sed's `w../memory/x`). */
 function gluedPaths(word: string): string[] {
-  const climbing = /[^./\\]((?:\.\.\/).*)$/.exec(word)?.[1];
+  const climbing = /[^./\\]((?:\.\/)*\.\.\/.*)$/.exec(word)?.[1];
   const attached = /^-[A-Za-z](?=.)(?!-)(.*)$/.exec(word)?.[1];
   return [climbing, attached].filter((part) => part !== undefined);
+}
+
+/** Letters before a glued path that are looked through; a path glued to a longer first folder name is not seen. */
+const GLUED_MAX = 40;
+
+/** Whether a path glued to several letters (`-uomemory/x`, sed's `wmemory/x`) names a root: each letter before the first `/` is tried. */
+function gluedToLetters(word: string, bases: Iterable<string>, roots: readonly string[]): boolean {
+  const letters = Math.min(word.indexOf("/"), GLUED_MAX);
+  for (const base of bases) {
+    // By name only: following links behind every letter of every word would cost too much.
+    for (let from = 1; from <= letters; from += 1) if (roots.some((root) => reaches(path.resolve(base, word.slice(from)), root))) return true;
+  }
+  return false;
 }
 
 /** True when a word of `command`, run in `cwd`, names a path that reaches the owner's files. */
@@ -115,7 +128,7 @@ export function commandTouchesOwnerFiles(command: string, cwd: string, deps: Own
     const local = word === "~" || word.startsWith("~/") ? path.join(home, word.slice(1)) : word;
     const targets = [...bases].map((base) => path.resolve(base, local));
     const glued = gluedPaths(word).flatMap((part) => [...bases].map((base) => path.resolve(base, part)));
-    if ([...targets, ...glued].some((target) => reachesOwnerFiles(target, roots))) return true;
+    if ([...targets, ...glued].some((target) => reachesOwnerFiles(target, roots)) || gluedToLetters(word, bases, roots)) return true;
     // Bounded: a command with many `cd`s keeps the first folders it names.
     if (entering && bases.size < 64) for (const target of targets) bases.add(target);
     entering = false;

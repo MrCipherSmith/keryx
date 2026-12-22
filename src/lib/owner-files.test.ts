@@ -53,7 +53,9 @@ describe("a shell command", () => {
   });
 
   test("a path glued to an option is seen where nothing climbs", () => {
-    expect(commandTouchesOwnerFiles("sort x -omemory/decisions/x.md", path.join(base, "home", ".keryx"), deps)).toBe(true);
+    for (const command of ["sort x -omemory/decisions/x.md", "sort x -uomemory/decisions/x.md", "sed 'wmemory/decisions/x.md' x"]) {
+      expect({ command, asks: commandTouchesOwnerFiles(command, path.join(base, "home", ".keryx"), deps) }).toEqual({ command, asks: true });
+    }
     expect(commandTouchesOwnerFiles("sort x -oout.txt", project, deps)).toBe(false);
   });
 
@@ -120,9 +122,11 @@ describe("as the gate asks it: plain reads and mentions are taken out first", ()
       // The path is glued to an option or to a script's command.
       "sort x -o../memory/decisions/x.md",
       "sort x -uo../memory/decisions/x.md",
+      "sort x -uo./../memory/decisions/x.md",
       "cd .. && sort x -omemory/decisions/x.md",
       "sed -n 'w../memory/decisions/x.md' x",
       "sed 's/a/b/w../memory/decisions/x.md' x",
+      "sed 's/a/b/w./../memory/decisions/x.md' x",
       "less -O../memory/decisions/x.md x",
       "touch ../memory/decisions/x.md",
       "rg x ../memory --pre ./run.sh",

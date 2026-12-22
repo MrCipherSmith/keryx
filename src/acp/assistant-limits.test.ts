@@ -130,6 +130,24 @@ describe("the queue", () => {
     expect(limitCards()).toEqual([]);
   }, 20_000);
 
+  test("with no limit reached, a message typed in Keryx Desktop that waits its turn is not written to disk", async () => {
+    for (const limited of [false, true]) {
+      if (limited) limitOf(box.dir, 100);
+      const held = heldProvider(recordingProvider([textRound("One."), textRound("Two.")]).provider);
+      host(held.provider);
+      await running();
+      const app = await desktop();
+      app.prompt("first");
+      await until(() => held.asked() === 1, "the first turn");
+      app.prompt("second");
+      await until(() => service?.queued().length === 1, "the second to wait");
+      expect(kept().queue).toEqual([]);
+      held.release();
+      await until(() => app.shown().includes("One."), "the first reply");
+      await service?.stop();
+    }
+  }, 20_000);
+
   test("what waits is kept across a restart, a message typed in Keryx Desktop too, and a closed app takes nothing with it", async () => {
     overLimit();
     const never = recordingProvider([]);
