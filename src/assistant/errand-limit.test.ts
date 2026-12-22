@@ -151,14 +151,20 @@ describe("switched off after a pause", () => {
     expect(readLimitState(dir).errands).toBeUndefined();
   });
 
-  test("errands off: the card is closed too", async () => {
+  test("errands off: an answer given before the restart still counts, the other card is closed, and nothing else is touched", async () => {
     errand(A, "Notes", 2, spent(2.1));
+    errand(B, "Docs", 2, spent(2.1));
     await start().tick();
-    const guard = createLimitGuard({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock, registry: registry() });
+    const docs = openCards().find((card) => card.source.sessionId === B)?.id ?? "";
+    expect(answerLimitCard({ registry: registry(), id: docs, choice: "cancel", where: "telegram" }).ok).toBe(true);
+    errand("e-20261222-cccc", "Late", 2, spent(2.1));
+    changes = [];
+    const guard = createLimitGuard({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock, registry: registry(), errands: book, errandsOn: false });
     guards.push(guard);
     await guard.tick({ telegram: { bot: api, telegram: TELEGRAM, dir } });
+    expect(changes).toEqual([`cancel ${B}`]);
     expect(openCards()).toEqual([]);
-    expect(api.message(sent("is paused")[0]?.messageId ?? 0)?.text).toContain("errands are off now");
+    expect(api.message(sent('"Notes" is paused')[0]?.messageId ?? 0)?.text).toContain("errands are off now");
   });
 });
 

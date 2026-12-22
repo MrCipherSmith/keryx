@@ -249,9 +249,32 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
       "KERYX_ASSISTANT_CAPABILITIES=0 keryx assistant start",
       "unset KERYX_ASSISTANT_DONE_CARD; keryx assistant start",
       "export KERYX_ASSISTANT_APPROVAL_CARD=0; keryx assistant start",
+      // Behind wrappers, appended to, or with the whole environment emptied.
+      "sudo env KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      "sudo KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      "nohup env KERYX_ASSISTANT_ERRANDS=0 keryx assistant start",
+      "nohup env -uKERYX_SPEND_LEDGER keryx assistant start",
+      "env --unset KERYX_SPEND_LEDGER keryx assistant start",
+      "time KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      "time env KERYX_ASSISTANT_LIMITS=0 keryx assistant start",
+      "KERYX_ASSISTANT_LIMITS+=0 keryx assistant start",
+      "KERYX_ASSISTANT_LIMITS+=1 keryx assistant start",
+      "export KERYX_ASSISTANT_LIMITS+=0; keryx assistant start",
+      "command export KERYX_ASSISTANT_LIMITS=0",
+      "FOO+=1 keryx assistant limits clear",
+      "env -i keryx assistant start",
+      "env - PATH=/bin keryx assistant start",
+      "nohup env --ignore-environment keryx assistant start",
+      "env -i bash -c 'keryx assistant start'",
+      "exec -c keryx assistant start",
+      // Any command may start keryx, so the variable asks whatever runs.
+      "KERYX_ASSISTANT_LIMITS=0 make start",
       // Through a terminal of its own, which `errands limit` needs.
       "expect -c 'spawn keryx assistant errands limit e-20261222-abcd 50; expect eof'",
       "expect -c 'spawn -noecho keryx assistant limits clear'",
+      "expect -c 'spawn env KERYX_ASSISTANT_LIMITS=0 keryx assistant start'",
+      "expect -c 'set env(KERYX_ASSISTANT_LIMITS) 0; spawn keryx assistant start'",
+      "expect -c 'unset env(KERYX_ASSISTANT_LIMITS); spawn keryx assistant start'",
     ]) {
       expect(touchesOperatorDecision(command)).toBe(true);
       expect(touchesHumanConfirmation(command)).toBe(true);
@@ -259,7 +282,7 @@ describe("`keryx assistant answer` floor (PR #1633 review M1)", () => {
   });
 
   test("reading the assistant's state does not ask", () => {
-    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 KERYX_ASSISTANT_ERRANDS=1 KERYX_ASSISTANT_PREFERENCES=on keryx assistant start", "KERYX_ASSISTANT_DEADLINE=5 keryx assistant start", "expect -c 'spawn keryx assistant errands show e-20261222-abcd'", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
+    for (const command of ["keryx assistant status --json", "keryx assistant pending", "keryx assistant history", "keryx assistant preferences list --json", "keryx assistant rights show --json", "keryx assistant errands", "keryx assistant errands show e-20261222-abcd --json", "keryx assistant config show --json", "keryx assistant config set deadlineSeconds 60", "echo keryx assistant answer", "keryx assistant limits show --json", "KERYX_ASSISTANT_LIMITS=1 KERYX_SPEND_LEDGER=1 KERYX_ASSISTANT_ERRANDS=1 KERYX_ASSISTANT_PREFERENCES=on keryx assistant start", "KERYX_ASSISTANT_DEADLINE=5 keryx assistant start", "env -i ls", "sudo -u KERYX_ASSISTANT_LIMITS ls", "nohup env KERYX_ASSISTANT_LIMITS=1 keryx assistant start", "expect -c 'set env(KERYX_ASSISTANT_LIMITS) 1; spawn keryx assistant start'", "expect -c 'spawn keryx assistant errands show e-20261222-abcd'", "rg KERYX_ASSISTANT_LIMITS src", "echo KERYX_SPEND_LEDGER=0"]) {
       expect(touchesOperatorDecision(command)).toBe(false);
     }
   });

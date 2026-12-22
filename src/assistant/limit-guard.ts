@@ -79,13 +79,14 @@ export interface LimitGuard extends LimitGate {
 
 export interface LimitGuardOptions extends LimitDeps {
   readonly registry: RequestRegistry;
-  /** The errands, for their own limits; absent with errands off. */
+  /** The errands, for their own limits. */
   readonly errands?: ErrandBook | undefined;
+  /** Errands are switched on; off, only an answer the owner already gave is taken, and the cards are closed. Default true. */
+  readonly errandsOn?: boolean;
   readonly onEvent?: ((kind: string, detail: string) => void) | undefined;
 }
 
 const HOLD: LimitPass = { go: false };
-/** With errands switched off a card from before is only closed. */
 const NO_ERRANDS: ErrandBook = {
   open: () => [],
   spend: () => ({ usd: null, unpricedCalls: 0, unpricedText: "" }),
@@ -142,9 +143,9 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
   /** Read once, as every switch is. */
   const checking = limitsOn(options.env ?? process.env);
   /** Why no errand's limit is checked by this process; undefined when they are. */
-  const errandsOff = !checking ? "spend limits are off now" : options.errands === undefined ? "errands are off now" : undefined;
+  const errandsOff = !checking ? "spend limits are off now" : options.errands === undefined || options.errandsOn === false ? "errands are off now" : undefined;
   /** No errand is left paused at a limit nobody checks. */
-  let released = checking;
+  let released = checking || options.errandsOn === false;
 
   /** The state without its card; one that is in Telegram is kept aside until its buttons are gone. */
   const withoutCard = ({ card, ...rest }: LimitState): LimitState =>

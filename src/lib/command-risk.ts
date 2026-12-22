@@ -26,6 +26,7 @@
 // Determinism: pure string analysis. No clock, RNG, filesystem, env, or network.
 
 import { optionValues } from "./args";
+import { switchIsOn } from "./switch-value";
 import { commandWord, splitSegments, splitWords, stripAssignments, stripHeredocBodies, structuralCommands, withoutRedirections } from "./shell-syntax";
 import type { Segment } from "./shell-syntax";
 
@@ -893,22 +894,41 @@ function unescapeWord(word: string): string {
   return word.replace(/\\(.)/g, "$1");
 }
 
+interface Peeled {
+  readonly words: string[];
+  /** The script of `sh|bash -c '<script>'` or `eval`. */
+  readonly inner?: string;
+  /** What the prefixes and wrappers did to the environment, in order: `NAME=value`, `NAME+=value`, or `NAME` for one unset. */
+  readonly environment: readonly string[];
+  /** `env -i` or `exec -c`: the command starts with none of the variables it would inherit. */
+  readonly cleared: boolean;
+}
+
+/** The variable an `env` option unsets (`-u NAME`, `-uNAME`, `--unset=NAME`), if it is that option. */
+function unsetByEnv(option: string, next: string | undefined): string | undefined {
+  if (option === "-u" || option === "--unset") return next;
+  return /^(?:-u|--unset=)(\w+)$/.exec(option)?.[1];
+}
+
 /**
  * Peel wrappers off a word list (`env -u X VAR=1 sudo -u me nice -n 5 <cmd …>`), returning
  * the real command's words, or the inner script when the command is `sh|bash -c '<script>'`.
  */
-function peelWrappers(input: readonly string[]): { words: string[]; inner?: string } {
-  let words = stripAssignments(input.map(unescapeWord));
+function peelWrappers(input: readonly string[]): Peeled {
+  const all = input.map(unescapeWord);
+  let words = stripAssignments(all);
+  const environment = all.slice(0, all.length - words.length);
+  let cleared = false;
   for (let guard = 0; guard < 16 && words.length > 0; guard++) {
     const cmd = (words[0]!.split("/").pop() ?? "").toLowerCase();
     if (SHELLS.has(cmd)) {
       const at = words.findIndex((w, i) => i > 0 && /^-[a-z]*c[a-z]*$/i.test(w));
       const script = at > 0 ? words[at + 1] : undefined;
-      if (script !== undefined) return { words, inner: script };
-      return { words };
+      if (script !== undefined) return { words, inner: script, environment, cleared };
+      return { words, environment, cleared };
     }
-    if (cmd === "eval") return { words, inner: words.slice(1).join(" ") };
-    if (!WRAPPER_COMMANDS.has(cmd)) return { words };
+    if (cmd === "eval") return { words, inner: words.slice(1).join(" "), environment, cleared };
+    if (!WRAPPER_COMMANDS.has(cmd)) return { words, environment, cleared };
     let i = 1;
     while (i < words.length) {
       const w = words[i]!;
@@ -917,10 +937,14 @@ function peelWrappers(input: readonly string[]): { words: string[]; inner?: stri
         break;
       }
       if (w.startsWith("-")) {
+        const unset = cmd === "env" ? unsetByEnv(w, words[i + 1]) : undefined;
+        if (unset !== undefined) environment.push(unset);
+        if ((cmd === "env" && /^(?:-|-[a-z0]*i[a-z0]*|--ignore-environment)$/i.test(w)) || (cmd === "exec" && /^-l?cl?$/.test(w))) cleared = true;
         i += WRAPPER_FLAGS_WITH_VALUE.has(w) ? 2 : 1;
         continue;
       }
-      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(w)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(w)) {
+        environment.push(w);
         i++;
         continue;
       }
@@ -933,7 +957,7 @@ function peelWrappers(input: readonly string[]): { words: string[]; inner?: stri
     }
     words = words.slice(i);
   }
-  return { words };
+  return { words, environment, cleared };
 }
 
 /** One parsed segment: does it control a schedule or the OS scheduler? */
@@ -1649,20 +1673,30 @@ function isOperatorReviewForm(args: readonly string[]): boolean {
 }
 
 /** Off or unset, each takes something of the operator's away: a spend limit, the errands' limits, the preferences. */
-const GUARD_SWITCH = /^(?:-u|--unset=)?(?:KERYX_ASSISTANT_(?:LIMITS|ERRANDS|PREFERENCES)|KERYX_SPEND_LEDGER)(?:=|$)/;
+const GUARD_SWITCH = /^(?:KERYX_ASSISTANT_(?:LIMITS|ERRANDS|PREFERENCES)|KERYX_SPEND_LEDGER)(?:\+?=|$)/;
 /** The variables that win over `switches.*` of the assistant's config: either value may drop a card or a right. */
-const CONFIG_SWITCH = /^(?:-u|--unset=)?KERYX_ASSISTANT_(?:ADDRESS_BOOK|SERVICE|CAPABILITIES|DONE_CARD|APPROVAL_CARD)(?:=|$)/;
-const ENV_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "unset", "env"]);
+const CONFIG_SWITCH = /^KERYX_ASSISTANT_(?:ADDRESS_BOOK|SERVICE|CAPABILITIES|DONE_CARD|APPROVAL_CARD)(?:\+?=|$)/;
+const ENV_BUILTINS: ReadonlySet<string> = new Set(["export", "declare", "typeset", "readonly", "unset"]);
 
 /**
  * A command that starts a keryx under other assistant switches than the operator's: a {@link GUARD_SWITCH} set to anything
- * but on, or unset, or a {@link CONFIG_SWITCH} set at all, as `config set switches.*` asks for either value. `words` are the
- * command's own, its leading assignments included.
+ * but on, or unset, or a {@link CONFIG_SWITCH} set at all, as `config set switches.*` asks for either value. Whatever command
+ * it is: `make start` or a shell may start keryx. An environment emptied for keryx itself loses them all. `input` is the
+ * command as written, its leading assignments and wrappers included.
  */
-function changesAssistantSwitch(words: readonly string[]): boolean {
-  const command = words.findIndex((word) => !/^\w+\+?=/.test(word));
-  const own = ENV_BUILTINS.has(baseName(words[command])) ? words : words.slice(0, command < 0 ? words.length : command);
-  return own.some((word) => CONFIG_SWITCH.test(word) || (GUARD_SWITCH.test(word) && !/=(?:1|true|on)$/.test(word)));
+function changesAssistantSwitch(input: readonly string[]): boolean {
+  const { words, inner, environment, cleared } = peelWrappers(input);
+  if (cleared && (keryxArgs(words) !== undefined || /keryx/i.test(inner ?? ""))) return true;
+  const head = baseName(words[0]);
+  const own = ENV_BUILTINS.has(head) ? words.slice(1) : [];
+  // Inside an expect script the environment is the array `env`: `set env(NAME) value`, `unset env(NAME)`.
+  const element = /^env\((\w+)\)$/.exec(words[1] ?? "")?.[1];
+  if (element !== undefined && (head === "set" || head === "unset")) own.push(head === "set" ? `${element}=${words[2] ?? ""}` : element);
+  return [...environment, ...own].some((word) => {
+    if (CONFIG_SWITCH.test(word)) return true;
+    // What `+=` adds to is not known here.
+    return GUARD_SWITCH.test(word) && (!/^\w+=/.test(word) || !switchIsOn(word.slice(word.indexOf("=") + 1)));
+  });
 }
 
 /**

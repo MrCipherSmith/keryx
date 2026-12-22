@@ -22,6 +22,7 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { isDefiniteAbsence, readConfigFile, writeOwnerOnlyFileAtomic } from "../lib/config-dir";
 import { withFileLock } from "../lib/file-lock";
+import { switchIsOn } from "../lib/switch-value";
 import { createMemoryService, memoryRootFor, parseEntry, writeCanonicalEntry } from "../memory/service";
 import { redactSensitiveText } from "../security/service";
 import { hasHiddenChars } from "./escalation";
@@ -31,8 +32,7 @@ import { assistantPreferencesPath, ensureAssistantDir } from "./paths";
 export const PREFERENCES_ENV = "KERYX_ASSISTANT_PREFERENCES";
 
 export function preferencesEnabled(env: Readonly<Record<string, string | undefined>> = process.env): boolean {
-  const value = env[PREFERENCES_ENV]?.trim().toLowerCase();
-  return value === "1" || value === "true" || value === "on";
+  return switchIsOn(env[PREFERENCES_ENV]);
 }
 
 export const PREFERENCE_TAG = "assistant-preference";

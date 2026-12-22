@@ -312,8 +312,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     const errands: ErrandDeps = { dir: options.dir, ...options.errands };
-    /** The errands as their own limits need them (ADR-0006 S5). */
-    const errandBook = errandsEnabled(errands.env ?? process.env) ? createErrandBook(errands, options.onTelegramEvent, () => options.chatHost !== undefined || chatListening(options.dir)) : undefined;
+    const errandsOn = errandsEnabled(errands.env ?? process.env);
+    /** The errands as their own limits need them (ADR-0006 S5). With errands off the chat has no tool to go on with one. */
+    const errandBook = createErrandBook(errands, options.onTelegramEvent, () => errandsOn && (options.chatHost !== undefined || chatListening(options.dir)));
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
     // press reads the record fresh from it. It writes only the records of the done cards, of the errands' idle cards and of
     // the limits' cards, which it opens itself (done-card.ts, errand-publisher.ts, limit-guard.ts); every other record
@@ -326,7 +327,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     });
     stopFollowing = requests.follow();
     limits = createLimitGuard({
-      ...(errandBook === undefined ? {} : { errands: errandBook }),
+      errands: errandBook,
+      errandsOn,
       ...(options.dir === undefined ? {} : { dir: options.dir }),
       ...(options.onTelegramEvent === undefined ? {} : { onEvent: options.onTelegramEvent }),
       ...options.limits,
@@ -396,9 +398,9 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     /** The cards of driven turns that ended (done-card.ts). */
     const doneCards = createDoneCardPublisher();
     /** The errands' reports and idle cards (errand-publisher.ts); undefined with errands off: nothing is read. */
-    const errandPublisher = errandsEnabled(errands.env ?? process.env) ? createErrandPublisher() : undefined;
+    const errandPublisher = errandsOn ? createErrandPublisher() : undefined;
     const digestClock = createDigestClock({
-      ...(errandBook === undefined ? {} : { errands: errandBook }),
+      ...(errandsOn ? { errands: errandBook } : {}),
       isAlive,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
       ...(options.dir === undefined ? {} : { dir: options.dir }),

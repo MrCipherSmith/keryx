@@ -212,8 +212,8 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **The warning** is marked before it is sent. A send that failed is tried again (not one Telegram rejected); a crash in between loses
   that warning. A network failure after Telegram took the message can still show it twice.
 - **What asks the operator** in every mode: `limits set|clear`, the limit and state files, the spend ledger (deleting it
-  would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but `1`.
-  Not seen, besides S2's list: `env -i keryx assistant start`.
+  would lower the count), and a command that sets `KERYX_ASSISTANT_LIMITS` or `KERYX_SPEND_LEDGER` to anything but on
+  (`1`, `true` or `on`; the switches are read by the same function), or empties the environment (`env -i keryx …`).
 - **Not limited** (they count): a subagent already running finishes; the assistant process's own calls that judge a
   session's request go on; so do the single calls the owner asks for outside a turn: a side question in the assistant
   chat and a voice recap. §3 stops the queue, a turn's next call and the tools that start work, and these are none.
@@ -268,9 +268,10 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   it was the last to send to, also when only the project is named and that session may be the one shown, and also when the
   call names another errand: else a stopped errand's session would work on under a name without a limit. `newSession` and
   another session pass.
-- **Limits or errands switched off after a pause.** The assistant process closes the open cards. With limits off it, and the
-  chat server at its start, make every errand active that its limit had paused; the pause says that the limit made it, and a
-  pause for another reason stays.
+- **Limits or errands switched off after a pause.** The assistant process takes the answers already given, then closes
+  the open cards. With limits off it makes every errand active that its limit had paused; the chat server does so at its
+  start only when no assistant process runs, as a running one may have limits on. The pause says that the limit made it, and
+  a pause for another reason stays.
 - **Which turns end.** A turn about a session's reply makes no model call while its errand is stopped; the text stays in the
   chat's history. A turn the owner began goes on, only its sends for the errand are refused: it may be about
   anything else, and stopping it would stop the owner's own work.
@@ -293,8 +294,11 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
 - **The digest** gives an errand a line when it is at its limit, when its spend is unknown, or when it has unpriced calls.
 - **The operator floor** also asks for a command that sets `KERYX_ASSISTANT_ERRANDS`, `_LIMITS`, `_PREFERENCES` or
   `KERYX_SPEND_LEDGER` to anything but on, or unsets it, and for one that sets or unsets the variable of a config switch
-  (`switches.*`), whatever the value, as `config set switches.*` does. `KERYX_ASSISTANT` is not in it: it only turns the relay
-  on or off. An `expect -c 'spawn keryx …'` is read as the keryx command it starts; the rest of S2's and S3's lists stands.
+  (`switches.*`), whatever the value, as `config set switches.*` does. Those keep their released reading (`1` and `0`
+  override the setting, anything else leaves it), since Keryx Desktop reads `KERYX_ASSISTANT_SERVICE` that way by itself. The
+  floor looks behind wrappers (`sudo env …`, `nohup`, `time`) and asks whatever command follows, as it may start keryx. `KERYX_ASSISTANT` is not in it: it only turns the relay
+  on or off. An `expect -c 'spawn keryx …'` is read as the keryx command it starts, and `set env(NAME)` there as the
+  variable. Not seen: a braced block of an expect script (`if 1 {spawn …}`), `array set env {…}`, and the rest of S2's list.
 - **Open.** `keryx assistant spend --by errand` does not exist; `errands show <id>` prints one errand's spend.
 
 ## Consequences

@@ -398,7 +398,7 @@ Tell the chat how you want it to work ("answer in short messages", "always ask m
 
 ## A daily limit
 
-Off by default; set `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1` where the assistant and Keryx Desktop start (run `keryx assistant autostart on` again if the system starts it), then `keryx assistant limits set --daily 5`. With no limit set nothing is checked.
+Off by default; set `KERYX_ASSISTANT_LIMITS=1` and `KERYX_SPEND_LEDGER=1` (`true` and `on` mean the same, as for errands and preferences; anything else is off) where the assistant and Keryx Desktop start (run `keryx assistant autostart on` again if the system starts it), then `keryx assistant limits set --daily 5`. With no limit set nothing is checked.
 
 What counts is the assistant total of `keryx assistant spend`: the chat, its subagents and the project sessions it drives. Your own sessions do not count.
 
@@ -451,8 +451,8 @@ Needs the switches of errands and of the [daily limit](#a-daily-limit): `KERYX_A
 - **With the daily limit reached too** you get the daily card only, and it names the errand (the first ten, and how many more). The errand's own card follows when the day goes on. The message that tells the chat to go on waits behind the daily limit like any other.
 - **The digest** lists the errands that are at their limit, whose spend is unknown, or that have unpriced calls.
 - **Keryx Desktop alone**, without the background assistant: nobody pauses the errand and no card asks. Its messages are refused at the limit all the same, and the refusal the chat gets says why and gives the command that raises the limit.
-- **With limits switched off again** (start keryx without `KERYX_ASSISTANT_LIMITS=1`) an open card is closed, an errand paused at its limit is active again, and nothing checks its limit.
-- **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal. So does a command that starts keryx with errands, limits, the spend ledger or preferences switched off, or with the variable of an assistant switch set to either value (`KERYX_ASSISTANT_ERRANDS=0 keryx …`).
+- **With limits switched off again** (start the assistant and Keryx Desktop without `KERYX_ASSISTANT_LIMITS=1`) an open card is closed, an errand paused at its limit is active again, and nothing checks its limit. While the background assistant runs, it alone takes the pause back, so restart both. With errands switched off open cards are closed too; an answer you gave before the restart still counts.
+- **What asks you.** An agent's `errands limit` and `limits set --per-errand` ask in every permission mode, like the daily limit, and `errands limit` runs only at a terminal. So does a command that starts keryx with errands, limits, the spend ledger or preferences switched off, or with the variable of an assistant switch set to any value (`KERYX_ASSISTANT_ERRANDS=0 keryx …`), or `env -i keryx`. The variable asks whatever command it stands before, since that command may start keryx. Not seen, besides the gaps listed for [preferences](#preferences): a command inside a braced block of an `expect` script (`if 1 {spawn keryx …}`), and an environment changed there as a list (`array set env {…}`).
 
 ## Run it day to day
 

@@ -14,7 +14,7 @@ import { answerLimitCard, type LimitChoice, RAISED_ALONE } from "../assistant/li
 import { createLimitGuard, type LimitGuard } from "../assistant/limit-guard";
 import { runAssistant } from "../assistant/process";
 import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
-import { assistantErrandsDir } from "../assistant/paths";
+import { assistantErrandsDir, assistantPidPath } from "../assistant/paths";
 import { fileRequestStore, type RequestRecord, RequestRegistry } from "../assistant/request-registry";
 import { localDay, recordSpend, spendDirPath } from "../assistant/spend-ledger";
 import { press, TELEGRAM } from "../assistant/telegram.test-helpers";
@@ -113,7 +113,7 @@ const answer = (choice: LimitChoice) => answerLimitCard({ registry: requests(), 
 const told = (): string[] => listIncoming(box.dir).map((entry) => entry.text);
 const sentTo = (part: string) => api.sent.filter((message) => message.text.includes(part));
 
-function connect(rounds: readonly Round[], env: Record<string, string> = ON): { h: ShellHarness; model: ReturnType<typeof recordingProvider> } {
+function connect(rounds: readonly Round[], env: Record<string, string> = ON, processIsAlive?: (pid: number) => boolean): { h: ShellHarness; model: ReturnType<typeof recordingProvider> } {
   const model = recordingProvider(rounds);
   open = shellHarness({
     clientCapabilities: { _meta: { keryx: { askUser: true, [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_SESSION_CONTROL_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } } },
@@ -124,7 +124,7 @@ function connect(rounds: readonly Round[], env: Record<string, string> = ON): { 
       shellConfigDir: box.dir,
       dataDir: box.dataDir,
       assistantSessionFeed: NO_FEED,
-      assistant: { dir: box.dir, env: { ...env, KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0 },
+      assistant: { dir: box.dir, env: { ...env, KERYX_ASSISTANT_DONE_CARD: "1" }, relayAvailable: () => true, pollMs: 10, followUpGraceMs: 0, ...(processIsAlive === undefined ? {} : { processIsAlive }) },
     },
   });
   return { h: open, model };
@@ -299,6 +299,42 @@ describe("limits switched off while an errand is paused at its limit", () => {
     expect(refusals(h)[0]).toContain("is paused: waiting for a review");
   }, 30_000);
 });
+
+test("Keryx Desktop with limits off leaves the pauses to an assistant process that is running", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  writeFileSync(assistantPidPath(box.dir), "4242\n", { mode: 0o600 });
+  const { h } = connect([send("c1", { text: "more", errand: notes.id }), textRound("Paused.")], { ...ON, KERYX_ASSISTANT_LIMITS: "0" }, (pid) => pid === 4242);
+  expect(get(notes.id).state).toBe("paused");
+  await drive(h, await chatOf(h), "go on");
+  expect(sends(h)).toEqual([]);
+  await h.end();
+  // The same pid file after that process is gone.
+  connect([], { ...ON, KERYX_ASSISTANT_LIMITS: "0" }, () => false);
+  expect(get(notes.id).state).toBe("active");
+}, 30_000);
+
+test("the background assistant started with errands off takes a Cancel given before", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  answer("cancel");
+  const docs = errandAt("Docs", 2, "alpha-s2");
+  sessionSpent("alpha-s2", 5);
+  const controller = new AbortController();
+  const off = { ...ON, [ERRANDS_ENV]: "0" };
+  const running = runAssistant({ dir: box.dir, pollMs: 10, signal: controller.signal, addressBook: () => ({ stop: () => Promise.resolve() }), limits: { env: off, dataDir: box.dataDir }, errands: { env: off, dataDir: box.dataDir } });
+  try {
+    await until(() => get(notes.id).state === "cancelled", "the Cancel taken");
+  } finally {
+    controller.abort();
+    await running;
+  }
+  expect(cards()).toEqual([]);
+  // Errands are off: no other errand is looked at.
+  expect(get(docs.id).state).toBe("active");
+}, 30_000);
 
 test("another errand's name does not open a stopped errand's session, also when that errand has no limit; a new session takes the work", async () => {
   const notes = errandAt("Notes", 2, "alpha-s1");
