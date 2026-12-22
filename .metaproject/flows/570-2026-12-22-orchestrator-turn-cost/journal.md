@@ -37,3 +37,8 @@
 - 2026-12-22T12:54:45.443Z - task-done: T5: Transcript reader and fixtures (AC1, AC5)
 - 2026-12-22T12:54:45.735Z - task-done: T6: Step table and verdict rules (AC2, AC3)
 - 2026-12-22T12:54:45.997Z - task-done: T7: keryx skills cost command and docs (AC4, AC6)
+
+## 2026-12-22 T8 baseline measured, waiting for the owner
+- See `baseline.md`. The largest lever is the context size, not the mechanical steps. T8 stays open until the owner picks the steps; no skill is changed before that.
+- CI on pull request 1740 at 5345026af: 16 checks passed, the first run of the new tests.
+- 2026-12-22T14:39:33.875Z - task-attempt: T8: started (attempt 1) — baseline measured, owner choice pending

@@ -11,7 +11,7 @@
   "title": "Orchestrator turn cost: measure every step and move mechanical turns into code",
   "status": "in-progress",
   "createdAt": "2026-12-22T12:34:48.845Z",
-  "updatedAt": "2026-12-22T12:54:45.997Z",
+  "updatedAt": "2026-12-22T14:39:33.875Z",
   "source": {
     "type": "description",
     "ref": null
@@ -165,8 +165,14 @@
       "status": "todo",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T14:39:33.875Z",
+            "outcome": "started",
+            "detail": "baseline measured, owner choice pending"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
@@ -332,6 +338,11 @@
       "at": "2026-12-22T12:54:45.997Z",
       "event": "task-done",
       "detail": "T7: keryx skills cost command and docs (AC4, AC6)"
+    },
+    {
+      "at": "2026-12-22T14:39:33.875Z",
+      "event": "task-attempt",
+      "detail": "T8: started (attempt 1) — baseline measured, owner choice pending"
     }
   ],
   "acKinds": {
