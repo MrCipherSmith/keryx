@@ -9,7 +9,8 @@ import { DeskRunStore } from "./desk-run-store";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_REQUEST_LIMIT, PUBLICATION_SKIPPED, type PublicationAnswer, type PublicationOptionId, type PublicationRequest, type PublicationSettings, type PublicationState } from "./desk-publication-types";
 import type { DeskRunKey } from "./desk-run-types";
 import { applyReviewOverlay, DESK_TEMPLATE_SELECTION, deskReportEvidence, deskReportFinding, deskReportRecommendation, projectReportSlots, projectReviewOverlay, renderDeskFinding,
-  renderDeskReviewReport, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding } from "./desk-review-report";
+  renderDeskReviewReport, REPORT_COMPACTIONS, reportFindingMetadata, reportTemplateFingerprint, scopedFile, type DeskReportFinding,
+  type ReportCompaction } from "./desk-review-report";
 import { namedGithubEnvironment, reviewCommandOptions, reviewTool } from "./github-cli";
 import { callGitHub, createGhPort, parseGhJson, renderRoundBlock } from "./pr-comments";
 import { premiseHoldState } from "./premise";
@@ -302,28 +303,35 @@ async function prepare(input: {
   for (const entry of verdict.held) {
     if (selections.get(questionId(entry)) === "dismiss") refuted.push({ id: entry.id, decision: "Dismissed by the operator." });
   }
-  const summary = renderDeskReviewReport({
-    ...revision, base: run.baseSha, round: roundNumber, verdict: settings.verdict,
-    findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
-    bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
-    evidenceLevel: deskReportEvidence(report), coverageNote,
-    slots,
-    ...(settings.general && { refuted }),
-    howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,
-  });
-  let body = applyReviewOverlay(summary, overlay);
-  if (headMoved) body = `${headMovedLine(headMoved)}\n\n${body}`;
-  else if (merged) body = `${mergedLine(run.headSha, mergedHead)}\n\n${body}`;
-  const generatedBody = body;
+  const marker = publicationMarker(request.id);
   // The edit replaces everything the preview shows; the round block below then lists only the findings it still names.
   const edited = bodyOverride !== undefined && settings.general;
-  if (edited) body = bodyOverride;
-  const visibleBody = body;
-  const round = buildRoundBlock({ body, round: roundNumber,
-    reviewId: manifest.reviewId, reviewedHead: run.headSha, findings: settings.general ? inBody : [] });
-  body += `\n\n${renderRoundBlock(round)}`;
-  const marker = publicationMarker(request.id);
-  body += `\n\n${marker}`;
+  const compose = (compaction: ReportCompaction) => {
+    const summary = renderDeskReviewReport({
+      ...revision, base: run.baseSha, round: roundNumber, verdict: settings.verdict,
+      findings: settings.general ? publishable : publishable.filter(finding => !inBody.includes(finding)),
+      bodyFindings: settings.general ? inBody : [], inlineCount: comments.length, omittedCount: settings.general ? 0 : inBody.length,
+      evidenceLevel: deskReportEvidence(report), coverageNote,
+      slots,
+      ...(settings.general && { refuted }),
+      howRun: `${solo ? "Single reviewer" : "Review orchestrator"} · ${run.options?.mode === "auto" ? "Auto" : "Manual"}.${reported}`,
+      compaction,
+    });
+    let generated = applyReviewOverlay(summary, overlay);
+    if (headMoved) generated = `${headMovedLine(headMoved)}\n\n${generated}`;
+    else if (merged) generated = `${mergedLine(run.headSha, mergedHead)}\n\n${generated}`;
+    const visible = edited && bodyOverride !== undefined ? bodyOverride : generated;
+    const round = buildRoundBlock({ body: visible, round: roundNumber,
+      reviewId: manifest.reviewId, reviewedHead: run.headSha, findings: settings.general ? inBody : [] });
+    return { generated, visible, full: `${visible}\n\n${renderRoundBlock(round)}\n\n${marker}` };
+  };
+  // A body over GitHub's limit is shortened, least first, instead of refused: a large round (79 findings on one PR)
+  // otherwise cannot be published at all. An operator's edit is never shortened; it is refused below if too long.
+  const composed = edited ? compose(0)
+    : REPORT_COMPACTIONS.map(compose).find(candidate => candidate.full.length <= PUBLISHED_BODY_LIMIT) ?? compose(3);
+  const generatedBody = composed.generated;
+  const visibleBody = composed.visible;
+  const body = composed.full;
   const publishedUrl = receipt && (receipt.url ?? await findPreviousPublication(cwd, key, auth, marker));
   // A further push changes the current head, so it must make an earlier as-is preview stale.
   const digest = hash([request.id, key, run.headSha, settings, body, comments, questions, discussion,
