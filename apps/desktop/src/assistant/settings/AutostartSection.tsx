@@ -69,11 +69,19 @@ function LoginRow({ api }: { api: AssistantSettingsApi }) {
   const save = async (next: boolean) => {
     setSaving(true);
     setError("");
+    let failure = "";
     try {
-      setView(await api.setLogin(next));
+      await api.setLogin(next);
     } catch (cause) {
-      setError(`${LOGIN_LABEL} could not be ${next ? "turned on" : "turned off"}: ${errMessage(cause)}`);
+      failure = `${LOGIN_LABEL} could not be ${next ? "turned on" : "turned off"}: ${errMessage(cause)}`;
     }
+    // Read the system back after a failed change too: it may have changed half way, and the row must show what it holds.
+    try {
+      setView(await api.loginStatus());
+    } catch (cause) {
+      failure ||= `${LOGIN_LABEL} was ${next ? "turned on" : "turned off"}, but its state could not be read: ${errMessage(cause)}`;
+    }
+    setError(failure);
     setSaving(false);
   };
 
@@ -84,7 +92,7 @@ function LoginRow({ api }: { api: AssistantSettingsApi }) {
         <div className="settings-row-text">
           <div className="settings-row-title">{LOGIN_LABEL}</div>
           <div className="settings-row-help">
-            {view === null ? "Checking the system." : view.installed ? `On: ${view.backend === "launchd" ? "a login item (LaunchAgent)" : "a systemd user service"} starts it, and starts it again after a failure.` : "Off. Turning it on restarts the assistant under the system, which keeps it running when the app is closed."}
+            {view === null ? "Checking the system." : view.installed ? `On: ${view.backend === "launchd" ? "a login item (LaunchAgent)" : "a systemd user service"} starts it, and starts it again after a failure. Turning it off also stops the assistant now; start it again with Start under Process.` : "Off. Turning it on restarts the assistant under the system, which keeps it running when the app is closed."}
           </div>
           {warning ? <div className="settings-row-help" role="status">{warning}</div> : null}
         </div>

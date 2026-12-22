@@ -374,11 +374,8 @@ export async function assistantLoginStatus(): Promise<AssistantLoginView> {
   }
 }
 
-/** Installs (`on`) or removes the login unit through the bundled keryx, then reads it back. */
-export async function assistantSetLogin(on: boolean): Promise<AssistantLoginView> {
-  await assistantSettings({ type: on ? "loginOn" : "loginOff" });
-  return assistantLoginStatus();
-}
+/** Installs (`on`) or removes the login unit through the bundled keryx. The caller reads the state back with `assistantLoginStatus`. */
+export const assistantSetLogin = (on: boolean) => assistantSettings({ type: on ? "loginOn" : "loginOff" });
 /** With `expected` (the value this tab read for `key`), a value changed since is refused as stale and nothing is written. */
 export const assistantConfigSet = (key: string, value: string, expected?: string) =>
   assistantSettings(expected === undefined ? { type: "configSet", key, value } : { type: "configSet", key, value, expected });

@@ -77,7 +77,8 @@ export interface AssistantSettingsApi {
   setAutostart(on: boolean): Promise<boolean>;
   /** keryx's own login unit (`assistant autostart`): the system starts the assistant at login. Read from the system, not stored. */
   loginStatus(): Promise<AssistantLoginView>;
-  setLogin(on: boolean): Promise<AssistantLoginView>;
+  /** Only the change; read the result back with `loginStatus`, so a failed read never reports a change that worked as failed. */
+  setLogin(on: boolean): Promise<AssistantCliOutput>;
 }
 
 export const platformAssistantSettingsApi: AssistantSettingsApi = {

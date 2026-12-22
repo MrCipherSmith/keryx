@@ -29,8 +29,10 @@ beforeEach(async () => {
 
 const unit = (over: Partial<AssistantLoginView> = {}): AssistantLoginView => ({ backend: "launchd", file: "/L/com.keryx.assistant.plist", installed: false, loaded: false, programFound: false, ...over });
 
-function fakeApi(initial: boolean, saveFails = false, login: AssistantLoginView | Error = unit()) {
+function fakeApi(initial: boolean, saveFails = false, login: AssistantLoginView | Error = unit(), opts: { changeFails?: boolean; readFailsAfterChange?: boolean } = {}) {
   let stored = initial;
+  let view: AssistantLoginView | Error = login;
+  let changed = false;
   const saved: boolean[] = [];
   const logins: boolean[] = [];
   let started = 0;
@@ -42,11 +44,18 @@ function fakeApi(initial: boolean, saveFails = false, login: AssistantLoginView 
       stored = on;
       return stored;
     },
-    loginStatus: async () => { if (login instanceof Error) throw login; return login; },
+    loginStatus: async () => {
+      if (changed && opts.readFailsAfterChange) throw new Error("status unreadable");
+      if (view instanceof Error) throw view;
+      return view;
+    },
     setLogin: async (on: boolean) => {
-      if (login instanceof Error) throw login;
+      if (view instanceof Error) throw view;
       logins.push(on);
-      return on ? unit({ installed: true, loaded: true, programFound: true }) : unit();
+      if (opts.changeFails) throw new Error("launchd refused");
+      changed = true;
+      view = on ? unit({ installed: true, loaded: true, programFound: true }) : unit();
+      return { ok: true, exitCode: 0, stdout: "", stderr: "" };
     },
     // The toggle never starts the assistant itself: the host does, at launch.
     start: async () => { started += 1; return { ok: true, exitCode: 0, stdout: "", stderr: "" }; },
@@ -128,4 +137,25 @@ test("a machine without launchd or systemd says why and leaves the switch disabl
   await flush();
   expect(loginBox().disabled).toBe(true);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain("needs macOS launchd or Linux systemd");
+});
+
+test("a change that worked but whose state cannot be read is not reported as failed", async () => {
+  const fake = fakeApi(true, false, unit(), { readFailsAfterChange: true });
+  await React.act(() => root.render(<AutostartSection api={fake.api} />));
+  await flush();
+  await React.act(async () => { loginBox().click(); });
+  await flush();
+  const text = host.querySelector('[role="alert"]')?.textContent ?? "";
+  expect(text).toContain("was turned on, but its state could not be read");
+  expect(text).not.toContain("could not be turned on");
+});
+
+test("a failed change names its error and the row shows the state read back", async () => {
+  const fake = fakeApi(true, false, unit(), { changeFails: true });
+  await React.act(() => root.render(<AutostartSection api={fake.api} />));
+  await flush();
+  await React.act(async () => { loginBox().click(); });
+  await flush();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("could not be turned on: launchd refused");
+  expect(loginBox().checked).toBe(false);
 });

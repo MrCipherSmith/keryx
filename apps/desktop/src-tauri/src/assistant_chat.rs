@@ -1047,13 +1047,15 @@ fn assistant_service_socket(login_env: &HashMap<String, String>) -> Option<PathB
     on.then(|| dir.join("service.sock"))
 }
 
-/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`); off when it is not there.
+/// `switches.service` of keryx's assistant `config.json` (keryx `src/assistant/switches.ts`). On when the file, the
+/// `switches` block or the key is not there, or the file cannot be used: keryx then runs on its defaults, and
+/// `service` defaults to on since assistant v2 P3. Only a stored `false` is off.
 fn service_switch(assistant_dir: &Path) -> bool {
     std::fs::read(assistant_dir.join("config.json"))
         .ok()
         .and_then(|text| serde_json::from_slice::<Value>(&text).ok())
         .and_then(|config| config.get("switches")?.get("service")?.as_bool())
-        .unwrap_or(false)
+        .unwrap_or(true)
 }
 
 /// The chat process's argv: `assistant attach` while the service is on and listening, `acp --profile assistant`
@@ -1552,18 +1554,22 @@ mod tests {
         let socket = Path::new("/home/op/.local/share/keryx/assistant/service.sock");
         let acp = vec!["acp", "--profile", "assistant"];
         let attach = vec!["assistant", "attach"];
+        // Nothing set: the service is on by default (no config.json under /home/op), so a listening service is attached to.
+        assert_eq!(assistant_args(&home, |p| p == socket), attach);
         // The flag off: the app runs the chat itself, whatever is listening.
-        assert_eq!(assistant_args(&home, |_| true), acp);
+        let mut off = home.clone();
+        off.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
+        assert_eq!(assistant_args(&off, |_| true), acp);
         let mut on = home.clone();
         on.insert("KERYX_ASSISTANT_SERVICE".into(), "1".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(socket));
         assert_eq!(assistant_args(&on, |p| p == socket), attach);
         // The flag on but no service running: the old spawn.
         assert_eq!(assistant_args(&on, |_| false), acp);
-        // Only `1` turns it on.
+        // Only `1` and `0` decide; anything else leaves it to the setting, which is on by default.
         let mut other = home.clone();
         other.insert("KERYX_ASSISTANT_SERVICE".into(), "true".into());
-        assert_eq!(assistant_args(&other, |_| true), acp);
+        assert_eq!(assistant_args(&other, |p| p == socket), attach);
         // XDG_DATA_HOME places keryx's directory, as keryx's own `keryxConfigDir` does.
         on.insert("XDG_DATA_HOME".into(), "/data/xdg".into());
         assert_eq!(assistant_service_socket(&on).as_deref(), Some(Path::new("/data/xdg/keryx/assistant/service.sock")));
@@ -1577,15 +1583,20 @@ mod tests {
         std::fs::create_dir_all(&assistant).unwrap();
         let mut env: HashMap<String, String> = [("XDG_DATA_HOME".to_string(), data.path().display().to_string())].into();
         let config = |text: &str| std::fs::write(assistant.join("config.json"), text).unwrap();
-        assert_eq!(assistant_service_socket(&env), None);
+        let socket = Some(assistant.join("service.sock"));
+        // keryx's default is on: no file gives the same answer keryx's daemon acts on.
+        assert_eq!(assistant_service_socket(&env), socket, "no config.json");
         config(r#"{"switches":{"service":true}}"#);
-        assert_eq!(assistant_service_socket(&env), Some(assistant.join("service.sock")));
+        assert_eq!(assistant_service_socket(&env), socket);
         env.insert("KERYX_ASSISTANT_SERVICE".into(), "0".into());
         assert_eq!(assistant_service_socket(&env), None);
         env.remove("KERYX_ASSISTANT_SERVICE");
-        for off in [r#"{"switches":{"service":false}}"#, r#"{"switches":{}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
-            config(off);
-            assert_eq!(assistant_service_socket(&env), None, "{off}");
+        config(r#"{"switches":{"service":false}}"#);
+        assert_eq!(assistant_service_socket(&env), None, "a stored false is off");
+        // A missing block or key, a value that is not a boolean and a file keryx cannot read all leave keryx on its default.
+        for on in [r#"{"switches":{}}"#, r#"{"tiers":{}}"#, r#"{"switches":{"addressBook":false}}"#, r#"{"switches":{"service":"on"}}"#, "{"] {
+            config(on);
+            assert_eq!(assistant_service_socket(&env), socket, "{on}");
         }
     }
 

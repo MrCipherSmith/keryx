@@ -121,7 +121,7 @@ function fakeApi(project: string): AssistantSettingsApi {
     autostart: async () => false,
     setAutostart: async (on: boolean) => on,
     loginStatus: async () => ({ backend: "launchd" as const, file: "", installed: false, loaded: false, programFound: false }),
-    setLogin: async () => ({ backend: "launchd" as const, file: "", installed: true, loaded: true, programFound: true }),
+    setLogin: async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
   } as unknown as AssistantSettingsApi;
 }
 

@@ -89,7 +89,7 @@ function fakeCli(initial: { status?: Partial<AssistantSettingsStatus>; rights?: 
     autostart: async () => false,
     setAutostart: async (on) => on,
   loginStatus: async () => ({ backend: "launchd", file: "/home/LaunchAgents/com.keryx.assistant.plist", installed: false, loaded: false, programFound: false }),
-  setLogin: async () => ({ backend: "launchd", file: "/home/LaunchAgents/com.keryx.assistant.plist", installed: true, loaded: true, programFound: true }),
+  setLogin: async () => ({ ok: true, exitCode: 0, stdout: "", stderr: "" }),
     configShow: () => verb("configShow", [], () => initial.configView ?? {
       schemaVersion: 1 as const, outcome: "ok" as const, path: "/data/assistant/config.json", source: "file" as const, config: structuredClone(state.config),
     }),
