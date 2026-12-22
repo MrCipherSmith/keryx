@@ -3,18 +3,21 @@
 //
 // The report: `end` and `report: pending` were written together, so a report is found however the ending process went
 // away. It is marked `sent` only after Telegram took it. A post that fails stays pending and is tried again; when the
-// mark cannot be written, this process remembers that it sent the report and only tries the mark again. What is left is
-// the instant between Telegram taking the message and the mark: a crash there sends it a second time.
+// mark cannot be written, this process remembers that it sent the report and only tries the mark again.
+//
+// Telegram cannot be asked whether it has a message. When its answer was lost, or this process died before the mark, the
+// report is sent again rather than lost, and that second message says it may be a repeat (`tried`, written before each
+// send). The idle card follows the same rule.
 //
 // The idle card is a request-registry record (ADR-0001, source `telegram-escalation`, as the done card's), so the first
 // answer wins and a late press is refused in the record's words. It is shown in Telegram only.
 
 import path from "node:path";
 import { escapeHtml, isNotModified } from "../remote/format-html";
-import { type BotApi, type InlineKeyboard, isBotApiError } from "../remote/types";
+import { type BotApi, type InlineKeyboard, isBotApiError, mayHaveArrived } from "../remote/types";
 import { queueIncoming } from "./chat-mailbox";
 import { callbackData, type TelegramEventSink } from "./escalation";
-import { claimIdleCard, continueErrand, type Errand, type ErrandDeps, type ErrandOutcome, errandOfCard, finishErrand, isEnded, isIdle, markReportSent, readErrand, readErrands, saveIdleMessage } from "./errands";
+import { claimIdleCard, continueErrand, type Errand, type ErrandDeps, type ErrandOutcome, errandOfCard, finishErrand, isEnded, isIdle, markReportSent, markTrying, readErrand, readErrands, saveIdleMessage } from "./errands";
 import { lateAnswerNotice, registryClosure } from "./registry-closure";
 import type { RequestRegistry } from "./request-registry";
 import type { AssistantTelegramConfig } from "./telegram-config";
@@ -26,6 +29,7 @@ const RETRY_BASE_MS = 5_000;
 const RETRY_MAX_MS = 10 * 60_000;
 const GOAL_SHOWN_MAX = 300;
 const PROJECTS_SHOWN_MAX = 5;
+const MAYBE_REPEAT = "\n<i>This may be a repeat: keryx could not tell whether Telegram took this message before.</i>";
 
 export type ErrandChoice = "continue" | "finish" | "cancel";
 
@@ -86,7 +90,7 @@ export interface ErrandAnswerInput {
   readonly chatTakesMessages: () => boolean;
 }
 
-/** The owner pressed a button of an idle card: the press whose settle wins has its effect, and any other is refused. */
+/** The owner pressed a button of an idle card: the first press that takes effect closes it, and any later one is refused. */
 export async function answerErrandCard(input: ErrandAnswerInput): Promise<{ readonly ok: boolean; readonly message: string }> {
   const { registry, cardId, choice } = input;
   registry.refresh();
@@ -98,11 +102,12 @@ export async function answerErrandCard(input: ErrandAnswerInput): Promise<{ read
   const read = readErrand(id, input.errands.dir);
   if (!read.ok) return { ok: false, message: "The errand cannot be read. Nothing was changed." };
   if (isEnded(read.value)) return { ok: false, message: "This errand has already ended." };
-  const settled = registry.settle(cardId, "answered", { by: "owner", where: "telegram", reason: option.done });
-  if (!settled.ok) return { ok: false, message: lateAnswerNotice(registry.get(cardId) ?? record) };
+  // The errand first, the card after it: a press whose change could not be written leaves the card open for another.
+  const settle = (): ReturnType<RequestRegistry["settle"]> => registry.settle(cardId, "answered", { by: "owner", where: "telegram", reason: option.done });
   if (choice === "continue") {
     const continued = continueErrand(id, input.errands);
     if (!continued.ok) return { ok: false, message: `Not continued: ${continued.error}.` };
+    if (!settle().ok) return { ok: false, message: lateAnswerNotice(registry.get(cardId) ?? record) };
     if (!input.chatTakesMessages()) return { ok: true, message: "It stays active. The assistant chat is not open, so it was not told." };
     try {
       const message = read.value.idle?.message;
@@ -115,7 +120,10 @@ export async function answerErrandCard(input: ErrandAnswerInput): Promise<{ read
   const note = read.value.notes.at(-1);
   const summary = `${choice === "finish" ? "Finished" : "Cancelled"} by you in Telegram.${note === undefined ? "" : ` Last note: ${note.text}`}`;
   const ended = await finishErrand(id, { outcome: choice === "finish" ? "done" : "cancelled", summary, by: "owner", outside: note?.outside === true }, input.errands);
-  return ended.ok ? { ok: true, message: choice === "finish" ? "Finished." : "Cancelled." } : { ok: false, message: `Not changed: ${ended.error}.` };
+  if (!ended.ok) return { ok: false, message: `Not changed: ${ended.error}.` };
+  // Not written, or overtaken: the next look closes the card of an ended errand.
+  settle();
+  return { ok: true, message: choice === "finish" ? "Finished." : "Cancelled." };
 }
 
 export interface ErrandFlushDeps {
@@ -128,12 +136,13 @@ export interface ErrandFlushDeps {
 
 /** The marks a report or a card leaves on its errand. A test seam: a disk that refuses them must not repeat a message. */
 export interface ErrandMarks {
+  readonly trying: typeof markTrying;
   readonly sent: typeof markReportSent;
   readonly card: typeof saveIdleMessage;
 }
 
 /** Built once per process: it holds the retry waits, and what is in Telegram already but could not be written down. */
-export function createErrandPublisher(marks: ErrandMarks = { sent: markReportSent, card: saveIdleMessage }): { flush(deps: ErrandFlushDeps): Promise<void> } {
+export function createErrandPublisher(marks: ErrandMarks = { trying: markTrying, sent: markReportSent, card: saveIdleMessage }): { flush(deps: ErrandFlushDeps): Promise<void> } {
   /** No message before this time: Telegram asked to wait, or could not be reached. */
   let sendAfter = 0;
   let failures = 0;
@@ -149,17 +158,26 @@ export function createErrandPublisher(marks: ErrandMarks = { sent: markReportSen
 
   const backoff = (times: number): number => Math.min(RETRY_BASE_MS * 2 ** (times - 1), RETRY_MAX_MS);
 
-  /** Send one message; undefined when it did not go out. */
-  const send = async (deps: ErrandFlushDeps, id: string, text: string, now: number, inlineKeyboard?: InlineKeyboard): Promise<{ messageId: number; threadId: number } | undefined> => {
+  /** Send one message; undefined when it did not go out, or may have but nobody said so. */
+  const send = async (deps: ErrandFlushDeps, errand: Errand, what: "report" | "idle", body: string, now: number, inlineKeyboard?: InlineKeyboard): Promise<{ messageId: number; threadId: number; text: string } | undefined> => {
+    const { id } = errand;
     if (sendAfter > now || (refused.get(id)?.after ?? 0) > now) return undefined;
     const { dir } = deps.errands;
+    const repeat = errand[what]?.tried === true;
+    // Not on disk that it is being sent: a crash would repeat it without saying so. The next look tries again.
+    if (!repeat && !marks.trying(id, what, true, deps.errands)) {
+      deps.onEvent?.("errand-message-failed", id);
+      return undefined;
+    }
+    const text = repeat ? `${body}${MAYBE_REPEAT}` : body;
     try {
       const sent = await sendToAssistantTopic({ bot: deps.bot, telegram: deps.telegram, ...(dir === undefined ? {} : { dir }) }, { text, parseMode: "HTML", ...(inlineKeyboard === undefined ? {} : { inlineKeyboard }) });
       failures = 0;
       refused.delete(id);
-      return sent;
+      return { ...sent, text };
     } catch (error) {
       deps.onEvent?.("errand-message-failed", id);
+      if (!repeat && !mayHaveArrived(error)) marks.trying(id, what, false, deps.errands);
       if (isBotApiError(error) && error.kind === "rejected") {
         const times = (refused.get(id)?.times ?? 0) + 1;
         refused.set(id, { times, after: now + backoff(times) });
@@ -175,7 +193,7 @@ export function createErrandPublisher(marks: ErrandMarks = { sent: markReportSen
     let messageId = unmarkedReports.get(errand.id);
     if (messageId === undefined) {
       const text = renderErrandReport(errand);
-      const sent = text === undefined ? undefined : await send(deps, errand.id, text, now);
+      const sent = text === undefined ? undefined : await send(deps, errand, "report", text, now);
       if (sent === undefined) return;
       messageId = sent.messageId;
       unmarkedReports.set(errand.id, messageId);
@@ -201,10 +219,9 @@ export function createErrandPublisher(marks: ErrandMarks = { sent: markReportSen
           where: "telegram",
         });
       }
-      const text = renderIdleCard(errand);
-      const sent = await send(deps, errand.id, text, now, keyboard(cardId));
+      const sent = await send(deps, errand, "idle", renderIdleCard(errand), now, keyboard(cardId));
       if (sent === undefined) return;
-      message = { chatId: deps.telegram.chatId, messageId: sent.messageId, threadId: sent.threadId, text };
+      message = { chatId: deps.telegram.chatId, messageId: sent.messageId, threadId: sent.threadId, text: sent.text };
       unmarkedCards.set(cardId, message);
     }
     if (marks.card(errand.id, cardId, message, deps.errands)) unmarkedCards.delete(cardId);

@@ -6,7 +6,7 @@ import { rmSync } from "node:fs";
 import path from "node:path";
 import { listIncoming, listMirror, writeChatListener } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, listDoneCards, queueDoneCard } from "../assistant/done-card";
+import { answerDoneCard, CONTINUE_NOT_OPEN, createDoneCardPublisher, doneCardHold, listDoneCards, queueDoneCard, releaseDoneCard } from "../assistant/done-card";
 import { fileRequestStore, RequestRegistry } from "../assistant/request-registry";
 import { makeDir, TELEGRAM } from "../assistant/telegram.test-helpers";
 import { listTurnStatuses } from "../assistant/turn-status";
@@ -45,7 +45,7 @@ interface Asked {
 }
 
 /** The adapter with Desktop's side of the wire recorded. `held`: whether the chat session is open here. */
-function adapter(env: Record<string, string | undefined> = { KERYX_ASSISTANT_DONE_CARD: "1" }, held: () => boolean = () => true) {
+function adapter(env: Record<string, string | undefined> = { KERYX_ASSISTANT_DONE_CARD: "1" }, held: () => boolean = () => true, holdMs?: number) {
   const registry = RequestRegistry.load(fileRequestStore(dir)).registry;
   const asked: Asked[] = [];
   const sent: AcpSessionUpdate[] = [];
@@ -72,6 +72,8 @@ function adapter(env: Record<string, string | undefined> = { KERYX_ASSISTANT_DON
     sendUpdate: (_session, update) => void sent.push(update),
     refused: (_session, message) => void told.push(message),
     logError: (message) => void errors.push(message),
+    isOpen: () => held(),
+    ...(holdMs === undefined ? {} : { holdMs }),
   });
   on = cards;
   return { cards, registry, asked, sent, told, errors };
@@ -249,3 +251,64 @@ test("a new connection that loads the stored chat is asked about its open card, 
     removeFixtureFiles();
   }
 }, 20_000);
+
+describe("the card of an errand's session", () => {
+  const ofErrand = (): ProjectFollowUp => ({ ...followUp(), errand: { id: "e-20261222-abcd", name: "Release notes" } });
+  const HOLD_MS = 150;
+
+  test("stays held for as long as the chat's turn about it waits or runs, then goes out or is dropped", async () => {
+    for (const finished of [false, true]) {
+      const { cards } = adapter(undefined, undefined, HOLD_MS);
+      const { api, flush } = daemon();
+      const end = ofErrand();
+      cards.ended(end);
+      for (let looks = 0; looks < 5; looks += 1) {
+        await Bun.sleep(HOLD_MS / 2);
+        await flush();
+      }
+      expect(api.sent).toHaveLength(0);
+      cards.followUpEnded(end, finished);
+      await flush();
+      expect(api.sent).toHaveLength(finished ? 0 : 1);
+      expect(listDoneCards(dir).filter((card) => card.message === undefined)).toEqual([]);
+      // A late second call changes nothing.
+      cards.followUpEnded(end, true);
+      await flush();
+      expect(api.sent).toHaveLength(finished ? 0 : 1);
+      cards.dispose();
+    }
+  });
+
+  test("is posted when the chat that held it is closed or gone", async () => {
+    for (const gone of ["closed", "disposed"]) {
+      let open = true;
+      const { cards } = adapter(undefined, () => open, HOLD_MS);
+      const { api, flush } = daemon();
+      cards.ended(ofErrand());
+      if (gone === "closed") open = false;
+      else cards.dispose();
+      await Bun.sleep(HOLD_MS * 1.5);
+      await flush();
+      expect(api.sent).toHaveLength(1);
+      cards.dispose();
+    }
+  });
+
+  test("released or dropped while it is being posted, it is not posted twice", async () => {
+    for (const drop of [false, true]) {
+      const card = queueDoneCard(dir, { status: "answered", project: "/work/alpha", sessionId: "alpha-s1", chatSession: CHAT, text: "ok", holdUntil: Date.now() - 1 });
+      const { api, flush } = daemon();
+      const real = api.sendMessage.bind(api);
+      api.sendMessage = async (params) => {
+        const sent = await real(params);
+        releaseDoneCard(dir, card.id, drop);
+        return sent;
+      };
+      await flush();
+      await flush();
+      expect(api.sent).toHaveLength(1);
+      expect(listDoneCards(dir).find(({ id }) => id === card.id)?.message?.messageId).toBe(api.sent[0]?.messageId);
+      expect(doneCardHold(dir, card.id)).toBe(drop ? "dropped" : undefined);
+    }
+  });
+});

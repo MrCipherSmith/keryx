@@ -8,7 +8,8 @@
 //   errand_note     keeps a note on an errand, or links a flow to it.
 //   errand_finish   ends an errand; the assistant process then sends its one report.
 // The last three change the assistant's own records only and ask nobody (owner, Q6.8). A note or an end written in a turn
-// that had read text from outside is stored with that mark, and the report, the status and the CLI say it.
+// that had read text from outside, or once one of the errand's sessions has replied, is stored with that mark, and the
+// report, the status and the CLI say it.
 //
 // The links (`createErrandLinks`): which project sessions work for which errand, kept as the chat sends and their turns
 // end, and read back when the chat's session opens in a new process.
@@ -40,6 +41,7 @@ import {
   settleErrandSend,
   startErrand,
 } from "../assistant/errands";
+import { taskMatches } from "./assistant-project-requests";
 import type { InteractiveTool, InteractiveToolResult } from "../harness/tool/builtin/interactive-tools";
 import { fromOutside, isPlainId } from "./assistant-outside-text";
 import { type AcpAssistantToolsInput, confirmationTokens, resolveProject } from "./assistant-tools";
@@ -281,6 +283,8 @@ export interface ErrandRef {
 export interface ErrandSent {
   /** The errand the send named; absent, a send to a session that already works for an active errand still counts for it. */
   readonly errandId?: string | undefined;
+  /** The errand of the reply or request the chat's turn is about: a send without an errand back to its session is for it. */
+  readonly turnErrand?: string | undefined;
   readonly chatSession: string;
   readonly projectSessionId: string;
   readonly project: string;
@@ -301,15 +305,15 @@ export interface RestoredErrandSession {
 export interface ErrandLinks {
   /** A send reached a session. Returns the errand it counts for, when there is one. */
   sent(send: ErrandSent): string | undefined;
-  /** The turn send `requestId` started ended. */
-  replied(requestId: string, status: string): void;
-  /** The active errand project session `projectSessionId` works for: the one that sent to it last. */
-  ofSession(projectSessionId: string | undefined): ErrandRef | undefined;
+  /** The turn send `requestId` started ended. Returns the errand that made that send, when it is still active. */
+  replied(requestId: string, status: string): ErrandRef | undefined;
+  /** The active errand whose send started the turn of `projectSessionId` that raised a request with `task`. */
+  ofRequest(projectSessionId: string, task: string | undefined): ErrandRef | undefined;
   /** Chat turn `turnId` was started by a session of errand `errandId`. */
   turn(errandId: string, turnId: string): void;
   /**
    * The sessions of every open errand that chat session `chatSession` drives from now on: its own from before a restart,
-   * and those of a chat session `held` says nobody holds here (the chat was reopened under a new id).
+   * and those of a chat session `held` says nobody holds (the chat was reopened under a new id).
    */
   restore(chatSession: string, held: (chatSession: string) => boolean): RestoredErrandSession[];
 }
@@ -329,16 +333,20 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
     if (!result.ok) logError(`errand ${what}: ${result.error ?? "failed"}`);
     return result.ok;
   };
-  /** The links to a session, the one whose errand sent to it last first. */
-  const activeOf = (projectSessionId: string): Errand | undefined =>
-    open()
-      .filter((errand) => errand.state === "active" && errand.links.sessions.some((link) => link.sessionId === projectSessionId))
-      .sort((a, b) => Date.parse(b.links.sessions.find((link) => link.sessionId === projectSessionId)?.linkedAt ?? "") - Date.parse(a.links.sessions.find((link) => link.sessionId === projectSessionId)?.linkedAt ?? ""))[0];
+  const linkTo = (errand: Errand, projectSessionId: string): Errand["links"]["sessions"][number] | undefined => errand.links.sessions.find((link) => link.sessionId === projectSessionId);
+  const lastSent = (errand: Errand, projectSessionId: string): number => Date.parse(linkTo(errand, projectSessionId)?.sentAt.at(-1) ?? "");
+  /** The active errand a send that names none counts for: the turn's own, else the one that sent to the session last. */
+  const errandFor = (send: ErrandSent): Errand | undefined => {
+    const session = send.projectSessionId;
+    const active = open().filter((errand) => errand.state === "active" && linkTo(errand, session) !== undefined);
+    return active.find((errand) => errand.id === send.turnErrand) ?? active.sort((a, b) => lastSent(b, session) - lastSent(a, session))[0];
+  };
+  const refOf = (errand: Errand | undefined): ErrandRef | undefined => (errand?.state === "active" ? { id: errand.id, name: errand.name } : undefined);
 
   return {
     sent: (send) =>
       quietly("link", () => {
-        const id = send.errandId ?? activeOf(send.projectSessionId)?.id;
+        const id = send.errandId ?? errandFor(send)?.id;
         if (id === undefined) return undefined;
         const linked = linkErrandSend(
           id,
@@ -355,14 +363,19 @@ export function createErrandLinks(store: ErrandDeps, logError: (message: string)
       }, undefined),
     replied: (requestId, status) =>
       quietly("reply", () => {
-        for (const errand of readErrands(store.dir).errands) {
-          if (errand.links.sessions.some((link) => link.sends.some((send) => send.requestId === requestId))) said(`${errand.id}: the end of a turn was not kept`, settleErrandSend(errand.id, requestId, status, store));
-        }
+        const errand = readErrands(store.dir).errands.find((candidate) => candidate.links.sessions.some((link) => link.sends.some((send) => send.requestId === requestId)));
+        if (errand === undefined) return undefined;
+        said(`${errand.id}: the end of a turn was not kept`, settleErrandSend(errand.id, requestId, status, store));
+        return refOf(errand);
       }, undefined),
-    ofSession: (projectSessionId) =>
+    ofRequest: (projectSessionId, task) =>
       quietly("lookup", () => {
-        const errand = projectSessionId === undefined ? undefined : activeOf(projectSessionId);
-        return errand === undefined ? undefined : { id: errand.id, name: errand.name };
+        if (task === undefined) return undefined;
+        // The same text sent for two errands: the session takes its texts in order, so the oldest one runs.
+        const [first] = readErrands(store.dir)
+          .errands.flatMap((errand) => (linkTo(errand, projectSessionId)?.sends ?? []).filter((send) => send.task !== undefined && taskMatches(task, send.task)).map((send) => ({ errand, at: Date.parse(send.at) })))
+          .sort((a, b) => a.at - b.at);
+        return refOf(first?.errand);
       }, undefined),
     turn: (errandId, turnId) => quietly("turn", () => void said(`${errandId}: a turn was not linked`, linkErrandTurn(errandId, turnId, store)), undefined),
     restore: (chatSession, held) =>

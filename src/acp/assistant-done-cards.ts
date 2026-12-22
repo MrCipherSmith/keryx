@@ -10,7 +10,7 @@
 // A card the view dropped or the owner declined comes back as `cancelled`, the same word for both, so it settles
 // nothing: the card stays open in Telegram, and the view is asked again when the session is loaded.
 
-import { answerDoneCard, clearNotContinued, type DoneChoice, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard, releaseDoneCard } from "../assistant/done-card";
+import { answerDoneCard, clearNotContinued, type DoneChoice, holdDoneCard, isDoneRecord, noteNotContinued, type NotContinued, queueDoneCard, readDoneCard, releaseDoneCard } from "../assistant/done-card";
 import { chatListening } from "../assistant/chat-mailbox";
 import { loadAssistantConfig } from "../assistant/config";
 import { placePhrase } from "../assistant/registry-closure";
@@ -26,7 +26,10 @@ import type { AcpClientRequestOutcome, LateAnswerListener } from "./client-reque
 import { KERYX_REQUEST_UPDATE, type AcpRequestRegistryState, type AcpSessionUpdate } from "./protocol";
 import { registryState } from "./request-registry";
 
-/** How long the card of an errand's session waits for the chat's turn about it. Past this it is posted: the chat may be gone. */
+/**
+ * How long the card of an errand's session is held at a time. The hold is renewed while the chat's turn about it waits or
+ * runs, so it runs out only when the chat is gone, and the card is posted then.
+ */
 export const ERRAND_CARD_HOLD_MS = 15 * 60_000;
 
 export interface DoneCardsOptions {
@@ -41,6 +44,10 @@ export interface DoneCardsOptions {
   /** Tells the chat why an answer was not taken. */
   readonly refused: (sessionId: string, message: string) => void;
   readonly logError: (message: string) => void;
+  /** Whether `sessionId` is open here: the follow-up of one that is not may never run. Absent: it is. */
+  readonly isOpen?: (sessionId: string) => boolean;
+  /** Test seam: `ERRAND_CARD_HOLD_MS`. */
+  readonly holdMs?: number;
 }
 
 export interface DoneCards {
@@ -48,7 +55,8 @@ export interface DoneCards {
   ended(followUp: ProjectFollowUp): void;
   /**
    * The turn that told the chat of `followUp` is over. The card of a session that works for an errand waited for it: it
-   * is posted now, or dropped when that turn finished the errand, whose report is then the one message.
+   * is posted now, or dropped when that turn finished the errand, whose report is then the one message. Also for a
+   * follow-up that will have no turn. A second call does nothing.
    */
   followUpEnded(followUp: ProjectFollowUp, errandFinished: boolean): void;
   /** Whether a card tells Telegram about `followUp`, so its turn must not. */
@@ -75,13 +83,42 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
   const { registry } = options;
   const dir = options.assistant?.dir;
   const env = options.assistant?.env ?? process.env;
-  /** The card of each end, by its follow-up. */
-  const carriedByCard = new WeakMap<ProjectFollowUp, string>();
+  /** The ends a card tells of. */
+  const carriedByCard = new WeakSet<ProjectFollowUp>();
   /** Every question this process raised for a card, by client request id. */
   const raised = new Map<string, { readonly recordId: string; readonly sessionId: string; readonly request: AskUserRequest }>();
   /** Record id → the client request that is on screen for it now. */
   const pending = new Map<string, string>();
   const toldNotContinued = new Set<string>();
+  const holdMs = options.holdMs ?? ERRAND_CARD_HOLD_MS;
+  /** The cards held for a turn that waits or runs, by their follow-up. */
+  const held = new Map<ProjectFollowUp, string>();
+  let renewing: ReturnType<typeof setInterval> | undefined;
+
+  const renew = (): void => {
+    for (const [followUp, cardId] of held) {
+      if (options.isOpen?.(followUp.wait.sessionId) === false) continue;
+      try {
+        holdDoneCard(dir, cardId, Date.now() + holdMs);
+      } catch (error) {
+        options.logError(`done card ${cardId} not held: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  };
+  const hold = (followUp: ProjectFollowUp, cardId: string): void => {
+    held.set(followUp, cardId);
+    renewing ??= setInterval(renew, holdMs / 3);
+    renewing.unref?.();
+  };
+  const letGo = (followUp: ProjectFollowUp): string | undefined => {
+    const cardId = held.get(followUp);
+    held.delete(followUp);
+    if (held.size === 0) {
+      clearInterval(renewing);
+      renewing = undefined;
+    }
+    return cardId;
+  };
   const reopening = new Set<ReturnType<typeof setTimeout>>();
 
   const cardsOn = (): boolean => {
@@ -163,16 +200,17 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
           // An id of any other shape is free text from the client: it goes nowhere, and the card offers no Continue.
           ...(sessionId !== undefined && isPlainId(sessionId) ? { sessionId } : {}),
           ...(reply.reason === undefined ? {} : { reason: reply.reason }),
-          ...(followUp.errand === undefined ? {} : { holdUntil: Date.now() + ERRAND_CARD_HOLD_MS }),
+          ...(followUp.errand === undefined ? {} : { holdUntil: Date.now() + holdMs }),
         });
-        carriedByCard.set(followUp, card.id);
+        carriedByCard.add(followUp);
+        if (followUp.errand !== undefined) hold(followUp, card.id);
       } catch (error) {
         // No card: the follow-up turn is mirrored as before, so Telegram still hears of the end.
         options.logError(`done card not written: ${error instanceof Error ? error.message : String(error)}`);
       }
     },
     followUpEnded(followUp, errandFinished) {
-      const cardId = followUp.errand === undefined ? undefined : carriedByCard.get(followUp);
+      const cardId = letGo(followUp);
       if (cardId === undefined) return;
       try {
         releaseDoneCard(dir, cardId, errandFinished);
@@ -215,6 +253,8 @@ export function createDoneCards(options: DoneCardsOptions): DoneCards {
     },
     dispose() {
       unsubscribe();
+      clearInterval(renewing);
+      held.clear();
       for (const timer of reopening) clearTimeout(timer);
       reopening.clear();
     },

@@ -58,7 +58,7 @@ export type ProjectFollowUp = (
   | { readonly wait: ProjectReplyWait; readonly reply: ProjectReply; readonly request?: undefined }
   | { readonly wait: ProjectReplyWait; readonly request: ProjectRequestNotice; readonly reply?: undefined }
 ) & {
-  /** The active errand the session works for (ADR-0006). Its name is the one the operator confirmed. */
+  /** The active errand whose send this answers or is about (ADR-0006). Its name is the one the operator confirmed. */
   readonly errand?: { readonly id: string; readonly name: string };
 };
 
@@ -167,12 +167,12 @@ export class ProjectReplyWaits {
     return (this.queued.get(sessionId)?.length ?? 0) > 0;
   }
 
-  /** Everything held for `sessionId` goes (its session closed). */
-  dropSession(sessionId: string): number {
-    const count = this.queued.get(sessionId)?.length ?? 0;
+  /** Everything held for `sessionId` goes (its session closed), and is returned. */
+  dropSession(sessionId: string): readonly ProjectFollowUp[] {
+    const held = this.queued.get(sessionId) ?? [];
     this.queued.delete(sessionId);
     for (const [id, wait] of this.waits) if (wait.sessionId === sessionId) this.waits.delete(id);
-    return count;
+    return held;
   }
 }
 

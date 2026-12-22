@@ -91,8 +91,6 @@ export interface DoneCard {
   /** Sanitised before it reached the disk. */
   readonly summary: string;
   readonly reason?: string;
-  /** Not posted before this time: the turn that hears of the end may finish its errand, whose report then says it. */
-  readonly holdUntil?: number;
   /** Absent until the card is in Telegram. */
   readonly message?: DoneMessage;
   /** The card was closed as continued; it is kept for {@link CONTINUE_WATCH_MS}. */
@@ -126,11 +124,33 @@ function writeCard(dir: string | undefined, card: DoneCard): void {
 /** The words that correct a card closed as continued: a file of its own, so the two processes never write the same one. */
 const notContinuedFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.not-continued`);
 
+/**
+ * The hold of a card whose end may still finish its errand: the time it is held until, or `dropped`. A file of its own for
+ * the same reason: the chat process renews it while the assistant process may be writing the card.
+ */
+const holdFile = (dir: string | undefined, id: string): string => path.join(cardsDir(dir), `${id}.hold`);
+const DROPPED = "dropped";
+
+function writeHold(dir: string | undefined, id: string, value: string): void {
+  ensureAssistantDir(dir, DONE_CARDS_DIRNAME);
+  writeOwnerOnlyFileAtomic(holdFile(dir, id), value);
+}
+
+/** Until when card `id` is held, ms; `dropped` when it is never to be posted; undefined when it is free to go. */
+export function doneCardHold(dir: string | undefined, id: string): number | "dropped" | undefined {
+  const read = readConfigFile(holdFile(dir, id));
+  if (!read.ok) return undefined;
+  if (read.text === DROPPED) return DROPPED;
+  const until = Number(read.text);
+  return Number.isFinite(until) ? until : undefined;
+}
+
 /** False when the card's file is still there. */
 function removeCard(dir: string | undefined, id: string): boolean {
   try {
     rmSync(notContinuedFile(dir, id), { force: true });
     rmSync(cardFile(dir, id), { force: true });
+    rmSync(holdFile(dir, id), { force: true });
     return true;
   } catch {
     return false;
@@ -161,7 +181,6 @@ function parseCard(id: string, value: unknown): DoneCard | undefined {
     summary,
     ...(typeof sessionId === "string" ? { sessionId } : {}),
     ...(typeof reason === "string" ? { reason } : {}),
-    ...(typeof value["holdUntil"] === "number" ? { holdUntil: value["holdUntil"] } : {}),
     ...(message === undefined ? {} : { message }),
     ...(value["closed"] === true ? { closed: true as const } : {}),
   };
@@ -212,23 +231,30 @@ export function queueDoneCard(dir: string | undefined, input: DoneCardInput, now
     chatSession: input.chatSession,
     summary: clean(short(input.text), RUN_REPORT_SUMMARY_MAX),
     ...(reason === "" ? {} : { reason }),
-    ...(input.holdUntil === undefined ? {} : { holdUntil: input.holdUntil }),
   };
+  // Before the card: the assistant process must never see it without its hold.
+  if (input.holdUntil !== undefined) writeHold(dir, card.id, String(input.holdUntil));
   writeCard(dir, card);
   return card;
 }
 
-/** The held card may be posted now, or, with `drop`, never: another message told the owner of the same end. */
-export function releaseDoneCard(dir: string | undefined, id: string, drop: boolean): void {
+/** Hold card `id` until `until`, ms, if it is still waiting to be posted. */
+export function holdDoneCard(dir: string | undefined, id: string, until: number): void {
   const card = readDoneCard(dir, id);
-  // Its hold ran out and it is in Telegram, or on its way there: it stays as it is.
-  if (card?.holdUntil === undefined || card.message !== undefined) return;
-  if (drop) {
-    removeCard(dir, id);
+  if (card !== undefined && card.message === undefined) writeHold(dir, id, String(until));
+}
+
+/**
+ * The held card may be posted now, or, with `drop`, never: another message told the owner of the same end. One that is in
+ * Telegram already stays as it is.
+ */
+export function releaseDoneCard(dir: string | undefined, id: string, drop: boolean): void {
+  if (!drop) {
+    rmSync(holdFile(dir, id), { force: true });
     return;
   }
-  const { holdUntil: _holdUntil, ...released } = card;
-  writeCard(dir, released);
+  const card = readDoneCard(dir, id);
+  if (card !== undefined && card.message === undefined) writeHold(dir, id, DROPPED);
 }
 
 /** "<project> · <session>": the session's topic name, else the project folder and the start of the session id. */
@@ -516,7 +542,14 @@ export function createDoneCardPublisher(disk: { write: typeof writeCard; remove:
           if (old) {
             if (registry.get(card.id) !== undefined) expire(registry, card.id);
             drop(dir, card.id);
-          } else if (posting && (card.holdUntil ?? 0) <= now) posting = await post(deps, card, now);
+            continue;
+          }
+          const hold = doneCardHold(dir, card.id);
+          if (hold === "dropped") {
+            // Its record is open when an earlier post failed.
+            registry.settle(card.id, "withdrawn", { by: "keryx", where: "keryx", reason: "the errand's report says it" });
+            drop(dir, card.id);
+          } else if (posting && (hold ?? 0) <= now) posting = await post(deps, card, now);
           continue;
         }
         registry.refresh();

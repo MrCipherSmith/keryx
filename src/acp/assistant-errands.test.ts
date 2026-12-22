@@ -12,7 +12,7 @@ import { askViaAssistant } from "../assistant/answer-provider";
 import { listPending } from "../assistant/broker";
 import { listMirror } from "../assistant/chat-mailbox";
 import { saveAssistantTelegramConfig } from "../assistant/config-write";
-import { createDoneCardPublisher, listDoneCards } from "../assistant/done-card";
+import { createDoneCardPublisher, doneCardHold, listDoneCards } from "../assistant/done-card";
 import { renderEscalation } from "../assistant/escalation";
 import { ERRAND_GOAL_MAX, ERRAND_NAME_MAX, type Errand, errandSpend, finishErrand, pauseErrand, readErrand, readErrands, startErrand } from "../assistant/errands";
 import { assistantErrandsDir, assistantErrandsJournalPath } from "../assistant/paths";
@@ -237,25 +237,77 @@ describe("a send for an errand", () => {
 });
 
 describe("whose errand a session works for", () => {
-  test("the one that sent to it last; a plain send to it still counts; ended and paused ones own nothing", async () => {
+  const TASK = { a: "write the release notes for one", b: "translate the release notes for two" };
+  function shared() {
     const links = createErrandLinks(store(), () => undefined);
-    const one = newErrand();
-    const sent = (errandId: string | undefined, at: number, requestId: string) => links.sent({ errandId, chatSession: "chat-1", projectSessionId: "alpha-s1", project: alpha, at: new Date(at), requestId });
-    const now = Date.now();
-    expect(sent(undefined, now, "r0")).toBeUndefined();
-    expect(sent(one.id, now, "r1")).toBe(one.id);
-    expect(sent(undefined, now + 1, "r2")).toBe(one.id);
-    const two = newErrand({ name: "Other", goal: "Something else" });
-    sent(two.id, now + 2, "r3");
-    expect(links.ofSession("alpha-s1")?.id).toBe(two.id);
-    await finishErrand(two.id, { outcome: "done", summary: "ok", by: "assistant" }, store());
-    expect(links.ofSession("alpha-s1")?.id).toBe(one.id);
-    pauseErrand(one.id, "limit", store());
-    expect(links.ofSession("alpha-s1")).toBeUndefined();
-    // A chat session another live connection holds keeps its sessions; a gone one hands them over.
+    const a = newErrand();
+    const b = newErrand({ name: "Other", goal: "Something else" });
+    let at = Date.now();
+    const sent = (errandId: string | undefined, requestId: string, task?: string, turnErrand?: string) =>
+      links.sent({ errandId, turnErrand, chatSession: "chat-1", projectSessionId: "alpha-s1", project: alpha, at: new Date(at++), requestId, task });
+    return { links, a, b, sent };
+  }
+
+  test("a reply is for the errand that made its send: A, B, then the reply to A", () => {
+    const { links, a, b, sent } = shared();
+    expect(sent(undefined, "r0")).toBeUndefined();
+    sent(a.id, "r1");
+    sent(b.id, "r2");
+    expect(links.replied("r1", "answered")).toEqual({ id: a.id, name: a.name });
+    expect(get(b.id).links.sessions[0]?.sends).toHaveLength(1);
+    expect(links.replied("r2", "answered")?.id).toBe(b.id);
+    // A send no errand made, and one answered already.
+    expect(links.replied("r0", "answered")).toBeUndefined();
+    expect(links.replied("r1", "answered")).toBeUndefined();
+  });
+
+  test("A, B, A: the later replies and plain sends are A's again", () => {
+    const { links, a, b, sent } = shared();
+    sent(a.id, "r1");
+    sent(b.id, "r2");
+    expect(sent(undefined, "r3")).toBe(b.id);
+    sent(a.id, "r4");
+    expect(links.replied("r4", "answered")?.id).toBe(a.id);
+    expect(sent(undefined, "r5")).toBe(a.id);
+    expect(links.replied("r5", "answered")?.id).toBe(a.id);
+    // In a turn about B's reply, a plain send back to the session is B's.
+    expect(sent(undefined, "r6", undefined, b.id)).toBe(b.id);
+  });
+
+  test("a request is for the errand whose text its turn carries; the same text twice is the older send's", () => {
+    const { links, a, b, sent } = shared();
+    sent(a.id, "r1", TASK.a);
+    sent(b.id, "r2", TASK.b);
+    expect(links.ofRequest("alpha-s1", TASK.a)?.id).toBe(a.id);
+    expect(links.ofRequest("alpha-s1", TASK.b)?.id).toBe(b.id);
+    expect(links.ofRequest("alpha-s1", "something the owner typed there")).toBeUndefined();
+    expect(links.ofRequest("alpha-s1", undefined)).toBeUndefined();
+    sent(b.id, "r3", TASK.a);
+    expect(links.ofRequest("alpha-s1", TASK.a)?.id).toBe(a.id);
+    links.replied("r1", "answered");
+    expect(links.ofRequest("alpha-s1", TASK.a)?.id).toBe(b.id);
+  });
+
+  test("an ended or paused errand's reply is nobody else's", async () => {
+    const { links, a, b, sent } = shared();
+    sent(a.id, "r1", TASK.a);
+    sent(b.id, "r2", TASK.b);
+    await finishErrand(b.id, { outcome: "done", summary: "ok", by: "assistant" }, store());
+    expect(links.ofRequest("alpha-s1", TASK.b)).toBeUndefined();
+    expect(links.replied("r2", "answered")).toBeUndefined();
+    expect(sent(undefined, "r3")).toBe(a.id);
+    pauseErrand(a.id, "limit", store());
+    expect(links.replied("r1", "answered")).toBeUndefined();
+    expect(sent(undefined, "r4")).toBeUndefined();
+    expect(get(a.id).links.sessions[0]?.sends.map((send) => send.requestId)).toEqual(["r3"]);
+  });
+
+  test("a chat session a live connection holds keeps its sessions; a gone one hands them over", () => {
+    const { links, a, sent } = shared();
+    sent(a.id, "r1");
     expect(links.restore("chat-2", () => true)).toEqual([]);
     expect(links.restore("chat-2", () => false)).toMatchObject([{ projectSessionId: "alpha-s1", project: alpha }]);
-    expect(get(one.id).links.sessions[0]?.chatSession).toBe("chat-2");
+    expect(get(a.id).links.sessions[0]?.chatSession).toBe("chat-2");
   });
 });
 
@@ -415,7 +467,7 @@ describe("wire", () => {
         // The first end does not finish it: its message is what it is without an errand.
         h.notify(REPLY, { requestId: sends(h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "half" });
         await until(() => followUpsEnded(h) === 1, "the first follow-up turn");
-        expect(listDoneCards(dir).map((card) => card.holdUntil)).toEqual(doneCard ? [undefined] : []);
+        expect(listDoneCards(dir).map((card) => doneCardHold(dir, card.id))).toEqual(doneCard ? [undefined] : []);
         expect(words().includes("Half done.")).toBe(!doneCard);
 
         await drive(h, sessionId, "go on");
@@ -423,7 +475,7 @@ describe("wire", () => {
         await until(() => followUpsEnded(h) === 2, "the second follow-up turn");
         // The end was read from a session's text.
         expect(get(id)).toMatchObject({ state: "done", report: { state: "pending" }, end: { by: "assistant", outside: true } });
-        expect(listDoneCards(dir)).toHaveLength(doneCard ? 1 : 0);
+        expect(listDoneCards(dir).map((card) => doneCardHold(dir, card.id))).toEqual(doneCard ? [undefined, "dropped"] : []);
         expect(words()).not.toContain("The errand is finished.");
         // Desktop still shows the turn's words.
         expect(updates(h.frames, "agent_message_chunk").map((u) => u.content?.text).join("")).toContain("The errand is finished.");
@@ -432,6 +484,77 @@ describe("wire", () => {
       }
     }, TIMEOUT_MS);
   }
+
+  test("two errands share a session: the reply to the first one's send lets the chat finish that one, with no card beside its report", async () => {
+    expect(saveAssistantTelegramConfig({ chatId: TELEGRAM.chatId, allowedUserIds: [...TELEGRAM.allowedUserIds], topicName: "t" }, dir).ok).toBe(true);
+    const a = newErrand();
+    const b = newErrand({ name: "Other", goal: "Something else" });
+    const { h, requests } = wire(
+      [
+        toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: a.id }),
+        textRound("Sent."),
+        toolRound("c2", "project_session_send", { project: "alpha", text: "translate the notes", errand: b.id }),
+        textRound("Sent."),
+        toolRound("c3", "errand_finish", { id: a.id, outcome: "done", summary: "The notes are written." }),
+        textRound("Finished."),
+      ],
+      { KERYX_ASSISTANT_ERRANDS: "1", KERYX_ASSISTANT_DONE_CARD: "1" },
+    );
+    try {
+      await h.initialize();
+      const { sessionId } = await h.newSession();
+      await setMode(h, sessionId, "trust");
+      await drive(h, sessionId, "have alpha write them");
+      await drive(h, sessionId, "and translate them");
+      h.notify(REPLY, { requestId: sends(h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "written" });
+      await until(() => followUpsEnded(h) === 1, "the follow-up turn");
+      const prompt = JSON.stringify(requests[4]?.messages.at(-1));
+      expect(prompt).toContain(`works for your errand ${a.id}`);
+      expect(prompt).not.toContain(b.id);
+      expect([get(a.id).state, get(b.id).state]).toEqual(["done", "active"]);
+      expect(listDoneCards(dir).map((card) => doneCardHold(dir, card.id))).toEqual(["dropped"]);
+    } finally {
+      await h.end();
+    }
+  }, TIMEOUT_MS);
+
+  test("a second chat that opens beside a live one takes nothing over; once the first is gone, the next one does", async () => {
+    const { id } = newErrand();
+    const first = wire([toolRound("c1", "project_session_send", { project: "alpha", text: "write the notes", errand: id }), textRound("Sent."), textRound("Alpha is done.")]);
+    const open = async (h: ShellHarness): Promise<string> => {
+      await h.initialize();
+      return (await h.newSession()).sessionId;
+    };
+    const holder = () => get(id).links.sessions[0]?.chatSession;
+    try {
+      const chat = await open(first.h);
+      await setMode(first.h, chat, "trust");
+      await drive(first.h, chat, "have alpha write them");
+      const reply = { requestId: sends(first.h)[0]?.id, status: "answered", projectSessionId: "alpha-s1", text: "ok" };
+      const second = wire([textRound("Not mine.")]);
+      try {
+        await open(second.h);
+        second.h.notify(REPLY, reply);
+        await Bun.sleep(100);
+        expect(holder()).toBe(chat);
+        expect(second.requests).toHaveLength(0);
+        expect(get(id).links.sessions[0]?.sends).toHaveLength(1);
+      } finally {
+        await second.h.end();
+      }
+      first.h.notify(REPLY, reply);
+      await until(() => followUpsEnded(first.h) === 1, "the first chat's follow-up turn");
+    } finally {
+      await first.h.end();
+    }
+    const third = wire([]);
+    try {
+      const chat = await open(third.h);
+      await until(() => holder() === chat, "the hand-over");
+    } finally {
+      await third.h.end();
+    }
+  }, TIMEOUT_MS);
 
   test("the chat's turn a session started counts for the errand", async () => {
     const { id } = newErrand();

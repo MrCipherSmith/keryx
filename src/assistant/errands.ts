@@ -76,6 +76,8 @@ export interface ErrandSessionLink {
   readonly project: string;
   /** The first send of this errand to the session. */
   readonly linkedAt: string;
+  /** When each send of this errand to it was made: of two errands that share a session, the later send has it. */
+  readonly sentAt: readonly string[];
   /** The assistant chat's session that drives it. */
   readonly chatSession: string;
   readonly sends: readonly ErrandSend[];
@@ -107,6 +109,8 @@ export interface ErrandEnd {
 export interface ErrandIdleCard {
   readonly cardId: string;
   readonly at: string;
+  /** See {@link Errand.report}. */
+  readonly tried?: true;
   readonly message?: { readonly chatId: number; readonly messageId: number; readonly threadId: number; readonly text: string };
 }
 
@@ -133,7 +137,8 @@ export interface Errand {
   readonly idleCards: number;
   readonly idle?: ErrandIdleCard;
   readonly end?: ErrandEnd;
-  readonly report?: { readonly state: "pending" | "sent"; readonly messageId?: number };
+  /** `tried`: a send was begun and is not known to have failed, so Telegram may have it already. */
+  readonly report?: { readonly state: "pending" | "sent"; readonly tried?: true; readonly messageId?: number };
 }
 
 export interface ErrandDeps {
@@ -205,7 +210,7 @@ const isListOf = (value: unknown, check: (value: unknown) => boolean): boolean =
 
 const isSend = (value: unknown): boolean => isRecord(value) && isText(value["requestId"]) && isTime(value["at"]) && isOptional(value["task"], isText);
 const isLink = (value: unknown): boolean =>
-  isRecord(value) && isText(value["sessionId"]) && isText(value["project"]) && isTime(value["linkedAt"]) && isText(value["chatSession"]) && isListOf(value["sends"], isSend) &&
+  isRecord(value) && isText(value["sessionId"]) && isText(value["project"]) && isTime(value["linkedAt"]) && isListOf(value["sentAt"], isTime) && isText(value["chatSession"]) && isListOf(value["sends"], isSend) &&
   isOptional(value["last"], (last) => isRecord(last) && isText(last["status"]) && isTime(last["at"]));
 const isNote = (value: unknown): boolean => isRecord(value) && isTime(value["at"]) && isText(value["text"]);
 const isEnd = (value: unknown): boolean =>
@@ -406,7 +411,13 @@ export function linkErrandSend(id: string, input: LinkSendInput, deps: ErrandDep
     if (ended !== undefined) return no(ended);
     const known = errand.links.sessions.find((link) => link.sessionId === input.sessionId);
     const send: ErrandSend[] = input.send === undefined ? [] : [{ requestId: input.send.requestId, at: input.at, ...(input.send.task === undefined ? {} : { task: input.send.task }) }];
-    const link: ErrandSessionLink = { ...(known ?? { sessionId: input.sessionId, linkedAt: input.at }), project: input.project, chatSession: input.chatSession, sends: [...(known?.sends ?? []), ...send] };
+    const link: ErrandSessionLink = {
+      ...(known ?? { sessionId: input.sessionId, linkedAt: input.at }),
+      project: input.project,
+      chatSession: input.chatSession,
+      sentAt: [...(known?.sentAt ?? []), input.at],
+      sends: [...(known?.sends ?? []), ...send],
+    };
     const sessions = [...errand.links.sessions.filter((entry) => entry !== known), link];
     return { ok: true, value: { ...errand, links: { ...errand.links, sessions }, activityAt: at } };
   });
@@ -445,21 +456,30 @@ export function linkErrandTurn(id: string, turnId: string, deps: ErrandDeps = {}
   return change(id, deps, (errand) => (isEnded(errand) ? { ok: true, value: errand } : { ok: true, value: { ...errand, links: { ...errand.links, turns: [...errand.links.turns, turnId] } } }));
 }
 
+/**
+ * Whether what the assistant writes about `errand` counts as outside text: this turn read some, or one of its sessions
+ * has replied. The reply stays in the chat's history, so a later turn of the owner's may repeat it.
+ */
+const fromOutside = (errand: Errand, turnReadOutside: boolean): boolean => turnReadOutside || errand.links.sessions.some((link) => link.last !== undefined);
+
 export interface ErrandNoteInput {
   readonly text: string;
+  /** The turn that writes it had read text from outside. */
   readonly outside: boolean;
   readonly flow?: { readonly project: string; readonly flowId: string };
 }
 
 export function noteErrand(id: string, input: ErrandNoteInput, deps: ErrandDeps = {}): ErrandResult<Errand> {
   let stored = "";
+  let outside = false;
   const noted = change(id, deps, (errand, at) => {
     const ended = endedReason(errand);
     if (ended !== undefined) return no(ended);
     const text = reportText(input.text, "text", ERRAND_NOTE_MAX, errand);
     if (!text.ok) return text;
     stored = text.value;
-    const note: ErrandNote = { at, text: text.value, ...(input.outside ? { outside: true as const } : {}) };
+    outside = fromOutside(errand, input.outside);
+    const note: ErrandNote = { at, text: text.value, ...(outside ? { outside: true as const } : {}) };
     const { flow } = input;
     const known = flow === undefined || errand.links.flows.some((entry) => entry.project === flow.project && entry.flowId === flow.flowId);
     return {
@@ -472,7 +492,7 @@ export function noteErrand(id: string, input: ErrandNoteInput, deps: ErrandDeps 
       },
     };
   });
-  if (noted.ok) journal(deps, id, "note", { text: stored, ...(input.outside ? { outside: true } : {}), ...(input.flow === undefined ? {} : { flow: input.flow }) });
+  if (noted.ok) journal(deps, id, "note", { text: stored, ...(outside ? { outside: true } : {}), ...(input.flow === undefined ? {} : { flow: input.flow }) });
   return noted;
 }
 
@@ -493,6 +513,7 @@ export interface FinishErrandInput {
   readonly outcome: ErrandOutcome;
   readonly summary: string;
   readonly by: "assistant" | "owner";
+  /** The assistant's: its turn had read text from outside. The owner's: the summary quotes such a note. */
   readonly outside?: boolean;
 }
 
@@ -507,26 +528,43 @@ export async function finishErrand(id: string, input: FinishErrandInput, deps: E
   if (already !== undefined) return no(already);
   // Read before the lock is taken: the ledger's files can be long.
   const spent = errandSpend(read.value, deps);
+  let outside = false;
   const finished = change(id, deps, (errand, at) => {
     const ended = endedReason(errand);
     if (ended !== undefined) return no(ended);
     const summary = reportText(input.summary, "summary", ERRAND_SUMMARY_MAX, errand);
     if (!summary.ok) return summary;
+    outside = input.by === "assistant" ? fromOutside(errand, input.outside === true) : input.outside === true;
     const { paused: _paused, ...rest } = errand;
     const end: ErrandEnd = {
       at,
       outcome: input.outcome,
       summary: summary.value,
       by: input.by,
-      ...(input.outside === true ? { outside: true as const } : {}),
+      ...(outside ? { outside: true as const } : {}),
       spentUsd: spent.usd,
       unpricedCalls: spent.unpricedCalls,
       spend: spent.words,
     };
     return { ok: true, value: { ...rest, state: input.outcome, activityAt: at, end, report: { state: "pending" } } };
   });
-  if (finished.ok) journal(deps, id, "finished", { outcome: input.outcome, by: input.by, ...(input.outside === true ? { outside: true } : {}) });
+  if (finished.ok) journal(deps, id, "finished", { outcome: input.outcome, by: input.by, ...(outside ? { outside: true } : {}) });
   return finished;
+}
+
+/**
+ * Written before the report or the idle card is sent, and taken back when it certainly was not: after a crash or an
+ * answer that was lost, the next try knows it may be the second. False when it could not be written.
+ */
+export function markTrying(id: string, what: "report" | "idle", trying: boolean, deps: ErrandDeps = {}): boolean {
+  return change(id, deps, (errand) => {
+    const mark = <T extends { readonly tried?: true }>(entry: T): T => {
+      const { tried: _tried, ...rest } = entry;
+      return (trying ? { ...rest, tried: true } : rest) as T;
+    };
+    if (what === "report") return { ok: true, value: errand.report?.state === "pending" ? { ...errand, report: mark(errand.report) } : errand };
+    return { ok: true, value: errand.idle === undefined ? errand : { ...errand, idle: mark(errand.idle) } };
+  }).ok;
 }
 
 /** Telegram took the report. False when the mark could not be written. */
@@ -560,7 +598,7 @@ export function claimIdleCard(id: string, idleMs: number, deps: ErrandDeps = {})
 export function saveIdleMessage(id: string, cardId: string, message: ErrandIdleCard["message"], deps: ErrandDeps = {}): boolean {
   return change(id, deps, (errand) => {
     if (errand.idle?.cardId !== cardId) return { ok: true, value: errand };
-    const { message: _message, ...idle } = errand.idle;
+    const { message: _message, tried: _tried, ...idle } = errand.idle;
     return { ok: true, value: { ...errand, idle: message === undefined ? idle : { ...idle, message } } };
   }).ok;
 }
@@ -582,25 +620,24 @@ export interface ErrandSpend {
 }
 
 /**
- * What the errand cost so far, from the spend ledger: its sessions' calls from the send that linked them until it ended
- * or a later errand took the session over, and the chat's turns those sessions started. "not tracked" when nothing is
+ * What the errand cost so far, from the spend ledger: its sessions' calls until it ended, each counted for the errand that
+ * sent to the session last before it, and the chat's turns those sessions started. "not tracked" when nothing is
  * recorded here and nothing was.
  */
 export function errandSpend(errand: Errand, deps: ErrandDeps = {}): ErrandSpend {
   const end = errand.end === undefined ? timeOf(deps).getTime() + 1 : Date.parse(errand.end.at);
   const others = errand.links.sessions.length === 0 ? [] : readErrands(deps.dir).errands.filter((other) => other.id !== errand.id);
-  const spans = new Map<string, { from: number; to: number }>();
-  for (const link of errand.links.sessions) {
-    const from = Date.parse(link.linkedAt);
-    const taken = others.flatMap((other) => other.links.sessions.filter((entry) => entry.sessionId === link.sessionId).map((entry) => Date.parse(entry.linkedAt)));
-    spans.set(link.sessionId, { from, to: Math.min(end, ...taken.filter((at) => at > from)) });
+  /** Per session, every errand's sends to it, in order. */
+  const sent = new Map<string, { readonly at: number; readonly id: string }[]>();
+  for (const { sessionId } of errand.links.sessions) {
+    const sends = [errand, ...others].flatMap(({ id, links }) => links.sessions.filter((link) => link.sessionId === sessionId).flatMap((link) => link.sentAt.map((at) => ({ at: Date.parse(at), id }))));
+    sent.set(sessionId, sends.sort((a, b) => a.at - b.at || a.id.localeCompare(b.id)));
   }
   const turns = new Set(errand.links.turns);
   const { totals, incomplete } = spendOfCalls({ since: new Date(errand.createdAt), until: new Date(end) }, { dir: deps.dir, dataDir: deps.dataDir }, (call) => {
     if (call.turnId !== undefined && turns.has(call.turnId)) return true;
-    const span = call.sessionId === null ? undefined : spans.get(call.sessionId);
     const at = Date.parse(call.at);
-    return span !== undefined && at >= span.from && at < span.to;
+    return call.sessionId !== null && at < end && sent.get(call.sessionId)?.filter((send) => send.at <= at).at(-1)?.id === errand.id;
   });
   if (totals.calls === 0 && !incomplete && !spendLedgerOn(deps.env ?? process.env)) return { usd: null, unpricedCalls: 0, words: SPEND_NOT_TRACKED };
   return { usd: incomplete && totals.calls === 0 ? null : totals.usd, unpricedCalls: totals.unpricedCalls, words: spendWords(totals, incomplete) };

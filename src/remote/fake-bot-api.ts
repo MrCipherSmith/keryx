@@ -604,7 +604,7 @@ export class FakeBotApi implements BotApi {
       throw rejected(method, 401, "Unauthorized");
     }
     if (this.down) {
-      throw new BotApiError("network", `${method}: request failed (fake API is down)`);
+      throw new BotApiError("network", `${method}: request failed (fake API is down)`, { notSent: true });
     }
     const list = this.faults.get(method);
     const fault = list?.[0];

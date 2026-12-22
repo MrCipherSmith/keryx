@@ -3,7 +3,7 @@
 // named and blocking nothing; the spend of an errand's own calls.
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { FakeBotApi } from "../remote/fake-bot-api";
 import { until } from "../remote/remote.test-helpers";
@@ -24,6 +24,7 @@ import {
   linkErrandSend,
   linkErrandTurn,
   markReportSent,
+  markTrying,
   noteErrand,
   pauseErrand,
   readErrand,
@@ -146,6 +147,23 @@ describe("the record", () => {
     expect(get(id).links.sessions).toMatchObject([{ sends: [{ requestId: "acp-agent-2" }], last: { status: "answered" } }]);
   });
 
+  test("once a session has replied, what the assistant writes about the errand is marked, whatever its own turn read", async () => {
+    const { id } = started();
+    link(id);
+    noteErrand(id, { text: "sent", outside: false }, deps());
+    settleErrandSend(id, "acp-agent-1", "answered", deps());
+    noteErrand(id, { text: "it says all is well", outside: false }, deps());
+    expect(get(id).notes.map((note) => note.outside)).toEqual([undefined, true]);
+    await finish(id);
+    expect(get(id).end?.outside).toBe(true);
+    // The owner's own words are theirs.
+    const own = started();
+    link(own.id);
+    settleErrandSend(own.id, "acp-agent-1", "answered", deps());
+    await finishErrand(own.id, { outcome: "cancelled", summary: "not needed", by: "owner" }, deps());
+    expect(get(own.id).end?.outside).toBeUndefined();
+  });
+
   test("a second finish is refused, whoever asks, and changes nothing", async () => {
     const { id } = started();
     expect((await finish(id)).ok).toBe(true);
@@ -191,13 +209,66 @@ describe("the report", () => {
   test("a report left pending by a crash is sent once by the next process", async () => {
     const { id } = started();
     await finish(id);
-    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable"), 1);
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable", { notSent: true }), 1);
     await processNow().flush();
     expect(api.sent).toHaveLength(0);
     expect(get(id).report).toEqual({ state: "pending" });
     await processNow().flush();
     await processNow().flush();
     expect(api.sent).toHaveLength(1);
+    // Telegram certainly never had the first one.
+    expect(api.sent[0]?.text).not.toContain("may be a repeat");
+  });
+
+  /** Telegram takes the next message, and its answer is lost. */
+  const loseAnswer = (error: Error = new BotApiError("network", "sendMessage: request failed (TimeoutError)")) => {
+    const real = api.sendMessage.bind(api);
+    api.sendMessage = async (params) => {
+      api.sendMessage = real;
+      await real(params);
+      throw error;
+    };
+  };
+
+  for (const [what, error] of [["was lost", undefined], ["was a 502", new BotApiError("server", "sendMessage: 502 Bad Gateway", { status: 502 })]] as const) {
+    test(`a report whose answer ${what} is sent again and says it may be a repeat, also by the next process`, async () => {
+      for (const restart of [false, true]) {
+        api = new FakeBotApi();
+        const { id } = started();
+        await finish(id);
+        loseAnswer(error);
+        const daemon = processNow();
+        await daemon.flush();
+        expect(get(id).report?.state).toBe("pending");
+        clock += 60_000;
+        for (const next of [restart ? processNow() : daemon, processNow()]) await next.flush();
+        expect(api.sent.map((message) => message.text.includes("may be a repeat"))).toEqual([false, true]);
+        expect(get(id).report?.state).toBe("sent");
+      }
+    });
+  }
+
+  test("a process that dies between the send and the mark leaves word that the next report may be a repeat", async () => {
+    const { id } = started();
+    await finish(id);
+    let onDisk: Errand["report"];
+    const real = api.sendMessage.bind(api);
+    api.sendMessage = async (params) => {
+      onDisk = get(id).report;
+      return real(params);
+    };
+    await processNow({ trying: markTrying, sent: () => false, card: saveIdleMessage }).flush();
+    expect(onDisk).toEqual({ state: "pending", tried: true });
+    await processNow().flush();
+    expect(api.sent.map((message) => message.text.includes("may be a repeat"))).toEqual([false, true]);
+    // Without that word on disk nothing is sent, and the report stays pending.
+    const other = started();
+    await finish(other.id);
+    const daemon = processNow({ trying: () => false, sent: markReportSent, card: saveIdleMessage });
+    await daemon.flush();
+    expect(api.sent).toHaveLength(2);
+    expect(daemon.events).toEqual([`errand-message-failed: ${other.id}`]);
+    expect(get(other.id).report).toEqual({ state: "pending" });
   });
 
   test("Telegram asks to wait: nothing is sent before the time it named, and one message after it", async () => {
@@ -235,7 +306,7 @@ describe("the report", () => {
     const { id } = started();
     await finish(id);
     let refuse = true;
-    const daemon = processNow({ sent: (...args) => (refuse ? false : markReportSent(...args)), card: saveIdleMessage });
+    const daemon = processNow({ trying: markTrying, sent: (...args) => (refuse ? false : markReportSent(...args)), card: saveIdleMessage });
     await daemon.flush();
     await daemon.flush();
     expect(api.sent).toHaveLength(1);
@@ -284,8 +355,8 @@ describe("the idle card", () => {
     const daemon = processNow();
     await daemon.flush();
     const cardId = get(id).idle?.cardId ?? "";
-    const pressed = async (verb: "continue" | "finish" | "cancel", options: { chat?: boolean; fromId?: number } = {}) => {
-      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, requests: daemon.registry, deadlineMs: DEADLINE_MS, now: () => clock, errands: deps(), ...(options.chat === false ? {} : { chatService: true }) });
+    const pressed = async (verb: "continue" | "finish" | "cancel", options: { chat?: boolean; fromId?: number; now?: () => Date } = {}) => {
+      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, requests: daemon.registry, deadlineMs: DEADLINE_MS, now: () => clock, errands: { ...deps(), ...(options.now === undefined ? {} : { now: options.now }) }, ...(options.chat === false ? {} : { chatService: true }) });
       await handler.handle([press(api, verb, cardId, options.fromId === undefined ? {} : { fromId: options.fromId })]);
       return api.answeredCallbacks.at(-1)?.text;
     };
@@ -311,7 +382,7 @@ describe("the idle card", () => {
   test("a card Telegram could not take is posted by a later look, once", async () => {
     const { id } = started();
     clock += ERRAND_IDLE_MS;
-    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable"), 1);
+    api.failNext("sendMessage", new BotApiError("network", "sendMessage: unreachable", { notSent: true }), 1);
     await processNow().flush();
     expect(idleCards()).toHaveLength(0);
     await processNow().flush();
@@ -357,6 +428,39 @@ describe("the idle card", () => {
       expect(api.sent.filter((message) => message.text.includes(`Errand ${outcome}`))).toHaveLength(1);
     });
   }
+
+  test("a press whose change cannot be written leaves the card open, and the next press works", async () => {
+    for (const verb of ["finish", "cancel", "continue"] as const) {
+      const { id, cardId, daemon, pressed } = await idle();
+      const before = get(id);
+      // Fails inside the write of the errand, as a full disk does.
+      const now = () => {
+        if (existsSync(path.join(assistantErrandsDir(dir), `${id}.json.lock`))) throw new Error("no space left");
+        return new Date(clock);
+      };
+      expect(await pressed(verb, { now })).toMatch(/^Not (changed|continued): /);
+      expect(get(id)).toEqual(before);
+      expect(daemon.registry.get(cardId)?.state).toBe("open");
+      clock += 1;
+      await pressed(verb);
+      expect(daemon.registry.get(cardId)).toMatchObject({ state: "answered" });
+      expect(get(id).state).toBe(verb === "finish" ? "done" : verb === "cancel" ? "cancelled" : "active");
+    }
+  });
+
+  test("Finish quotes the last note, and only a note from outside marks the end", async () => {
+    for (const outside of [false, true]) {
+      const { id } = started();
+      noteErrand(id, { text: "half of it is written", outside }, deps());
+      clock += ERRAND_IDLE_MS;
+      const daemon = processNow();
+      await daemon.flush();
+      const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir, requests: daemon.registry, deadlineMs: DEADLINE_MS, now: () => clock, errands: deps() });
+      await handler.handle([press(api, "finish", get(id).idle?.cardId ?? "")]);
+      expect(get(id).end?.summary).toContain("Last note: half of it is written");
+      expect(get(id).end?.outside).toBe(outside ? true : undefined);
+    }
+  });
 
   test("a press by somebody else, or on an errand that ended meanwhile, changes nothing", async () => {
     const { id, pressed } = await idle();
@@ -410,6 +514,19 @@ describe("the spend", () => {
     call("alpha-s1", 5);
     expect(errandSpend(get(first.id), { ...deps(), env: on }).usd).toBe(1);
     expect(errandSpend(get(second.id), { ...deps(), env: on }).usd).toBe(5);
+  });
+
+  test("two errands that take turns with a session each pay for the turns after their own sends", () => {
+    const first = started();
+    const second = started("Second", "Two");
+    for (const [id, cost] of [[first.id, 1], [second.id, 10], [first.id, 100]] as const) {
+      link(id, "alpha-s1", `acp-agent-${cost}`);
+      clock += 1_000;
+      call("alpha-s1", cost);
+      clock += 1_000;
+    }
+    expect(errandSpend(get(first.id), { ...deps(), env: on }).usd).toBe(101);
+    expect(errandSpend(get(second.id), { ...deps(), env: on }).usd).toBe(10);
   });
 
   test("with no ledger it is not tracked, never $0", () => {

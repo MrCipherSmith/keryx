@@ -53,7 +53,7 @@ import { resolveReferenceFolders, type InteractiveTool } from "../harness/tool/b
 import type { NormalizedMessage, ProviderPort } from "../harness/provider/types";
 import { isInjectedUserMessage, listedTitle, listSessions, persistHistory, renameSession, requestFromPrompt, resolveProjectRoot, titleFromPrompt } from "../session";
 import type { SessionRecordedModel } from "../session/store";
-import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError } from "../session/lease";
+import { describeLeaseHolder, describeLeaseLoss, SessionLeasedError, sessionLeaseState } from "../session/lease";
 import {
   readSessionFlags,
   setSessionFlagsAsync,
@@ -811,6 +811,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
         ask: (params, onId) => clientRequests.request(KERYX_ACP_EXTENSION_METHODS.askUser, params, onId),
         withdraw: (requestId, reason, late) => clientRequests.withdraw(requestId, reason, late),
         sendUpdate,
+        isOpen: (sessionId) => registry.get(sessionId) !== undefined,
         refused: (sessionId, message) => sendUpdate(sessionId, { sessionUpdate: "agent_message_chunk", content: textBlock(`${message}\n`), _meta: SYSTEM_NOTE_META }),
         logError: (message) => options.logError(`acp: ${message}`),
       })
@@ -900,6 +901,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     readonly hubTurnOrigin?: "automatic";
     /** Assistant profile: the errands this turn finished; each one's report is the message about it. */
     readonly finishedErrands?: Set<string>;
+    /** Assistant profile: the errand of the project follow-up that started this turn. */
+    readonly errandId?: string;
     /**
      * Assistant profile, a turn a driven project session's request started: a permission ask waits at most `ms`, then
      * is denied and `timedOut` tells the operator, so one unanswered ask does not hold the chat for hours.
@@ -1120,10 +1123,10 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const drivenSessions = new DrivenSessions();
   const brokerDir = options.assistant?.dir;
   let drivenPoll: ReturnType<typeof setInterval> | undefined;
-  /** The active errand a project session works for, as a follow-up carries it. */
-  const errandOf = (projectSessionId: string | undefined): Pick<ProjectFollowUp, "errand"> => {
-    const errand = errandLinks?.ofSession(projectSessionId);
-    return errand === undefined ? {} : { errand };
+  /** A follow-up that will have no turn: the done card that waited for it goes out. */
+  const followUpDropped = (followUp: ProjectFollowUp): void => {
+    options.logError(`acp: session ${followUp.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
+    doneCards?.followUpEnded(followUp, false);
   };
   /** Hand every new request of a driven session to its assistant session, as a follow-up turn. */
   const pollDriven = (): void => {
@@ -1133,8 +1136,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       return;
     }
     for (const { wait, request } of drivenSessions.collect(readPendingRows(brokerDir))) {
-      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir), ...errandOf(request.sessionId) });
-      if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project follow-ups waiting; the oldest was dropped`);
+      const errand = errandLinks?.ofRequest(request.sessionId, request.sessionTask);
+      const dropped = projectReplies.hold({ wait, request: projectRequestNotice(request, brokerDir), ...(errand === undefined ? {} : { errand }) });
+      if (dropped !== undefined) followUpDropped(dropped);
       followUpArrived(wait.sessionId);
     }
   };
@@ -1165,7 +1169,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (state === undefined || !registry.canPersist(sessionId)) {
       drivenSessions.dropAssistantSession(sessionId);
       const dropped = projectReplies.dropSession(sessionId);
-      if (dropped > 0) options.logError(`acp: session ${sessionId}: ${dropped} project repl${dropped === 1 ? "y" : "ies"} dropped: the session is not held here`);
+      for (const followUp of dropped) doneCards?.followUpEnded(followUp, false);
+      if (dropped.length > 0) options.logError(`acp: session ${sessionId}: ${dropped.length} project repl${dropped.length === 1 ? "y" : "ies"} dropped: the session is not held here`);
       return;
     }
     if (activeTurns.has(sessionId)) return;
@@ -1188,6 +1193,8 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     if (followUp === undefined) return;
     // The prologue up to the turn's slot runs synchronously: the client hears the turn start before any later line.
     void handleSessionPrompt({ sessionId, prompt: projectFollowUpPrompt(followUp) }, { source: "project-reply", followUp }).catch((error: unknown) => {
+      // Refused before it was a turn; one that ran has told the card already.
+      doneCards?.followUpEnded(followUp, false);
       options.logError(`acp: session ${sessionId}: the project reply turn failed: ${error instanceof Error ? error.message : String(error)}`);
     });
   };
@@ -1200,7 +1207,9 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const state = registry.get(sessionId);
     if (errandLinks === undefined || state === undefined) return;
     const repliesFollow = clientReturnsProjectReplies(state.clientCapabilities);
-    const restored = errandLinks.restore(sessionId, (chat) => registry.get(chat) !== undefined);
+    // Held here, or by another process that is alive: two chats must not both answer one session.
+    const held = (chat: string): boolean => registry.get(chat) !== undefined || ["mine", "live"].includes(sessionLeaseState(state.resolvedRoot, chat, options.dataDir).state);
+    const restored = errandLinks.restore(sessionId, held);
     for (const { projectSessionId, project, linkedAt, sends } of restored) {
       const wait = { sessionId, project };
       drivenSessions.restore(projectSessionId, wait, linkedAt, sends);
@@ -1272,16 +1281,16 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
     const drivenId = drivenSessions.sessionOf(reply.requestId);
     drivenSessions.release(reply.requestId);
     const settled = projectReplies.settle(reply.projectSessionId === undefined && drivenId !== undefined ? { ...reply, projectSessionId: drivenId } : reply);
-    errandLinks?.replied(reply.requestId, reply.status);
-    // The session that took the send names the errand; the client's word for it counts only without one.
-    const followUp = settled === undefined ? undefined : { ...settled, ...errandOf(drivenId ?? reply.projectSessionId) };
+    // The send names the errand: a session may work for two.
+    const errand = settled === undefined ? undefined : errandLinks?.replied(reply.requestId, reply.status);
+    const followUp = settled === undefined || errand === undefined ? settled : { ...settled, errand };
     if (followUp === undefined) {
       options.logError(`acp: ${KERYX_ACP_EXTENSION_METHODS.assistantProjectReply} ignored: no send ${reply.requestId} waits for a reply`);
       return;
     }
     doneCards?.ended(followUp);
     const dropped = projectReplies.hold(followUp);
-    if (dropped !== undefined) options.logError(`acp: session ${dropped.wait.sessionId}: too many project replies waiting; the oldest was dropped`);
+    if (dropped !== undefined) followUpDropped(dropped);
     followUpArrived(followUp.wait.sessionId);
   }
 
@@ -1656,7 +1665,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       const wait = { sessionId, project };
       const awaited = repliesFollow && projectReplies.awaits(requestId);
       // Before anything the session raises is handed over: its errand is read from this link.
-      const errand = errandLinks?.sent({ errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask } : {}) });
+      const errand = errandLinks?.sent({ errandId, turnErrand: turn?.errandId, chatSession: sessionId, projectSessionId, project, at: sentAt, ...(awaited ? { requestId, task: sentTask } : {}) });
       spend.driven(sentAt, projectSessionId, project, errand);
       // The session gets a Telegram topic of its own, which gets a copy of everything about it.
       const title = typeof answer?.["title"] === "string" ? answer["title"] : undefined;
@@ -4517,6 +4526,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
       ...(wake !== undefined || terminalResults !== undefined || projectReply !== undefined ? { hubTurnOrigin: "automatic" as const } : {}),
       hubTurnId,
       ...(errandLinks === undefined ? {} : { finishedErrands: new Set<string>() }),
+      ...(projectReply?.errand === undefined ? {} : { errandId: projectReply.errand.id }),
     };
     activeTurns.set(sessionId, turn);
     // What this turn costs is the errand's too: the ledger knows the turn by this id.

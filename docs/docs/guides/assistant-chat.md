@@ -391,11 +391,14 @@ An errand is a small goal the chat sees through for you: "get the release notes 
 
 - **An errand is not a permission.** What the chat sends, answers or stops for it asks you exactly as it does without one.
 - **It survives a restart.** The errand and the project sessions that work for it are kept on disk. After a restart, what those sessions ask still reaches the chat. A turn that was running when the assistant stopped is not resumed.
-- **One report.** When the errand ends you get one message in the assistant's general Telegram topic: done, failed or cancelled, the summary, the sessions and the spend. A session's end that finishes the errand brings no second message. While Telegram cannot be reached the report waits. Spend reads "not tracked" without `KERYX_SPEND_LEDGER=1`, and does not include what the chat's last turn still spends after it ended the errand.
+- **One report.** When the errand ends you get one message in the assistant's general Telegram topic: done, failed or cancelled, the summary, the sessions and the spend. A session's end that finishes the errand brings no second message. While Telegram cannot be reached the report waits. When keryx cannot tell whether Telegram took the report (its answer was lost, or keryx stopped at that moment), it sends the report again rather than lose it, and that message says it may be a repeat.
+- **Spend is counted, not limited.** An errand has no spending limit yet. The report's spend reads "not tracked" without `KERYX_SPEND_LEDGER=1`, and does not include what the chat's last turn still spends after it ended the errand.
+- **What is linked.** The project sessions the chat sends work to for the errand, and flows it notes. When two errands use one session, each reply counts for the errand that sent the message it answers. Runs of external agents are not linked, and their cost is not in the errand's spend.
 - **"Still working on it?"** After six hours without activity you get one card in Telegram: **Continue** tells the chat to go on, **Finish** and **Cancel** end the errand. The next one comes only after something happened and six more hours passed.
-- **Text from outside.** A note or summary the chat wrote after reading a session's reply, a command's output or a page is marked so in the report and in `errands show`: read it as that session's word, not keryx's.
+- **Text from outside.** A note or summary is marked in the report and in `errands show` when the chat wrote it in a turn that had read a session's reply, a command's output or a page, and always once one of the errand's sessions has replied: read it as that session's word, not keryx's.
 - **Stop one** at any time by telling the chat, or with `keryx assistant errands cancel <id>`. Sessions that are still working are not stopped by it.
-- **Where it is kept.** One file per errand in `assistant/errands/` of the keryx config folder, and every step in `assistant/journal/errands.jsonl`. A damaged file is named by `keryx assistant errands` and the others go on.
+- **Where it is kept.** One file per errand in `assistant/errands/` of the keryx config folder, and every step in `assistant/journal/errands.jsonl`. A damaged file is named by `keryx assistant errands` and the others go on. Ended errands and the journal are kept: keryx deletes neither.
+- **More than one chat.** While the chat that drives an errand's sessions is open, another assistant chat you open does not take them over. When it is gone, the next chat that opens does.
 
 ## Run it day to day
 
