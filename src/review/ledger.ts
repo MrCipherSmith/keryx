@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { DISPLAY_ID_FORM, displayIdHasHash } from "./display-id";
+import { rawFindingKey } from "./finding-key";
 import { coverageErrors, skipLine, type ReviewMode, type ReviewerSkip } from "./coverage";
 import { coverageGateErrors } from "./coverage-complete";
 import { dispatchErrors } from "./dispatch";
@@ -690,7 +691,7 @@ export function buildLedger(input: LedgerInputs): LedgerResult {
       const fid = finding && typeof finding.id === "string" ? finding.id : undefined;
       if (fid === undefined) continue;
       if (displayIdHasHash(fid)) gaps.push({ reviewer, detail: `${raw.name}: finding id "${fid}" holds "#"; ingest refuses it`, next: `have ${reviewer} re-emit its result with ids that hold no "#" (${DISPLAY_ID_FORM})` });
-      const id = `${raw.name.replace(/^raw\//, "").replace(/\.txt$/, "")}:${fid}`;
+      const id = rawFindingKey(raw.name.replace(/^raw\//, "").replace(/\.txt$/, ""), fid);
       derived.add(id);
       const base = { id, source: raw.name, question: `Is ${reviewer} finding ${fid} (${String(finding.problem ?? finding.title ?? "").slice(0, 100)}) real, and where is it reported?` };
       const given = input.dispositions.find((d) => d.id === id);

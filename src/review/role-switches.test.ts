@@ -101,6 +101,15 @@ describe("the report line", () => {
     expect(once.split(ROLE_LINE_PREFIX)).toHaveLength(2);
   });
 
+  test("the line is English, and a report still carrying the old Russian line gets it replaced", () => {
+    const line = optionalRolesLine(["review-style"]) as string;
+    expect(/[\p{Script=Cyrillic}]/u.test(line)).toBe(false);
+    const legacy = "# Review\n\nEvidence level: source-only\nопциональные роли не запускались: review-style (включить: …)\n";
+    const updated = upsertOptionalRolesLine(legacy, line);
+    expect(updated).toContain(`Evidence level: source-only\n${line}`);
+    expect(/[\p{Script=Cyrillic}]/u.test(updated)).toBe(false);
+  });
+
   test("a report with no evidence line gets it at the end; a changed list replaces the old line", () => {
     const first = upsertOptionalRolesLine("# Review\n", optionalRolesLine(["review-style"]));
     expect(first.trimEnd().endsWith(")")).toBe(true);
