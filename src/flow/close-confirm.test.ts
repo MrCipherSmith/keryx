@@ -22,7 +22,8 @@ import type { FlowService } from "./types";
 const PROJECT = mkdtempSync(path.join(tmpdir(), "keryx-close-confirm-"));
 afterAll(() => rmSync(PROJECT, { recursive: true, force: true }));
 
-const QUESTION = 'Close flow 469 as abandoned without completing it? Failing gates: tasks: 2 open. Transition: in-progress -> completing. Reason: vendor left. Context: {"head":null,"pr":null}';
+const QUESTION = 'Close flow 469 as abandoned without completing it? Failing gates: tasks. Reason: vendor left. Context: {"head":null,"pr":null,"gates":"0123456789ab"}';
+const DETAILS = ["Failing gates:", "- tasks: 2 open", "- owner: no owner set", "Transition: in-progress -> completing"];
 const hostArgs = (question = QUESTION, answer = "да", by = "codex:q469") => [
   "469", "--kind", "abandoned", "--reason", "vendor left", "--answered-by", by, "--answer-text", answer, "--question-text", question,
 ];
@@ -76,6 +77,48 @@ describe("confirmOperatorAction: terminal", () => {
   });
 });
 
+describe("confirmOperatorAction: the details beside the question", () => {
+  test("the terminal prints them above the question, one per line", async () => {
+    let asked = "";
+    await confirmOperatorAction({ ...OPTIONS, details: DETAILS, args: [] }, { env: {}, isTerminal: true, readAnswer: async (q: string) => { asked = q; return "yes"; } });
+    expect(asked.startsWith(`${DETAILS.join("\n")}\n\n${QUESTION}\n`)).toBe(true);
+  });
+
+  test("with nobody to ask, the refusal carries the details, the exact question and the three host flags", async () => {
+    for (const seams of [{ env: { KERYX_TOOL_CALL: "1" }, isTerminal: true }, { env: {}, isTerminal: false }]) {
+      const refusal = await confirmOperatorAction({ ...OPTIONS, details: DETAILS, args: [] }, seams).catch((error: Error) => error.message);
+      const lines = String(refusal).split("\n");
+      expect(lines[0]).toBe("flow close needs the operator's terminal, a host question or the flow_close card; nothing was written.");
+      for (const line of [...DETAILS, QUESTION]) expect(lines).toContain(line);
+      for (const flag of ["--answered-by", "--answer-text", `--question-text '${QUESTION}'`]) expect(lines.at(-1)).toContain(flag);
+      // The printed line is accepted as it stands.
+      const question = lines.find((line) => line.startsWith("Close flow"))!;
+      expect(await confirmOperatorAction({ ...OPTIONS, details: DETAILS, args: hostArgs(question) }, { env: {} })).toMatchObject({ confirmedVia: "host-question" });
+    }
+  });
+
+  test("a host answer to an older question is refused with the current one", async () => {
+    const old = QUESTION.replace("0123456789ab", "ba9876543210");
+    const refusal = String(await confirmOperatorAction({ ...OPTIONS, details: DETAILS, args: hostArgs(old) }, { env: {} }).catch((error: Error) => error.message));
+    expect(refusal).toContain("verbatim");
+    for (const line of [...DETAILS, QUESTION]) expect(refusal.split("\n")).toContain(line);
+    expect(refusal).not.toContain("ba9876543210");
+  });
+
+  test("a detail with hidden characters is refused on every channel, and never offered as a question", async () => {
+    const options = { ...OPTIONS, details: [...DETAILS, "- health: ok\u202e"] };
+    let asked = 0;
+    const terminal = { env: {}, isTerminal: true, readAnswer: async () => { asked++; return "yes"; } };
+    await expect(confirmOperatorAction({ ...options, args: [] }, terminal)).rejects.toThrow(/zero-width characters/);
+    await expect(confirmOperatorAction({ ...options, args: hostArgs() }, terminal)).rejects.toThrow(/zero-width characters/);
+    expect(asked).toBe(0);
+    const refusal = String(await confirmOperatorAction({ ...options, args: [] }, { env: {}, isTerminal: false }).catch((error: Error) => error.message));
+    expect(refusal).toContain("needs the operator's terminal");
+    expect(refusal).not.toContain("\u202e");
+    expect(refusal).not.toContain(QUESTION);
+  });
+});
+
 describe("confirmOperatorAction: host question", () => {
   /** A terminal that would say yes: a host answer that is refused must never fall back to asking it. */
   async function refusedByHost(args: string[], refusal: RegExp, options = OPTIONS, env: Record<string, string> = {}): Promise<void> {
@@ -99,10 +142,12 @@ describe("confirmOperatorAction: host question", () => {
       "Close it?",
       QUESTION.replace("abandoned", "landed"),
       QUESTION.replace("vendor left", "something else"),
-      QUESTION.replace("tasks: 2 open", "tasks: 1 open"),
+      QUESTION.replace("Failing gates: tasks", "Failing gates: owner"),
+      // A detail or the transition changed since the operator was asked: only the digest says so.
+      QUESTION.replace("0123456789ab", "ba9876543210"),
       `${QUESTION} `,
       QUESTION.toLowerCase(),
-      "Keep flow 469 open rather than close it? Failing gates: tasks: 2 open. Reason: vendor left.",
+      "Keep flow 469 open rather than close it? Failing gates: tasks. Reason: vendor left.",
     ];
     for (const question of wrong) {
       await refusedByHost(hostArgs(question), /verbatim/);
@@ -198,6 +243,11 @@ describe("the flow_close card", () => {
       expect(text).toContain(part);
     }
     expect(text).not.toContain("health: ok");
+    // One gate per line, and the digest the question carries.
+    expect(card.lines).toContain("- tasks: 2 open");
+    expect(card.lines).toContain("- acceptance-criteria: 0 of 2 confirmed");
+    expect(card.lines).toContain("Transition: in-progress -> completing");
+    expect(card.lines.at(-1)).toMatch(/^Context: \{"head":null,"pr":null,"gates":"[0-9a-f]{12}"\}$/);
   });
 
   test("builds the same refusals as the verb: bad arguments, hidden characters, a flow that passes its gates", async () => {

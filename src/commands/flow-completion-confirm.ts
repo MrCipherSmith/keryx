@@ -1,4 +1,5 @@
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
+import { shellQuote } from "../lib/shell-quote";
 import { isAutonomousEnv, readRunProfile } from "../review/run-profile";
 import { completionExceptionQuestion, formatCompletionException, type CompletionExceptionSelection, type CompletionExceptionContext } from "../flow/service";
 import type { OperatorConfirmation } from "../flow/types";
@@ -96,29 +97,50 @@ export async function confirmCompletionExceptions(
 /** Refused before the operator is asked: nobody can answer here, or the question holds what a terminal would hide. */
 export class OperatorActionRefusal extends Error {}
 
+/** What an agent needs to ask the operator itself: the details, the exact question, and the flags that carry the answer back. */
+function askGuide(question: string, details: readonly string[]): string {
+  return [
+    ...details,
+    "",
+    "Outside keryx shell, ask the operator exactly this, word for word:",
+    question,
+    "",
+    "Then run the same command again with their answer added:",
+    `  --answered-by <host>:<ref> --answer-text "<the operator's words>" --question-text ${shellQuote(question)}`,
+  ].join("\n").trimStart();
+}
+
 /** The host verb each operator-confirmed flow action records its host question under. */
 const HOST_VERB_OF: Readonly<Record<string, FlowHostVerb>> = { "flow close": "flow-close", "flow reopen": "flow-reopen" };
 
 /**
  * Flow 565: the operator's yes to one `keryx flow` action (`flow close`, `flow reopen`), through the terminal or a
  * host question: the shared path exception completion also uses. `question` is the exact text the operator
- * answers; a host answer must carry it verbatim. Returns `undefined` for any terminal answer but a plain yes, and
+ * answers; a host answer must carry it verbatim. `details` is what the operator reads beside it, one line each: above
+ * the question at the terminal, and with the question in every refusal an agent can act on. Returns `undefined` for any terminal answer but a plain yes, and
  * throws, asking nobody, wherever no operator can be asked (`KERYX_TOOL_CALL`, `KERYX_UNATTENDED`, an autonomous
  * or unattended run, no TTY) or the question holds hidden characters. `label` is the verb as typed; its card is the
  * same name with an underscore.
  */
 export async function confirmOperatorAction(
-  options: { question: string; args: readonly string[]; cwd: string; label: string },
+  options: { question: string; details?: readonly string[]; args: readonly string[]; cwd: string; label: string },
   seams: OperatorAnswerSeams = {},
 ): Promise<OperatorConfirmation | undefined> {
-  const { question, args, cwd, label } = options;
+  const { question, details = [], args, cwd, label } = options;
+  const shown = [question, ...details];
+  const hidden = `${label}: the question ${HIDDEN_IN_CARD}; nothing was written.`;
+  // Text that would be refused is not offered as something to ask.
+  const guide = shown.some(hiddenInCard) ? undefined : askGuide(question, details);
   const env = seams.env ?? process.env;
   // Any one host flag selects the host channel: a half-given host answer is refused, never asked at the terminal instead.
   if (HOST_FLAGS.some((flag) => hasFlag(args, flag))) {
-    return flowHostAnswer(args, question, HOST_VERB_OF[label] ?? "flow-close", { verb: label, action: label, question: `${label} question` }, cwd, env);
+    const answer = flowHostAnswer(args, question, HOST_VERB_OF[label] ?? "flow-close",
+      { verb: label, action: label, question: `${label} question`, ...(guide === undefined ? {} : { guide }) }, cwd, env);
+    if (shown.some(hiddenInCard)) throw new OperatorActionRefusal(hidden);
+    return answer;
   }
-  return terminalOperatorAnswer(question, [question], cwd, seams, {
-    noOperator: `${label} needs the operator's terminal, a host question or the ${label.replace(/\s+/g, "_")} card; nothing was written.`,
-    hidden: `${label}: the question ${HIDDEN_IN_CARD}; nothing was written.`,
+  return terminalOperatorAnswer(details.length === 0 ? question : `${details.join("\n")}\n\n${question}`, shown, cwd, seams, {
+    noOperator: `${label} needs the operator's terminal, a host question or the ${label.replace(/\s+/g, "_")} card; nothing was written.${guide === undefined ? "" : `\n${guide}`}`,
+    hidden,
   }, OperatorActionRefusal);
 }

@@ -2,6 +2,7 @@
 // validation, the operator question, and the two outside readings a closure
 // records (the PR state and the working tree's HEAD). The service owns the
 // lock, the order of refusals and the write.
+import { createHash } from "node:crypto";
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import { isHostQuestion, type HostQuestion } from "../review/types";
 import { describeIdentity } from "./identity";
@@ -142,9 +143,56 @@ export function failingGatesText(gates: readonly GateOutcome[]): string {
 }
 
 /**
+ * The part of a gate's detail that says how to fix it, where the gate words it apart from what is wrong. A flow being
+ * closed is not being fixed, so the operator is not shown it. A detail worded otherwise is shown whole.
+ */
+const FIX_TEXT: Partial<Record<GateOutcome["name"], RegExp>> = {
+  owner: /; run `keryx flow owner set .*$/,
+  "folder-committed": /(?:\. Commit it \(git add |\. Either set flow\.package_storage ).*$/,
+  confirmation: /; mint one with .*$/,
+  tasks: / \((?:nothing closes these on a timer|use: keryx flow task done|a blocked task did not get done)[^)]*\)/g,
+};
+
+/**
+ * What the operator reads beside the close question: each failing gate on its own line, then whether completion could
+ * start. The question names the gates only; its digest covers the full text of these.
+ */
+export function closeDetails(check: { gates: readonly GateOutcome[]; transition: { detail: string } }): string[] {
+  const failing = check.gates.filter((gate) => gate.status === "fail");
+  return [
+    ...(failing.length === 0 ? [NO_FAILING_GATE] : ["Failing gates:"]),
+    ...failing.map((gate) => {
+      const fix = FIX_TEXT[gate.name];
+      return `- ${gate.name}: ${fix === undefined ? gate.detail : gate.detail.replace(fix, "")}`;
+    }),
+    `Transition: ${check.transition.detail}`,
+  ];
+}
+
+const NO_FAILING_GATE = "No gate is failing.";
+const DIGEST_LENGTH = 12;
+
+/**
+ * What a yes to `flow close` is bound to, as the question and the card both show it. `gates` is a digest over the
+ * failing gates' names and details and the transition: the question does not spell those out, so the digest is what
+ * makes an answer given before one of them changed stop matching.
+ */
+export function closeContext(input: {
+  gates: readonly GateOutcome[];
+  transition: { detail: string };
+  head: string | null;
+  pr: string | null;
+}): string {
+  const bound = [input.gates.filter((gate) => gate.status === "fail").map((gate) => [gate.name, gate.detail]), input.transition.detail];
+  const gates = createHash("sha256").update(JSON.stringify(bound)).digest("hex").slice(0, DIGEST_LENGTH);
+  return `Context: ${JSON.stringify({ head: input.head, pr: input.pr, gates })}`;
+}
+
+/**
  * The one question the operator answers on every channel (terminal, host
- * question, card). The host channel compares it verbatim, so it is built from
- * the same reading the closure records.
+ * question, card), short enough to read. The host channel compares it verbatim,
+ * so it is built from the same reading the closure records. {@link closeDetails}
+ * stands beside it.
  */
 export function closeQuestion(input: {
   id: string;
@@ -156,13 +204,13 @@ export function closeQuestion(input: {
   pr: string | null;
   supersededBy?: string | undefined;
 }): string {
+  const failing = input.gates.filter((gate) => gate.status === "fail").map((gate) => gate.name);
   return (
     `Close flow ${input.id} as ${input.kind} without completing it? ` +
-    `Failing gates: ${failingGatesText(input.gates)}. ` +
-    `Transition: ${input.transition.detail}. ` +
+    `${failing.length === 0 ? NO_FAILING_GATE : `Failing gates: ${failing.join(", ")}.`} ` +
     `Reason: ${input.reason}. ` +
     (input.supersededBy === undefined ? "" : `Superseded by: ${input.supersededBy}. `) +
-    `Context: ${JSON.stringify({ head: input.head, pr: input.pr })}`
+    closeContext(input)
   );
 }
 

@@ -10,9 +10,10 @@
 // HEAD is read twice over: the completion check's own `exceptionContext.head` (the commit its gates were
 // evaluated at, which is what the card's gates speak for) and the working tree's HEAD (what the closure records).
 import {
+  closeContext,
+  closeDetails,
   closeQuestion,
   closeRefusal,
-  failingGatesText,
   parseCloseArguments,
   parseReopenReason,
   reopenRefusal,
@@ -123,17 +124,14 @@ export function flowCloseSpec(service: () => Promise<FlowService> = defaultServi
       const completable = closeRefusal(flow, check);
       if (completable !== undefined) return { refusal: completable };
       const treeHead = await workingTreeHead(ctx.projectRoot);
-      const question = closeQuestion({
-        id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
-        head: treeHead, pr: args.pr ?? null, supersededBy: args.supersededBy,
-      });
+      const bound = { gates: check.gates, transition: check.transition, head: treeHead, pr: args.pr ?? null };
+      const question = closeQuestion({ id: flow.id, kind: args.kind, reason: args.reason, supersededBy: args.supersededBy, ...bound });
       const lines = [
-        `Failing gates: ${failingGatesText(check.gates)}`,
-        `Transition: ${check.transition.detail}`,
+        ...closeDetails(check),
         `Reason: ${args.reason}`,
         ...(args.pr !== undefined ? [`PR: ${args.pr}`] : []),
         ...(args.supersededBy !== undefined ? [`Superseded by: ${args.supersededBy}`] : []),
-        `Context: ${JSON.stringify({ head: treeHead, pr: args.pr ?? null })}`,
+        closeContext(bound),
       ];
       if ([question, ...lines].some(hiddenInCard)) return { refusal: `flow close: the card ${HIDDEN_IN_CARD}` };
       return {

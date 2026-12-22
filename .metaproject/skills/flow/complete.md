@@ -54,10 +54,13 @@ whose status is `implemented`.
 ## When the flow will not complete
 
 Work that landed another way, was dropped, or was replaced is not completed:
-offer `flow close`. In keryx shell call the `flow_close` card; elsewhere give
-the operator the exact terminal command `keryx flow close <id> --kind
-<landed|abandoned|superseded> --reason "<why>" [--pr <url>] [--superseded-by
-<flow-id|url>]`. Kind: `landed` when the change reached the base branch outside
+offer `flow close`. In keryx shell call the `flow_close` card. Elsewhere run
+it once yourself: `keryx flow close <id> --kind <landed|abandoned|superseded>
+--reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]`. It writes
+nothing and prints the failing gates and the exact question. Show the gates, ask
+the operator that text word for word, and run the command again with their answer
+in `--answered-by`, `--question-text` and `--answer-text`; or give them the
+command for their own terminal. `flow reopen` works the same way. Kind: `landed` when the change reached the base branch outside
 this flow; `abandoned` when the work was dropped; `superseded` when another
 flow or PR replaces it (`--superseded-by` is required). A flow that passes its
 gates is completed, not closed. Only the operator's yes closes it;

@@ -84,9 +84,10 @@ export { appendJournal, flowsRoot, listFlowDirs } from "./store";
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";
 export {
+  closeContext,
+  closeDetails,
   closeQuestion,
   closeRefusal,
-  failingGatesText,
   parseCloseArguments,
   parseReopenReason,
   reopenRefusal,

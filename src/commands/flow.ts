@@ -8,6 +8,7 @@ import {
   CONFIRMATION_CAVEAT,
   acCriterionKnown,
   appendJournal,
+  closeDetails,
   completionFixHint,
   confirmPreconditionError,
   createFlowService,
@@ -1699,7 +1700,8 @@ async function runCheck(): Promise<void> {
  * Flow 565: `keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>" [--pr <url>]
  * [--superseded-by <flow-id|url>] [--signed-by "<name>"] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]`.
  * The service refuses bad arguments, a terminal status and a flow that passes its gates before anyone is
- * asked; the operator then answers the question on the terminal or through the host.
+ * asked; the operator then answers the question on the terminal or through the host. Where neither can ask, the
+ * refusal prints the exact question, so an agent runs this once to learn what to ask.
  */
 async function runClose(args: string[]): Promise<void> {
   const id = requireId(args);
@@ -1712,7 +1714,7 @@ async function runClose(args: string[]): Promise<void> {
     pr: optionValue(args, "--pr"),
     supersededBy: optionValue(args, "--superseded-by"),
     ...(await signerIdentityArgs(cwd, optionValue(args, "--signed-by"))),
-    confirm: (question) => confirmOperatorAction({ question, args, cwd, label: "flow close" }),
+    confirm: (question, { check }) => confirmOperatorAction({ question, details: closeDetails(check), args, cwd, label: "flow close" }),
   });
   const closure = flow.closure;
   console.log(

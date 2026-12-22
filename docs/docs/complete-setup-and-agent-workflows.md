@@ -674,7 +674,8 @@ Task kinds: `context`, `implement`, `test`, `review`, and `docs`.
 #### Closing a flow, and local packages
 A flow whose work landed another way, was dropped, or was replaced by another flow
 is closed, not completed: `flow close --kind landed|abandoned|superseded`. Only the
-operator's yes closes it. The status is `closed`, shown as `[closed:<kind>]` with its
+operator's yes closes it. An agent outside `keryx shell` runs the command once: it
+writes nothing and prints the exact question to ask you. The status is `closed`, shown as `[closed:<kind>]` with its
 reason, and no gate is weakened: `done` still means every required gate passed. A
 flow that could complete normally (the transition is allowed and every gate passes)
 is completed instead; a blocked flow whose gates pass can still be closed. `flow reopen` undoes a close. Older

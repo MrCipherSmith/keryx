@@ -10,11 +10,11 @@ import path from "node:path";
 import { flowCommand, flowServiceDeps } from "../commands/flow";
 import { validateAgainstSchemaObject } from "../contracts/validator";
 import { withGithubEnv } from "../lib/github-env-scope";
-import { reopenQuestion } from "./closure";
+import { closeDetails, reopenQuestion } from "./closure";
 import { flowStateSchema } from "./schema";
 import { closeQuestion, createFlowService, workingTreeHead } from "./service";
 import { writeCleanReviewPackage } from "./review-fixtures";
-import type { FlowService, FlowServiceDeps, FlowState, TrackerAdapter } from "./types";
+import type { FlowService, FlowServiceDeps, FlowState, GateOutcome, TrackerAdapter } from "./types";
 
 let ROOT = "";
 const HEAD = "1234abcd1234abcd1234abcd1234abcd1234abcd";
@@ -286,6 +286,78 @@ describe("AC3: a confirmed close from blocked, implemented and in-progress", () 
     expect(flow.status).toBe("closed");
     expect(flow.closure?.fromStatus).toBe("blocked");
     expect(flow.closure?.fromPreviousStatus).toBe("implemented");
+  });
+});
+
+describe("the close question is short; the details stand beside it", () => {
+  const NAMES: GateOutcome["name"][] = [
+    "acceptance-criteria", "pull-request", "base-branch", "tasks", "owner", "folder-committed", "review", "health", "security", "confirmation",
+  ];
+  const gates: GateOutcome[] = [
+    ...NAMES.map((name) => ({ name, status: "fail" as const, detail: `${name} ${"is not in order ".repeat(15)}` })),
+    { name: "main-merge", status: "pass", detail: "contained" },
+  ];
+  const base = {
+    id: "565", kind: "abandoned" as const, reason: "vendor left", gates, transition: { detail: "blocked" }, head: "a".repeat(40), pr: PR,
+  };
+  const digest = (question: string) => (JSON.parse(question.slice(question.indexOf("{"))) as { gates: string }).gates;
+
+  test("ten failing gates: names only, under 400 characters", () => {
+    const question = closeQuestion(base);
+    expect(question).toBe(
+      `Close flow 565 as abandoned without completing it? Failing gates: ${NAMES.join(", ")}. Reason: vendor left. ` +
+        `Context: {"head":"${"a".repeat(40)}","pr":"${PR}","gates":"${digest(question)}"}`,
+    );
+    expect(question.length).toBeLessThan(400);
+    expect(digest(question)).toMatch(/^[0-9a-f]{12}$/);
+    expect(closeQuestion(base)).toBe(question);
+  });
+
+  test("the digest changes with one gate's detail and with the transition, and with nothing that is not failing", () => {
+    const question = closeQuestion(base);
+    const detail = closeQuestion({ ...base, gates: gates.map((g) => (g.name === "tasks" ? { ...g, detail: "not done: T1" } : g)) });
+    const transition = closeQuestion({ ...base, transition: { detail: "implemented → completing" } });
+    expect(new Set([question, detail, transition].map(digest)).size).toBe(3);
+    // Only the digest differs, so it alone makes an old answer stale.
+    for (const changed of [detail, transition]) expect(changed.replace(digest(changed), digest(question))).toBe(question);
+    expect(closeQuestion({ ...base, gates: gates.map((g) => (g.status === "pass" ? { ...g, detail: "other" } : g)) })).toBe(question);
+  });
+
+  test("with no failing gate both say so in words", () => {
+    const passing = gates.filter((g) => g.status === "pass");
+    expect(closeQuestion({ ...base, gates: passing })).toContain("without completing it? No gate is failing. Reason:");
+    expect(closeDetails({ gates: passing, transition: base.transition })).toEqual(["No gate is failing.", "Transition: blocked"]);
+  });
+
+  test("the details name each failing gate of a real flow on its own line, without the fix command", async () => {
+    const service = await fresh();
+    const { id } = await inProgress(service);
+    await service.taskDone({ cwd: ROOT, id, taskId: "T1", disposition: "blocked", reason: "vendor" });
+    const check = await service.checkComplete({ cwd: ROOT, id });
+    const failing = check.gates.filter((g) => g.status === "fail");
+    const lines = closeDetails(check);
+    expect(lines).toHaveLength(failing.length + 2);
+    expect(lines[0]).toBe("Failing gates:");
+    const tasks = lines.find((line) => line.startsWith("- tasks: "));
+    expect(tasks).toContain("not done: T2, T3, T4");
+    expect(tasks).toContain("blocked: T1");
+    expect(tasks).not.toMatch(/keryx flow|nothing closes|resolve it/);
+  });
+
+  test("the fix is cut from the owner, folder and confirmation gates as the service words them", async () => {
+    const service = await fresh();
+    const root = ROOT;
+    await Bun.spawn(["git", "init", "-q"], { cwd: root }).exited;
+    const { flow } = await service.init({ cwd: root, title: "No owner", requireConfirmation: true });
+    const lines = closeDetails(await service.checkComplete({ cwd: root, id: flow.id }));
+    const line = (name: string) => lines.find((text) => text.startsWith(`- ${name}: `));
+    expect(line("owner")).toBe("- owner: no owner set");
+    expect(line("folder-committed")).toMatch(/is not committed$/);
+    expect(line("confirmation")).toMatch(/^- confirmation: token_required: this flow requires a confirmation token[^;]*$/);
+
+    await writeFile(path.join(root, ".gitignore"), ".metaproject/\n");
+    const ignored = closeDetails(await service.checkComplete({ cwd: root, id: flow.id }));
+    expect(ignored.find((text) => text.startsWith("- folder-committed"))).toMatch(/is ignored by git, so it cannot be committed$/);
   });
 });
 
@@ -647,6 +719,60 @@ describe("AC5: what the CLI shows for a closed flow", () => {
       );
     } finally {
       for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+  });
+
+  test("a refused close or reopen prints the question to ask, and that question is then accepted; an older one is not", async () => {
+    const names = ["KERYX_TOOL_CALL", "KERYX_UNATTENDED"];
+    const saved = names.map((name) => [name, process.env[name]] as const);
+    const asked = (err: string, start: string) => plain(err).split("\n").find((line) => line.startsWith(start)) ?? "";
+    const host = (question: string) => ["--answered-by", "codex:q1", "--question-text", question, "--answer-text", "да"];
+    /** What the agent's own shell gets: no operator can be asked there. */
+    const refused = async (args: string[]) => {
+      process.env["KERYX_TOOL_CALL"] = "1";
+      const { err } = await capture(args);
+      delete process.env["KERYX_TOOL_CALL"];
+      expect(process.exitCode).toBe(1);
+      process.exitCode = 0;
+      return err;
+    };
+    try {
+      for (const name of names) delete process.env[name];
+      const service = await fresh();
+      const { id, dir } = await inProgress(service);
+      const close = ["close", id, "--kind", "abandoned", "--reason", "it's \"over\""];
+      let before = await bytesOf(dir);
+      const first = await refused(close);
+      expect(await bytesOf(dir)).toEqual(before);
+      expect(plain(first)).toMatch(/^- tasks: not done: T1, T2, T3, T4/m);
+      const old = asked(first, "Close flow");
+      expect(old).toContain("Failing gates: ");
+
+      // The same gates fail, one of them for another reason.
+      await service.taskDone({ cwd: ROOT, id, taskId: "T1" });
+      before = await bytesOf(dir);
+      const stale = await capture([...close, ...host(old)]);
+      expect(process.exitCode).toBe(1);
+      expect(await bytesOf(dir)).toEqual(before);
+      const current = asked(stale.err, "Close flow");
+      expect(current).not.toBe(old);
+      process.exitCode = 0;
+      expect((await capture([...close, ...host(current)])).err).toBe("");
+      expect((await onDisk(dir)).closure).toMatchObject({ reason: "it's \"over\"", hostQuestion: { questionText: current } });
+      // The record keeps every gate in full; only the question is short.
+      expect((await onDisk(dir)).closure?.gates.find((g) => g.name === "tasks")?.detail).toContain("nothing closes these on a timer");
+
+      before = await bytesOf(dir);
+      const back = await refused(["reopen", id, "--reason", "needed"]);
+      expect(await bytesOf(dir)).toEqual(before);
+      for (const flag of ["--answered-by", "--question-text", "--answer-text"]) expect(back).toContain(flag);
+      expect((await capture(["reopen", id, "--reason", "needed", ...host(asked(back, "Reopen flow"))])).err).toBe("");
+      expect((await onDisk(dir)).status).toBe("in-progress");
+    } finally {
+      for (const [name, value] of saved) {
         if (value === undefined) delete process.env[name];
         else process.env[name] = value;
       }

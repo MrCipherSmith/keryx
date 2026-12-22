@@ -1,5 +1,5 @@
 # Спецификация — Keryx Flow: закрытие оператором и локальные пакеты
-Version: 1.3.0
+Version: 1.4.0
 
 Статус: implemented in flow 565 (PR pending). Раздел «Исходные данные» описывает код до flow 565, остальное — реализованное в нём поведение.
 
@@ -124,15 +124,22 @@ keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>"
 
 Git, трекер и issue не меняются.
 
-Вопрос один и тот же для терминала, хоста и карточки. Канал хоста требует дословного совпадения текста. Предложение `Superseded by` есть только при `--kind superseded`:
+Вопрос один и тот же для терминала, хоста и карточки. Он называет только имена непройденных гейтов, чтобы его можно было прочитать. Канал хоста требует дословного совпадения текста. Предложение `Superseded by` есть только при `--kind superseded`:
 
 ```
-Close flow <id> as <kind> without completing it? Failing gates: <name: detail; …>. Transition: <detail>. Reason: <reason>. Superseded by: <flow-id|url>. Context: {"head":…,"pr":…}
+Close flow <id> as <kind> without completing it? Failing gates: <name, name, …>. Reason: <reason>. Superseded by: <flow-id|url>. Context: {"head":…,"pr":…,"gates":"<digest>"}
 ```
+
+- `<digest>` — первые 12 шестнадцатеричных знаков SHA-256 от имён и полных текстов непройденных гейтов и текста `transition`. Если после вопроса изменился хотя бы один текст, прежний ответ хоста не подходит.
+- Если непройденных гейтов нет, вместо списка стоит `No gate is failing.`
+
+Рядом с вопросом показываются детали: каждый непройденный гейт отдельной строкой `- <name>: <detail>`, затем `Transition: <detail>`. Инструкция по исправлению убирается, если гейт отделяет её от причины (`owner`, `folder-committed`, `confirmation`, `tasks`). В терминале детали стоят над вопросом, в карточке `flow_close` — отдельными строками. Полный снимок гейтов по-прежнему хранится в `closure`.
+
+Агент узнаёт точный вопрос до того, как спросит оператора: если `flow close` или `flow reopen` не может спросить (нет терминала, вызов из инструмента агента) или вопрос хоста не совпал с текущим, отказ печатает детали, точный вопрос и три флага хоста для ответа. У `flow reopen` отдельных деталей нет: всё есть в вопросе. Условия отказа не меняются, ничего не пишется. Если в вопросе или деталях есть скрытые символы, отказ их не печатает.
 
 ### Подтверждение
 
-- Общая часть для терминала и хоста выносится из `confirmCompletionExceptions` и `completionHostAnswer` в `confirmOperatorAction({ question, args, cwd, label })`. Отказы остаются прежними, включая `hiddenInCard` и проверку дословного вопроса хоста. Обе функции исключений переходят на неё, и их поведение не меняется (`src/commands/flow-completion-confirm.test.ts` и `src/commands/flow-completion-question.test.ts`).
+- Общая часть для терминала и хоста выносится из `confirmCompletionExceptions` и `completionHostAnswer` в `confirmOperatorAction({ question, details, args, cwd, label })`. Отказы остаются прежними, включая `hiddenInCard` и проверку дословного вопроса хоста. Обе функции исключений переходят на неё, и их поведение не меняется (`src/commands/flow-completion-confirm.test.ts` и `src/commands/flow-completion-question.test.ts`).
 - Новые operator-confirm карточки `flow_close` и `flow_reopen` сделаны по образцу `flowExceptionSpec`:
   - `buildCard` повторяет предварительные отказы и строит карточку;
   - `apply` у `flow_close` повторно выполняет `checkComplete` и отказывает с `Gates changed; ask again.`, если с момента показа изменились HEAD, набор непройденных гейтов или `transition`.
@@ -222,7 +229,8 @@ Verification: exec `bun test src/flow/close.test.ts src/flow/machine.test.ts` (c
   - нет TTY;
   - ответ не `yes`, `y` или `да`;
   - в причине есть скрытые символы;
-  - вопрос хоста не совпадает с ожидаемым дословно.
+  - вопрос хоста не совпадает с ожидаемым дословно, в том числе когда после вопроса изменился текст гейта или `transition`.
+- Отказ без оператора печатает вопрос, который затем принимается дословно. Вопрос с десятью непройденными гейтами и короткой причиной короче 400 символов.
 - Карточка `flow_close` отказывает в `apply`, если между показом и подтверждением изменились HEAD, набор непройденных гейтов или `transition`.
 - `flow close` и `flow reopen` есть в `FORBIDDEN_FLOW_VERBS`, `flow_close` и `flow_reopen` — в `OPERATOR_CONFIRM_TOOL_NAMES`, `touchesFlowConfirm` срабатывает на обе команды.
 - Подтверждение исключений в `flow complete` работает как раньше.
