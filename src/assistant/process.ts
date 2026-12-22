@@ -32,6 +32,7 @@ import { listPending, recoverPending } from "./broker";
 import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { createDoneCardPublisher } from "./done-card";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
@@ -288,7 +289,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
-    // press reads the record fresh from it. This process never writes a record (ADR-0001, slice 3).
+    // press reads the record fresh from it. It writes only the records of the done cards, which it opens
+    // itself (done-card.ts); every other record is its session's (ADR-0001, slice 3).
     const requests = RequestRegistry.load(fileRequestStore(options.dir), {
       onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
     }).registry;
@@ -355,6 +357,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     };
     /** The live status message of each assistant-chat turn (turn-status-message.ts). */
     const turnStatus = createTurnStatusPublisher();
+    /** The cards of driven turns that ended (done-card.ts). */
+    const doneCards = createDoneCardPublisher();
     const provider = options.provider ?? createAssistantProvider({ ...(options.dir === undefined ? {} : { dir: options.dir }), isStopped: aborted });
 
     /** Since when the Telegram loop has been stopped by a 409; it is started again after `CONFLICT_RETRY_MS`. */
@@ -449,6 +453,7 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await turnStatus.flush(topicDeps);
             await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
+            await doneCards.flush({ ...topicDeps, registry: requests });
             // After the text of the reply, so the voice note and its quote follow what they retell.
             // Not awaited: a synthesis can take minutes, and the sweep and the poll must not wait for it.
             // flushVoice is single-flight, so a tick that finds one running skips it.

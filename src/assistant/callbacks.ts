@@ -5,7 +5,8 @@
 //
 //   1 the callback data is one of the assistant's (`ast:<allow|deny|other>:<requestId>`, or `ast:opt:<index>:<requestId>`
 //     for one option of a question, which answers that option only while the row's option at that index still has the
-//     id the posted button offered);
+//     id the posted button offered). `ast:<continue|dismiss>:<cardId>` belongs to a done card: after check 2 it goes to
+//     done-card.ts, which settles the card's registry request, and none of the row rules below apply;
 //   2 `isAllowedPress` passes: the sender is on the allowlist AND the chat is the configured one. The
 //     allowlist and the chat are read from config.json on EVERY press and reply (`readLiveTelegram`),
 //     so `keryx assistant telegram set-chat` takes effect at once in a running assistant; a config that
@@ -76,6 +77,7 @@ import {
   type EscalationRecord,
   type TelegramEventSink,
 } from "./escalation";
+import { answerDoneCard } from "./done-card";
 import { projectName } from "./naming";
 import { journalDropped, journalOperatorAnswer, type DecisionBase } from "./journal";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -89,7 +91,7 @@ import { transcribeAudio, type VoiceDeps, VoiceError } from "./voice";
 import { readAssistantTopicId, sendToAssistantTopic } from "./telegram-topic";
 import { readRequest } from "./store";
 import { lateAnswerNotice, linkedClosure, linkedRecord, REGISTRY_SETTLE_GRACE_MS, registryClosure } from "./registry-closure";
-import type { RequestRecord, RequestRegistry } from "./request-registry";
+import { fileRequestStore, type RequestRecord, RequestRegistry } from "./request-registry";
 import { rowDeadlineMs, type AssistantAnswer, type AssistantRequest } from "./types";
 
 export const DEFAULT_OTHER_WAIT_MS = 10 * 60_000;
@@ -565,6 +567,9 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
   const pressNotice = (outcome: Awaited<ReturnType<typeof commitAnswer>>, done: string): string =>
     typeof outcome === "object" ? lateAnswerNotice(outcome.superseded) : outcome === "recorded" ? done : outcome === "already" ? "Already answered." : "Could not record the answer.";
 
+  /** A chat takes a message: the service's (queued while its process restarts), else an app chat that is open now. */
+  const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
+
   const handleCallback = async (query: BotCallbackQuery): Promise<void> => {
     const parsed = parseCallbackData(query.data);
     if (parsed === undefined) return;
@@ -573,6 +578,11 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     if (telegram === undefined || !isAllowedPress(telegram, query.from.id, chatId)) {
       event("press-refused", parsed.requestId);
       await notice(query.id, "Not allowed.");
+      return;
+    }
+    if (parsed.verb === "continue" || parsed.verb === "dismiss") {
+      const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
+      await notice(query.id, answerDoneCard({ ...dirOption, registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, now }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);
@@ -743,8 +753,6 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
       ...(project === undefined ? {} : { project: project.root }),
       ...(session === undefined ? {} : { session: session.id }),
     });
-    /** A chat takes the message: the service's (queued while its process restarts), else an app chat that is open now. */
-    const chatTakesMessages = (): boolean => deps.chatService === true || chatListening(deps.dir);
     /** Check the task, prefix it with its project, and hand it to the chat. 👀 goes on before the queue, so it never lands after 👍. */
     const submit = async (task: string): Promise<void> => {
       const refusal = task.startsWith("/") ? COMMANDS_REFUSED : !chatTakesMessages() ? NOT_OPEN : undefined;

@@ -26,6 +26,7 @@ partitions, which run on every PR) pick them up too.
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
 | `injection` | AV-4.4: a command's output, a driven session's reply and a side answer each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
+| `done-card` | AV-5.2, AV-5.4: a driven session finishes, then (after Continue, pressed twice) fails: one Telegram card per end, in the session's topic, and no other message about it; with the switch off the end is told as before |
 
 Every close of a question or approval goes through the request registry (ADR-0001, AV-2.6); there is no other close
 path to run a scenario on.

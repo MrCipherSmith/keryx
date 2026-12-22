@@ -53,6 +53,8 @@ export interface WorldOptions {
   readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
   readonly permissionWaitMs?: number;
+  /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
+  readonly doneCard?: boolean;
 }
 
 export interface World extends Daemon {
@@ -63,6 +65,8 @@ export interface World extends Daemon {
   readonly modelRequests: { messages: { role: string; content: unknown }[] }[];
   /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. */
   ownerSaysInTelegram(text: string): Promise<{ promptId: number }>;
+  /** Desktop takes the next message keryx hands the chat (from the topic, or a card's button) and sends it as a prompt. */
+  desktopTakesMessage(): Promise<{ text: string; promptId: number }>;
   /** The chat turn `promptId` ended (its prompt reply frame). */
   turnEnded(promptId: number): Promise<Frame>;
   /** What the chat shows as the assistant's words, in order. */
@@ -178,6 +182,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
         relayAvailable: () => true,
         pollMs: 10,
         followUpGraceMs: 0,
+        ...(options.doneCard === true ? { env: { ...process.env, KERYX_ASSISTANT_DONE_CARD: "1" } } : {}),
         ...(options.permissionWaitMs === undefined ? {} : { permissionWaitMs: options.permissionWaitMs }),
       },
     },
@@ -186,19 +191,24 @@ export async function startWorld(options: WorldOptions): Promise<World> {
   const { sessionId } = await chat.newSession();
   const incomingSeen = new Set<unknown>();
 
+  const desktopTakesMessage = async (): Promise<{ text: string; promptId: number }> => {
+    const incoming = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming && !incomingSeen.has(f.id));
+    incomingSeen.add(incoming.id);
+    const { text } = incoming.params as { text: string };
+    chat.respond(incoming.id, { result: { accepted: true } });
+    return { text, promptId: chat.prompt(sessionId, text) };
+  };
+
   return {
     ...daemon,
     chat,
     sessionId,
     modelRequests: replay.requests,
+    desktopTakesMessage,
     async ownerSaysInTelegram(text) {
       api.pushMessage({ fromId: OWNER_ID, text, threadId });
-      // Desktop takes the topic's message (`_keryx/assistant/incoming`) and sends it as the chat's next prompt.
-      const incoming = await chat.waitFor((f) => f.method === KERYX_ACP_EXTENSION_METHODS.assistantIncoming && !incomingSeen.has(f.id));
-      incomingSeen.add(incoming.id);
-      const message = incoming.params as { text?: string };
-      chat.respond(incoming.id, { result: { accepted: true } });
-      return { promptId: chat.prompt(sessionId, message.text ?? text) };
+      const { promptId } = await desktopTakesMessage();
+      return { promptId };
     },
     turnEnded: (promptId) => chat.waitFor((f) => f.id === promptId && f.method === undefined),
     chatReply: () => updates(chat.frames, "agent_message_chunk").map((u) => u.content?.text ?? "").join(""),

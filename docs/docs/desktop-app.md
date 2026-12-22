@@ -697,6 +697,11 @@ Since Desktop 0.5.0, Settings → Assistant → **Features** has three switches:
 - **Ask me for every shell command and edit** (off): these requests from the
   sessions the assistant drives always come to you.
 
+A later keryx adds a fourth, **One Telegram card when a session finishes**
+(off): see [the assistant chat guide](guides/assistant-chat.md#one-card-when-a-session-finishes).
+The app shows it only with a keryx that has it. The card also shows in the
+assistant chat, where it stays while other turns run.
+
 A change applies after the assistant and the app restart.
 
 Settings → Assistant → **Launch** has **Start the assistant when Keryx Desktop

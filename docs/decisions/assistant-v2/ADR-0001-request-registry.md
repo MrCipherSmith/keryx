@@ -356,6 +356,26 @@ session (`useAcpSession` with `sshHost`), which runs whatever keryx the SSH host
 Tests that pinned v1 are gone (the flag-off suites, the `desktop-answer` and `question-timeout` scenarios, which
 `request-registry` covers with the registry); tests that asserted the v1 update now assert the `_keryx/request` one.
 
+### The done card: a record the daemon opens (P5 slice A, AV-5.2)
+
+The card a driven session's end posts (`src/assistant/done-card.ts`) is a `telegram-escalation` record, the first one
+the daemon opens. Whether a process that did not open a record may settle it was the open point: it may. `settle` has
+never looked at `owner`, and since slice 6 every process follows the journal and the first settle line wins, so Desktop's
+answer (settled in the chat's process) and a Telegram press (settled in the daemon) are arbitrated like any other two.
+No change to the registry was needed. What the record needs elsewhere:
+
+- **Rendering.** The ACP bridge shows only its own records. `src/acp/assistant-done-cards.ts` shows this kind: it hears
+  `opened` from the journal and asks the client `_keryx/ask_user` with `_meta.keryx.standing: true`. No turn waits on the
+  question, so Desktop keeps it when a turn ends and puts it after the questions a turn does wait on. An older Desktop
+  drops it with the next turn's end; the card then lives in Telegram, and loading the chat shows it again.
+- **Desktop's decline** still cannot be told from a dropped view, so here it settles nothing (open question 1).
+- **Restart.** `expireOrphans` names the in-process kinds only, so the record outlives the daemon that opened it. The
+  daemon expires it after a day.
+- **Words.** The record's `reason` is `continued` or `dismissed`, and `registry-closure.ts` closes the card with it:
+  "Continued in Telegram". No field was added.
+- **Only the winner acts.** Continue queues its chat message after its own settle returned `ok`. A crash between the two
+  loses the Continue; the reverse order could send it twice.
+
 ### Next slices
 
 1. ~~Project-session `ask_user` and `session/request_permission`~~ (slice 2).

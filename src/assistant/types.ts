@@ -174,7 +174,7 @@ export type AssistantTier = "light" | "standard";
 export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
 /** The parts of the assistant the operator turns on and off (switches.ts). */
-export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities"] as const;
+export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard"] as const;
 export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
 export type AssistantSwitches = Record<AssistantSwitch, boolean>;
 
