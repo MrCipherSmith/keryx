@@ -43,6 +43,9 @@ export { selectHandoffEntries } from "./handoff";
 // project" through this facade rather than a second direct edge into
 // `memory/embedding/index.ts` (`src/lib/import-policy.ts`'s facade rule).
 export { loadEmbeddingIndex } from "./embedding/index";
+// The assistant's owner preferences (ADR-0006) are user-scope entries it writes and reads back itself.
+export { memoryRootFor, parseEntry } from "./store";
+export { writeCanonicalEntry } from "./write";
 import type {
   MemoryCreateInput,
   MemoryCreateResult,

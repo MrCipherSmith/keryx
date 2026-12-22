@@ -163,7 +163,7 @@ export function askArgsOf(request: Pick<AssistantRequest, "kind" | "tool" | "arg
 
 // Also what draws as nothing or as a blank: the Hangul fillers and the variation selectors, the app's own set
 // (`apps/desktop/src/session/toolInput.ts`). U+FE0E and U+FE0F right after an emoji only pick how it is drawn.
-const HIDDEN = String.raw`(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0\uFE00-\uFE0D\u{E0100}-\u{E01EF}]|(?<!\p{Extended_Pictographic})[\uFE0E\uFE0F]`;
+const HIDDEN = String.raw`(?![\t\n\r])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u115F\u1160\u3164\uFFA0]|[\uFE00-\uFE0D]|[\u{E0100}-\u{E01EF}]|(?<!\p{Extended_Pictographic})(?:\uFE0E|\uFE0F)`;
 const HIDDEN_CHAR = new RegExp(HIDDEN, "u");
 const HIDDEN_CHARS = new RegExp(HIDDEN, "gu");
 
