@@ -316,6 +316,26 @@ function toBlocks(items: Item[]): Block[] {
   return out;
 }
 
+/**
+ * The user messages nothing answered: no reply, tool call or agent block before the next user message. A model call that
+ * failed, or a turn stopped before it wrote anything, leaves one. Not the newest while `busy` (its turn still runs), one
+ * marked "not sent" (its own note says more), a project's reply (not the owner's text), or one sent again later.
+ */
+export function unansweredIds(items: readonly Item[], busy: boolean): ReadonlySet<number> {
+  const ids = new Set<number>();
+  const sentLater = new Set<string>();
+  let answered = busy;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.kind === "agent" || it.kind === "tool" || (it.kind === "block" && it.role === "agent")) answered = true;
+    if (it.kind !== "user") continue;
+    if (!answered && !it.failed && it.source !== "project" && !sentLater.has(it.text)) ids.add(it.id);
+    if (!it.failed) sentLater.add(it.text);
+    answered = false;
+  }
+  return ids;
+}
+
 /** A finished agent turn, for the row under it: what it answered and what it ended on. */
 export interface TurnEnd {
   /** Stable for the turn: its first item's id. */
@@ -479,6 +499,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   const userGrew = useRef(false);
   const blocks = useMemo(() => toBlocks(items), [items]);
   const ends = useMemo(() => (renderTurnEnd && !replaying ? turnEnds(blocks, busy) : null), [blocks, busy, replaying, !renderTurnEnd]);
+  const unanswered = useMemo(() => unansweredIds(items, busy || replaying), [items, busy, replaying]);
   const [places, setPlaces] = useState(readReviewCardPlaces);
   const placement = useMemo(() => reviewCardPlacement(blocks, reviewCards, places), [blocks, reviewCards, places]);
   // A round first seen (pinned or already finished) takes its place after the newest item; later items go below it.
@@ -539,7 +560,7 @@ function TranscriptView({ hideLocalAttachments, items, busy, replaying, empty, r
   const renderBlock = (b: (typeof blocks)[number]) => {
     switch (b.type) {
               case "user":
-          return <UserMessage key={b.item.id} message={b.item.text} context={hideLocalAttachments ? undefined : b.item.context} failed={b.item.failed} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} editBlocked={editBlocked} />;
+          return <UserMessage key={b.item.id} message={b.item.text} context={hideLocalAttachments ? undefined : b.item.context} failed={b.item.failed} unanswered={unanswered.has(b.item.id)} itemId={b.item.id} source={b.item.source} onEdit={onEditMessage} editBlocked={editBlocked} />;
               case "agent":
                 return (
                   <AgentMessage key={b.item.id} first={b.first} text={b.item.text} prLinks={prLinks}

@@ -292,6 +292,15 @@ describe("window: switching", () => {
     ]);
   });
 
+  test("two user messages in a row replay as two messages, each under the id keryx gave it", () => {
+    const stored = (text: string, messageId: string) => u({ sessionUpdate: "user_message_chunk", messageId, content: { type: "text", text } });
+    const replayed = run(twoHeld, { t: "loadStart", sessionId: "s3" }, { t: "updates", updates: [
+      routed("s3", stored("never answered", "m1")),
+      routed("s3", stored("the next one", "m2")),
+    ] }, { t: "loadDone", sessionId: "s3", modes: { currentModeId: "ask", availableModes: [] }, show: true });
+    expect(shownView(replayed).items.map((item) => (item.kind === "user" ? item.text : item.kind))).toEqual(["never answered", "the next one"]);
+  });
+
   test("a load replays off screen and is shown only when it lands", () => {
     const loading = run(twoHeld, { t: "loadStart", sessionId: "s3" }, { t: "updates", updates: [routed("s3", chunk("old question", "user_message_chunk"))] });
     expect(loading.shownId).toBe("s1");
