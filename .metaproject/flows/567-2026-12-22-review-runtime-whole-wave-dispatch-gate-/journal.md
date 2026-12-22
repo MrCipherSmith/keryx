@@ -66,3 +66,8 @@
 - 2 tests: core dispatch-wave.ts imported the harness scheduler; the runner is now injected (src/harness/parallel/bounded-run.ts). Allowlist unchanged.
 - typecheck-and-tests and AC8 full suite only aggregate the shards. opentui native (darwin-arm64) never got a hosted runner; same on main.
 - 2026-12-22T11:53:07.941Z - task-done: T12: Fix CI failures on PR 1733 head 82c9ea0
+
+## Merge of main 8b41b6550 (2026-12-22)
+- CI on 8896963c9 was green before the merge. Text conflict in CHANGELOG only; all bullets of both sides kept.
+- Semantic conflict found: main taught readDrivers to skip reviewer-input payloads in drivers/, but review next has its own reader; a payload sorts before the driver and review_dispatch would have written the model into it. Same filter applied there, with a regression test.
+- Checked, no change needed: Desktop maxRetries recovery vs. the held reply and wait caps; compose/shortening vs. the publication record (still after the confirmed receipt); Wave C full-id text, mirrors identical.
