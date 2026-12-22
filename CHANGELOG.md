@@ -5,10 +5,17 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
-### Fixed
+## [0.7.1] - 2026-12-22
 
-- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
-- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
+CLI 0.7.1 with Keryx Desktop 0.5.1.
+
+- **Desktop.** A reasoning selector next to the model lists only the levels the model accepts, and a pick is saved like `/reasoning`. Questions in a project session go through the recommendation journal. Two of your messages in a row stay two messages, and a message without an answer has **Retry**.
+- **Assistant.** A message the model never answered is no longer carried out with the next one, and `sessions_list` sees the sessions of every project Keryx Desktop knows.
+- **Schedules.** A digest that could not be queued keeps its changes for the next one, and run notifications defang more hidden links.
+
+Before you update:
+
+- A reasoning level picked in Keryx Desktop, or set with `/reasoning` there, is now saved and applies to new terminal and Desktop sessions too.
 
 ### Live check
 
@@ -28,6 +35,8 @@ Run the five steps in `docs/release/assistant-live-check.md` on the release buil
 
 ### Fixed
 
+- A message the model never answered (a refused login, an empty balance, an outage) is no longer carried out together with the next one you send. keryx tells the model to leave it alone unless you repeat it, build on it or ask to continue.
+- Desktop: two of your messages in a row show as two messages after the chat is loaded, not as one joined text. A message without an answer says "No reply" and has a **Retry** button.
 - **Assistant chat: `sessions_list` sees the sessions of every project `projects_list` offers.** The session feed now walks Keryx Desktop's local projects as well as the registry and the address book, so a live session in a folder never set up with `keryx init` (no `.metaproject/index.md`) is no longer missing. Such a project is read from keryx's session store only (`session-lease`), never through its folder (#1719).
 - Keryx Desktop: a question with no journal flag (an older CLI, or no journal) opens with the recommended option checked and focused, like the TUI, except on an irreversible question; the 0.7.0 note and the Desktop docs wrongly said Desktop never pre-selects. The Undo toast now pauses while it is hovered or focused and resumes only when it is neither; Alt+Shift+T moves focus to the newest toast's button; the Blocked menu's Unblock reads the block reason and is disabled while another action runs on the flow.
 - **Digest delivery.** A digest whose message could not be queued (the delivery queue's lock stayed busy) no longer marks its changes as reported: the snapshot is kept, the run is recorded as failed with "NOT queued", and the next digest carries the changes. A delivery flush that cannot write back no longer turns a sent digest into a failed run, and a long backlog is claimed in batches of ten so a second flusher cannot send a message twice.
