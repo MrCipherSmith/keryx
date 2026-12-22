@@ -178,6 +178,7 @@ export class ChannelsController {
 
   /** A test message that disagrees with the last check makes the next status check again. */
   private tested(result: "sent" | ChannelActionFailure): void {
+    if (result === "sent") this.probe.resume();
     // A changed revision and a request to wait say nothing about the connection.
     if (result === "conflict" || result === "rate-limited" || (result === "sent" && !this.probe.hasProblem())) return;
     this.probe.recheck();
