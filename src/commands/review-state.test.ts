@@ -57,7 +57,7 @@ async function stateJson(...args: string[]) {
 const openArgs = (head = sha("b"), ...rest: string[]) => ["open", "--pr", URL, "--base", sha("a"), "--head", head, "--viewer", "alice", "--settings", "k1", ...rest];
 
 describe("verbs and --json shape (AC4)", () => {
-  test("open creates, reuses for another session and advances on a new head", async () => {
+  test("open creates, reuses for another session, passes on a new head and advances after publication", async () => {
     const first = await stateJson(...openArgs(sha("b"), "--session", "s1", "--source", "desktop"));
     expect(Object.keys(first)).toEqual(["version", "review", "round", "action"]);
     expect(first.version).toBe(1);
@@ -66,7 +66,11 @@ describe("verbs and --json shape (AC4)", () => {
     const reused = await stateJson(...openArgs(sha("b"), "--session", "s2"));
     expect(reused.action).toBe("reused");
     expect(reused.round.sessions.map((s: { id: string }) => s.id)).toEqual(["s1", "s2"]);
-    const advanced = await stateJson(...openArgs(sha("c")));
+    // Flow 566 (R1): before publication a new head is the round's next pass.
+    const passed = await stateJson(...openArgs(sha("c")));
+    expect(passed).toMatchObject({ action: "passed", round: { number: 1, headSha: sha("c"), passes: [{ number: 1, headSha: sha("b") }, { number: 2, headSha: sha("c") }] } });
+    await stateJson("publish", "--review", ID, "--verdict", "comment");
+    const advanced = await stateJson(...openArgs(sha("d")));
     expect(advanced).toMatchObject({ action: "advanced", round: { number: 2, previousRound: 1 } });
   });
 
@@ -250,5 +254,19 @@ describe("a running session keeps its launch settings (refused, never silently d
     } finally {
       keys.forEach((key, index) => { if (saved[index] === undefined) delete process.env[key]; else process.env[key] = saved[index]; });
     }
+  });
+});
+
+describe("state round --pass (flow 566)", () => {
+  test("records a pass without bumping the round number; --base/--head need --pass", async () => {
+    await stateJson(...openArgs());
+    const passed = await stateJson("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("c"), "--state", "dispatching");
+    expect(passed.round).toMatchObject({ number: 1, headSha: sha("c"), state: "dispatching", passes: [{ number: 1, headSha: sha("b") }, { number: 2, headSha: sha("c"), state: "dispatching" }] });
+    expect((await state("round", "--review", ID, "--pass", "--base", sha("a"), "--head", sha("d"))).stdout).toMatch(/round 1 pass 3 planning/);
+    const loose = await state("round", "--review", ID, "--head", sha("e"));
+    expect(loose.code).toBe(1);
+    expect(loose.stderr).toMatch(/--base and --head go with --pass/);
+    const missing = await state("round", "--review", ID, "--pass", "--head", sha("e"));
+    expect(missing.code).toBe(1);
   });
 });

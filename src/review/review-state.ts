@@ -6,7 +6,7 @@ import { appendFile, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { isPathInside, toPosix, withFileLock, writeFileAtomic } from "../lib/fs";
 import { readDeskOptionsJson } from "./desk-run-options";
-import { readRoundNumber } from "./round-record";
+import { readRoundNumber, readRoundRecord, type RoundMode } from "./round-record";
 import { sessionBudget, sessionRoundDeadline } from "./session-round-budget";
 import { REVIEW_STATE_DIR, REVIEW_STATE_FILE, REVIEW_STATE_JOURNAL, reviewStateId, reviewStateRelativeDir, type ManagedReviewTarget } from "./review-state-id";
 
@@ -37,6 +37,22 @@ export interface RoundReviewer { role: string; state: ReviewerState; findings?: 
 export interface RoundUsage { tokens: number; costUsd: number | null }
 export interface RoundFindings { blocker: number; major: number; minor: number; info: number; carried: number; rechecked: number }
 export interface RoundSession { id: string; openedAt: string; reason: "start" | "restart" }
+/**
+ * One pass of a round (flow 566, R1): the review of one head inside the round. The first pass is the round's start; each
+ * later one is the round caught up to a new head before publication. `mode` is the package's round.json mode once a
+ * package is recorded; `attempts` counts the times the pass was started (a session restart on the same range is one
+ * more). The round's own baseSha, headSha, package, findings and verdict are always the last pass's.
+ */
+export interface RoundPass {
+  number: number;
+  baseSha: string;
+  headSha: string;
+  mode: RoundMode | null;
+  package: string | null;
+  attempts: number;
+  openedAt: string;
+  state: RoundState;
+}
 
 export interface ReviewRound {
   number: number;
@@ -67,6 +83,11 @@ export interface ReviewRound {
   verdict: Verdict | null;
   openedAt: string;
   updatedAt: string;
+  /**
+   * The round's passes, oldest first (flow 566). Additive: a record written before passes has none and reads as one pass
+   * on the round's own range ({@link passesOf}); `version` stays 1.
+   */
+  passes?: RoundPass[];
 }
 
 export interface ReviewPublication { round: number; headSha: string; verdict: Verdict; url?: string; at: string }
@@ -195,6 +216,7 @@ async function writeReview<T>(
     const { next, summary, result } = change(current, at);
     if (next) {
       next.updatedAt = at;
+      for (const round of next.rounds) syncLastPass(round);
       await writeFileAtomic(path.join(dir, REVIEW_STATE_FILE), `${JSON.stringify(next, null, 2)}\n`);
     }
     // One append is one line: the journal stays readable when two processes write in turn.
@@ -205,6 +227,59 @@ async function writeReview<T>(
 
 function currentRound(review: ReviewRecord): ReviewRound | undefined {
   return review.rounds[review.rounds.length - 1];
+}
+
+/** A round's passes; a round recorded before passes is one pass on its own range. Never mutates `round`. */
+export function passesOf(round: ReviewRound): RoundPass[] {
+  if (round.passes && round.passes.length > 0) return round.passes;
+  return [{ number: 1, baseSha: round.baseSha, headSha: round.headSha, mode: null, package: round.package, attempts: Math.max(1, round.sessions.length), openedAt: round.openedAt, state: round.state }];
+}
+
+/** The pass the round's own fields describe: its last one. */
+export function lastPassOf(round: ReviewRound): RoundPass {
+  return passesOf(round).at(-1)!;
+}
+
+/** Whether round `round` of the review was published (any head): a published round is closed (R3). */
+function roundPublished(review: ReviewRecord, round: ReviewRound): boolean {
+  return review.publications.some((publication) => publication.round === round.number);
+}
+
+/** The mode a package's round.json records, read leniently: a package without a usable round.json records none. */
+function packageMode(dir: string): RoundMode | undefined {
+  try { return readRoundRecord(dir)?.mode; } catch { return undefined; }
+}
+
+/** The round's last pass follows the round's own state and package, so the two never disagree on disk. */
+function syncLastPass(round: ReviewRound): void {
+  if (!round.passes || round.passes.length === 0) return;
+  const last = round.passes[round.passes.length - 1]!;
+  last.state = round.state;
+  last.package = round.package;
+  last.baseSha = round.baseSha;
+  last.headSha = round.headSha;
+}
+
+/**
+ * Open the next pass of `round` on base..head (flow 566, R1): the round's number, sessions and settings stay, and the
+ * fields that describe one head (range, package, plan, reviewers, findings, verdict) start again for it.
+ */
+function addPass(round: ReviewRound, baseSha: string, headSha: string, at: string): RoundPass {
+  const passes = [...passesOf(round)];
+  const pass: RoundPass = { number: passes.at(-1)!.number + 1, baseSha, headSha, mode: null, package: null, attempts: 1, openedAt: at, state: "planning" };
+  round.passes = [...passes, pass];
+  round.baseSha = baseSha;
+  round.headSha = headSha;
+  round.package = null;
+  delete round.prRound;
+  delete round.pausedFrom;
+  round.state = "planning";
+  round.plan = null;
+  round.reviewers = [];
+  round.findings = null;
+  round.verdict = null;
+  round.updatedAt = at;
+  return pass;
 }
 
 function isPublished(review: ReviewRecord, round: ReviewRound): boolean {
@@ -251,7 +326,8 @@ export interface OpenRoundInput {
   fresh?: boolean;
 }
 
-export type OpenAction = "created" | "reused" | "advanced";
+/** `passed` (flow 566): a new head on an unpublished round opened the round's next pass instead of a new round. */
+export type OpenAction = "created" | "reused" | "advanced" | "passed";
 export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; action: OpenAction }
 
 /**
@@ -260,6 +336,8 @@ export interface OpenRoundResult { review: ReviewRecord; round: ReviewRound; act
  * - no rounds: round 1, `created`;
  * - last round has the same base and head and a matching settings key (null matches anything): `reused`, the round's
  *   state is untouched, and a session other than the current one is appended (`restart`) and becomes current;
+ * - another range on a last round that is not published or abandoned, with a matching settings key: the round's next
+ *   pass (flow 566, R1), `passed`; the round number stays and the review goes back to `reviewing`;
  * - otherwise round N+1 with previousRound N, `advanced`, and the review goes back to `reviewing` (also out of stale).
  * `fresh` on a last round with the same base and head (not published) marks that round `abandoned` and opens N+1
  * (`advanced`), whatever the settings; on another range it changes nothing. A closed review is refused unless `reopen`. A reused round keeps the review's state, except that a reopened closed
@@ -327,13 +405,30 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       if (input.deadline && (!last.deadline || input.deadline < last.deadline)) last.deadline = input.deadline;
       if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
       const restarted = sessionId !== null && sessionId !== last.sessionId;
-      if (restarted) addSession(last, sessionId, at);
+      if (restarted) {
+        addSession(last, sessionId, at);
+        if (last.passes && last.passes.length > 0) last.passes[last.passes.length - 1]!.attempts += 1;
+      }
       last.updatedAt = at;
       if (reopened) review.state = derivedState(review);
       return {
         next: review,
         summary: `round ${last.number} reused (${last.state})${restarted ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
         result: { review, round: last, action: "reused" },
+      };
+    }
+
+    // R1: what is not published is still the same round. A new head (or a return to an earlier one) is its next pass.
+    if (last && !abandoned && !sameRange && last.state !== "abandoned" && !roundPublished(review, last) && settingsMatch(last.settingsKey, settingsKey)) {
+      const pass = addPass(last, baseSha, headSha, at);
+      if (last.settingsKey === null && settingsKey !== null) last.settingsKey = settingsKey;
+      if (input.deadline) last.deadline = input.deadline;
+      if (sessionId !== null && sessionId !== last.sessionId) addSession(last, sessionId, at);
+      review.state = "reviewing";
+      return {
+        next: review,
+        summary: `round ${last.number} pass ${pass.number} ${baseSha.slice(0, 12)}..${headSha.slice(0, 12)}${sessionId ? `, session ${sessionId}` : ""}${reopened ? ", reopened" : ""}`,
+        result: { review, round: last, action: "passed" },
       };
     }
 
@@ -355,6 +450,7 @@ export async function openReviewRound(projectRoot: string, input: OpenRoundInput
       verdict: null,
       openedAt: at,
       updatedAt: at,
+      passes: [{ number: 1, baseSha, headSha, mode: null, package: null, attempts: 1, openedAt: at, state: "planning" }],
     };
     if (sessionId) addSession(round, sessionId, at);
     review.rounds.push(round);
@@ -510,6 +606,11 @@ export async function abandonReviewRound(projectRoot: string, input: AbandonRoun
 
 export interface RoundPatch {
   round?: number;
+  /**
+   * `state round --pass` (flow 566): open the round's next pass on this range before the other fields apply to it. The
+   * round number does not change. The same range as the last pass opens nothing (a repeated call is safe).
+   */
+  pass?: { baseSha: string; headSha: string };
   state?: RoundState;
   package?: string;
   sessionId?: string;
@@ -549,6 +650,7 @@ function projectRelativePackage(projectRoot: string, dir: string): string {
 
 function describePatch(patch: RoundPatch, prRound?: number): string {
   const parts: string[] = [];
+  if (patch.pass) parts.push(`pass ${patch.pass.baseSha.slice(0, 12)}..${patch.pass.headSha.slice(0, 12)}`);
   if (patch.state) parts.push(`state ${patch.state}`);
   if (patch.package) parts.push(`package ${patch.package}${prRound === undefined ? "" : ` (PR round ${prRound})`}`);
   if (patch.sessionId) parts.push(`session ${patch.sessionId}`);
@@ -571,17 +673,27 @@ function describePatch(patch: RoundPatch, prRound?: number): string {
  */
 export async function updateReviewRound(projectRoot: string, id: string, patch: RoundPatch, options?: ReviewStateOptions): Promise<{ review: ReviewRecord; round: ReviewRound }> {
   const pkg = patch.package === undefined ? undefined : projectRelativePackage(projectRoot, patch.package);
-  const normalized: RoundPatch = { ...patch, ...(pkg !== undefined && { package: pkg }) };
+  const passRange = patch.pass === undefined ? undefined : { baseSha: fullSha(patch.pass.baseSha, "base"), headSha: fullSha(patch.pass.headSha, "head") };
+  const normalized: RoundPatch = { ...patch, ...(pkg !== undefined && { package: pkg }), ...(passRange !== undefined && { pass: passRange }) };
   // The package's own round number (round.json), read before the lock: the package is not review.json's to guard.
   const prRound = pkg === undefined ? undefined : readRoundNumber(path.resolve(projectRoot, pkg));
+  const mode = pkg === undefined ? undefined : packageMode(path.resolve(projectRoot, pkg));
   return writeReview(projectRoot, id, "round", options, (current, at) => {
     if (!current) throw new ReviewStateError("not-found", `no review ${id}`);
     const round = patch.round === undefined ? currentRound(current) : current.rounds.find((r) => r.number === patch.round);
     if (!round) throw new ReviewStateError("not-found", patch.round === undefined ? `review ${id} has no round` : `review ${id} has no round ${patch.round}`);
+    if (passRange !== undefined) {
+      if (round !== currentRound(current)) throw new ReviewStateError("refused", `round ${round.number} of ${id} is not its current round; a pass goes on the current round`);
+      if (round.state === "abandoned") throw new ReviewStateError("refused", `round ${round.number} of ${id} was abandoned; it takes no further passes`);
+      if (roundPublished(current, round)) {
+        throw new ReviewStateError("refused", `round ${round.number} of ${id} is published, so it takes no further pass; a new head after publication is a new round (keryx review advance)`);
+      }
+      if (round.baseSha !== passRange.baseSha || round.headSha !== passRange.headSha) addPass(round, passRange.baseSha, passRange.headSha, at);
+    }
 
     if (round.state === "ready") {
       const refused = (Object.keys(normalized) as (keyof RoundPatch)[])
-        .filter((key) => normalized[key] !== undefined && !READY_ROUND_FIELDS.has(key) && !(key === "state" && normalized.state === "ready"));
+        .filter((key) => key !== "pass" && normalized[key] !== undefined && !READY_ROUND_FIELDS.has(key) && !(key === "state" && normalized.state === "ready"));
       if (refused.length > 0) {
         throw new ReviewStateError("refused", `round ${round.number} of ${id} is ready; it takes only --verdict, --findings and --usage (refused: ${refused.join(", ")})`);
       }
@@ -600,6 +712,8 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
       // Another package without a round.json leaves no PR round: the earlier one described the earlier package.
       if (prRound === undefined) delete round.prRound;
       else round.prRound = prRound;
+      const last = round.passes?.at(-1);
+      if (last) last.mode = mode ?? null;
     }
     if (normalized.sessionId && normalized.sessionId !== round.sessionId) addSession(round, normalized.sessionId, at);
     if (normalized.plan) round.plan = normalized.plan;
@@ -613,7 +727,8 @@ export async function updateReviewRound(projectRoot: string, id: string, patch: 
     if (normalized.verdict) round.verdict = normalized.verdict;
     round.updatedAt = at;
 
-    if (round === currentRound(current) && (current.state === "draft" || current.state === "reviewing" || current.state === "ready")) {
+    if (round === currentRound(current) && (current.state === "draft" || current.state === "reviewing" || current.state === "ready" ||
+        (passRange !== undefined && current.state === "stale"))) {
       current.state = round.state === "ready" ? "ready" : "reviewing";
     }
     return { next: current, summary: `round ${round.number} ${describePatch(normalized, prRound)}`, result: { review: current, round } };

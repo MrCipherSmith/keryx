@@ -9,6 +9,7 @@ import { DESK_PUBLISH_USAGE, runReviewDeskPublish } from "./review-desk-publish"
 import { BOARD_USAGE, runReviewBoard } from "./review-board";
 import { REVIEWS_USAGE, runReviewReviews } from "./review-reviews";
 import { ADVANCE_USAGE, runReviewAdvance } from "./review-advance";
+import { CATCH_UP_HELP, CATCH_UP_USAGE, runReviewCatchUp } from "./review-catch-up";
 import { runReviewState, STATE_USAGE } from "./review-state";
 import { DOCTOR_USAGE, runReviewDoctor } from "./review-doctor";
 import { reviewCompletionHostAnswer } from "./review-operator";
@@ -138,6 +139,7 @@ import { mirrorSessionPackageProgress } from "../review/session-progress-comment
 import { recordRadiusAndPlan } from "../review/chunks";
 import { READINESS_ITEMS, computeReadiness, readinessDepthLines, recountRefusal, readinessLine, renderReadiness } from "../review/readiness";
 import { publishReview, reviewEvent, type HeadInPull, type PostResult, type ReviewEvent } from "../review/publish";
+import { DESK_REVIEW_PASS_ENV } from "../review/round-continuation";
 import { findPreviousRound, NOT_REVIEW_PACKAGES, skippedRound, type PriorRoundDeps, type PriorRoundResult, type PriorRoundTarget } from "../review/prior-round";
 import { recordFinishedRound } from "../review/round-registry";
 import { carryPremiseDecisions } from "../review/premise-question";
@@ -427,6 +429,9 @@ export const CREATE_FLAGS = [
   "--with-role",
   // `start` on a pull request refuses a round over this many (0 = no limit); it overrides the launch settings' limit.
   "--max-rounds",
+  // Flow 566 (R1): `start` (and `plan --pass`) plans a later pass of the round its previous package belongs to: round.json
+  // keeps that round's number instead of counting the next round. A Desktop worker gets the same from KERYX_DESK_REVIEW_PASS.
+  "--pass",
 ] as const;
 
 const BUDGET_FLAGS = ["--spent", "--ceiling", "--parallel", "--outstanding", "--reviewers", "--full"] as const;
@@ -780,15 +785,18 @@ function sameRoundQuery(early: { target: PriorRoundTarget; head: string | null }
   return early.head === head && ["kind", "ref", "base", "prBase", "head"].every((key) => field(early.target, key) === field(target, key));
 }
 
-/** The round review.json gives `ref` on `head` in this project (or the project a session's worktree belongs to). */
-async function recordedRoundNumber(cwd: string, ref: string, head: string): Promise<number | undefined> {
+/**
+ * The round (and its pass) review.json gives `ref` on `head` in this project (or the project a session's worktree belongs
+ * to).
+ */
+async function recordedRoundPass(cwd: string, ref: string, head: string): Promise<{ round: number; pass: number } | undefined> {
   try {
     const { pullRequestPath } = await import("../review/session-publish-github");
     const pr = pullRequestPath(ref);
     if (pr === undefined) return undefined;
     const { listReviewStates } = await import("../review/review-state");
-    const { savedRoundNumber } = await import("../review/review-state-rows");
-    return savedRoundNumber((await listReviewStates(await sessionProjectRoot(cwd) ?? cwd)).reviews, pr.repo, pr.number, head);
+    const { savedRoundPass } = await import("../review/review-state-rows");
+    return savedRoundPass((await listReviewStates(await sessionProjectRoot(cwd) ?? cwd)).reviews, pr.repo, pr.number, head);
   } catch {
     return undefined; // The record is optional context: a round is never refused over it.
   }
@@ -875,6 +883,10 @@ export async function reviewCommand(args: string[], seams?: ReviewCommandSeams):
     }
     if (command === "advance") {
       await runReviewAdvance(args.slice(1));
+      return;
+    }
+    if (command === "catch-up") {
+      await runReviewCatchUp(args.slice(1));
       return;
     }
     if (command === "state") {
@@ -1312,6 +1324,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   if (mode !== "ingest" && args.includes("--no-prior-round") && optionValue(args, "--prior") !== undefined) {
     throw new Error("--prior and --no-prior-round contradict each other: give one.");
   }
+  if (args.includes("--pass") && (mode !== "review-flow" || args.includes("--no-prior-round"))) {
+    throw new Error("--pass plans a later pass of a round after its previous package, which `keryx review start` finds; it goes neither with `attach`/`ingest` nor with --no-prior-round. Refused rather than ignored.");
+  }
   const cwd = process.cwd();
   const reviewId = optionValue(args, "--review-id");
   // Refused before any lookup: a path given as the id once made a nested `.metaproject` tree under the reviews root.
@@ -1375,6 +1390,13 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
   /** This round's record: the previous round's search, raised to review.json's number for the head when that is higher. */
   const detectRound = async (target: PriorRoundTarget, roundHead: string | null, excludeReviewId: string | undefined, flowPath: string | undefined): Promise<PriorRoundResult> => {
     const forcedPrior = optionValue(args, "--prior");
+    // review.json may already number this round (`review state open`). With the earlier round's package gone the
+    // search below finds no previous round and says 1; the number then recorded named the wrong round in Desktop.
+    const recorded = targetKind === "pr" && roundHead !== null ? await recordedRoundPass(cwd, targetRef, roundHead) : undefined;
+    // Flow 566 (R1): a later pass of a round keeps the round's number. Asked for with --pass (a session's catch-up), by the
+    // Desktop executor for a pass attempt, or implied when review.json already records this head as a later pass.
+    const pass = args.includes("--pass") || (process.env.KERYX_DESK_REVIEW_SHELL === "1" && process.env[DESK_REVIEW_PASS_ENV] === "1") ||
+      (recorded !== undefined && recorded.pass > 1);
     const found = args.includes("--no-prior-round")
       ? skippedRound(roundHead, target)
       : await findPreviousRound(target, roundHead, {
@@ -1383,10 +1405,9 @@ async function runCreate(mode: ManagedReviewMode, args: string[], createSeams: R
           ...(flowPath === undefined ? {} : { flowDir: path.basename(flowPath) }),
           ...(excludeReviewId === undefined ? {} : { excludeReviewId }),
           ...(forcedPrior === undefined ? {} : { forced: forcedPrior }),
+          ...(pass && { pass: true }),
         });
-    // review.json may already number this round (`review state open`). With the earlier round's package gone the
-    // search above finds no previous round and says 1; the number then recorded named the wrong round in Desktop.
-    const recordedRound = targetKind === "pr" && roundHead !== null ? await recordedRoundNumber(cwd, targetRef, roundHead) : undefined;
+    const recordedRound = recorded?.round;
     if (recordedRound !== undefined && recordedRound > found.round.round) {
       found.round.warnings = [...(found.round.warnings ?? []),
         `review.json records this head as round ${recordedRound}, and no package of round ${recordedRound - 1} was found: this is a full review numbered ${recordedRound}`];
@@ -5712,6 +5733,7 @@ const REVIEW_SUBCOMMAND_HELP: ReadonlyMap<string, () => void> = new Map([
   ["board", () => console.log(BOARD_USAGE)],
   ["reviews", () => console.log(REVIEWS_USAGE)],
   ["advance", () => console.log(ADVANCE_USAGE)],
+  ["catch-up", () => console.log(CATCH_UP_HELP)],
   ["state", () => console.log(STATE_USAGE)],
   ["rules", () => console.log(RULES_USAGE)],
   ["watch", () => console.log(WATCH_USAGE)],
@@ -5770,7 +5792,11 @@ function printStartHelp(): void {
   console.log(`keryx review start --target <kind> --target-ref <ref> [--head <sha>] [--reviewers a,b] [--report <path>]
                    [--research <ledger.json>] [--review-id <id>] [--memory-query "<query>"] [--automatic]
                    [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
-                   [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>] [--max-rounds <n>]
+                   [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>] [--max-rounds <n>] [--pass]
+
+--pass (flow 566): this package is a later pass of the previous package's round, the round caught up to a new head
+before it was published; round.json keeps that round's number instead of counting the next round. Refused with
+--no-prior-round and on attach/ingest.
 
 --max-rounds: the round limit of a pull request (default 5, 0 = no limit). A round whose number is over it is refused
 before any package is created, with one line naming the round, the limit and how to raise it. Without the flag the
@@ -5969,7 +5995,10 @@ Usage:
   ${REVIEWS_USAGE}
                         Lists this account's local Reviews of a connected repository with state, freshness and rounds.
   ${ADVANCE_USAGE}
-                        Opens the update round of a pull request's Review on its current head (Desktop and sessions).
+                        Opens the next round of a pull request's Review, only after its round was published (or skipped)
+                        and the author answered with a new head or review request; refuses round-unpublished, awaiting-author, pr-closed.
+  ${CATCH_UP_USAGE}
+                        Catches the latest unpublished round up to the pull request's current head as a new pass of the same round.
   ${DOCTOR_USAGE}
                         Shows a pull request's review state across review.json, Desktop, packages and bindings, and what disagrees.
   keryx review state open|round|publish|mark|note|show|list ... [--json] [--cwd <dir>]
@@ -5994,6 +6023,7 @@ Usage:
                      [--graph-timeout <seconds>] [--unattended] [--host keryx-shell|claude-code|codex|other]
                      [--no-prior-round | --prior <package|reviewId>] [--style] [--with-role <role>]  (writes <package>/round.json)
                      [--max-rounds <n>]  (a pull request round over the limit is refused; default 5, 0 = no limit)
+                     [--pass]  (a later pass of the previous package's round: round.json keeps its number; flow 566)
   keryx review waive-mutation --package <dir> --reason "<why>"       (terminal; card review_waive_mutation)
   keryx review override-reviewers --package <dir> --reason "<why>"   (terminal; card review_override_reviewers)
   keryx review confirm-plan --package <dir>                          (terminal; card review_confirm_plan)
@@ -6084,7 +6114,7 @@ Usage:
                         4 in parallel); not sliced: assignments = roles. Over the
                         plan threshold it says so; --confirm --quote at a terminal
                         records the operator's confirmation.
-  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--json]
+  keryx review plan --target <pr-url|branch> [--ref <base>] [--head <sha>] [--host keryx-shell|claude-code|codex|other] [--memory-query "<query>"] [--unattended] [--max-rounds <n>] [--pass] [--json]
                         The round plan in one command, never dispatching: start (round detection),
                         scope, blast-radius, slice, required and estimate; writes <review-dir>/plan.json
                         (round, fix and new slices, roster, dispatches, minutes, next step).

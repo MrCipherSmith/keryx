@@ -15,6 +15,7 @@ import { readJsonFileOr } from "../lib/json";
 import { knownFindingList } from "./autonomous-summary";
 import { isPrBound } from "./complete-head-gate";
 import { DeskRunStore, deskRunRoot } from "./desk-run-store";
+import { parseDeskReviewOptions, readDeskOptionsJson, SESSION_REVIEW_OPTIONS_ENV, type DeskReviewOptions } from "./desk-run-options";
 import { readPublicationReceipt, receiptPath } from "./publication-guard";
 import { DESK_RUN_SCOPE, type DeskRun, type DeskRunKey } from "./desk-run-types";
 import { computeReadiness, failingItems, type ReadinessOptions } from "./readiness";
@@ -89,7 +90,19 @@ export type RegisterSessionInput = {
   sessionId?: string | undefined;
   sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity | undefined;
   taskToken?: string | undefined;
+  /**
+   * The launch settings of the session's review run (flow 566, R6), recorded on the Attempt so a later pass or round
+   * keeps them instead of the defaults. Absent: the settings an earlier registration recorded stay.
+   */
+  options?: DeskReviewOptions | undefined;
 };
+
+/** The launch settings a session's host bound to this command (`KERYX_REVIEW_SESSION_OPTIONS`); none when absent or unreadable. */
+export function sessionRunOptions(env: Readonly<Record<string, string | undefined>> = process.env): DeskReviewOptions | undefined {
+  const json = env[SESSION_REVIEW_OPTIONS_ENV];
+  if (!json) return undefined;
+  try { return readDeskOptionsJson(json); } catch { return undefined; }
+}
 
 /**
  * Register (or refresh) a PR-bound session package as a `session` Attempt. Returns the record, or the reason it was not
@@ -159,11 +172,13 @@ async function register(input: RegisterSessionInput, store: DeskRunStore, manife
   const base = baseSha.toLowerCase();
   const head = headSha.toLowerCase();
   const sessionId = input.sessionId ?? store.byId(id)?.run.sessionId;
+  const options = input.options ?? store.byId(id)?.run.options;
   const usage = await packageReviewerUsage(input.packageDir);
   const run: DeskRun = {
     id,
     source: "session",
     ...(sessionId === undefined ? {} : { sessionId }),
+    ...(options === undefined ? {} : { options: parseDeskReviewOptions(options) }),
     scope: DESK_RUN_SCOPE,
     baseSha: base,
     headSha: head,
@@ -246,9 +261,10 @@ export async function sessionProjectRoot(cwd: string, env: Readonly<Record<strin
  * Registers a package against the project's selected GitHub account, as Desktop reads it. Throws with the reason when it
  * was not registered, so the caller can say so.
  */
-export async function registerSessionPackageForProject(cwd: string, packageDir: string, readiness?: ReadinessOptions, sessionId?: string, sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity, taskToken?: string): Promise<SessionAttemptRecord | undefined> {
+export async function registerSessionPackageForProject(cwd: string, packageDir: string, readiness?: ReadinessOptions, sessionId?: string, sessionOwner?: import("../lib/hub-machine/process-identity").ProcessIdentity, taskToken?: string,
+  options: DeskReviewOptions | undefined = sessionRunOptions()): Promise<SessionAttemptRecord | undefined> {
   const result = await registerSessionPackage({
-    cwd, packageDir, readiness, sessionId, sessionOwner, taskToken,
+    cwd, packageDir, readiness, sessionId, sessionOwner, taskToken, options,
     resolveKey: async (repo, number) => {
       const { projectGithubConnection } = await import("./board-github");
       const { resolveDeskSubject } = await import("./desk-run-service");

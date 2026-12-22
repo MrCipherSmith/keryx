@@ -1,16 +1,44 @@
-// `keryx review advance`: the update round of a Review on the pull request's current head (flow 521, spec "Раунд обновления").
+// `keryx review advance`: the next round of a Review on the pull request's current head, only after the latest round was
+// published (or skipped) and the author answered it (flow 566, R4). A new head before that is `keryx review catch-up`.
 import { parseArgs } from "node:util";
 import { projectGithubConnection } from "../review/board-github";
 import { DeskRunStore } from "../review/desk-run-store";
 import { requestDeskRun, resolveDeskSubject } from "../review/desk-run-service";
 import { advanceReview, type AdvanceDeps } from "../review/review-advance";
+import { pullRequestRecords } from "../review/review-catch-up";
+import { refusalJson, RoundRefusal } from "../review/round-continuation";
+import { sessionProjectRoot } from "../review/session-attempt";
 import type { AdvanceFollowedReview } from "../review/watcher-follow";
 import { resolveWatcherCheckout } from "../review/watcher-project";
+import { resolveProjectRoot } from "../lib/contained-path";
 
 export const ADVANCE_USAGE =
-  "keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA]";
+  "keryx review advance --json --repo owner/name --number N [--id UUID] [--repository-id ID --viewer LOGIN] [--base SHA --head SHA] [--requested-at ISO]";
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12}$/i;
+
+async function print(value: unknown): Promise<void> {
+  await new Promise<void>((resolve, reject) =>
+    process.stdout.write(JSON.stringify(value) + "\n", (error) => (error ? reject(error) : resolve())),
+  );
+}
+
+/**
+ * Runs a `--json` round command: a {@link RoundRefusal} prints `{ version, ok: false, code, message, hint? }` and exits 1,
+ * so a caller reads the machine code; any other failure is thrown as before.
+ */
+export async function printRoundResult(json: boolean, run: () => Promise<unknown>, text?: (value: unknown) => string): Promise<void> {
+  try {
+    const value = await run();
+    if (json || text === undefined) await print(value);
+    else console.log(text(value));
+  } catch (error) {
+    if (!(error instanceof RoundRefusal)) throw error;
+    if (json) await print(refusalJson(error));
+    else console.error(`error: ${error.message}`);
+    process.exitCode = 1;
+  }
+}
 
 export async function runReviewAdvance(args: string[], cwd = process.cwd()): Promise<void> {
   if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) {
@@ -22,29 +50,38 @@ export async function runReviewAdvance(args: string[], cwd = process.cwd()): Pro
     options: {
       json: { type: "boolean" }, repo: { type: "string" }, number: { type: "string" }, id: { type: "string" },
       "repository-id": { type: "string" }, viewer: { type: "string" }, base: { type: "string" }, head: { type: "string" },
+      "requested-at": { type: "string" },
     },
   });
   const number = Number(v.number);
+  const requestedAt = v["requested-at"];
   if (!v.json || !v.repo || !/^[\w.-]+\/[\w.-]+$/.test(v.repo) || !v.number || !/^[1-9]\d*$/.test(v.number) || !Number.isSafeInteger(number) ||
       (v.id !== undefined && !uuid.test(v.id)) || (v.base === undefined) !== (v.head === undefined) ||
-      (v.base !== undefined && (!sha.test(v.base) || !sha.test(v.head!)))) {
+      (v.base !== undefined && (!sha.test(v.base) || !sha.test(v.head!))) ||
+      (requestedAt !== undefined && (!Number.isFinite(Date.parse(requestedAt)) || new Date(requestedAt).toISOString() !== requestedAt))) {
     throw new Error(ADVANCE_USAGE);
   }
-  const snapshot = await advanceReview({
-    repo: v.repo, number, id: v.id, repositoryId: v["repository-id"], viewer: v.viewer,
+  await printRoundResult(true, () => advanceReview({
+    repo: v.repo!, number, id: v.id, repositoryId: v["repository-id"], viewer: v.viewer,
     ...(v.base !== undefined && { revision: { baseSha: v.base, headSha: v.head! } }),
-  }, advanceDeps(cwd));
-  await new Promise<void>((resolve, reject) =>
-    process.stdout.write(JSON.stringify(snapshot) + "\n", (error) => (error ? reject(error) : resolve())),
-  );
+    ...(requestedAt !== undefined && { events: [{ kind: "review_requested" as const, at: requestedAt }] }),
+  }, deskDispatchDeps(cwd)));
 }
 
-function advanceDeps(cwd: string, viewer?: string): AdvanceDeps {
+/** The Desktop dispatch path advance and catch-up share: GitHub subject, the run store, review.json and `requestDeskRun`. */
+export function deskDispatchDeps(cwd: string, viewer?: string): AdvanceDeps {
   return {
     resolve: async (repo, pr) => resolveDeskSubject(cwd, repo, pr, await projectGithubConnection(cwd, process.env, viewer)),
     history: (key) => {
       const store = new DeskRunStore();
       try { return store.history(key).runs; } finally { store.close(); }
+    },
+    records: async (key) => {
+      try {
+        return await pullRequestRecords(await sessionProjectRoot(cwd) ?? resolveProjectRoot(cwd), key);
+      } catch {
+        return []; // review.json is optional context: an unreadable one never blocks a round.
+      }
     },
     start: async (key, revision, options) => {
       const { resolveDeskReviewOptions } = await import("./review-desk-provider");
@@ -53,9 +90,12 @@ function advanceDeps(cwd: string, viewer?: string): AdvanceDeps {
   };
 }
 
-/** The watcher's follow mode: the same update round, on the range the watcher saw, under the watcher's account. */
+/**
+ * The watcher's follow mode: the same new round, on the range the watcher saw, under the watcher's account. It obeys the
+ * R4 gate like the command: an unpublished round, or one the author has not answered, refuses with a {@link RoundRefusal}.
+ */
 export const advanceFollowedReview: AdvanceFollowedReview = async (project, key, revision) => {
   const checkout = await resolveWatcherCheckout(project, key.repo);
   return advanceReview({ repo: key.repo, number: key.number, repositoryId: key.repositoryId, viewer: key.viewer, revision },
-    advanceDeps(checkout, key.viewer));
+    deskDispatchDeps(checkout, key.viewer));
 };

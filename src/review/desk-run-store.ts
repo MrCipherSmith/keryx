@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync, statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { localBadge, type BadgeCard, type BadgeRun } from "./board-badges";
@@ -52,16 +52,18 @@ export interface Attempt {
   workerIdentity?: ProcessIdentity | undefined;
   taskToken?: string | undefined;
 }
-// An attempt's Review placement lives in these columns only; `details` never carries it.
-const reviewColumns = [["review_id", "TEXT"], ["round", "INTEGER"], ["previous_run_id", "TEXT"]] as const;
+// An attempt's Review placement lives in these columns only; `details` never carries it. `pass` (flow 566) came later
+// than the others: a row placed before it has none and reads as its round's only pass.
+const reviewColumns = [["review_id", "TEXT"], ["round", "INTEGER"], ["previous_run_id", "TEXT"], ["pass", "INTEGER"]] as const;
 const storedDetails = (run: DeskRun, extra?: object) =>
-  JSON.stringify({ ...run, ...extra, reviewId: undefined, round: undefined, previousRunId: undefined });
-type Placement = { reviewId?: string | null | undefined; round?: number | null | undefined; previousRunId?: string | null | undefined };
+  JSON.stringify({ ...run, ...extra, reviewId: undefined, round: undefined, pass: undefined, previousRunId: undefined, publicationAt: undefined });
+type Placement = { reviewId?: string | null | undefined; round?: number | null | undefined; pass?: number | null | undefined; previousRunId?: string | null | undefined };
 /** A row read from a store that predates Reviews has no placement and the run stays as it was. */
-function place(run: DeskRun, { reviewId, round, previousRunId }: Placement) {
+function place(run: DeskRun, { reviewId, round, pass, previousRunId }: Placement) {
   if (typeof reviewId !== "string") return;
   run.reviewId = reviewId;
   if (typeof round === "number") run.round = round;
+  if (typeof pass === "number") run.pass = pass;
   run.previousRunId = previousRunId ?? null;
 }
 interface Row {
@@ -71,11 +73,12 @@ interface Row {
   cwd: string;
   review_id?: string | null;
   round?: number | null;
+  pass?: number | null;
   previous_run_id?: string | null;
 }
 const decode = (row: Row): Attempt => {
   const { workerIdentity, taskToken, ...run } = JSON.parse(row.details) as DeskRun & { workerIdentity?: ProcessIdentity; taskToken?: string };
-  place(run, { reviewId: row.review_id, round: row.round, previousRunId: row.previous_run_id });
+  place(run, { reviewId: row.review_id, round: row.round, pass: row.pass, previousRunId: row.previous_run_id });
   return { key: JSON.parse(row.request) as DeskRunKey, run, pid: row.pid, cwd: row.cwd, workerIdentity, taskToken };
 };
 const alive = (pid: number) => {
@@ -110,27 +113,45 @@ function finalizeReviewerProgress(run: DeskRun) {
   Object.assign(progress, summary, { completed: progress.completed ?? summary.completed });
 }
 
-type PlacedAttempt = { seq: number; id: string; round: number; created: string | null; base: string | null; head: string | null; settings: string | null; superseded: number };
-/** Rounds follow time. A continuation joins its predecessor's round; a same-range, same-settings attempt in the
- * current round is a retry. Other attempts, including a return to an earlier range, open the next round.
- * A request superseded before it started counts for none of this, so the next request takes its round. */
-function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "head" | "settings"> & { previousId: string | null }) {
+type PlacedAttempt = { seq: number; id: string; round: number; pass: number | null; created: string | null; base: string | null; head: string | null; settings: string | null; superseded: number };
+/**
+ * Rounds follow time; a round is one answer to the author (flow 566, R1/R4), so a new range opens the next round only
+ * once the current round is published or skipped (`closed`). A continuation joins its predecessor's round and pass; a
+ * same-range, same-settings attempt in the current round's last pass is a retry of that pass. On an unpublished round any
+ * other range (a new head, or a return to an earlier one) is the round's next pass. The same range with other settings
+ * is a relaunch and opens the next round, as before passes. A request superseded before it started counts for none of
+ * this, so the next request takes its place. Rows placed before passes (D-R1) are never renumbered; they read as pass 1.
+ */
+function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "head" | "settings"> & { previousId: string | null },
+  closed: (round: number) => boolean | "legacy") {
   const linked = run.previousId === null ? undefined : placed.find(attempt => attempt.id === run.previousId);
-  if (linked) return { round: linked.round, previous: linked.id };
+  if (linked) return { round: linked.round, pass: linked.pass ?? 1, previous: linked.id };
   const counted = placed.filter(attempt => !attempt.superseded);
   const top = counted.reduce<number | null>((max, attempt) => max === null || attempt.round > max ? attempt.round : max, null);
-  if (top === null) return { round: 1, previous: null };
+  if (top === null) return { round: 1, pass: 1, previous: null };
   const inTop = counted.filter(attempt => attempt.round === top);
   const previous = inTop.reduce((a, b) => ((b.created ?? "") > (a.created ?? "") || (b.created === a.created && b.seq > a.seq) ? b : a)).id;
-  const matching = inTop.filter(attempt => attempt.base === run.base && attempt.head === run.head);
+  const isClosed = closed(top);
+  if (isClosed === "legacy") {
+    // Migrating a store that predates Reviews: its history is numbered as it was then (D-R1), every range its own round.
+    const same = inTop.filter(attempt => attempt.base === run.base && attempt.head === run.head);
+    const again = same.length > 0 && (run.settings === null ||
+      !same.some(attempt => attempt.settings !== null) || same.some(attempt => attempt.settings === run.settings));
+    return { round: again ? top : top + 1, pass: null, previous };
+  }
+  if (isClosed) return { round: top + 1, pass: 1, previous };
+  const lastPass = Math.max(...inTop.map(attempt => attempt.pass ?? 1));
+  const matching = inTop.filter(attempt => (attempt.pass ?? 1) === lastPass && attempt.base === run.base && attempt.head === run.head);
   const retry = matching.length > 0 && (run.settings === null ||
     !matching.some(attempt => attempt.settings !== null) || matching.some(attempt => attempt.settings === run.settings));
-  return { round: retry ? top : top + 1, previous };
+  if (retry) return { round: top, pass: lastPass, previous };
+  if (matching.length > 0) return { round: top + 1, pass: 1, previous };
+  return { round: top, pass: lastPass + 1, previous };
 }
 
 export class DeskRunStore {
   private readonly db: Database;
-  private placed?: boolean;
+  private placedColumns?: Set<string> | undefined;
   constructor(readonly root = deskRunRoot(), readOnly = false) {
     if (readOnly) {
       this.db = new Database(path.join(root, "runs.sqlite"), { readonly: true });
@@ -176,8 +197,10 @@ export class DeskRunStore {
     this.atomic(() => {
       const present = this.runColumns();
       for (const [name, type] of reviewColumns) if (!present.has(name)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${name} ${type}`);
+      this.placedColumns = undefined;
       this.db.exec("CREATE INDEX IF NOT EXISTS review_rounds ON runs(review_id, round)");
-      this.assignReviews();
+      // A store that predates Reviews is placed as its history was numbered then (D-R1); flow 566 rules are for new rows.
+      this.assignReviews(!present.has("review_id"));
     });
   }
 
@@ -187,17 +210,33 @@ export class DeskRunStore {
   private runColumns() {
     return new Set(this.db.query<{ name: string }, []>("SELECT name FROM pragma_table_info('runs')").all().map(c => c.name));
   }
-  /** A read-only store may open a database that predates Reviews; it reads absent columns as NULL and never migrates. */
+  /** A read-only store may open a database that predates Reviews (or passes); it reads absent columns as NULL and never migrates. */
   private placement(alias = "") {
-    this.placed ??= reviewColumns.every(([name]) => this.runColumns().has(name));
-    const column = (name: string) => (this.placed ? alias + name : "NULL");
-    return { reviewId: column("review_id"), round: column("round"), previousRunId: column("previous_run_id") };
+    this.placedColumns ??= this.runColumns();
+    const columns = this.placedColumns;
+    const placed = reviewColumns.slice(0, 3).every(([name]) => columns.has(name));
+    const column = (name: string) => (placed && columns.has(name) ? alias + name : "NULL");
+    return { reviewId: column("review_id"), round: column("round"), previousRunId: column("previous_run_id"), pass: column("pass") };
+  }
+
+  /**
+   * Whether round `round` of Review `reviewId` is closed for R1/R4 (flow 566): one of its attempts was published or its
+   * publication skipped (D-C1). Read from the same receipt and skip marker {@link publication} reads.
+   */
+  private roundClosed(reviewId: string, round: number): boolean {
+    type Item = { id: string; state: DeskRun["state"]; coverage: string | null; reviewed: number; source: DeskRun["source"]; action: string | null };
+    const rows = this.db.query<Item, [string, number]>(`SELECT id, state, json_extract(details,'$.result.coverage') AS coverage,
+        coalesce(json_type(details,'$.result.reviewed') = 'object', 0) AS reviewed, json_extract(details,'$.source') AS source,
+        json_extract(details,'$.decision.action') AS action
+      FROM runs WHERE review_id=? AND round=?`).all(reviewId, round);
+    return rows.some(row => !!row.reviewed && row.source !== "existing" && row.action !== "archive" && row.action !== "delete" &&
+      (() => { const outcome = this.publication(row.id, row.state, row.coverage); return outcome === "published" || outcome === "skipped"; })());
   }
 
   /** Place every attempt without a Review, in creation order. Runs inside the caller's transaction and
    * touches only unassigned rows, so a round number once shown is never renumbered. Each Review's placed
    * attempts are read once per call and kept in memory while its pending rows are placed. */
-  private assignReviews() {
+  private assignReviews(legacy = false) {
     type Pending = PlacedAttempt & { repo: string; pr: number; viewer: string; previousId: string | null };
     const pending = this.db.query<Pending, []>(`SELECT rowid AS seq, id, repo, pr, viewer, json_extract(details,'$.createdAt') AS created,
         json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head,
@@ -209,16 +248,16 @@ export class DeskRunStore {
       const reviewId = this.reviewFor(row.repo, row.pr, row.viewer);
       let attempts = placed.get(reviewId);
       if (!attempts) {
-        attempts = this.db.query<PlacedAttempt, [string]>(`SELECT rowid AS seq, id, round, json_extract(details,'$.createdAt') AS created,
+        attempts = this.db.query<PlacedAttempt, [string]>(`SELECT rowid AS seq, id, round, pass, json_extract(details,'$.createdAt') AS created,
             json_extract(details,'$.baseSha') AS base, json_extract(details,'$.headSha') AS head,
             coalesce(json_extract(details,'$.effectiveOptionsKey'),json_extract(details,'$.options')) AS settings, ${neverStarted()} AS superseded
           FROM runs WHERE review_id=? AND round IS NOT NULL`).all(reviewId);
         placed.set(reviewId, attempts);
       }
-      const { round, previous } = roundFor(attempts, row);
-      this.db.run("UPDATE runs SET review_id=?, round=?, previous_run_id=? WHERE rowid=? AND review_id IS NULL",
-        [reviewId, round, previous, row.seq]);
-      attempts.push({ ...row, round });
+      const { round, pass, previous } = roundFor(attempts, row, (top) => legacy ? "legacy" : this.roundClosed(reviewId, top));
+      this.db.run("UPDATE runs SET review_id=?, round=?, pass=?, previous_run_id=? WHERE rowid=? AND review_id IS NULL",
+        [reviewId, round, pass, previous, row.seq]);
+      attempts.push({ ...row, round, pass });
     }
   }
 
@@ -472,7 +511,7 @@ export class DeskRunStore {
       '$.reason', 'The session turn ended before review ingest.', '$.finishedAt', ?) WHERE cwd=? AND state IN ('running','cancelling')
       AND json_extract(details,'$.source')='session' AND json_extract(details,'$.sessionId')=? AND (? IS NULL OR id=?)
       AND NOT EXISTS (SELECT 1 FROM json_each(?) WHERE value=json_extract(details,'$.taskToken'))
-      RETURNING request,details,pid,cwd,review_id,round,previous_run_id`,
+      RETURNING request,details,pid,cwd,review_id,round,pass,previous_run_id`,
     ).all(new Date().toISOString(), cwd, sessionId, onlyId ?? null, onlyId ?? null, JSON.stringify(activeTokens)).map(decode);
   }
 
@@ -548,6 +587,14 @@ export class DeskRunStore {
     return state === "completed" && coverage === "complete" ? "pending" : undefined;
   }
 
+  /** When a recorded outcome was written: the receipt's or the skip marker's modification time (flow 566, R4 and D-C1). */
+  private publicationTime(id: string, outcome: PublicationOutcome): string | undefined {
+    if (outcome === "pending") return undefined;
+    try {
+      return statSync(path.join(this.directory(id), outcome === "published" ? PUBLICATION_RECEIPT : PUBLICATION_SKIPPED)).mtime.toISOString();
+    } catch { return undefined; }
+  }
+
   /**
    * The verdict of a published attempt, from its receipt: every publisher records what it posted there. A receipt
    * written before that falls back to Desktop's draft, which Desktop saves with the exact settings right before a post.
@@ -576,7 +623,7 @@ export class DeskRunStore {
     const placement = this.placement();
     const sql = `WITH scoped AS (
         SELECT rowid AS seq,state,json_extract(details,'$.createdAt') AS created, json_remove(details,'$.result.report','$.workerIdentity','$.taskToken','$.continuation.guidance') AS metadata,
-          ${placement.reviewId} AS reviewId, ${placement.round} AS round, ${placement.previousRunId} AS previousRunId,
+          ${placement.reviewId} AS reviewId, ${placement.round} AS round, ${placement.pass} AS pass, ${placement.previousRunId} AS previousRunId,
           coalesce(json_extract(details,'$.result.report'),'') AS report
         FROM runs WHERE repo=? AND pr=? AND viewer=?
           AND coalesce(json_extract(details,'$.decision.action'),'')!='delete'${selected}
@@ -584,7 +631,7 @@ export class DeskRunStore {
         SELECT *,length(CAST(report AS BLOB)) AS bytes,
           sum(length(CAST(report AS BLOB))) OVER (ORDER BY created DESC,seq DESC) AS cumulative
         FROM scoped
-      ) SELECT metadata AS details,state,bytes,length(report) AS chars,${reportSelect} AS report,reviewId,round,previousRunId
+      ) SELECT metadata AS details,state,bytes,length(report) AS chars,${reportSelect} AS report,reviewId,round,pass,previousRunId
         FROM measured ORDER BY created DESC,seq DESC`;
     const params = [key.repositoryId, key.number, key.viewer];
     if (id !== undefined) params.push(id);
@@ -607,7 +654,11 @@ export class DeskRunStore {
       if (run.result) {
         const publication = run.result.reviewed && run.source !== "existing" && run.decision?.action !== "archive" &&
           this.publication(run.id, run.state, run.result.coverage);
-        if (publication) run.publication = publication;
+        if (publication) {
+          run.publication = publication;
+          const at = this.publicationTime(run.id, publication);
+          if (at) run.publicationAt = at;
+        }
         if (publication === "published") {
           const verdict = this.publishedVerdict(run.id);
           if (verdict) run.publishedVerdict = verdict;
@@ -632,19 +683,20 @@ export class DeskRunStore {
    */
   roundPlacements(key: DeskRunKey): RoundPlacement[] {
     type Item = { id: string; state: string; source: DeskRun["source"]; action: string | null; baseSha: string; headSha: string;
-      reviewed: number; reviewId: string | null; round: number | null };
+      reviewed: number; reviewId: string | null; round: number | null; pass: number | null };
     const placement = this.placement();
     const rows = this.db.query<Item, [string, number, string]>(`SELECT id, state,
         json_extract(details,'$.source') AS source, json_extract(details,'$.decision.action') AS action,
         json_extract(details,'$.baseSha') AS baseSha, json_extract(details,'$.headSha') AS headSha,
         coalesce(json_type(details,'$.result.reviewed') = 'object', 0) AS reviewed,
-        ${placement.reviewId} AS reviewId, ${placement.round} AS round
+        ${placement.reviewId} AS reviewId, ${placement.round} AS round, ${placement.pass} AS pass
       FROM runs WHERE repo=? AND pr=? AND viewer=? AND coalesce(json_extract(details,'$.decision.action'),'')!='delete'
       ORDER BY json_extract(details,'$.createdAt') DESC, rowid DESC`).all(key.repositoryId, key.number, key.viewer);
     return rows.map((row) => ({
       id: row.id, source: row.source, state: (row.state === "recoverable" ? "failed" : row.state) as DeskRun["state"],
       baseSha: row.baseSha, headSha: row.headSha,
-      ...(typeof row.reviewId === "string" && { reviewId: row.reviewId, ...(typeof row.round === "number" && { round: row.round }) }),
+      ...(typeof row.reviewId === "string" && { reviewId: row.reviewId, ...(typeof row.round === "number" && { round: row.round }),
+        ...(typeof row.pass === "number" && { pass: row.pass }) }),
       ...(row.action !== null && { decision: { action: row.action as DeskReviewAction } }),
       result: row.reviewed ? { reviewed: true } : null,
     }));

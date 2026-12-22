@@ -7,7 +7,7 @@ import { deskOptionsKey, readDeskOptionsJson } from "./desk-run-options";
 import type { DeskRun, DeskRunState } from "./desk-run-types";
 import type { ReviewRunUsage } from "./run-usage";
 import type { ReviewAttemptSummary, ReviewRow } from "./review-entity";
-import type { ReviewRecord, ReviewRound, RoundState } from "./review-state";
+import { passesOf, type ReviewRecord, type ReviewRound, type RoundState } from "./review-state";
 
 /**
  * A round still planning, dispatching or reconciling is a running attempt; `paused` stopped; `ready` finished;
@@ -45,9 +45,21 @@ const sameRange = (a: { baseSha: string; headSha: string }, b: { baseSha: string
  * is the floor for the number a new package records.
  */
 export function savedRoundNumber(records: readonly ReviewRecord[], repo: string, number: number, head: string): number | undefined {
-  const rounds = records.filter(record => record.pr.number === number && record.pr.repo.toLowerCase() === repo.toLowerCase())
-    .flatMap(record => record.rounds).filter(round => round.headSha.toLowerCase() === head.toLowerCase());
-  return rounds.length ? Math.max(...rounds.map(round => round.number)) : undefined;
+  return savedRoundPass(records, repo, number, head)?.round;
+}
+
+/**
+ * {@link savedRoundNumber} with the pass (flow 566): the highest round that reviews `head` in one of its passes, and the
+ * latest such pass. A round recorded before passes is one pass on its own head.
+ */
+export function savedRoundPass(records: readonly ReviewRecord[], repo: string, number: number, head: string): { round: number; pass: number } | undefined {
+  const wanted = head.toLowerCase();
+  let found: { round: number; pass: number } | undefined;
+  for (const round of records.filter(record => record.pr.number === number && record.pr.repo.toLowerCase() === repo.toLowerCase()).flatMap(record => record.rounds)) {
+    const pass = passesOf(round).filter(item => item.headSha.toLowerCase() === wanted).at(-1);
+    if (pass && (found === undefined || round.number > found.round)) found = { round: round.number, pass: pass.number };
+  }
+  return found;
 }
 
 /** Session attempt IDs always identify the round in review.json, regardless of its position in the merged history. */

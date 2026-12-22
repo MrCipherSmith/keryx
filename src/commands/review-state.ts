@@ -40,7 +40,7 @@ export const STATE_JSON_VERSION = 1;
 export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
   keryx review state open --pr <url> --base <sha> --head <sha> [--viewer <login>] [--session <id>] [--settings <key>] [--deadline <UTC timestamp>]
                           [--source desktop|session|scheduled] [--on-head-move ask|follow|ignore] [--reopen] [--fresh]
-  keryx review state round --review <id> [--round <n>] [--state planning|dispatching|reconciling|ready|paused]
+  keryx review state round --review <id> [--round <n>] [--pass --base <sha> --head <sha>] [--state planning|dispatching|reconciling|ready|paused]
                            [--package <dir>] [--session <id>] [--plan <slices>,<waves>,<done>/<total>]
                            [--reviewer <role>=running|done|failed[:<findings>]]... [--usage <tokens>[,<usd>]]
                            [--findings <b>,<M>,<m>,<i>[,<carried>,<rechecked>]] [--verdict approve|comment|request-changes]
@@ -52,7 +52,10 @@ export const STATE_USAGE = `keryx review state <verb> ... [--json] [--cwd <dir>]
 
 Keeps .metaproject/reviews/pr/<review-id>/review.json and journal.md. open applies the round rule: the first call opens
 round 1; the same base, head and settings key (an unknown key matches any) keeps the round and records a new session;
-otherwise round N+1. round --package also records the package's round.json number as the round's prRound (the
+another range on an unpublished round opens the round's next pass (action "passed"; the round number stays); otherwise
+round N+1. round --pass --base --head opens the current round's next pass on that range (refused once the round is
+published: a new head after publication is a new round, keryx review advance), then applies the other fields to it; the
+same range as the last pass opens nothing. round --package also records the package's round.json number as the round's prRound (the
 pull request's round, which show prints beside review.json's own number when they differ). --fresh abandons the last round when it has the same base and head (and is not published) and opens
 round N+1 on them, so a paused or stuck round restarts clean; on another range it changes nothing. --session defaults to KERYX_REVIEW_SESSION_ID. --usage sets the round's total, it does not add.
 A ready round takes only --verdict, --findings and --usage. --json prints { version: 1, review, round?, action? }
@@ -74,6 +77,7 @@ const FLAGS: Record<Verb, Options> = {
     review: { type: "string" }, round: { type: "string" }, state: { type: "string" }, package: { type: "string" },
     session: { type: "string" }, plan: { type: "string" }, reviewer: { type: "string", multiple: true },
     usage: { type: "string" }, findings: { type: "string" }, verdict: { type: "string" },
+    pass: { type: "boolean" }, base: { type: "string" }, head: { type: "string" },
   },
   publish: { review: { type: "string" }, verdict: { type: "string" }, url: { type: "string" }, round: { type: "string" } },
   mark: { review: { type: "string" }, state: { type: "string" } },
@@ -160,7 +164,8 @@ function roundLine(round: ReviewRound): string {
   const plan = round.plan ? `, plan ${round.plan.slices}x${round.plan.waves} ${round.plan.assignments.done}/${round.plan.assignments.total}` : "";
   // review.json counts its own rounds; the package's PR round is the number Desktop and `desk-run status` show.
   const prRound = round.prRound !== undefined && round.prRound !== round.number ? ` (PR round ${round.prRound})` : "";
-  return `round ${round.number}${prRound} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
+  const passes = round.passes?.length ?? 1;
+  return `round ${round.number}${prRound}${passes > 1 ? ` pass ${passes}` : ""} ${round.state} ${round.baseSha.slice(0, 12)}..${round.headSha.slice(0, 12)}` +
     `${round.package ? `, package ${round.package}` : ""}${round.sessionId ? `, session ${round.sessionId}` : ""}${plan}` +
     `${round.verdict ? `, verdict ${round.verdict}` : ""}`;
 }
@@ -254,8 +259,10 @@ async function runVerb(verb: Verb, args: string[], seams: ReviewStateSeams): Pro
     }
     case "round": {
       const round = roundNumber(str("round"));
+      if (v.pass !== true && (str("base") !== undefined || str("head") !== undefined)) throw usageError("--base and --head go with --pass");
       const patch: RoundPatch = {
         ...(round !== undefined && { round }),
+        ...(v.pass === true && { pass: { baseSha: required(str("base"), "--base with --pass", verb), headSha: required(str("head"), "--head with --pass", verb) } }),
         ...(str("state") !== undefined && { state: oneOf(str("state"), ROUND_STATES, "--state") as RoundState }),
         ...(str("package") !== undefined && { package: required(str("package"), "a non-empty --package", verb) }),
         ...(str("session") !== undefined && { sessionId: required(str("session"), "a non-empty --session", verb) }),
