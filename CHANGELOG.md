@@ -27,6 +27,12 @@ All notable changes to `keryx` are documented here. The format follows
 - A review of a merged pull request can be published as a Comment again when an imported review package for the same pull request sits in a later round. That package no longer supersedes the round you reviewed, so the publish dialog stops saying the pull request is closed or its revision moved.
 - A review with many findings can be published again. When the body is over GitHub's 60,000-character limit, Desktop shortens it step by step instead of refusing it: first minor, pre-existing and scope findings keep only their claim, then blocker and major findings drop their evidence, and last, minor findings are counted. The body says what was shortened. A body you edited yourself is never shortened.
 
+- A reviewer that answers `COMPLETE`, `COMPLETED` or `FINISHED` instead of `DONE` is counted as finished, no longer as not run. `keryx review chunks record` refuses a status it does not know instead of ending the pass and losing its findings.
+- A review published from Desktop names the blocker and major findings of the dependent-files pass that the round did not record. Before, they appeared only in the local report.
+- `keryx review next` and `review_dispatch` say when the pull request was merged while reviewers are still to be dispatched, so the review asks you whether to go on.
+- `keryx review ingest` without `--review-id` no longer creates a second package while a round of the same pull request is open. It refuses and names the round to record into.
+- When a review is refused because it is not in English, the message quotes the first line that is not.
+
 ## [0.7.1] - 2026-12-22
 
 CLI 0.7.1 with Keryx Desktop 0.5.1.

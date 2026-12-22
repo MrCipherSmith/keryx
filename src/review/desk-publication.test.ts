@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { publishCompletedDeskReview, requestDeskPublication } from "./desk-publication";
+import { nonEnglishLine, publishCompletedDeskReview, requestDeskPublication } from "./desk-publication";
 import { DESK_TEMPLATE_SELECTION, projectReviewOverlay, reportTemplateFingerprint } from "./desk-review-report";
 import { DeskRunStore } from "./desk-run-store";
 import { isolateGitDiscovery } from "./test-git-fixture";
@@ -1544,4 +1544,10 @@ test("flow 566 with flow 567 AC7: a skipped round records no publication and tak
   expect((await recordSkip(project, reviewId)).recorded).toBe(true);
   await expect(updateReviewRound(project, reviewId, { pass: { baseSha: revision.baseSha, headSha: movedHead } })).rejects.toThrow("no further pass");
   expect((await readReviewState(project, reviewId))!.publications).toEqual([]);
+});
+
+test("the language refusal quotes the line it is about", () => {
+  expect(nonEnglishLine("A clean line.\nОткрытый вопрос остался.\nAnother line.")).toBe("Открытый вопрос остался.");
+  expect(nonEnglishLine("The label `Открыть` is quoted.\n> Цитата\nCafé, naïve — fine.")).toBeUndefined();
+  expect(nonEnglishLine("я".repeat(300))).toHaveLength(120);
 });

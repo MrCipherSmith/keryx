@@ -191,6 +191,10 @@ The cost of the choice, stated: running `review ingest` twice with no
 what the record says happened, and it is the safe direction — reusing the
 directory would delete exactly the signal a genuinely stuck round produces.
 
+One case is refused instead: `review ingest --target pr` with no `--review-id` while a round
+that `review start` opened for the same pull request is still open. The message names the
+round; pass its id to record the findings there, or a new id for a separate package.
+
 ## Who runs the round
 
 The agent that loads the `review-orchestrator` skill is the orchestrator: it runs
@@ -274,6 +278,9 @@ or rate-limited reviewer is retried once after a wait; if it is still empty or r
 One failing reviewer does not stop the others. The answer lists each reviewer as `ok`, `empty`, `rate_limited` or
 `failed`, then the reviewers not run and the next `review next` result. Nothing is spawned while the plan is
 unconfirmed.
+
+If the pull request was merged and reviewers are still to be dispatched, the answer carries a `notice`. It stops
+nothing: the orchestrator asks you whether to finish the waves or close the round with what was reviewed.
 
 What the skill does not do: it does not run as a subagent of another orchestrator
 by default, it does not fix code, and it does not shrink the reviewer set to fit a
