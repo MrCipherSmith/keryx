@@ -61,3 +61,6 @@
 - 2026-12-22T11:07:46.569Z - task-done: T14: Fix round 1: core, CLI, cards, triggers, issues and their tests
 - 2026-12-22T11:07:46.813Z - task-done: T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files
 - 2026-12-22T11:07:46Z - T14 DONE: core findings, both upheld operator decisions, reopen line names who reopened. Review misses also fixed there: ACP /ac view, tui inspector.
+- 2026-12-22T11:07:56.320Z - task-attempt: T17: started (attempt 1) — 565-T17 local --write
+- 2026-12-22T11:11:19.677Z - task-done: T17: Refresh the native coverage inventory after the fixes (CI macOS leg)
+- 2026-12-22T11:11:19Z - T17 DONE: inventory refreshed locally with --write (one source hash and its receipts changed, no required gaps). Pushed with the fix round.

@@ -11,7 +11,7 @@
   "title": "Flow operator closure and local flow packages",
   "status": "in-progress",
   "createdAt": "2026-12-22T07:32:34.117Z",
-  "updatedAt": "2026-12-22T11:07:46.813Z",
+  "updatedAt": "2026-12-22T11:11:19.677Z",
   "source": {
     "type": "description",
     "ref": null
@@ -357,15 +357,22 @@
       "id": "T17",
       "title": "Refresh the native coverage inventory after the fixes (CI macOS leg)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T11:07:56.320Z",
+            "outcome": "started",
+            "detail": "565-T17 local --write"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     }
   ],
   "history": [
@@ -581,6 +588,16 @@
       "at": "2026-12-22T11:07:46.813Z",
       "event": "task-done",
       "detail": "T16: Fix round 1: docs, shipped agent rules, local paths in dispatch files"
+    },
+    {
+      "at": "2026-12-22T11:07:56.320Z",
+      "event": "task-attempt",
+      "detail": "T17: started (attempt 1) — 565-T17 local --write"
+    },
+    {
+      "at": "2026-12-22T11:11:19.677Z",
+      "event": "task-done",
+      "detail": "T17: Refresh the native coverage inventory after the fixes (CI macOS leg)"
     }
   ],
   "acKinds": {
