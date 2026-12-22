@@ -44,7 +44,7 @@ test("a shell turn: a tagged line gets the latch and the operator's part; an ord
 });
 
 test("a tag quoted in source code or stored JSON is no forward; a real one after it still is", () => {
-  const source = readFileSync(new URL("./forwarded-message.ts", import.meta.url), "utf8");
+  const source = readFileSync(new URL("./forwarded-tag.ts", import.meta.url), "utf8");
   for (const pasted of [source, JSON.stringify({ role: "user", content: `${FORWARDED_TAG} old text` }), `'${FORWARDED_TAG}'`, `\`${FORWARDED_TAG}\``]) {
     const line = `${pasted}\n\nRename the constant.`;
     expect(forwardedTurn(line)).toEqual({ line, options: {} });
