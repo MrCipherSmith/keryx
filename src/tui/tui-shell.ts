@@ -487,6 +487,7 @@ import {
   leasedChoiceRequest,
   leaseStateLookup,
   type LeaseStateLookup,
+  needsLostLeaseNotice,
   resolveLeasedStartup,
   toLeasedChoice,
   withLeaseMarker,
@@ -10231,12 +10232,11 @@ export async function launchTuiAgentShell(opts: {
       // An operator line in a shell that lost the session lease still runs, but nothing of it is
       // saved. Say so at the moment it is sent, not only once when the lease was lost. A shell
       // command is not a message (and `/new` is the way out), so it gets no notice.
-      if (
-        origin === "operator" &&
-        source === undefined &&
-        (skipSlashRouting || findAgentCommand(line, "agent") === undefined) &&
-        !sessionLease.canPersist()
-      ) {
+      if (needsLostLeaseNotice({
+        fromOperator: origin === "operator" && source === undefined,
+        isShellCommand: !skipSlashRouting && findAgentCommand(line, "agent") !== undefined,
+        canPersist: sessionLease.canPersist(),
+      })) {
         io.onSystem?.(LOST_LEASE_INPUT_NOTICE);
       }
       // AC14 (flow 268): a new turn supersedes the previous next-step suggestion.

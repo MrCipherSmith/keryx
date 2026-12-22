@@ -27,6 +27,7 @@ import {
   leasedChoiceRequest,
   leaseMarker,
   leaseStateLookup,
+  needsLostLeaseNotice,
   resolveLeasedStartup,
   toLeasedChoice,
   withLeaseMarker,
@@ -605,5 +606,16 @@ describe("/resume composes the leased switch with the slate rebind", () => {
     expect(block.indexOf("return;", refused)).toBeLessThan(bound);
     expect(bound).toBeGreaterThan(refused);
     expect(refreshed).toBeGreaterThan(bound);
+  });
+});
+
+describe("the lost-lease notice", () => {
+  test("only an operator's own message in a shell that no longer saves gets it", () => {
+    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: false })).toBe(true);
+    // /new is the way out, and a shell command is not a message.
+    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: true, canPersist: false })).toBe(false);
+    // Hub, Telegram and agent lines are answered where they came from.
+    expect(needsLostLeaseNotice({ fromOperator: false, isShellCommand: false, canPersist: false })).toBe(false);
+    expect(needsLostLeaseNotice({ fromOperator: true, isShellCommand: false, canPersist: true })).toBe(false);
   });
 });
