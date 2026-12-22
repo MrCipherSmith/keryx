@@ -16,3 +16,9 @@
 - 2026-12-22T10:43:00.687Z - task-attempt: T6: started (attempt 1) — 567-T6
 - 2026-12-22T10:43:00.923Z - task-attempt: T7: started (attempt 1) — 567-T7
 - 2026-12-22T10:43:01.170Z - task-attempt: T8: started (attempt 1) — 567-T8
+
+## T6 (2026-12-22) DONE_WITH_CONCERNS
+- Held toolless reply: gate runs at its single call site; the reply is held (no onAssistantText/assistant_final) until the gate declines; every other exit releases it.
+- Behaviour notes (needs_operator in the worker result, answered by the task brief, which asked that the reply not be emitted before the nudge): [review-gate] decline line and the no-tool-call warning now print before the held reply; at the round limit a held reply is still shown (so it is not lost); blocked plan item no longer stops follow-through while a package is open.
+- Concern: streamed text deltas are still rendered live; only the final-reply signals are held.
+- Tests not run locally (CI rule).

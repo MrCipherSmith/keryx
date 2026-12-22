@@ -4144,6 +4144,16 @@ async function runAgentTurnCore(
     const hasReview = open !== null && (open.packageDir !== "" || open.binding !== undefined);
     return { open: hasReview ? open : null, runSeen: hasReview };
   };
+  /**
+   * Whether `holdReviewGate` could hold a stop in this session at all: the same exclusions it applies first, plus a
+   * `keryx review` run named in the history. A parse of the history only, never the package scan, so a session that
+   * ran no managed review pays nothing for asking.
+   */
+  const reviewGateMayHold = (): boolean =>
+    subagentBudget === undefined &&
+    deps.unattended !== true &&
+    deskReviewOptions()?.orchestrator !== false &&
+    sessionReviewNames(history, deps.cwd ?? process.cwd()).runSeen === true;
   /** The one command a managed review runs next, when the package state names one; undefined outside a review. */
   const reviewConcreteStep = async (): Promise<string | undefined> => {
     const { open } = await scanReviewGate();
@@ -4663,12 +4673,26 @@ async function runAgentTurnCore(
       assistantMessage.reasoning = roundReasoning;
     }
 
-    if (assistantText.length > 0) {
+    // A toolless reply that ended on its own in a session that ran a managed review is not final until the review gate
+    // has had its say: a gate that refuses the stop turns it into an interim message (kept in history, so the model sees
+    // what it said) instead of the operator reading a "paused" summary as the answer and then the gate's nudge after it.
+    // The reply is held, not dropped: every way out of the toolless branch below releases it, except the gate holding.
+    // Outside a managed review (no `keryx review` run in this session's history) it is emitted here, as before.
+    let finalTextHeld =
+      assistantText.length > 0 && calls.length === 0 && !roundOutputLimitReached && !errored && reviewGateMayHold();
+    const emitAssistantFinal = (): void => {
       io.onAssistantText?.(assistantText);
       io.onHistoryChange?.("assistant_final");
-    }
+    };
+    const releaseFinalText = (): void => {
+      if (!finalTextHeld) return;
+      finalTextHeld = false;
+      emitAssistantFinal();
+    };
+    if (assistantText.length > 0 && !finalTextHeld) emitAssistantFinal();
 
     if (isAborted()) {
+      releaseFinalText();
       system(TURN_INTERRUPTED_LINE);
       return {};
     }
@@ -4780,6 +4804,7 @@ async function runAgentTurnCore(
     if (calls.length > 0 || assistantText.length > 0) gateSession.emptyRounds = 0;
     if (calls.length === 0) {
       if (deps.hasPendingUserInput?.() === true) {
+        releaseFinalText();
         system("\nA message from the operator is waiting; no reminder is queued ahead of it.\n");
         return {};
       }
@@ -4799,6 +4824,7 @@ async function runAgentTurnCore(
         }
       }
       if (deps.requestReviewerContext && roundState.round < roundState.maxRounds) {
+        releaseFinalText();
         const answer = await deps.requestReviewerContext(assistantText);
         if (isAborted()) return { finishReason: "interrupted" };
         if (answer !== undefined) {
@@ -4824,6 +4850,7 @@ async function runAgentTurnCore(
       const repeatedVerbatim = lastToollessText !== undefined && normalizedText === lastToollessText;
       lastToollessText = normalizedText;
       if (shouldReprompt && !repeatedVerbatim && toollessReprompts < MAX_TOOLLESS_REPROMPTS) {
+        releaseFinalText();
         if (roundState.round >= roundState.maxRounds) {
           if (subagentBudget !== undefined) {
             return finishSubagentWithSubmitResult("budget", {
@@ -4881,6 +4908,7 @@ async function runAgentTurnCore(
       // its own test), so a turn with no tasks still ends in one request.
       const alreadyFinished = taskRegistry?.drainUndelivered() ?? [];
       if (alreadyFinished.length > 0) {
+        releaseFinalText();
         history.push({ role: "user", content: scrub(buildTaskNotification(alreadyFinished)), provenance: "tool", ts: now() });
         io.onHistoryChange?.("tool");
         continue;
@@ -4891,6 +4919,7 @@ async function runAgentTurnCore(
       // delivered here instead of being left until the operator's next line.
       const deliveredBus = deps.busInbox?.drainUndelivered() ?? [];
       if (deliveredBus.length > 0) {
+        releaseFinalText();
         untrustedContentSeen ||= holdsExternalReport(deliveredBus);
         untrustedFromOtherSources ||= holdsExternalReport(deliveredBus);
         history.push({ role: "user", content: scrub(buildPeerMessageNotification(deliveredBus)), provenance: "tool", ts: now() });
@@ -4901,6 +4930,7 @@ async function runAgentTurnCore(
       // keryx-external-child-channel §6.1: the child inbox, at the same point and for the same reason.
       const deliveredChildren = deps.childInbox?.drain();
       if (deliveredChildren !== undefined) {
+        releaseFinalText();
         untrustedContentSeen = true;
         // A child's message in the turn: `project_request_answer` loses its exemption (review r2 m2).
         childTextSeen = true;
@@ -4913,6 +4943,7 @@ async function runAgentTurnCore(
           ? taskRegistry.list().filter((t) => t.status === "running" && t.phase === "background")
           : [];
       if (taskRegistry !== undefined && stillRunning.length > 0) {
+        releaseFinalText();
         const holdMs = resolveShellHoldMs();
         let unsubscribe: (() => void) | undefined;
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -4970,7 +5001,10 @@ async function runAgentTurnCore(
       // the `proposed` status. It is emitted only when nothing is actionable,
       // so a half-executed plan still gets the follow-through nudge below.
       const approvalItems = executionPlanApprovalItems(currentPlan);
-      if (approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan)) {
+      const approvalStop = approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan);
+      if (approvalStop) {
+        // The reply is final: the review gate never overrides a plan the operator is asked to approve.
+        releaseFinalText();
         const shown = approvalItems
           .slice(0, 7)
           .map((item) => `- ${item.id}: ${item.title.length > 120 ? `${item.title.slice(0, 119)}…` : item.title}`);
@@ -4994,7 +5028,11 @@ async function runAgentTurnCore(
       const followThroughOn =
         deps.planFollowThrough ??
         (subagentBudget === undefined && deps.unattended !== true && io.permissionMode?.() === "trust");
-      const planHasBlocker = currentPlan?.items.some((item) => item.status === "blocked") ?? false;
+      // A blocked item ends follow-through only outside a managed review: while its package is open, the review (not the
+      // plan) decides when the turn is done, so the other actionable items still get their nudge.
+      const planHasBlocker =
+        (currentPlan?.items.some((item) => item.status === "blocked") ?? false) &&
+        (!followThroughOn || (await readReviewOnce()).open === null);
       if (
         followThroughOn &&
         !planHasBlocker &&
@@ -5003,6 +5041,7 @@ async function runAgentTurnCore(
       ) {
         const progressSignature = `${currentPlan?.items.map((item) => `${item.id}:${item.status}`).join(",")}|${invocationBudget.invoked}`;
         if (progressSignature !== lastFollowThroughSignature) {
+          releaseFinalText();
           lastFollowThroughSignature = progressSignature;
           planFollowThroughCount += 1;
           history.push({
@@ -5025,7 +5064,15 @@ async function runAgentTurnCore(
       // Flow 421: a managed review run is finished when `keryx review complete`
       // accepts the package, not when the model stops. Independent of the plan
       // (a blocked plan item must not end it); unattended children are excluded.
-      if (!(approvalItems.length > 0 && !hasActionableExecutionPlanItems(currentPlan)) && await holdReviewGate()) continue;
+      // The gate runs once per round, here, before a held reply is accepted as final: holding the stop keeps that reply in
+      // history as an interim message, never shown as the turn's answer ahead of the nudge. At the round limit the next
+      // round is the operator's call (`stopAtRoundLimit`), so the reply is shown rather than lost.
+      if (!approvalStop && await holdReviewGate()) {
+        if (roundState.round < roundState.maxRounds) finalTextHeld = false;
+        releaseFinalText();
+        continue;
+      }
+      releaseFinalText();
       // The gate returns false for an aborted turn too: the operator took the turn back, so it ends like the other abort sites.
       if (isAborted()) {
         system(TURN_INTERRUPTED_LINE);
