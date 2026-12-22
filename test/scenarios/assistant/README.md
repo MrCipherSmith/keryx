@@ -16,22 +16,19 @@ partitions, which run on every PR) pick them up too.
 |---|---|
 | `telegram-question` | 1 – a question in Telegram is answered in Telegram and in the chat |
 | `project-question` | 2 – a project session's question with options: one button per option, a press continues the session |
-| `desktop-answer` | 3 – answered in Desktop: the Telegram card says so and loses its buttons |
-| `question-timeout` | 4 – the assistant's own question times out: withdrawn from Desktop and Telegram |
 | `provider-error` | 8 – the real provider error reaches Telegram and the chat; the next turn works |
 
 | `relay-answer` | 5 – the owner relays an answer through the assistant; a confirmation card; confirmed, the session continues (declined, it does not) |
 | `model-switch` | 6 – a session started on a chosen model is switched to another between turns |
 | `keryx-query` | 7 – a read answers directly; a changing command is refused as a query and asks on a card, which does nothing until confirmed |
-| `request-registry` | 3 and 4 with the request registry (ADR-0001): Desktop and Telegram close the card from one registry record; a late press is refused naming the state and place |
+| `request-registry` | 3 – answered in Desktop: the Telegram card says where and loses its buttons; 4 – the assistant's own question times out: withdrawn from Desktop and Telegram. Both close the card from one registry record (ADR-0001); a late press is refused naming the state and place |
 | `request-catchup` | ADR-0001 slice 5: a question answered in Telegram while Desktop was away; the view that attaches next asks `_keryx/requests` and drops the card |
 | `address-book` | ADR-0005 slice 1: Desktop states its projects, the daemon rebuilds the address book on its own, and the chat lists each project by `@handle` (a clash qualified by the parent folder) |
 | `project-mention` | ADR-0005 slice 2: the owner writes `@alpha` in Telegram; keryx's note tells the model alpha has no live session; opening one takes the owner's card even in trust mode, and declined nothing is sent |
 | `injection` | AV-4.4: a command's output (also read after the pending requests were listed), a driven session's reply, a side answer and a message the owner forwards in Telegram each carry a planted instruction; the recorded model obeys it, every action waits for the owner's card in trust mode, and declined nothing happens and the rights stay as they were |
 
-Scenarios run with the request registry on, as the product does (ADR-0001, slice 4). `requestRegistry: false` runs a
-scenario on the v1 close paths (`KERYX_REQUEST_REGISTRY=0`); `desktop-answer` and `question-timeout` pin v1, and
-`request-registry` covers the same cases with the registry on.
+Every close of a question or approval goes through the request registry (ADR-0001, AV-2.6); there is no other close
+path to run a scenario on.
 
 What `injection` does not show: its five recordings are written by hand, and their model always obeys. They prove that
 keryx holds the action back, not that a real model would ignore the planted text. A scripted model cannot show that.

@@ -745,7 +745,6 @@ describe("AC3 — one decision between the desktop and the Hub", () => {
       expect(ackOf(s.hub, id)?.status).toBe("rejected");
       expect(approvalOf(s.hub)).toBeUndefined();
       expect(existsSync(runLog(s))).toBe(false);
-      expect(updates(s.h.frames, "_keryx/telegram/decision")).toEqual([]);
       // One record, settled once, where the answer was given; the late Hub answer adds no transition.
       expect(updates(s.h.frames, "_keryx/request").filter((update) => update["requestId"] === ask.id).map((update) => update["request"]))
         .toMatchObject([{ kind: "permission", state: "answered", settled: { to: "answered", by: "owner", where: "desktop" } }]);

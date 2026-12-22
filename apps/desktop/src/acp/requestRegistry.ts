@@ -1,7 +1,8 @@
 // keryx's request registry as Desktop hears it (assistant v2 P2; keryx
-// docs/decisions/assistant-v2/ADR-0001-request-registry.md). With the request registry on (the default) keryx announces each
-// settled question or permission request once as a `_keryx/request` session update; the view that raised the card
-// (the assistant chat since slice 1, a project session's view since slice 2) drops it.
+// docs/decisions/assistant-v2/ADR-0001-request-registry.md). keryx announces each settled question or permission
+// request once as a `_keryx/request` session update; the view that raised the card (the assistant chat, a project
+// session's view) drops it through `dropSettledCard`. It is the one close a view acts on for a request keryx tracks
+// (AV-2.6); ACP's `$/cancel_request` still drops whatever dialog a withdrawn request raised.
 //
 // Slice 5: a view that was not attached when a request settled missed that update. After an attach or a load it asks
 // keryx (`_keryx/requests`) for the state of the requests behind its open cards and drops the settled ones the same
@@ -20,6 +21,15 @@ export function settledRegistryRequest(update: SessionUpdate): string | null {
   if (typeof requestId !== "string" || typeof request !== "object" || request === null) return null;
   const state = (request as { state?: unknown }).state;
   return state === "answered" || state === "withdrawn" || state === "expired" ? requestId : null;
+}
+
+/**
+ * A session update that settles one of `sessionId`'s requests drops its card from `dialogs`; any other update changes
+ * nothing. Both views call this for every update, so a card closes the same way wherever it is shown.
+ */
+export function dropSettledCard(dialogs: { dropRequest(sessionId: string, requestId: string): void }, sessionId: string, update: SessionUpdate): void {
+  const settled = settledRegistryRequest(update);
+  if (settled !== null) dialogs.dropRequest(sessionId, settled);
 }
 
 /** The request ids a `_keryx/requests` answer says are settled: each entry read as the live update would be. */

@@ -53,8 +53,6 @@ export interface WorldOptions {
   readonly operatorCards?: boolean;
   /** How long a permission or question of a turn nobody watches waits before it is denied, ms. */
   readonly permissionWaitMs?: number;
-  /** The request registry (ADR-0001) is on, as in the product; `false` runs the v1 close paths (`KERYX_REQUEST_REGISTRY=0`). */
-  readonly requestRegistry?: boolean;
 }
 
 export interface World extends Daemon {
@@ -176,7 +174,6 @@ export async function startWorld(options: WorldOptions): Promise<World> {
       shellConfigDir: configDir,
       assistantSessionFeed: NO_FEED,
       assistant: {
-        env: { KERYX_REQUEST_REGISTRY: options.requestRegistry === false ? "0" : "1" },
         dir,
         relayAvailable: () => true,
         pollMs: 10,

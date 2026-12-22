@@ -51,7 +51,7 @@ import {
 import { assistantModeToApply, rememberAssistantMode } from "./assistantMode";
 import { readDesktopProjects, watchDesktopProjects, type DesktopProjectEntry } from "../shell/projectCatalog";
 import { answerSendToProject, SEND_TO_PROJECT_METHOD, type Forward } from "./sendToProject";
-import { settledRegistryRequest, settledRequestsAfterAttach } from "../acp/requestRegistry";
+import { dropSettledCard, settledRequestsAfterAttach } from "../acp/requestRegistry";
 import { ADDRESS_BOOK_METHOD, parseAddressBook, type AddressBookView } from "./addressBook";
 
 /** Desktop's local projects, for the assistant to offer beside keryx's project registry. */
@@ -335,12 +335,8 @@ export function useAssistantChat(host: AssistantChatHost = platformChatHost, opt
       if (method === "session/update") {
         const p = params as { sessionId?: unknown; update?: SessionUpdate } | null;
         if (p?.update && typeof p.sessionId === "string") {
-          // A question or permission keryx settled elsewhere (Telegram, the assistant, its wait running out): its card goes.
-          if (p.update.sessionUpdate === "_keryx/telegram/decision" && p.update.phase === "closed" &&
-            typeof p.update.requestId === "string") dialogs.dropRequest(p.sessionId, p.update.requestId);
-          // With the request registry on (the default): the request registry settled one of the chat's requests; its card goes.
-          const settled = settledRegistryRequest(p.update);
-          if (settled !== null) dialogs.dropRequest(p.sessionId, settled);
+          // The request registry settled one of the chat's requests (answered anywhere, withdrawn, expired): its card goes.
+          dropSettledCard(dialogs, p.sessionId, p.update);
           enqueue({ sessionId: p.sessionId, update: p.update, at: Date.now() });
         }
       } else if (method === CANCEL_REQUEST) {
