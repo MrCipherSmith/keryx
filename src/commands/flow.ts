@@ -25,6 +25,7 @@ import {
   uncommittedFlowStateNote,
   validateCriterionName,
 } from "../flow/service";
+import { readPackageStorage } from "../flow/package-storage";
 import { durableExternalCommentsGate } from "../flow/review-gate";
 import { flowStateSchema } from "../flow/schema";
 import {
@@ -642,6 +643,9 @@ async function runStatus(args: string[]): Promise<void> {
   const flow = await getService().get({ cwd: process.cwd(), id });
   banner(`flow ${flow.id}`, flow.title);
   console.log(`  status:  ${flowStatusLabel(flow.status)}`);
+  if ((await readPackageStorage(process.cwd())) === "local") {
+    console.log("  storage: local");
+  }
   const completion = flow.signatures?.slice().reverse().find((signature) => signature.kind === "complete");
   if (flow.status === "done" && completion?.cleanCompletion !== undefined) {
     console.log(`  closure: ${completion.cleanCompletion ? "clean" : "completed with exceptions"}`);

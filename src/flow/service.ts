@@ -177,6 +177,7 @@ import {
   resolveAllocationScope,
 } from "./allocation";
 import { flowFoldersInHead } from "./folder-committed";
+import { isFlowFolderIgnored, readPackageStorage } from "./package-storage";
 import { flowNumberOfDir, knownRemoteFlowDirs, remoteFlowNumbers, safeDirName } from "./remote-flows";
 import {
   renderAcceptanceCriteria,
@@ -271,6 +272,10 @@ const UNCONFIRMED_PREFIX = "unconfirmed: ";
 const NO_PR_DETAIL = "no PR recorded";
 /** Start of the folder-committed gate's failure detail; `completionFixHint` reads the folder name back through it. */
 const FOLDER_UNCOMMITTED_PREFIX = "flow folder ";
+/** Flow 565: the folder-committed gate's detail for a package that is local by project setting. */
+const FOLDER_LOCAL_DETAIL = "flow packages are local in this project (tasks.config.json flow.package_storage: local)";
+/** Flow 565: what follows the folder name in the detail of an ignored flow folder in `committed` mode. */
+const FOLDER_IGNORED_MARKER = " is ignored by git";
 
 /**
  * Whether `complete` can start from this status (flow 364, review A-001): the
@@ -311,6 +316,13 @@ export function completionFixHint(gate: GateOutcome, flowId: string): string | u
     case "confirmation":
       return `keryx flow confirm ${flowId} (in a terminal)`;
     case "folder-committed": {
+      // Flow 565: an ignored folder cannot be committed, so `git add` is no fix.
+      if (gate.detail.includes(FOLDER_IGNORED_MARKER)) {
+        return (
+          'set { "flow": { "package_storage": "local" } } in .metaproject/tasks.config.json, ' +
+          `or close the flow: keryx flow close ${flowId} --kind <landed|abandoned|superseded> --reason "<why>"`
+        );
+      }
       // The gate's own detail names the folder; a gate that could not be
       // evaluated says something else and has no one-command fix.
       const dir = gate.detail.startsWith(FOLDER_UNCOMMITTED_PREFIX)
@@ -803,6 +815,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
           ...(await reservedIds(scope)),
           ...(await remoteFlowNumbers(input.cwd)),
         ]);
+        const packageLocal = (await readPackageStorage(input.cwd)) === "local";
         const date = now().slice(0, 10);
         const slug = slugify(input.slug ?? title);
         const dir = `${id}-${date}-${slug}`;
@@ -832,7 +845,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
             tasks: true,
             review: true,
             owner: true,
-            folderCommitted: true,
+            // Flow 565: `false` means "created local" (the project keeps packages out of git).
+            folderCommitted: !packageLocal,
             ...(input.requireConfirmation === true || (await readRequireConfirmationDefault(input.cwd))
               ? { confirmation: true }
               : {}),
@@ -886,6 +900,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         await writeFileAtomic(path.join(absolute, "acceptance-criteria.md"), renderAcceptanceCriteria());
         await writeFileAtomic(path.join(absolute, "journal.md"), renderJournal(createdAt));
         await writeFlow(input.cwd, dir, flow);
+        if (packageLocal) await appendJournal(input.cwd, dir, createdAt, "package storage: local");
         if (!source) await recordAllocation(scope, allocation);
 
         return {
@@ -1982,10 +1997,14 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       }
       // Flow 384: a folder that is not in HEAD is a warning, never a failure: it
       // is the state every flow is in between `flow init` and its first commit.
-      const inHead = await flowFoldersInHead(cwd, allDirs).catch(() => {
-        // HEAD could not be read: say nothing rather than call every folder untracked.
-        return null;
-      });
+      // Flow 565: in `local` mode no folder is meant to be in HEAD, so none is untracked.
+      const inHead =
+        (await readPackageStorage(cwd)) === "local"
+          ? null
+          : await flowFoldersInHead(cwd, allDirs).catch(() => {
+              // HEAD could not be read: say nothing rather than call every folder untracked.
+              return null;
+            });
       if (inHead !== null) {
         for (const dir of allDirs) {
           if (!inHead.has(dir)) {
@@ -2379,7 +2398,9 @@ function ownerGate(flow: FlowState): GateOutcome {
  * read.
  */
 async function folderCommittedGate(cwd: string, dir: string, flow: FlowState): Promise<GateOutcome> {
-  if (!flow.gates?.folderCommitted) {
+  const folderCommitted = flow.gates?.folderCommitted;
+  // 1. No flag: a package older than the gate.
+  if (folderCommitted === undefined) {
     return {
       name: "folder-committed",
       status: "skipped",
@@ -2388,20 +2409,47 @@ async function folderCommittedGate(cwd: string, dir: string, flow: FlowState): P
         "flows created by this keryx version opt in automatically",
     };
   }
+  // 2. Flag `false` (flow 565): the package was created local; nothing to commit.
+  if (folderCommitted === false) {
+    return { name: "folder-committed", status: "skipped", detail: FOLDER_LOCAL_DETAIL };
+  }
+  // 3. Not a git repository: there is no HEAD to read.
   const committed = await flowFoldersInHead(cwd, [dir]);
   if (committed === null) {
     return { name: "folder-committed", status: "skipped", detail: "not a git repository; nothing to compare the flow folder with" };
   }
-  if (!committed.has(dir)) {
+  // 4. Committed.
+  if (committed.has(dir)) {
+    return { name: "folder-committed", status: "pass", detail: `${dir} is committed in HEAD` };
+  }
+  const ignored = await isFlowFolderIgnored(cwd, dir);
+  const local = (await readPackageStorage(cwd)) === "local";
+  // 5. Local mode now, and git confirms the folder is ignored: a package from before the switch.
+  if (local && ignored) {
+    return {
+      name: "folder-committed",
+      status: "skipped",
+      detail: `${FOLDER_LOCAL_DETAIL} (package created before local mode)`,
+    };
+  }
+  // 6. Ignored in committed mode: `git add` would be refused, so name the real ways out.
+  if (ignored && !local) {
     return {
       name: "folder-committed",
       status: "fail",
       detail:
-        `${FOLDER_UNCOMMITTED_PREFIX}${dir} is not committed. Commit it (git add .metaproject/flows/${dir} && git commit) ` +
-        "in the PR that carries the code, then run flow complete again",
+        `${dir}${FOLDER_IGNORED_MARKER}, so it cannot be committed. Either set flow.package_storage to "local" ` +
+        "in .metaproject/tasks.config.json, or close the flow with keryx flow close",
     };
   }
-  return { name: "folder-committed", status: "pass", detail: `${dir} is committed in HEAD` };
+  // 7. Not ignored and not committed.
+  return {
+    name: "folder-committed",
+    status: "fail",
+    detail:
+      `${FOLDER_UNCOMMITTED_PREFIX}${dir} is not committed. Commit it (git add .metaproject/flows/${dir} && git commit) ` +
+      "in the PR that carries the code, then run flow complete again",
+  };
 }
 
 /**

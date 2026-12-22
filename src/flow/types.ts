@@ -153,6 +153,12 @@ export type FlowGates = {
    * packages, where the gate reports `skipped` and never fails a completion —
    * the same opt-in shape as `tasks`/`review`/`owner`: flow folders that were
    * never committed are history this gate must not retroactively fail.
+   *
+   * Flow 565: `false` means the package was created in `local` package-storage
+   * mode (`tasks.config.json` `flow.package_storage: "local"`): the folder is not
+   * meant to be committed and the gate reports `skipped` with the local reason.
+   * `true` in `local` mode (a package from before the switch) is skipped only
+   * while git confirms the folder is ignored.
    */
   folderCommitted?: boolean | undefined;
   /**

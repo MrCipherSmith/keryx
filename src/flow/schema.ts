@@ -96,7 +96,7 @@ export function flowStateSchema(): Record<string, unknown> {
           folderCommitted: {
             type: "boolean",
             description:
-              "flow 384: written by `flow init`. When true, `flow complete` fails the folder-committed gate while the flow folder's flow.json is not in HEAD, and passes it once it is. Absent on packages created before the gate existed, which report the gate `skipped` rather than `fail`.",
+              "flow 384: written by `flow init`. When true, `flow complete` fails the folder-committed gate while the flow folder's flow.json is not in HEAD, and passes it once it is. Absent on packages created before the gate existed, which report the gate `skipped` rather than `fail`. flow 565: `false` is written by `flow init` when `.metaproject/tasks.config.json` sets `flow.package_storage` to `local`; the gate then reports `skipped` with the local-package reason.",
           },
           confirmation: {
             type: "boolean",
