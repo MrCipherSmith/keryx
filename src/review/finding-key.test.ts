@@ -1,6 +1,8 @@
 // A reviewer's own stem-prefixed id is not prefixed twice, and a verifier or premise claim finds its finding by the id
 // it was shown (2026-12-22: 5 of 5 verifier claims rejected "unknown-finding" against `stem:stem:id` keys).
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { claimHint, claimTargetsById, rawFindingKey } from "./finding-key";
 
 describe("rawFindingKey", () => {
@@ -46,4 +48,16 @@ describe("claimTargetsById", () => {
       expect(claimHint(findings, id)).toBe("");
     }
   });
+});
+
+// Wave C starts before the round is consolidated, so no `global_id` exists yet: the skills must name the id the finding
+// will get, or the verifier makes one up and its verdict is refused.
+test("the skills give an early verifier the id consolidation will assign", () => {
+  const review = path.join(import.meta.dir, "..", "gdskills", "bundled", "skills", "review");
+  const id = rawFindingKey("review-logic-w2", "F-001");
+  for (const file of ["review-orchestrator/SKILL.md", "review-verifier/SKILL.md", "review-orchestrator/verification-claim.schema.json"]) {
+    const text = readFileSync(path.join(review, file), "utf8");
+    expect(text).toContain("<raw stem>:<id>");
+    expect(text).toContain(id);
+  }
 });

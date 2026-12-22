@@ -73,7 +73,7 @@ It does not re-read. It runs something.
 
 ```
 review-verifier Progress:
-- [ ] Step 1: Read the consolidated findings (global_id, reviewer, class_scope, evidence)
+- [ ] Step 1: Read the findings you were passed (their full id, reviewer, class_scope, evidence)
 - [ ] Step 2: Drop every finding raised by yourself — you may not verify those
 - [ ] Step 3: For each remaining finding, choose the strongest method that is actually available
 - [ ] Step 4: Run it. Record the command and its output verbatim
@@ -87,7 +87,7 @@ review-verifier Progress:
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `findings` | array | yes | The consolidated findings, each conforming to `review-finding.schema.json`. `global_id` and `reviewer` must be present. |
+| `findings` | array | yes | The findings to check, each conforming to `review-finding.schema.json`, with its `reviewer` and its full id: the `global_id`, or `<raw stem>:<id>` (`review-logic-w2:F-001`) when the pass runs before the round is consolidated. Copy that id into your claim's `finding` unchanged; a shortened or respelled id is refused and your verdict is lost. |
 | `verifier` | string | yes | Your own name. Recorded on every claim. |
 | `branch` / `base_sha` | string | no | So a command can be run against the change under review. |
 | `verification_mode` | string | no | `off` \| `annotate` \| `filter`. Informational for you — the mode is applied by the merge, not by you. Default `annotate`. |
@@ -219,7 +219,7 @@ STATUS: DONE | NEEDS_CONTEXT | BLOCKED
 
 - `DONE` — every finding you were given was either checked or explicitly left alone.
 - `NEEDS_CONTEXT` — you cannot run anything (no working tree, no test command); say what is missing.
-- `BLOCKED` — the findings input is unreadable or carries no `global_id`.
+- `BLOCKED` — the findings input is unreadable, or a finding carries neither a `global_id` nor a `<raw stem>:<id>`. Never make an id up.
 
 There is no `DONE_WITH_CONCERNS`: a verifier has no concerns of its own.
 
