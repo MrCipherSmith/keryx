@@ -203,13 +203,7 @@ class FakeAssistant {
     return { ...info, attached: false, pendingRequests: [] };
   }
 
-  /** keryx settled one of its requests elsewhere (Telegram, the assistant, a wait that ran out) and says so. */
-  closeDecision(sessionId: string, requestId: string) {
-    this.pending.delete(requestId);
-    this.update(sessionId, { sessionUpdate: "_keryx/telegram/decision", requestId, phase: "closed" });
-  }
-
-  /** keryx's request registry settled one of its requests (`KERYX_REQUEST_REGISTRY=1`): only the registry event, no cancel. */
+  /** keryx's request registry settled one of its requests (Telegram, the assistant, a wait that ran out): only the registry event, no cancel. */
   settleRequest(sessionId: string, requestId: string, state: "answered" | "withdrawn" | "expired" | "open") {
     if (state !== "open") this.pending.delete(requestId);
     this.registryStates.set(requestId, state);
@@ -588,7 +582,7 @@ test("a question keryx closed elsewhere (its wait ran out) drops its card from t
   await waitFor(ready(a));
   const id = fake.request("session/request_permission", permissionParams("chat-1"));
   await waitFor(() => document.body.querySelector(".permission-card") !== null);
-  fake.closeDecision("chat-1", id);
+  fake.settleRequest("chat-1", id, "expired");
   await waitFor(() => document.body.querySelector(".permission-card") === null);
   await settle();
   // Like a `$/cancel_request` drop: never an option the operator did not pick (keryx drops the crossing word).

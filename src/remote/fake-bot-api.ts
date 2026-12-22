@@ -289,6 +289,7 @@ export class FakeBotApi implements BotApi {
     kind?: "voice" | "audio";
     mimeType?: string;
     fileSize?: number;
+    forwarded?: boolean;
   }): BotUpdate {
     const file = {
       file_id: input.fileId,
@@ -303,6 +304,7 @@ export class FakeBotApi implements BotApi {
       chat: { id: input.chatId ?? this.chatId },
       date: Math.floor(this.now() / 1000),
       [input.kind ?? "voice"]: file,
+      ...(input.forwarded === true ? { forward_origin: { type: "user", date: 1 }, forward_date: 1 } : {}),
     };
     return this.enqueueUpdate({ message });
   }
@@ -399,7 +401,7 @@ export class FakeBotApi implements BotApi {
   }
 
   /** Simulate an operator or an attacker writing in a topic. */
-  pushMessage(input: { fromId: number; text: string; threadId?: number; chatId?: number; chatType?: string; replyToMessageId?: number; replyToText?: string }): BotUpdate {
+  pushMessage(input: { fromId: number; text: string; threadId?: number; chatId?: number; chatType?: string; replyToMessageId?: number; replyToText?: string; forwarded?: boolean }): BotUpdate {
     const message = {
       message_id: ++this.messageSeq,
       ...(input.threadId === undefined ? {} : { message_thread_id: input.threadId }),
@@ -410,6 +412,7 @@ export class FakeBotApi implements BotApi {
       chat: { id: input.chatId ?? this.chatId, ...(input.chatType === undefined ? {} : { type: input.chatType }) },
       date: Math.floor(this.now() / 1000),
       text: input.text,
+      ...(input.forwarded === true ? { forward_origin: { type: "user", date: 1 }, forward_date: 1 } : {}),
     };
     return this.enqueueUpdate({ message });
   }

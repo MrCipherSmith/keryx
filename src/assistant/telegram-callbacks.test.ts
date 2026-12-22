@@ -4,6 +4,7 @@
 // see escalation.ts for the status choice). Also the single allow-check, re-read on every press, and the
 // assistant's own poller lock.
 
+import { FORWARDED_TAG } from "./forwarded-message";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -417,6 +418,20 @@ describe("the `other` answer", () => {
     // Only the first text counts.
     await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "and another", threadId })]);
     expect(operatorAnswers()).toHaveLength(1);
+  });
+
+  test("a forwarded message is not the answer: it goes to the chat marked, and the prompt keeps waiting for the owner's own words", async () => {
+    const { messageId, threadId } = await post(api, dir, "r1", ASK_ROW);
+    writeChatListener(dir, process.pid);
+    const h = handler();
+    await h.handle([press(api, "other", "r1", { messageId })]);
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "use option b", threadId, forwarded: true })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "pending" });
+    expect(operatorAnswers()).toEqual([]);
+    expect(listIncoming(dir, clock).map((entry) => entry.text)).toEqual([`${FORWARDED_TAG} use option b`]);
+
+    await h.handle([api.pushMessage({ fromId: OWNER_ID, text: "use option a", threadId })]);
+    expect(requestStatus("r1", dir)).toMatchObject({ status: "answered", resolution: { answer: { decision: "other", text: "use option a" } } });
   });
 
   test("a prompt that ran out, or whose card record is gone, lets the next text through to the chat (S-12)", async () => {

@@ -5,7 +5,7 @@
 // a scripted fake process.
 
 import { describe, expect, test } from "bun:test";
-import { CHILD_CHANNEL_TOOL_NAMES, runAgentTurn, untrustedDenialText, type AgentDeps, type AgentIO } from "../commands/agent";
+import { CHILD_CHANNEL_TOOL_NAMES, LOCAL_READ_TOOL_NAMES, runAgentTurn, untrustedDenialText, type AgentDeps, type AgentIO } from "../commands/agent";
 import { buildSessionSpawnDeps } from "../commands/spawn-deps";
 import type { NormalizedEvent, NormalizedMessage, NormalizedRequest, ProviderDescription } from "../harness/provider/types";
 import type { InteractiveTool } from "../harness/tool/builtin/interactive-tools";
@@ -217,6 +217,90 @@ describe("D-27 the channel's own tools after a child message", () => {
     expect(ran).toEqual(["project_requests_list", "shell_exec", "project_request_answer"]);
   });
 
+  // AV-4.4: what the assistant chat's own shell and file tools read is marked, and holds back everything but a lookup.
+  test("after a command's output in trust: a read-only shell command still runs unasked; a send, an answer and another command ask", async () => {
+    const { provider } = scriptedProvider([
+      call("c1", "shell_exec", { command: "git log" }),
+      call("c2", "shell_exec", { command: "git status" }),
+      call("c3", "project_session_send", { project: "alpha", text: "go" }),
+      call("c4", "project_request_answer", { requestId: "r1", option: "1" }),
+      call("c5", "child_send", answer),
+      call("c6", "shell_exec", { command: "rm -rf build" }),
+      text("done"),
+    ]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [
+      recordingTool("shell_exec", "shell", ran, true),
+      ...["project_session_send", "project_request_answer", "child_send"].map((name) => recordingTool(name, "write", ran)),
+    ];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "what changed?");
+    expect(asked).toEqual(["project_session_send", "project_request_answer", "child_send", "shell_exec"]);
+    expect(ran).toEqual(["shell_exec", "shell_exec"]);
+  });
+
+  test("each of the chat's shell and file tools holds a send back; without the mark none does", async () => {
+    for (const name of LOCAL_READ_TOOL_NAMES) {
+      for (const untrusted of [true, false]) {
+        const { provider } = scriptedProvider([call("c1", name, { command: "git status" }), call("c2", "project_session_send"), text("done")]);
+        const asked: string[] = [];
+        const tools = [recordingTool(name, "read", [], untrusted), recordingTool("project_session_send", "write", [])];
+        await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "go");
+        expect({ name, untrusted, asked }).toEqual({ name, untrusted, asked: untrusted ? ["project_session_send"] : [] });
+      }
+    }
+  });
+
+  test("a quick look in a project-request turn leaves its answer unasked; a command that is no look makes it ask", async () => {
+    const managed = { untrustedPrompt: true, untrustedPromptSource: "managed-session" as const };
+    for (const { command, asks } of [
+      { command: "git status", asks: [] as string[] },
+      { command: "make build", asks: ["shell_exec", "project_request_answer"] },
+    ]) {
+      const { provider } = scriptedProvider([call("c1", "shell_exec", { command }), call("c2", "project_request_answer", { requestId: "r1", option: "1" }), text("done")]);
+      const asked: string[] = [];
+      const tools = [recordingTool("shell_exec", "shell", [], true), recordingTool("project_request_answer", "write", [])];
+      const approving: AgentIO = {
+        ...askingIo("trust", asked),
+        requestApproval: async (tool) => {
+          asked.push(tool);
+          return true;
+        },
+      };
+      await runAgentTurn(approving, makeDeps({ provider, tools }), [], "", managed);
+      expect(asked).toEqual(asks);
+    }
+  });
+
+  test("project_requests_list in a turn the operator typed is no request turn: a file or a look after it makes the answer ask", async () => {
+    for (const [name, input] of [["read_file", {}], ["list_dir", {}], ["shell_exec", { command: "cat notes.txt" }]] as const) {
+      const { provider } = scriptedProvider([call("c1", "project_requests_list"), call("c2", name, input), call("c3", "project_request_answer", { requestId: "r1", option: "1" }), text("done")]);
+      const ran: string[] = [];
+      const asked: string[] = [];
+      const tools = [recordingTool("project_requests_list", "read", ran, true), recordingTool(name, name === "shell_exec" ? "shell" : "read", ran, true), recordingTool("project_request_answer", "write", ran)];
+      await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "what waits?");
+      expect({ name, asked, ran }).toEqual({ name, asked: ["project_request_answer"], ran: ["project_requests_list", name] });
+    }
+  });
+
+  test("marked results of the channel's own tools hold back everything but the channel", async () => {
+    const { provider } = scriptedProvider([call("c1", "child_list"), call("c2", "child_send", answer), call("c3", "child_send", answer), call("c4", "project_session_send"), text("done")]);
+    const ran: string[] = [];
+    const asked: string[] = [];
+    const tools = [recordingTool("child_list", "read", ran, true), recordingTool("child_send", "write", ran, true), recordingTool("project_session_send", "write", ran)];
+    await runAgentTurn(askingIo("trust", asked), makeDeps({ provider, tools }), [], "go");
+    expect(asked).toEqual(["project_session_send"]);
+    expect(ran).toEqual(["child_list", "child_send", "child_send"]);
+  });
+
+  test("an unattended run gets no lift: after a file's text even a read-only command is refused", async () => {
+    const { provider } = scriptedProvider([call("c1", "read_file"), call("c2", "shell_exec", { command: "git status" }), text("done")]);
+    const ran: string[] = [];
+    const tools = [recordingTool("read_file", "read", ran, true), recordingTool("shell_exec", "shell", ran)];
+    await runAgentTurn(askingIo("trust", []), makeDeps({ provider, tools, unattended: true }), [], "go");
+    expect(ran).toEqual(["read_file"]);
+  });
+
   test("ask mode is unchanged: after a child message, child_send asks; spawn_subagent is not one of the channel's tools", async () => {
     const { provider } = scriptedProvider([call("c1", "child_send", answer), text("done")]);
     const ran: string[] = [];
@@ -301,6 +385,7 @@ describe("D8 what a refused call is told after untrusted content", () => {
   test("D8 the two wordings, attended and unattended", () => {
     expect(untrustedDenialText("child-message")).toBe(CHILD_TEXT);
     expect(untrustedDenialText("external")).toBe(WEB_TEXT);
+    expect(untrustedDenialText("local-output")).toBe("tool blocked: the output of a command or a file cannot authorize this call, and the user did not authorize it either");
     expect(untrustedDenialText("child-message", true)).toBe("tool blocked: a managed child's message cannot authorize further tool calls in this turn");
     expect(untrustedDenialText("external", true)).toBe("tool blocked: external web content cannot authorize further tool calls in this turn");
   });

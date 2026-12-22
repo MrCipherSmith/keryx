@@ -35,6 +35,7 @@ import type { AssistantAnswer } from "../assistant/types";
 import { isAssistantChatRequest, type AssistantRequest } from "../assistant/types";
 import { sanitizeForDisplay } from "../lib/project-registry";
 import type { ProjectReplyWait } from "./assistant-project-replies";
+import { isPlainId } from "./assistant-outside-text";
 import type { AcpContentBlock } from "./protocol";
 
 /** The project sessions watched at once; past this the oldest watch goes. */
@@ -324,7 +325,7 @@ export function relayedQuestionNotice(driven: DrivenSessions, rows: readonly Ass
   const request = driven.handedQuestionLike(rows, assistantSessionId, asked);
   if (request === undefined) return undefined;
   return (
-    `This question is already in front of the operator: the project session ${sanitizeForDisplay(request.sessionId)} in ${projectName(request.project)} ` +
+    `This question is already in front of the operator: the project session ${isPlainId(request.sessionId) ? request.sessionId : "(id not shown)"} in ${projectName(request.project)} ` +
     `asked it (requestId: ${request.id}) and they see it with its options in Keryx Desktop and Telegram. No second card was opened. ` +
     "Answer it with project_request_answer only if you already know the answer from the task you gave; otherwise wait for the operator and do not ask it again."
   );
@@ -398,7 +399,8 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
       ? `You decide it, for the task you gave: ${how}. Allow only what that task needs and keeps inside the project; deny anything else. ` +
         `${decide} The operator sees the request too (Keryx Desktop's Status ` +
         "panel, Telegram) and may answer first; the first answer counts. Tell the operator in one sentence what you answered and why."
-      : `You may not answer it yourself: ${mayAnswer.reason}. Tell the operator in one or two sentences what is waiting, with its options, ` +
+      : "You may not answer it yourself; why is attached with it. " +
+        "Tell the operator in one or two sentences what is waiting, with its options, " +
         "and that they answer it in Keryx Desktop (the session's card or the Assistant Status panel) or in Telegram. The operator already sees it " +
         "with its options, so do not raise it again with ask_user; wait for them. When the operator " +
         `tells you the answer in this chat, relay it: ${how}; keryx then asks them to confirm it on an approval card before it is sent. ` +
@@ -411,6 +413,8 @@ export function projectRequestPrompt(wait: ProjectReplyWait, notice: ProjectRequ
     view.detail,
   ];
   if (question && view.allowFreeform === true) lines.push("", "An own answer is accepted.");
+  // The reason quotes the session's command, so it goes inside the boundary, never into keryx's own framing (AV-4.4).
+  if (!mayAnswer.ok) lines.push("", `Why the operator answers it: ${mayAnswer.reason}`);
   return [
     { type: "text", text: framing },
     {

@@ -84,6 +84,14 @@ test("a Telegram-origin user message shows a chip with the topic and a voice mar
   expect(bubbles[1]!.textContent).toBe("plain message");
 });
 
+test("a message forwarded in Telegram says so, and hides the bracket text", async () => {
+  await show([{ kind: "user", id: 1, text: "[Forwarded in Telegram: somebody else wrote it.] the server is down" }]);
+  const bubble = host.querySelector(".user-msg")!;
+  expect(bubble.querySelector(".tg-origin")?.textContent).toContain("Forwarded");
+  expect(bubble.textContent).toContain("the server is down");
+  expect(bubble.textContent).not.toContain("[Forwarded");
+});
+
 test("the app's own notice stays plain text", async () => {
   await show([{ kind: "notice", id: 1, level: "error", text: "**not** markdown" }]);
   const note = host.querySelector(".notice.notice-error");

@@ -13,6 +13,6 @@ const run = (): string => {
     throw new Error(`${failed.message}\n${said}`);
   }
 };
-test("a project session's approval and question cards close on keryx's `_keryx/request` settled update (answered, withdrawn, expired), not on `open` or another session's, and the v1 decision close still works", () => {
+test("a project session's approval and question cards close on keryx's `_keryx/request` settled update (answered, withdrawn, expired), not on `open` or another session's, and the v1 decision update closes nothing (AV-2.6)", () => {
   expect(typeof run()).toBe("string");
 });
