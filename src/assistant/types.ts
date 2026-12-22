@@ -6,8 +6,6 @@
 // in the floor. That is the fail-closed default: a request nobody can classify is never answered by
 // the assistant.
 
-import type { EditSummary } from "./diff-summary";
-
 /** The request classes of specification section 3.1, in table order. */
 export const REQUEST_CLASSES = [
   "read-only-tool",
@@ -90,6 +88,41 @@ export const REQUEST_ARGS_MAX = 16_000;
 export const REQUEST_STATUSES = ["pending", "answered", "escalated", "dropped", "undelivered"] as const;
 export type RequestStatus = (typeof REQUEST_STATUSES)[number];
 export type ResolvedStatus = Exclude<RequestStatus, "pending">;
+
+// What an `apply_patch` call changes (diff-summary.ts). Kept here because Keryx Desktop compiles this file, and it may
+// not pull that module in.
+
+export type DiffAction = "create" | "modify" | "delete" | "rename" | "copy";
+
+export interface DiffFile {
+  readonly action: DiffAction;
+  readonly path: string;
+  /** The file a rename or copy started from. */
+  readonly from?: string;
+  readonly added: number;
+  readonly removed: number;
+  readonly binary?: true;
+  /** The file mode the patch sets, when it is not that of an ordinary file. */
+  readonly mode?: string;
+}
+
+export interface EditSummary {
+  /** At most `FILES_MAX` (diff-summary.ts) of `total`. */
+  readonly files: readonly DiffFile[];
+  readonly total: number;
+  readonly added: number;
+  readonly removed: number;
+  /** Lines of the whole patch. */
+  readonly lines: number;
+  /** The first hunk, cut to `HUNK_LINES_MAX` lines. Absent when the patch changes no text. */
+  readonly hunk?: { readonly path: string; readonly text: string };
+  /** The call's arguments besides the patch, one line each. */
+  readonly other: string;
+  /** Every file the patch touches is in `files` with its whole path, and `other` is whole. */
+  readonly complete: boolean;
+  /** The request holds hidden or direction-changing characters, also where it is not shown. */
+  readonly hidden: boolean;
+}
 
 /**
  * One request an opted-in session hands to the assistant (specification section 6).

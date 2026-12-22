@@ -9,12 +9,12 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { requestStatus, submitRequest } from "./broker";
 import { type CallbackDeps, createCallbackHandler } from "./callbacks";
 import { writeChatListener } from "./chat-mailbox";
-import { type EditSummary, isEditSummary, readPatch, summarizeEdit } from "./diff-summary";
+import { isEditSummary, readPatch, summarizeEdit } from "./diff-summary";
 import { type EscalationView, escalatePending, hasHiddenChars, headlineOf, readEscalation, renderEscalation } from "./escalation";
 import { assistantDirPath, assistantInboxDir } from "./paths";
 import { DEADLINE_MS, makeDir, press, request, stubProvider, T0, TELEGRAM } from "./telegram.test-helpers";
 import { fileRequestStore, RequestRegistry } from "./request-registry";
-import type { AssistantRequest } from "./types";
+import type { AssistantRequest, EditSummary } from "./types";
 
 const HOME = "/Users/pat";
 const ON: EscalationView = { reason: "suggest-only", approvalCard: { home: HOME } };

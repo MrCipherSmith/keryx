@@ -11,38 +11,7 @@
 
 import { escapeHtml } from "../remote/format-html";
 import { redactSensitiveText } from "../security/service";
-
-export type DiffAction = "create" | "modify" | "delete" | "rename" | "copy";
-
-export interface DiffFile {
-  readonly action: DiffAction;
-  readonly path: string;
-  /** The file a rename or copy started from. */
-  readonly from?: string;
-  readonly added: number;
-  readonly removed: number;
-  readonly binary?: true;
-  /** The file mode the patch sets, when it is not that of an ordinary file. */
-  readonly mode?: string;
-}
-
-export interface EditSummary {
-  /** At most {@link FILES_MAX} of `total`. */
-  readonly files: readonly DiffFile[];
-  readonly total: number;
-  readonly added: number;
-  readonly removed: number;
-  /** Lines of the whole patch. */
-  readonly lines: number;
-  /** The first hunk, cut to {@link HUNK_LINES_MAX} lines. Absent when the patch changes no text. */
-  readonly hunk?: { readonly path: string; readonly text: string };
-  /** The call's arguments besides the patch, one line each. */
-  readonly other: string;
-  /** Every file the patch touches is in `files` with its whole path, and `other` is whole. */
-  readonly complete: boolean;
-  /** The request holds hidden or direction-changing characters, also where it is not shown. */
-  readonly hidden: boolean;
-}
+import type { DiffFile, EditSummary } from "./types";
 
 export const FILES_MAX = 40;
 export const PATH_MAX = 200;
