@@ -2,17 +2,22 @@
 // assistant's preferences are kept) and the assistant's config folder (`<config dir>/assistant`: rights.json,
 // preferences.json, config.json). Such a call asks in every permission mode, like one that names keryx's credentials.
 //
-// `touchesAgentCredentials` (command-risk.ts) sees these folders by name in the command's text. This check adds what the
-// text alone does not say: a relative path (`../memory/decisions/x.md` from the assistant's workspace, which sits right
-// beside the memory), a path after `cd`, a glob, and a link that is already on disk.
+// A command is judged by the names in its text and by where each word lands on disk: a relative path
+// (`../memory/decisions/x.md` from the assistant's workspace, which sits right beside the memory), a path after `cd`, a
+// glob, and a link that is already there. The caller first takes out what plainly only reads or only mentions a path
+// (`withoutPlainReads`, assistant/shell-answerable.ts); whatever is left asks, reading or not.
 //
 // It is friction for a cooperating agent, not a barrier: a shell alias or variable, a link made by an earlier command, a
-// script file, and a copied or renamed keryx binary are not seen. Reads ask as well; a false positive costs one card.
+// script file, a copied or renamed keryx binary, a tree copied or extracted from a folder higher up, a search from higher
+// up that deletes, a brace list and interpreter code that builds the path are not seen.
 
 import { realpathSync } from "node:fs";
 import path from "node:path";
 import { keryxConfigDir } from "./config-dir";
 import { resolveKeryxHomeDir, userStorePaths } from "./keryx-home";
+
+/** The folders and files by name, wherever the config dir is. */
+const OWNER_NAMES: readonly string[] = [".keryx/memory", "keryx/assistant/rights.json", "keryx/assistant/preferences.json", "keryx/assistant/config.json"];
 
 export interface OwnerFilesDeps {
   readonly env?: NodeJS.ProcessEnv;
@@ -85,6 +90,8 @@ export function commandTouchesOwnerFiles(command: string, cwd: string, deps: Own
     .replace(/\$(?:\{PWD\}|PWD\b)/g, () => cwd)
     // Quotes and escapes inside a word (`mem''ory`, `mem\ory`) change nothing the shell runs.
     .replace(/['"\\]/g, "");
+  const text = expanded.toLowerCase();
+  if (OWNER_NAMES.some((name) => text.includes(name))) return true;
   // Every folder the command may be in: where it starts, and each `cd` target from any of those.
   const bases = new Set([path.resolve(cwd)]);
   let entering = false;

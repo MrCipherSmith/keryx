@@ -209,7 +209,7 @@ function escapeDeclines(e: React.KeyboardEvent<HTMLElement>, decline: () => void
 }
 
 /** Shown on every approval of a call made after outside content entered the turn (`reasons.untrustedOrigin`). */
-function UntrustedOriginBanner() {
+export function UntrustedOriginBanner() {
   return (
     <Banner tone="info">
       <Icon name="shield" size={14} />

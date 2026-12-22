@@ -14,7 +14,8 @@ import { BotApiError } from "../remote/types";
 import { awaitResolution, requestStatus, resolveRequest, submitRequest } from "./broker";
 import { createCallbackHandler, DEFAULT_OTHER_WAIT_MS, readLiveTelegram } from "./callbacks";
 import { listIncoming, writeChatListener } from "./chat-mailbox";
-import { escalatePending, MAX_SEND_ATTEMPTS, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
+import { buildPendingView } from "./display";
+import { escalatePending, MAX_SEND_ATTEMPTS, offeredVerbs, readEscalation, SEND_RETRY_BASE_MS, writeEscalation } from "./escalation";
 import { listDecisions } from "./journal";
 import { assistantConfigPath, assistantInboxDir } from "./paths";
 import { acquireTelegramLock } from "./telegram-lock";
@@ -97,6 +98,14 @@ describe("a card with a second yes (ADR-0006)", () => {
     expect(api.message(warned.messageId)?.text).toContain("this call follows content from an untrusted source");
     const plain = await post(api, dir, "r2", CARD);
     expect(api.message(plain.messageId)?.text).not.toContain("untrusted source");
+    // Desktop's status panel reads the same rows (`keryx assistant pending --json`).
+    expect(buildPendingView(dir).map((row) => [row.id, row.untrustedOrigin])).toEqual([["r1", true], ["r2", undefined]]);
+  });
+
+  test("a posted message whose buttons were not recorded takes neither yes", () => {
+    const row = request("r1", CARD);
+    expect(offeredVerbs(row, {})).toEqual(["deny"]);
+    expect(offeredVerbs(row, { verbs: ["allow", "deny", "alt"] })).toEqual(["allow", "deny", "alt"]);
   });
 
   test("the plain Allow carries no choice", async () => {

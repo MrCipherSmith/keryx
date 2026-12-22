@@ -184,7 +184,11 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   and the assistant may answer it. "Review decisions" sets `review-confirm` and `unknown` for the same reason.
 - The chat's workspace sits beside the memory folder, so a shell command or patch that reaches the memory or the
   assistant's config folder, by a relative path too, asks in every mode, and so does `keryx assistant rights set`.
-  Not seen: aliases, variables, links made by an earlier command, script files, a copied or renamed `keryx`.
+  Plain reads, searches and commit messages do not ask, unless the command could write through them.
+  Not seen: aliases, variables, links made by an earlier command, script files, a copied or renamed `keryx`, a tree
+  copied or extracted from higher up (`cp -r tree ~`, `tar -C ~`, `rsync t/ ~/.config/`), a search from higher up that
+  deletes (`find ~ -name 'assistant-preference*' -delete`), brace lists (`mem{ory,}`), and interpreter code that builds
+  the path.
 - Both files are the owner's: a process running as the owner that writes both by hand is outside what this protects against.
 
 ## Consequences
