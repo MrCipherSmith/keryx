@@ -3,6 +3,7 @@ import { Database, type SQLQueryBindings } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { HubFlow } from "../contracts";
 import { openHubStore } from "../store";
 import {
   EMPTY_ARCHIVE_DIGEST,
@@ -812,6 +813,20 @@ describe("through the Hub store", () => {
       store.removeEmptyProject(store.load(), "project-1");
       expect(store.sessionSync.get(outcome.session.id, ANY_PROJECT)).toBeUndefined();
       expect(store.sessionSync.settings.project("project-1").enabled).toBe(true);
+    } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
+  });
+});
+
+describe("through the Hub store (flows)", () => {
+  test("flow 565: a closed flow, like a done one, is not an open flow that blocks deleting the project", () => {
+    const dir = mkdtempSync(join(tmpdir(), "session-sync-flows-"));
+    const store = openHubStore(dir);
+    try {
+      const blockers = (status: HubFlow["status"]) =>
+        store.projectDeletionBlockers({ ...store.load(), flows: [{ id: "flow-1", projectId: "project-1", status } as HubFlow] }, "project-1");
+      expect(blockers("in-progress")).toEqual(["open-flows"]);
+      expect(blockers("done")).toEqual(["retained-history"]);
+      expect(blockers("closed")).toEqual(["retained-history"]);
     } finally { store.close(); rmSync(dir, { recursive: true, force: true }); }
   });
 });

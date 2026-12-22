@@ -1091,3 +1091,25 @@ test("completion exceptions: failed attempt never becomes passed due to accepted
   expect(markdown).toContain(`reason: ${completionException.reason}`);
   expect(markdown).not.toContain("passed with exceptions");
 });
+
+test("flow 565: a closed flow and a local package are named in the aggregate and the markdown, and nowhere on a done one", async () => {
+  const closure = { kind: "abandoned", reason: "vendor left", closedAt: "2026-12-22T10:00:00.000Z" };
+  await writeFlowFixture("001-2026-01-01-closed", { status: "closed", closure: closure as unknown as NonNullable<FlowState["closure"]> });
+  await writeFlowFixture("002-2026-01-01-local", { gates: { folderCommitted: false } });
+  await writeFlowFixture("003-2026-01-01-done", { gates: { folderCommitted: true } });
+  const report = await buildGovernanceReport({ cwd: ROOT, filters: {}, allProjects: false, now: () => new Date() });
+  const byId = Object.fromEntries(report.projects[0]!.flows.map((flow) => [flow.id, flow]));
+  expect(byId["001"]?.closure).toEqual(closure);
+  expect(byId["002"]?.localStorage).toBe(true);
+  for (const id of ["002", "003"]) expect(byId[id]?.closure).toBeUndefined();
+  for (const id of ["001", "003"]) expect(byId[id]?.localStorage).toBeUndefined();
+
+  const markdown = renderGovernanceMarkdown(report);
+  expect(markdown).toContain("closed (not done): 1 — abandoned 1");
+  expect(markdown).toContain("flows with the folder-committed gate skipped by local package storage: 1");
+  const section = (id: string) => markdown.split("\n### ").find((part) => part.startsWith(`${id} `)) ?? "";
+  expect(section("001")).toContain("closure: abandoned at 2026-12-22T10:00:00.000Z — vendor left");
+  expect(section("002")).toContain("package storage: local (folder-committed gate skipped)");
+  expect(section("003")).toContain("status: done");
+  expect(section("003")).not.toMatch(/closure: abandoned|package storage/);
+});

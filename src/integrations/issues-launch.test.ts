@@ -285,6 +285,60 @@ test("flow 565: a closed Flow keeps its number but does not make the issue activ
   expect((await run("workspace")).flows.map(f => f.id)).toContain(flow.id);
 });
 
+async function closeFlow(flow: { cwd: string; flowDir: string }): Promise<void> {
+  const file = path.join(flowsRoot(flow.cwd), flow.flowDir, "flow.json");
+  await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), status: "closed" }));
+}
+
+test("flow 565: Create Flow on an issue whose only Flow is closed makes a new one in the same discussion", async () => {
+  const stage = async () => (await issueWorkspaceStages(project.cwd, viewer, [issue.ref], {
+    catalog: async () => new Map([[issue.ref.repositoryId, [project]]]), authorized: async () => true, dataDir,
+  }))[issueKey(issue.ref)]?.stage;
+  const first = await run("prepare-flow");
+  const old = first.launch!.flow!;
+  const dir = sessionDir(project.cwd, first.session!.sessionId, dataDir);
+  // The first preparation ran and left a question open: neither may hold back the new Flow.
+  expect(acceptIssueTurn(dir, issueContextForSession(dir, dataDir), first.initialTurn!.launchId, first.initialTurn!.text)).toBe(true);
+  rememberIssueQuestion(dir, issueContextForSession(dir, dataDir)!, { question: "Still wanted?", options: [{ id: "yes", label: "Yes", description: "Keep" }], allowFreeform: true });
+  expect(await stage()).toBe("needs_answer");
+  await closeFlow(old);
+  expect(await stage()).toBe("none");
+
+  // Desktop names the session's own Flow when it opens from that session.
+  const second = await run("prepare-flow", { flowDir: old.flowDir });
+  const fresh = second.launch!.flow!;
+  expect(second.problem).toBeUndefined();
+  expect(fresh.flowDir).not.toBe(old.flowDir);
+  expect((await readFlow(fresh.cwd, fresh.flowDir)).status).toBe("initializing");
+  expect((await readFlow(old.cwd, old.flowDir)).status).toBe("closed");
+  expect(second.session?.sessionId).toBe(first.session!.sessionId);
+  expect(readSessionFlags(dir).flow).toBe(fresh.flowDir);
+  // The new preparation turn is unsent, names the new Flow and is accepted once.
+  expect(second.question).toBeUndefined();
+  expect(second.initialTurn?.launchId).not.toBe(first.initialTurn!.launchId);
+  expect(second.initialTurn?.text).toContain(fresh.flowDir);
+  expect(acceptIssueTurn(dir, issueContextForSession(dir, dataDir), second.initialTurn!.launchId, second.initialTurn!.text)).toBe(true);
+  expect(await stage()).not.toBe("none");
+  // Pressing it again keeps the live Flow.
+  expect((await run("prepare-flow")).launch?.flow?.flowDir).toBe(fresh.flowDir);
+
+  await closeFlow(fresh);
+  expect(await stage()).toBe("none");
+  const third = await run("prepare-flow");
+  expect([old.flowDir, fresh.flowDir]).not.toContain(third.launch!.flow!.flowDir);
+});
+
+test("flow 565: a closed Flow is not picked while another is live, and is refused when named", async () => {
+  const first = await service().init({ cwd: project.cwd, issue: issue.ref.url });
+  const second = await service().init({ cwd: project.cwd, issue: issue.ref.url, separateIssueFlow: true });
+  await closeFlow({ cwd: project.cwd, flowDir: path.basename(first.dir) });
+  expect((await service().init({ cwd: project.cwd, issue: issue.ref.url })).flow.id).toBe(second.flow.id);
+  const refused = await run("prepare-flow", { flowDir: path.basename(first.dir) });
+  expect(refused.problem?.code).toBe("flow_choice_required");
+  expect(refused.problem?.message).toContain("closed");
+  expect((await run("prepare-flow")).launch?.flow?.id).toBe(second.flow.id);
+});
+
 test("AC11 Shell and Desktop race to initialize an issue in separate worktrees of one clone", async () => {
   const git = (args: string[]) => execFileSync("git", args, { cwd:project.cwd, stdio:"pipe" });
   git(["-c","user.name=fixture","-c","user.email=fixture@example.invalid","commit","-q","--allow-empty","-m","fixture"]);

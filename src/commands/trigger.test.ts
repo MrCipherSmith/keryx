@@ -7,7 +7,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { triggerCommand } from "./trigger";
@@ -198,6 +198,27 @@ describe("keryx trigger run — AC2: exactly one pass, exit code reflects only t
       expect(runsRead.records[1]?.outcome).toBe("no-op");
       expect(runsRead.records[1]?.detail).toContain("already open for template");
     }
+  });
+
+  test("flow 565: 'open-flow' with skipIfOpen opens a new flow once the equivalent one is closed", async () => {
+    await writeTriggers(root, [
+      {
+        name: "open-nightly-sweep",
+        on: { kind: "schedule", cron: "0 3 * * *" },
+        action: { kind: "open-flow", template: "nightly sweep", skipIfOpen: true },
+      },
+    ]);
+    await triggerCommand(["run", "open-nightly-sweep"]);
+    const flows = path.join(root, ".metaproject", "flows");
+    const dirs = async () => (await readdir(flows)).filter((d) => d.includes("nightly-sweep"));
+    const file = path.join(flows, (await dirs())[0]!, "flow.json");
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), status: "closed" }), "utf8");
+
+    logged = [];
+    await triggerCommand(["run", "open-nightly-sweep"]);
+
+    expect(logged.join("\n")).toContain("ok — opened flow");
+    expect(await dirs()).toHaveLength(2);
   });
 
   test("'flow-next' — reports the flow's next task into the record; it does not dispatch anything", async () => {

@@ -83,7 +83,17 @@ export { appendJournal, flowsRoot, listFlowDirs } from "./store";
 // Flow 565: the local-package-storage probe and the close/reopen vocabulary, reached by the CLI
 // and the operator card through this facade (import policy, rule 2).
 export { readPackageStorage } from "./package-storage";
-export { closeQuestion, failingGatesText, parseCloseArguments, parseReopenReason, workingTreeHead, type CloseArguments } from "./closure";
+export {
+  closeQuestion,
+  closeRefusal,
+  failingGatesText,
+  parseCloseArguments,
+  parseReopenReason,
+  reopenRefusal,
+  workingTreeHead,
+  type CloseArguments,
+} from "./closure";
+export { isTerminalFlowStatus } from "./machine";
 // The closed-flow "uncommitted state" note, reached through this facade by the CLI.
 export { uncommittedFlowStateNote, uncommittedFlowStateNotes } from "./uncommitted-state";
 // Acceptance layer W0: the verification-kind vocabulary, re-exported so the CLI,
@@ -193,12 +203,16 @@ import {
 import type { NextTaskDecision } from "./machine";
 import {
   closeQuestion,
+  closeRefusal,
+  closedTaskRefusal,
   confirmedHostQuestion,
   failingGatesText,
   parseCloseArguments,
   parseReopenReason,
   readClosurePr,
+  reopenDetail,
   reopenQuestion,
+  reopenRefusal,
   reopenStatus,
   workingTreeHead,
 } from "./closure";
@@ -859,7 +873,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       return withFileLock(scope.lockPath, async () => {
         const source = input.issue && issueSourceUrl(input.issue);
         if (source && !input.separateIssueFlow) {
-          const existing = await findIssueFlows(input.cwd, new Set([source]));
+          // Flow 565: a closed flow takes no more work, so it never stands in for a new one.
+          const existing = (await findIssueFlows(input.cwd, new Set([source]))).filter(({ flow }) => flow.status !== "closed");
           if (existing.length > 1) throw new Error("Several Flows match this issue. Select a package in Issues, or use --new for separate work.");
           if (existing[0]) {
             const { flow, dir, cwd } = existing[0];
@@ -959,8 +974,9 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         await writeFileAtomic(path.join(absolute, "acceptance-criteria.md"), renderAcceptanceCriteria());
         await writeFileAtomic(path.join(absolute, "journal.md"), renderJournal(createdAt));
         await writeFlow(input.cwd, dir, flow);
-        if (packageLocal) await appendJournal(input.cwd, dir, createdAt, "package storage: local");
+        // Right after the package becomes valid: a local package is git-ignored, so the ledger is all a sibling worktree sees.
         if (!source) await recordAllocation(scope, allocation);
+        if (packageLocal) await appendJournal(input.cwd, dir, createdAt, "package storage: local");
 
         return {
           flow,
@@ -1167,6 +1183,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAdd(input): Promise<FlowState> {
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
+      refuse(closedTaskRefusal("add", flow));
       await assertAcIntact(input.cwd, dir, flow);
       const nextNumber =
         flow.tasks.reduce((acc, task) => Math.max(acc, Number(task.id.slice(1)) || 0), 0) + 1;
@@ -1208,6 +1225,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         throw new Error('flow task depends requires --reason "<why the dependencies changed>"');
       }
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedTaskRefusal("depends", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1253,6 +1271,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskDone({ cwd, id, taskId, disposition, reason, acRefs, evidenceRefs, runLink, projectContext }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+      refuse(closedTaskRefusal("done", flow));
       await assertAcIntact(cwd, dir, flow);
       const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
       if (!task) {
@@ -1332,6 +1351,7 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
 
     async taskAttempt({ cwd, id, taskId, outcome, detail }): Promise<FlowState> {
       return mutate(cwd, id, async ({ dir, flow }) => {
+        refuse(closedTaskRefusal("attempt", flow));
         await assertAcIntact(cwd, dir, flow);
         const task = flow.tasks.find((item) => item.id.toUpperCase() === taskId.toUpperCase());
         if (!task) {
@@ -1562,16 +1582,11 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
       // Refusal 1: the arguments, before the flow is read or the operator asked.
       const args = parseCloseArguments(input);
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
-        // Refusal 2: terminal statuses.
-        if (flow.status === "done" || flow.status === "closed") {
-          throw new Error(`flow close: flow ${flow.id} is already "${flow.status}"; there is nothing to close.`);
-        }
+        // Refusal 2: terminal statuses, before any gate runs.
+        refuse(closeRefusal(flow));
         // Refusal 3: a flow that can complete normally is completed, not closed.
-        // A `blocked` flow never trips this: its transition is not allowed.
         const check = await completionCheck(input.cwd, dir, flow, undefined, undefined);
-        if (check.transition.allowed && check.gates.every((gate) => gate.status === "pass" || gate.status === "skipped")) {
-          throw new Error(`flow ${flow.id} passes its gates; run keryx flow complete ${flow.id}`);
-        }
+        refuse(closeRefusal(flow, check));
         const [head, pr] = await Promise.all([
           workingTreeHead(input.cwd),
           args.pr === undefined ? Promise.resolve(undefined) : readClosurePr(deps.tracker, args.pr),
@@ -1579,9 +1594,9 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         // Refusal 4: no operator yes. A throwing callback (no operator to ask) propagates as is.
         const question = closeQuestion({
           id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
-          head, pr: args.pr ?? null,
+          head, pr: args.pr ?? null, supersededBy: args.supersededBy,
         });
-        const answer = await input.confirm(question);
+        const answer = await input.confirm(question, { check, head });
         if (!answer) {
           throw new Error(`flow close: the operator did not confirm closing flow ${flow.id}; nothing was written.`);
         }
@@ -1618,16 +1633,14 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
     async reopen(input: FlowReopenInput): Promise<FlowState> {
       const reason = parseReopenReason(input.reason);
       return mutate(input.cwd, input.id, async ({ dir, flow }) => {
-        const closure = flow.closure;
-        if (flow.status !== "closed" || !closure) {
-          throw new Error(`flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.`);
-        }
+        refuse(reopenRefusal(flow));
+        const closure = flow.closure as FlowClosure; // present: `reopenRefusal` refuses a closed flow without one
         const head = await workingTreeHead(input.cwd);
-        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head }));
+        const answer = await input.confirm(reopenQuestion({ id: flow.id, closure, reason, head }), closure);
         if (!answer) {
           throw new Error(`flow reopen: the operator did not confirm reopening flow ${flow.id}; nothing was written.`);
         }
-        confirmedHostQuestion("flow reopen", answer);
+        const hostQuestion = confirmedHostQuestion("flow reopen", answer);
         const restored = reopenStatus(closure);
         flow.closureHistory = [...(flow.closureHistory ?? []), closure];
         delete flow.closure;
@@ -1635,7 +1648,8 @@ export function createFlowService(deps: FlowServiceDeps): FlowService {
         if (restored === "blocked" && closure.fromPreviousStatus) {
           flow.previousStatus = closure.fromPreviousStatus;
         }
-        return save(input.cwd, dir, flow, "reopened", `as ${restored} via ${answer.confirmedVia}: ${reason}`);
+        const by = resolveSignerIdentity({ stated: input.signedBy, env: input.signedByEnv, gitIdentity: input.gitIdentity });
+        return save(input.cwd, dir, flow, "reopened", reopenDetail({ restored, reason, by, answer, hostQuestion }));
       });
     },
 
@@ -2598,6 +2612,11 @@ export function confirmPreconditionError(
     return `flow confirm: flow ${flow.id}'s acceptance criteria are not frozen, so there is nothing fixed to confirm.`;
   }
   return undefined;
+}
+
+/** Throws a refusal that a pure check returned; does nothing when there is none. */
+function refuse(refusal: string | undefined): void {
+  if (refusal !== undefined) throw new Error(refusal);
 }
 
 /** The criteria-changed message, or undefined when the file still matches its checksum. */

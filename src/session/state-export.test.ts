@@ -5,6 +5,7 @@ import path from "node:path";
 import { buildStateSnapshot, startStateExport, type StateExportSession } from "./state-export";
 import { startShellStateExports } from "./shell-state-exports";
 import { setExecutionPlan } from "./execution-plan";
+import { createFlowService, flowsRoot } from "../flow/service";
 const roots: string[] = [];
 afterEach(async () => { await Promise.all(roots.splice(0).map(p => rm(p, { recursive: true, force: true }))); });
 async function fixture() {
@@ -21,6 +22,17 @@ test("neutral schema preserves canonical request and plan without Herdr identity
   expect(s.version).toBe(1); expect(s.sessionId).toBe("session-a");
   expect(s.request?.current).toBe("Current goal"); expect(s.plan?.revision).toBe(1);
   expect(s).not.toHaveProperty("terminalId");
+});
+test("flow 565: the project scope leaves out closed flows, like done ones", async () => {
+  const f = await fixture();
+  await mkdir(path.join(f.session.cwd, ".metaproject"));
+  const flows = createFlowService({ tracker: null, healthGate: async () => ({ status: "pass", reasons: [] }), now: () => new Date("2026-12-22T10:00:00Z") });
+  for (const status of ["in-progress", "done", "closed"]) {
+    const made = await flows.init({ cwd: f.session.cwd, title: status });
+    const file = path.join(flowsRoot(f.session.cwd), path.basename(made.dir), "flow.json");
+    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), status }));
+  }
+  expect((await buildStateSnapshot(f.session)).flows.map(flow => flow.title)).toEqual(["in-progress"]);
 });
 test("generic publication: private snapshots, heartbeat, switch, unbind and stop", async () => {
   const f = await fixture(); let current: StateExportSession | undefined = f.session;

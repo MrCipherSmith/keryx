@@ -1,11 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { canonicalPath } from "../../lib/clone-scope";
 import { assertGitRevision } from "../../lib/git-revision";
-import { findIssueFlows, issueSourceUrl, readFlow } from "../../flow/service";
+import { findIssueFlows, issueSourceUrl, isTerminalFlowStatus, readFlow } from "../../flow/service";
 import { sessionDir } from "../index";
 import { setSessionFlags } from "../organize";
 import { prepareAvailable, artifactsPrepared, projectIsAuthorized, issueCheckoutCatalog, issueCheckouts, selectIssueCheckout } from "../../integrations/issues/service";
 import { issueBindingFile, privateJson, saveBinding, withIssueBinding, type BoundIssue } from "./issue-session";
-import { issuePreparationPrompt, issueQuestion, issueTurnReceipt, issueTurnWorking } from "./issue-turn";
+import { issuePreparationPrompt, issueQuestion, issueTurnReceipt, issueTurnWorking, retireIssueTurn } from "./issue-turn";
 import { issueKey, type IssueWorkspace, type IssueRef, type IssueViewer, type IssueDetail, type IssueFlowRef,
   type IssueProjectRef, type IssueLocalStage } from "../../integrations/issue-context/service";
 
@@ -87,14 +88,21 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
   const previous = record && issueSourceUrl(record.flowSourceUrl ?? record.launch.issue.url);
   if (previous) urls.add(previous);
   result.flows = (await findIssueFlows(project.cwd, urls)).map(f => flowRef(project, f));
-  const linked = result.flows.find(f => f.flowDir === (request.flowDir ?? record?.launch.flow?.flowDir));
+  // Flow 565: a closed Flow stays listed but takes no more work, so preparation never binds one.
+  const isClosed = (flowDir: string | undefined): boolean => result.flows.some(f => f.flowDir === flowDir && f.status === "closed");
+  const live = result.flows.filter(f => f.status !== "closed");
+  // Desktop names the session's own Flow; when every Flow of the issue is closed, that asks for a new one.
+  const requested = live.length === 0 && isClosed(request.flowDir) ? undefined : request.flowDir;
+  const linked = live.find(f => f.flowDir === (requested ?? record?.launch.flow?.flowDir));
   if (action === "workspace") return record ? hydrate(result, record, ports.dataDir) : result;
   if (action === "prepare-flow") {
     const problem = await prepareAvailable(project.cwd);
     if (problem) return { ...result, problem };
-    if ((!linked && request.flowDir) || (!linked && result.flows.length > 1))
+    if (isClosed(requested))
+      return { ...result, problem: { code: "flow_choice_required", message: "That Flow is closed. Select an open Flow to prepare, or reopen it first." } };
+    if ((!linked && requested) || (!linked && live.length > 1))
       return { ...result, problem: { code: "flow_choice_required", message: "Select the existing Flow to prepare." } };
-    const target = linked ?? result.flows[0];
+    const target = linked ?? live[0];
     if (target && target.cwd !== project.cwd) return { ...result, problem: { code: "project_required", message: "Open the checkout containing the selected Flow." } };
   }
   return withIssueBinding(viewer, project, issue, ports.dataDir, async (bound, file) => {
@@ -103,12 +111,22 @@ export async function issueWorkspace(action: IssueWorkAction, cwd: string, login
         return { ...await hydrate(result, bound, ports.dataDir), problem: { code: "project_required", message: "Open the checkout containing the linked discussion." } };
       const baseBranch = assertGitRevision(request.baseBranch ?? project.baseBranch);
       if (!baseBranch.trim() || Array.from(baseBranch).some(char => char.charCodeAt(0) <= 32)) throw new Error("Select a valid base branch before preparing the Flow.");
-      if (request.flowDir && bound.launch.flow && bound.launch.flow.flowDir !== request.flowDir)
+      const boundFlow = isClosed(bound.launch.flow?.flowDir) ? undefined : bound.launch.flow;
+      if (requested && boundFlow && boundFlow.flowDir !== requested)
         return { ...result, problem: { code: "flow_choice_required", message: "This discussion already belongs to a different Flow." } };
-      const ref = linked ?? bound.launch.flow ?? result.flows[0] ?? await ports.init({ ...project, baseBranch }, issue);
+      const ref = linked ?? boundFlow ?? live[0] ?? await ports.init({ ...project, baseBranch }, issue);
       if (!result.flows.some(flow => flow.flowDir === ref.flowDir)) result.flows.push(ref);
       if (ref.cwd !== project.cwd) {
         return { ...result, problem: { code: "project_required", message: "Open the checkout containing the existing Flow." } };
+      }
+      if (bound.launch.flow && !boundFlow) {
+        // The discussion goes on with another Flow: a new launch, so the closed one's turn is neither replayed nor resumed.
+        const launchId = randomUUID();
+        bound.launch.launchId = launchId;
+        bound.launch.initialTurn = { key: launchId, state: "unsent" };
+        delete bound.flowSourceUrl;
+        delete bound.preparationPrompt;
+        retireIssueTurn(sessionDir(bound.launch.project.cwd, bound.launch.sessionId!, ports.dataDir));
       }
       bound.launch.flow = ref;
       bound.flowSourceUrl ??= issue.ref.url;
@@ -140,16 +158,17 @@ export async function issueWorkspaceStages(cwd: string, viewer: IssueViewer, ref
         const binding = privateJson<BoundIssue>(issueBindingFile(viewer, project, ref, ports.dataDir));
         const matches = flows.filter(f => issueSourceUrl(f.flow.source.ref ?? "") === issueSourceUrl(ref.url));
         const existing = stages[issueKey(ref)];
-        const workspace = binding && await hydrate({ viewer, issue: ref, projects: [project], flows: [] }, binding, ports.dataDir);
+        const hydrated = binding && await hydrate({ viewer, issue: ref, projects: [project], flows: [] }, binding, ports.dataDir);
+        // Flow 565: a closed flow keeps its number but is not active; neither it nor what its preparation left open
+        // makes the issue read as in progress.
+        const workspace = hydrated?.launch?.flow?.status === "closed" ? undefined : hydrated;
         const stage = workspace?.launch?.stage;
         const reason = workspace?.problem?.message;
         if (stage === "awaiting_answer" || stage === "resume_required" || stage === "launch_outcome_unknown" || matches.some(f => f.flow.status === "blocked"))
           stages[issueKey(ref)] = { stage: "needs_answer", reason: reason ?? (workspace?.question ? "Answer the coordinator in Sessions." : "Inspect the blocked Flow.") };
         else if (!existing || existing.stage === "none") {
-          // Flow 565: a closed flow keeps its number but is not active; it never makes the issue read as in progress.
-          const launched = workspace?.launch?.flow?.status;
-          const status = (launched === "closed" ? undefined : launched)
-            ?? matches.find(f => f.flow.status !== "done" && f.flow.status !== "closed")?.flow.status
+          const status = workspace?.launch?.flow?.status
+            ?? matches.find(f => !isTerminalFlowStatus(f.flow.status))?.flow.status
             ?? matches.find(f => f.flow.status === "done")?.flow.status;
           stages[issueKey(ref)] = {
             stage: status === "done" ? "done" : status === "initializing" || stage === "preparing" ? "preparing" : status ? "active" : "none",

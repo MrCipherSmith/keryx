@@ -15,6 +15,7 @@ import {
   effectiveOutcomeAuthor,
   freezePrecondition,
   intentNoteForNewFlow,
+  isTerminalFlowStatus,
   originDetailLines,
   readOrigin,
   renderAcCheckAdvisoryNotice,
@@ -624,7 +625,7 @@ async function runList(args: string[] = []): Promise<void> {
 }
 
 /**
- * The uncommitted-closing-state note for a flow, or null. Only a `done` flow has
+ * The uncommitted-closing-state note for a flow, or null. Only a `done` or `closed` flow has
  * a final state to be left uncommitted; anything else gets nothing. Informational
  * — it never changes an exit code, and a failure to work it out is silence.
  */
@@ -632,7 +633,7 @@ export async function closedFlowStateNote(
   cwd: string,
   flow: { id: string; status: FlowStatus },
 ): Promise<string | null> {
-  if (flow.status !== "done") return null;
+  if (!isTerminalFlowStatus(flow.status)) return null;
   try {
     return await uncommittedFlowStateNote(cwd, flow.id, await resolveFlowDir(cwd, flow.id));
   } catch {
@@ -1696,7 +1697,7 @@ async function runCheck(): Promise<void> {
 
 /**
  * Flow 565: `keryx flow close <id> --kind <landed|abandoned|superseded> --reason "<why>" [--pr <url>]
- * [--superseded-by <flow-id|url>] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]`.
+ * [--superseded-by <flow-id|url>] [--signed-by "<name>"] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]`.
  * The service refuses bad arguments, a terminal status and a flow that passes its gates before anyone is
  * asked; the operator then answers the question on the terminal or through the host.
  */
@@ -1721,9 +1722,10 @@ async function runClose(args: string[]): Promise<void> {
     note(`failing gates at closing: ${closure.gates.filter((gate) => gate.status === "fail").map((gate) => gate.name).join(", ") || "none"}`);
   }
   note(`Undo with: keryx flow reopen ${flow.id} --reason "<why>"`);
+  await printClosedFlowStateNote(cwd, flow);
 }
 
-/** Flow 565: `keryx flow reopen <id> --reason "<why>" [--answered-by … --question-text … --answer-text …]`. */
+/** Flow 565: `keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by … --question-text … --answer-text …]`. */
 async function runReopen(args: string[]): Promise<void> {
   const id = requireId(args);
   const cwd = process.cwd();
@@ -1731,6 +1733,7 @@ async function runReopen(args: string[]): Promise<void> {
     cwd,
     id,
     reason: optionValue(args, "--reason"),
+    ...(await signerIdentityArgs(cwd, optionValue(args, "--signed-by"))),
     confirm: (question) => confirmOperatorAction({ question, args, cwd, label: "flow reopen" }),
   });
   console.log(`  ${style.green(symbols.ok)} Flow ${flow.id} ${style.cyan(symbols.arrow)} ${flowStatusLabel(flow.status)}`);
@@ -1960,9 +1963,9 @@ function printHelp(): void {
     "keryx flow confirm <id> [--merged]   (mint a completion confirmation token; needs a terminal and a typed challenge)",
     'keryx flow recover <id> --reason "<why>"   (move a flow left in `completing` back to `in-progress`)',
     'keryx flow block <id> --reason "<why>"   /   flow unblock <id>',
-    'keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>]',
+    'keryx flow close <id> --kind landed|abandoned|superseded --reason "<why>" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by "<name>"]',
     '  [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (end a flow without completing it; the operator confirms; refused when it passes its gates)',
-    'keryx flow reopen <id> --reason "<why>" [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (undo a close: the flow returns to the status it was closed from)',
+    'keryx flow reopen <id> --reason "<why>" [--signed-by "<name>"] [--answered-by <host:ref> --question-text "<q>" --answer-text "<a>"]   (undo a close: the flow returns to the status it was closed from)',
     "keryx flow check",
     'keryx flow renumber <dir> --to <id> --reason "<why>"   (repair a duplicate id)',
     "keryx flow repair-reviews   (re-point review records of flows renumbered before renumber rewrote them)",

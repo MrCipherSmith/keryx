@@ -178,6 +178,6 @@ describe("closed flows (flow 565)", () => {
   test("no close or check is offered, and the action line says to reopen from a terminal", () => {
     const f = closed("050", "landed", "merged elsewhere");
     expect(closeOffer(f, check()).kind).toBe("none");
-    expect(formatActionLine(f, undefined, undefined)).toContain("keryx flow reopen 050");
+    expect(formatActionLine(f, undefined, undefined)).toContain('keryx flow reopen 050 --reason "<why>"');
   });
 });

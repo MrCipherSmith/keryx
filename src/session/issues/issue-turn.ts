@@ -1,5 +1,6 @@
 import path from "node:path";
 import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
 import { createOwnerOnlyFileExclusive, writeOwnerOnlyFileAtomic } from "../../lib/config-dir";
 import { ASK_USER_CANCEL, type AskUserAnswer, type AskUserRequest } from "../../lib/ask-user-contract";
 import { shellQuote } from "../../lib/shell-quote";
@@ -94,6 +95,17 @@ export function startIssueSessionActivity(dir?: string, dataDir?: string): (() =
 export function settleIssueTurn(dir: string): void {
   const receipt = issueTurnReceipt(dir);
   if (receipt?.launchId && !receipt.settled) writeOwnerOnlyFileAtomic(path.join(dir, "issue-preparation-turn.json"), JSON.stringify({ ...receipt, settled: true }));
+}
+
+/**
+ * Clears what one Flow's preparation left in the session (its accepted turn and its unanswered questions), so the
+ * same discussion can prepare another Flow (flow 565: the first one was closed). Answers already given stay.
+ */
+export function retireIssueTurn(dir: string): void {
+  rmSync(path.join(dir, "issue-preparation-turn.json"), { force: true });
+  const queue = questionQueue(dir);
+  const answered = queue.filter(q => q.answer !== undefined);
+  if (answered.length !== queue.length) saveQuestions(dir, answered);
 }
 
 function questionQueue(dir: string): IssueQuestion[] {

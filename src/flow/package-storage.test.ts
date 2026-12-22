@@ -3,16 +3,18 @@
 // what `flow init` stamps and journals, the 7-step decision order of the gate on real
 // temporary git repositories (with `.metaproject/` in `.gitignore` where the case
 // needs it), `flow check`'s `untracked` warning, and `flow status`'s `storage:` line.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { flowCommand } from "../commands/flow";
+import { reservedIds, resolveAllocationScope } from "./allocation";
 import { flowFoldersInHead } from "./folder-committed";
 import { readPackageStorage } from "./package-storage";
 import { commitAll, gitRepo } from "./remote-fixtures";
 import { writeCleanReviewPackage } from "./review-fixtures";
 import { completionFixHint, createFlowService } from "./service";
+import * as store from "./store";
 import type { FlowService, FlowServiceDeps, FlowState, GateOutcome, TrackerAdapter } from "./types";
 
 const ROOTS: string[] = [];
@@ -482,4 +484,18 @@ test("flow status shows no storage line in committed mode (control)", async () =
   const { flow } = await makeService().init({ cwd: root, title: "Committed status" });
 
   expect(await statusOutput(root, flow.id)).not.toContain("storage: local");
+});
+
+test("local: a failed journal line still leaves the number reserved for the clone's other worktrees", async () => {
+  const root = await repo();
+  await setStorage(root, "local");
+  const append = spyOn(store, "appendJournal").mockRejectedValue(new Error("disk full"));
+  try {
+    await expect(makeService().init({ cwd: root, title: "Reserved" })).rejects.toThrow("disk full");
+  } finally {
+    append.mockRestore();
+  }
+  // The package is valid on disk and git-ignored, so only the ledger can tell a sibling worktree.
+  const [dir] = await store.listFlowDirs(root);
+  expect(await reservedIds(await resolveAllocationScope(root))).toContain(Number(store.flowIdOf(dir!)));
 });

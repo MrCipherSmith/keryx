@@ -52,6 +52,18 @@ function writeTriggers(root: string, triggers: readonly unknown[]): void {
   writeFileSync(path.join(root, ".metaproject", "triggers.json"), JSON.stringify({ schemaVersion: 1, triggers }, null, 2), "utf8");
 }
 
+/** A minimal flow package on disk, enough for the read-only views. */
+function writeFlow(root: string, id: string, status: string, extra: Record<string, unknown> = {}): void {
+  const dir = path.join(root, ".metaproject", "flows", `${id}-2026-12-22-x`);
+  mkdirSync(dir, { recursive: true });
+  const at = "2026-12-22T10:00:00.000Z";
+  writeFileSync(path.join(dir, "flow.json"), JSON.stringify({
+    schemaVersion: 2, id, slug: "x", title: `Flow ${id}`, status, createdAt: at, updatedAt: at, source: { type: "description", ref: null },
+    acChecksum: null, acConfirmed: {}, pr: { url: null }, tasks: [], history: [], ...extra,
+  }), "utf8");
+}
+const CLOSURE = { kind: "abandoned", reason: "vendor left", closedAt: "2026-12-22T10:00:00.000Z" };
+
 /** The slice of the host a view command reads: the project, the config directory and the session's model. */
 function fakeHost(cwd: string, configDir: string, overrides: Partial<ShellCommandHost> = {}): ShellCommandHost {
   return {
@@ -650,6 +662,32 @@ describe("/governance, /autoreview, /task", () => {
     expect((await run(host, "governance", "check nosuch")).refused).toBe(true);
     expect((await run(host, "governance", "close nosuch")).refused).toBe(true);
     expect((await run(host, "governance", "check")).text).toContain("Usage: /governance check");
+  }, TIMEOUT_MS);
+
+  test("flow 565: governance shows why a flow was closed and offers no action on it", async () => {
+    const root = project();
+    writeFlow(root, "001", "done");
+    writeFlow(root, "002", "closed", { closure: CLOSURE });
+    writeFlow(root, "003", "in-progress");
+    const host = fakeHost(root, tempDir("keryx-acp-views-config-"));
+    await run(host, "governance", "run");
+    const view = viewOf(await run(host, "governance"));
+    const row = (id: string) => view.rows.find((item) => item.id === id);
+    expect(row("002")?.status).toBe("closed:abandoned");
+    expect(row("002")?.detail).toContain("closed abandoned: vendor left");
+    expect(row("002")?.actions).toEqual([]);
+    expect(row("001")?.actions).toEqual([]);
+    expect(row("003")?.actions.map((item) => item.label)).toEqual(["Check", "Complete"]);
+    expect(row("003")?.detail).not.toContain("closed");
+  }, TIMEOUT_MS);
+
+  test("flow 565: /ac lists a closed flow no more than a done one", async () => {
+    const root = project();
+    writeFlow(root, "001", "done");
+    writeFlow(root, "002", "closed", { closure: CLOSURE });
+    writeFlow(root, "003", "in-progress");
+    const view = viewOf(await run(fakeHost(root, tempDir("keryx-acp-views-config-")), "ac"));
+    expect(view.rows.map((item) => item.id)).toEqual(["003"]);
   }, TIMEOUT_MS);
 
   test("autoreview lists runs, reads an arbiter log, and refuses start and stop with the reason", async () => {

@@ -17,6 +17,7 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { isTerminalFlowStatus } from "../flow/service";
 import type { FlowCompleteResult, FlowCompletionCheck } from "../flow/types";
 import {
   governanceDataRoot,
@@ -292,7 +293,7 @@ export function openGovernanceReport(
 
   const runCheck = (): void => {
     const flow = selectedFlow();
-    if (flow === undefined || flow.status === "done" || flow.status === "closed" || checkingId !== undefined || closingId !== undefined) return;
+    if (flow === undefined || isTerminalFlowStatus(flow.status) || checkingId !== undefined || closingId !== undefined) return;
     const id = flow.id;
     checkingId = id;
     errors.delete(id);

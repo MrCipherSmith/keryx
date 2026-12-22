@@ -4,7 +4,9 @@
 // lock, the order of refusals and the write.
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
 import { isHostQuestion, type HostQuestion } from "../review/types";
-import type { FlowClosure, FlowClosureKind, FlowStatus, GateOutcome, OperatorConfirmation, TrackerAdapter } from "./types";
+import { describeIdentity } from "./identity";
+import { isTerminalFlowStatus } from "./machine";
+import type { FlowClosure, FlowClosureKind, FlowCompletionCheck, FlowState, FlowStatus, GateOutcome, Identity, OperatorConfirmation, TrackerAdapter } from "./types";
 
 export const FLOW_CLOSURE_KINDS: readonly FlowClosureKind[] = ["landed", "abandoned", "superseded"];
 
@@ -64,6 +66,10 @@ export function parseCloseArguments(input: {
   }
   const supersededBy = input.supersededBy === undefined ? undefined : singleLine(verb, "--superseded-by", input.supersededBy);
   const pr = input.pr === undefined ? undefined : singleLine(verb, "--pr", input.pr);
+  // The tracker hands it to `gh`, which would read it as an option.
+  if (pr?.startsWith("-")) {
+    throw new Error(`${verb}: --pr must be a pull request URL, not "${pr}".`);
+  }
   return { kind, reason, ...(pr !== undefined ? { pr } : {}), ...(supersededBy !== undefined ? { supersededBy } : {}) };
 }
 
@@ -73,6 +79,47 @@ export function parseReopenReason(reason: string | undefined): string {
     throw new Error('flow reopen requires --reason "<why>".');
   }
   return singleLine("flow reopen", "--reason", reason);
+}
+
+/**
+ * Refusals 2 and 3 of `flow close`, shared by the service and the `flow_close`
+ * card; undefined when the flow may be closed. Without `check` only the status
+ * is decided, so a caller can refuse a finished flow before it runs the gates.
+ */
+export function closeRefusal(
+  flow: Pick<FlowState, "id" | "status">,
+  check?: Pick<FlowCompletionCheck, "transition" | "gates" | "confirmationRequired">,
+): string | undefined {
+  if (isTerminalFlowStatus(flow.status)) {
+    return `flow close: flow ${flow.id} is already "${flow.status}"; there is nothing to close.`;
+  }
+  // A flow that can complete normally is completed, not closed. A `blocked`
+  // flow never trips this: its transition is not allowed.
+  if (!check?.transition.allowed) return undefined;
+  const failing = check.gates.filter((gate) => gate.status === "fail");
+  if (failing.length === 0) return `flow ${flow.id} passes its gates; run keryx flow complete ${flow.id}`;
+  // No token is ever given to a close, so this gate always fails here: every other gate decides.
+  if (check.confirmationRequired && failing.every((gate) => gate.name === "confirmation")) {
+    return (
+      `flow ${flow.id} passes every gate but its confirmation; ` +
+      `run keryx flow confirm ${flow.id}, then keryx flow complete ${flow.id} --confirm-token <token>`
+    );
+  }
+  return undefined;
+}
+
+/** The refusal of `flow reopen` and the `flow_reopen` card, or undefined when the flow is closed and can reopen. */
+export function reopenRefusal(flow: Pick<FlowState, "id" | "status" | "closure">): string | undefined {
+  return flow.status === "closed" && flow.closure
+    ? undefined
+    : `flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.`;
+}
+
+/** Why a task verb does not change a closed flow, or undefined. A `done` flow still accepts them. */
+export function closedTaskRefusal(verb: string, flow: Pick<FlowState, "id" | "status">): string | undefined {
+  return flow.status === "closed"
+    ? `flow task ${verb}: flow ${flow.id} is closed; nothing was written. Reopen it first: keryx flow reopen ${flow.id} --reason "<why>"`
+    : undefined;
 }
 
 /**
@@ -107,12 +154,14 @@ export function closeQuestion(input: {
   transition: { detail: string };
   head: string | null;
   pr: string | null;
+  supersededBy?: string | undefined;
 }): string {
   return (
     `Close flow ${input.id} as ${input.kind} without completing it? ` +
     `Failing gates: ${failingGatesText(input.gates)}. ` +
     `Transition: ${input.transition.detail}. ` +
     `Reason: ${input.reason}. ` +
+    (input.supersededBy === undefined ? "" : `Superseded by: ${input.supersededBy}. `) +
     `Context: ${JSON.stringify({ head: input.head, pr: input.pr })}`
   );
 }
@@ -125,6 +174,22 @@ export function reopenQuestion(input: { id: string; closure: FlowClosure; reason
     `Reason: ${input.reason}. ` +
     `Context: ${JSON.stringify({ head: input.head })}`
   );
+}
+
+/**
+ * What the history keeps of a reopen's confirmation: who reopened, the operator's words and, for a host question,
+ * which one was answered. A closure stores its own; a reopen has no record but this line.
+ */
+export function reopenDetail(input: {
+  restored: FlowStatus;
+  reason: string;
+  by: Identity;
+  answer: OperatorConfirmation;
+  hostQuestion: HostQuestion | undefined;
+}): string {
+  const { restored, reason, by, answer, hostQuestion } = input;
+  const host = hostQuestion ? `; host question ${hostQuestion.source}:${hostQuestion.ref}: ${hostQuestion.questionText}` : "";
+  return `as ${restored} via ${answer.confirmedVia}: ${reason} (by: ${describeIdentity(by).replace(/\s+/g, " ")}; operator: ${answer.operatorWords.trim()}${host})`;
 }
 
 /** The status `flow reopen` restores: the one the flow was closed from. */

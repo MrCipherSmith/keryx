@@ -76,7 +76,7 @@ export const githubAdapter: TrackerAdapter = {
       // `baseRefName` IS a branch name, and that is what it is for: the
       // completion gate compares where the merge landed against the base the
       // flow recorded, and both sides of that comparison are names.
-      const view = await gh(["pr", "view", url, "--json", "isDraft,state,headRefOid,baseRefName"]);
+      const view = await gh(["pr", "view", "--json", "isDraft,state,headRefOid,baseRefName", "--", url]);
       if (view.exitCode !== 0) {
         return { exists: false, isDraft: false, checksGreen: null, headSha: null, baseRefName: null, state: null };
       }
@@ -87,7 +87,7 @@ export const githubAdapter: TrackerAdapter = {
         state?: string;
       };
       // `gh pr checks` exits 0 when all checks pass, non-zero otherwise.
-      const checks = await gh(["pr", "checks", url]);
+      const checks = await gh(["pr", "checks", "--", url]);
       return {
         exists: true,
         isDraft: parsed.isDraft === true,

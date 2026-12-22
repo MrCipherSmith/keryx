@@ -15,9 +15,18 @@ const TRANSITIONS: Record<FlowStatus, FlowStatus[]> = {
   closed: [],
 };
 
+/**
+ * A flow that is over: `done` through its gates, or `closed` by the operator (flow 565).
+ * The one answer to "is this flow still open?". Takes a string because the read
+ * models that ask (governance, Hub, triggers) carry the status as plain text.
+ */
+export function isTerminalFlowStatus(status: string): boolean {
+  return status === "done" || status === "closed";
+}
+
 /** `blocked` is reachable from every status except the terminal ones and itself. */
 function canBlockFrom(from: FlowStatus): boolean {
-  return from !== "done" && from !== "blocked" && from !== "closed";
+  return from !== "blocked" && !isTerminalFlowStatus(from);
 }
 
 export function canTransition(from: FlowStatus, to: FlowStatus): boolean {

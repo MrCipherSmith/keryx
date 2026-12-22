@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
-import { assertTransition, canTransition } from "./machine";
+import { assertTransition, canTransition, isTerminalFlowStatus } from "./machine";
+import type { FlowStatus } from "./types";
 
 test("allows the canonical lifecycle path", () => {
   expect(canTransition("initializing", "ready")).toBe(true);
@@ -41,4 +42,12 @@ test("blocked is not reachable from closed, and no other source lost it", () => 
   for (const from of ["initializing", "ready", "in-progress", "implemented", "completing"] as const) {
     expect(canTransition(from, "blocked")).toBe(true);
   }
+});
+
+test("only done and closed are terminal", () => {
+  // A Record, so a new status fails the type check until it is decided here.
+  const terminal: Record<FlowStatus, boolean> = {
+    initializing: false, ready: false, "in-progress": false, implemented: false, completing: false, blocked: false, done: true, closed: true,
+  };
+  for (const [status, expected] of Object.entries(terminal)) expect(isTerminalFlowStatus(status)).toBe(expected);
 });

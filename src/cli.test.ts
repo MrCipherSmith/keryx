@@ -400,9 +400,9 @@ describe("flow 303 AC5 (amended): flat usage and the four rich helps, pinned aga
       // Flow 422: the freeze prompt for criteria with no verification kind can be skipped.
       "  keryx flow freeze <id> --yes   (or KERYX_NONINTERACTIVE=1: skip the no-verification-kind prompt; the warning is journaled)\n",
       // Flow 565: `flow close` / `flow reopen` end and undo a flow without completing it.
-      "  keryx flow close <id> --kind landed|abandoned|superseded --reason \"<why>\" [--pr <url>] [--superseded-by <flow-id|url>]\n",
+      "  keryx flow close <id> --kind landed|abandoned|superseded --reason \"<why>\" [--pr <url>] [--superseded-by <flow-id|url>] [--signed-by \"<name>\"]\n",
       "    [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (end a flow without completing it; the operator confirms; refused when it passes its gates)\n",
-      "  keryx flow reopen <id> --reason \"<why>\" [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (undo a close: the flow returns to the status it was closed from)\n",
+      "  keryx flow reopen <id> --reason \"<why>\" [--signed-by \"<name>\"] [--answered-by <host:ref> --question-text \"<q>\" --answer-text \"<a>\"]   (undo a close: the flow returns to the status it was closed from)\n",
     ],
   };
 

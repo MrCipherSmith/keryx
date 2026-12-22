@@ -2,14 +2,27 @@
 // (`./operator-confirm-flow-exceptions.ts`). `buildCard` repeats the verb's own refusals and shows what the
 // closure will record; `apply` closes or reopens with the operator's yes and the card's channel.
 //
-// `flow_close` binds the yes to what the card showed: `apply` reads `checkComplete` again and refuses with
-// "Gates changed; ask again." when HEAD, the failing gates (name and detail) or the transition changed since.
+// Each yes is bound to what its card showed. The service hands `confirm` what it read under the flow lock, and
+// `apply` compares: `flow_close` refuses with "Gates changed; ask again." when HEAD, the failing gates (name and
+// detail) or the transition changed since, `flow_reopen` with "Closure changed; ask again." when the flow was closed
+// again. Both come back as an error result, not a throw: the tool wrapper tells the agent never to retry after a
+// throw, and here a new card is exactly what works.
 // HEAD is read twice over: the completion check's own `exceptionContext.head` (the commit its gates were
 // evaluated at, which is what the card's gates speak for) and the working tree's HEAD (what the closure records).
-import { closeQuestion, failingGatesText, parseCloseArguments, parseReopenReason, workingTreeHead, type CloseArguments, type FlowService } from "../flow/service";
-import type { FlowCompletionCheck, OperatorConfirmation as FlowOperatorConfirmation } from "../flow/types";
+import {
+  closeQuestion,
+  closeRefusal,
+  failingGatesText,
+  parseCloseArguments,
+  parseReopenReason,
+  reopenRefusal,
+  workingTreeHead,
+  type CloseArguments,
+  type FlowService,
+} from "../flow/service";
+import type { FlowClosure, FlowCompletionCheck, OperatorConfirmation as FlowOperatorConfirmation } from "../flow/types";
 import { HIDDEN_IN_CARD, hiddenInCard } from "../lib/card-safe";
-import type { OperatorConfirmation, OperatorConfirmSpec } from "./operator-confirm-tools";
+import type { OperatorApplyResult, OperatorConfirmation, OperatorConfirmSpec } from "./operator-confirm-tools";
 
 /** What a `flow_close` card showed, compared again in `apply`. */
 type ShownGates = {
@@ -20,7 +33,20 @@ type ShownGates = {
 };
 
 type ClosePrepared = { id: string; args: CloseArguments; shown: ShownGates };
-type ReopenPrepared = { id: string; reason: string };
+type ReopenPrepared = { id: string; reason: string; closure: FlowClosure };
+
+/** What the card showed is no longer true: nothing is written, and a fresh card is the way on. */
+class StaleCardError extends Error {}
+
+/** Runs the effect; a stale card becomes an error result that tells the agent to ask again. */
+async function applyUnlessStale(effect: () => Promise<OperatorApplyResult>, retry: string): Promise<OperatorApplyResult> {
+  try {
+    return await effect();
+  } catch (error) {
+    if (error instanceof StaleCardError) return { output: `${error.message} ${retry}`, isError: true };
+    throw error;
+  }
+}
 
 async function defaultService(): Promise<FlowService> {
   const [{ flowServiceDeps }, { createFlowService }] = await Promise.all([import("./flow"), import("../flow/service")]);
@@ -91,17 +117,15 @@ export function flowCloseSpec(service: () => Promise<FlowService> = defaultServi
       }
       const flows = await service();
       const flow = await flows.get({ cwd: ctx.projectRoot, id });
-      if (flow.status === "done" || flow.status === "closed") {
-        return { refusal: `flow close: flow ${flow.id} is already "${flow.status}"; there is nothing to close.` };
-      }
+      const over = closeRefusal(flow);
+      if (over !== undefined) return { refusal: over };
       const check = await flows.checkComplete({ cwd: ctx.projectRoot, id });
-      if (check.transition.allowed && check.gates.every((gate) => gate.status === "pass" || gate.status === "skipped")) {
-        return { refusal: `flow ${flow.id} passes its gates; run keryx flow complete ${flow.id}` };
-      }
+      const completable = closeRefusal(flow, check);
+      if (completable !== undefined) return { refusal: completable };
       const treeHead = await workingTreeHead(ctx.projectRoot);
       const question = closeQuestion({
         id: flow.id, kind: args.kind, reason: args.reason, gates: check.gates, transition: check.transition,
-        head: treeHead, pr: args.pr ?? null,
+        head: treeHead, pr: args.pr ?? null, supersededBy: args.supersededBy,
       });
       const lines = [
         `Failing gates: ${failingGatesText(check.gates)}`,
@@ -121,27 +145,27 @@ export function flowCloseSpec(service: () => Promise<FlowService> = defaultServi
     },
     async apply(_input, ctx, confirmation, prepared) {
       if (!prepared) return { output: "No flow close prepared", isError: true };
-      const flows = await service();
-      const closed = await flows.close({
-        cwd: ctx.projectRoot,
-        id: prepared.id,
-        kind: prepared.args.kind,
-        reason: prepared.args.reason,
-        pr: prepared.args.pr,
-        supersededBy: prepared.args.supersededBy,
-        // Called under the flow lock, after the service's own refusals: the last moment to compare what was shown.
-        confirm: async () => {
-          const [check, treeHead] = await Promise.all([
-            flows.checkComplete({ cwd: ctx.projectRoot, id: prepared.id }),
-            workingTreeHead(ctx.projectRoot),
-          ]);
-          if (JSON.stringify(shownGates(check, treeHead)) !== JSON.stringify(prepared.shown)) {
-            throw new Error("Gates changed; ask again.");
-          }
-          return cardAnswer(confirmation);
-        },
-      });
-      return { output: `flow ${prepared.id}: ${closed.status === "closed" ? `closed as ${prepared.args.kind}` : `not closed (${closed.status})`}`, isError: closed.status !== "closed" };
+      const { signerIdentityArgs } = await import("./flow");
+      return applyUnlessStale(async () => {
+        const closed = await (await service()).close({
+          cwd: ctx.projectRoot,
+          id: prepared.id,
+          kind: prepared.args.kind,
+          reason: prepared.args.reason,
+          pr: prepared.args.pr,
+          supersededBy: prepared.args.supersededBy,
+          // The same identity `keryx flow close` records without `--signed-by`.
+          ...(await signerIdentityArgs(ctx.projectRoot, undefined)),
+          // Called under the flow lock, after the service's own refusals: the last moment to compare what was shown.
+          confirm: async (_question, { check, head }) => {
+            if (JSON.stringify(shownGates(check, head)) !== JSON.stringify(prepared.shown)) {
+              throw new StaleCardError("Gates changed; ask again.");
+            }
+            return cardAnswer(confirmation);
+          },
+        });
+        return { output: `flow ${prepared.id}: ${closed.status === "closed" ? `closed as ${prepared.args.kind}` : `not closed (${closed.status})`}`, isError: closed.status !== "closed" };
+      }, "Nothing was closed; call flow_close again to show the operator a fresh card.");
     },
   };
 }
@@ -167,26 +191,34 @@ export function flowReopenSpec(service: () => Promise<FlowService> = defaultServ
         return { refusal: refusalText(error) };
       }
       const flow = await (await service()).get({ cwd: ctx.projectRoot, id });
-      if (flow.status !== "closed" || !flow.closure) {
-        return { refusal: `flow reopen: flow ${flow.id} is "${flow.status}", not "closed"; only a closed flow reopens.` };
-      }
+      const refusal = reopenRefusal(flow);
+      if (refusal !== undefined) return { refusal };
+      const closure = flow.closure as FlowClosure; // present: `reopenRefusal` refuses a closed flow without one
       const lines = [
-        `Closed as ${flow.closure.kind}: ${flow.closure.reason}`,
-        `Comes back as: ${flow.closure.fromStatus}`,
+        `Closed as ${closure.kind}: ${closure.reason}`,
+        `Comes back as: ${closure.fromStatus}`,
         `Reason: ${reason}`,
       ];
       if (lines.some(hiddenInCard)) return { refusal: `flow reopen: the card ${HIDDEN_IN_CARD}` };
-      return { title: `Reopen flow ${flow.id}?`, subject: `flow ${flow.id}`, lines, prepared: { id: flow.id, reason } };
+      return { title: `Reopen flow ${flow.id}?`, subject: `flow ${flow.id}`, lines, prepared: { id: flow.id, reason, closure } };
     },
     async apply(_input, ctx, confirmation, prepared) {
       if (!prepared) return { output: "No flow reopen prepared", isError: true };
-      const reopened = await (await service()).reopen({
-        cwd: ctx.projectRoot,
-        id: prepared.id,
-        reason: prepared.reason,
-        confirm: async () => cardAnswer(confirmation),
-      });
-      return { output: `flow ${prepared.id}: reopened as ${reopened.status}`, isError: reopened.status === "closed" };
+      const { signerIdentityArgs } = await import("./flow");
+      return applyUnlessStale(async () => {
+        const reopened = await (await service()).reopen({
+          cwd: ctx.projectRoot,
+          id: prepared.id,
+          reason: prepared.reason,
+          // The same identity `keryx flow reopen` records without `--signed-by`.
+          ...(await signerIdentityArgs(ctx.projectRoot, undefined)),
+          confirm: async (_question, closure) => {
+            if (JSON.stringify(closure) !== JSON.stringify(prepared.closure)) throw new StaleCardError("Closure changed; ask again.");
+            return cardAnswer(confirmation);
+          },
+        });
+        return { output: `flow ${prepared.id}: reopened as ${reopened.status}`, isError: reopened.status === "closed" };
+      }, "Nothing was reopened; call flow_reopen again to show the operator a fresh card.");
     },
   };
 }

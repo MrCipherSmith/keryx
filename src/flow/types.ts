@@ -599,6 +599,9 @@ export type FlowTaskAddInput = {
   dependsOn?: string[] | undefined;
 };
 
+/** Flow 565: what `flow close` read under the lock and will record. */
+export type FlowCloseSnapshot = { check: FlowCompletionCheck; head: string | null };
+
 /**
  * Flow 565: `flow close`. `kind`, `reason`, `pr` and `supersededBy` are the raw
  * flag values; the service validates them before it reads the flow.
@@ -610,7 +613,11 @@ export type FlowCloseInput = {
   reason?: string | undefined;
   pr?: string | undefined;
   supersededBy?: string | undefined;
-  confirm: OperatorConfirm;
+  /**
+   * Called under the flow lock after every refusal. `snapshot` is the very check and HEAD the closure will record,
+   * so a caller that showed the operator an earlier reading can compare without evaluating the gates again.
+   */
+  confirm: (question: string, snapshot: FlowCloseSnapshot) => ReturnType<OperatorConfirm>;
   /** Identity inputs for `closure.closedBy`. See `resolveSignerIdentity`. */
   signedBy?: string | undefined;
   signedByEnv?: string | undefined;
@@ -622,7 +629,12 @@ export type FlowReopenInput = {
   cwd: string;
   id: string;
   reason?: string | undefined;
-  confirm: OperatorConfirm;
+  /** Called under the flow lock with the closure that would be undone. */
+  confirm: (question: string, closure: FlowClosure) => ReturnType<OperatorConfirm>;
+  /** Identity inputs for who reopened, named in the history line. See `resolveSignerIdentity`. */
+  signedBy?: string | undefined;
+  signedByEnv?: string | undefined;
+  gitIdentity?: string | undefined;
 };
 
 export type FlowCompleteResult = {
