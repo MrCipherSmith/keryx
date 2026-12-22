@@ -63,3 +63,8 @@
 - Baseline measured again; an independent script gave the same runs, median turns and spend (18 / 358 / 500.9M and 15 / 457 / 524.7M).
 - Left open: an unterminated last line of a transcript is not handled separately (info); the pull request body needs "estimate" and the known limits when the branch is pushed.
 - 2026-12-22T16:14:27.856Z - task-done: T13: Fix round 1 findings of pull request 1740 (major and minor)
+
+## 2026-12-22 Review round 2 of pull request 1740
+- Head `3815f5822`: changes requested, 15 distinct major (7 brought by the T13 fixes, 3 left over from round 1, 5 older), 10 minor. Of the 10 round 1 majors 7 are closed and 3 partly. All majors confirmed by execution. Package `-r02` next to round 1's, not committed. CI was green on this head, so the tests did not cover these forms.
+- Effect on the baseline: the forms that change which sessions count as runs do not occur in 21,809 shell calls of 66 main sessions, so runs, spend and context hold. Step names can be wrong in up to 9% of the calls (approximate patterns, an upper figure), so the per-step shares are approximate until the parser is fixed.
+- Most majors share three causes: text of `$(...)` parsed without its quotes, only the first stage of a pipeline looked at, lines dropped after a `<<` that opens no heredoc.

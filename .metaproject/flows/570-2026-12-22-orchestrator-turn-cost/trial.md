@@ -41,3 +41,22 @@ The 150k cap of candidate A cannot be reached while the start and the skill alon
 2. The skill text matters. `baseline.md` counted only the reading; its 75k tokens are read again on every later turn. Loading details per phase becomes a candidate (G).
 3. The subagents are the larger part of a round, so the report of AC11 matters more than expected.
 4. The round found ten majors in the command that produced the baseline, and a wrong cache-write price for main sessions. All are fixed and the baseline was measured again the same day.
+
+## Second round in a fresh context
+
+Round 2 of the same pull request, `5345026af..3815f5822`, focused on the fixes. Both rounds priced by the same script, whole sessions, 1-hour cache writes at 2.
+
+| | Round 1, full | Round 2, focused on the fixes |
+|---|---|---|
+| Orchestrator turns | 73 | 80 |
+| Orchestrator spend | 3.2M | 3.2M |
+| Spend per turn | 44k | 40k |
+| Median context | 239k | 232k |
+| Text-only turns | 17 | 34 |
+| Subagents | 23 | 37 |
+| Subagent spend | 9.2M | 17.0M |
+| Whole round | 12.4M | 20.2M |
+
+- The orchestrator's cost per turn in a fresh context is repeatable: 40-44k against a median of 66k in past rounds.
+- A focused round was not cheaper: ten reviewers over the slices gave 31 dispatches. The number of dispatches and what each one reads decide the price of a round, not the orchestrator.
+- 34 of 80 turns only answered one reply (candidate B).
