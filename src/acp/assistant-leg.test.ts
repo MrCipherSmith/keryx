@@ -97,6 +97,34 @@ describe("request ids", () => {
   });
 });
 
+describe("a patch too long for the row", () => {
+  const raised = async (patch: string) => {
+    const seam = createAssistantSeam({ env: ON, dir, deadlineMs: 5_000, pollMs: 5 });
+    if (seam === undefined) throw new Error("expected the seam");
+    const turn = new AbortController();
+    seam.approvalLeg({ sessionId: "s1", project: "/work/app", tool: "apply_patch", input: JSON.stringify({ patch }), reason: "edit", stateRef: "s1:turn-1" })(turn.signal, () => true);
+    const row = await waitFor(() => listPending(dir)[0]);
+    turn.abort();
+    return row;
+  };
+  const file = (name: string, lines: number) => [`--- a/${name}`, `+++ b/${name}`, `@@ -0,0 +1,${lines} @@`, ...Array.from({ length: lines }, (_, i) => `+line ${i}`), ""].join("\n");
+
+  test("carries the summary of the whole patch, also of what the row had to cut", async () => {
+    const row = await raised(file("src/a.ts", 4_000) + file("src/late.ts", 2));
+    expect(String(row.args)).not.toContain("late.ts");
+    expect(row.edit).toMatchObject({ total: 2, added: 4_002, complete: true, hidden: false });
+    expect(row.edit?.files.map((entry) => entry.path)).toEqual(["src/a.ts", "src/late.ts"]);
+  });
+
+  test("a hidden character past the cut is kept as a fact", async () => {
+    expect((await raised(`${file("src/a.ts", 4_000)}${file("src/b.ts", 1).replace("+line 0", "+a\u202Eb")}`)).edit?.hidden).toBe(true);
+  });
+
+  test("a patch that fits needs none", async () => {
+    expect((await raised(file("src/a.ts", 2))).edit).toBeUndefined();
+  });
+});
+
 describe("without the assistant leg the race is unchanged", () => {
   test("the desktop answers and the result is the desktop's, with no assistant involved", async () => {
     const desktop = pendingDesktop();

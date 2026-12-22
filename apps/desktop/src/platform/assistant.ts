@@ -502,9 +502,9 @@ export type AssistantConfigView =
         /** Whether app sessions relay requests to Telegram. Absent from a keryx older than the setting. */
         relayDesktopSessions?: boolean;
         /** Parts of the assistant turned on and off, read by keryx at start. Absent from a keryx older than them. */
-        switches?: { addressBook: boolean; service: boolean; capabilities: boolean; /** Absent with a keryx before 0.8. */ doneCard?: boolean };
+        switches?: { addressBook: boolean; service: boolean; capabilities: boolean; /** The last two: absent with a keryx before 0.8. */ doneCard?: boolean; approvalCard?: boolean };
         /** The switches an environment variable decides, whatever `switches` says. */
-        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities" | "doneCard", boolean>>;
+        switchesFromEnv?: Partial<Record<"addressBook" | "service" | "capabilities" | "doneCard" | "approvalCard", boolean>>;
         tiers: { triage: string; judgement: string };
         breaker: { consecutive: number; flood: number };
         telegram: { chatId: number | null; allowedUserIds: number[]; topicName: string | null };

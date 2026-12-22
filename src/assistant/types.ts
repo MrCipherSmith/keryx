@@ -6,6 +6,8 @@
 // in the floor. That is the fail-closed default: a request nobody can classify is never answered by
 // the assistant.
 
+import type { EditSummary } from "./diff-summary";
+
 /** The request classes of specification section 3.1, in table order. */
 export const REQUEST_CLASSES = [
   "read-only-tool",
@@ -132,6 +134,11 @@ export interface AssistantRequest {
    * settled, so the Telegram card and a late press read it (`registry-closure.ts`). Absent otherwise.
    */
   registryId?: string;
+  /**
+   * What an `apply_patch` call changes, read by its session from the whole patch and redacted, when `args` had to be
+   * cut (diff-summary.ts). For display and for whether the card may offer Approve. Absent otherwise.
+   */
+  edit?: EditSummary;
 }
 
 /** The shape of a registry id a row may carry: a UUID, or any short id of letters, digits and dashes. */
@@ -174,7 +181,7 @@ export type AssistantTier = "light" | "standard";
 export const ASSISTANT_TIERS: readonly AssistantTier[] = ["light", "standard"];
 
 /** The parts of the assistant the operator turns on and off (switches.ts). */
-export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard"] as const;
+export const ASSISTANT_SWITCHES = ["addressBook", "service", "capabilities", "doneCard", "approvalCard"] as const;
 export type AssistantSwitch = (typeof ASSISTANT_SWITCHES)[number];
 export type AssistantSwitches = Record<AssistantSwitch, boolean>;
 

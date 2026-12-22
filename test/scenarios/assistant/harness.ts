@@ -19,7 +19,7 @@ import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAP
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
 import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
-import { saveAssistantTelegramConfig } from "../../../src/assistant/config-write";
+import { saveAssistantTelegramConfig, setAssistantConfigValue } from "../../../src/assistant/config-write";
 import { type AssistantTick, runAssistant } from "../../../src/assistant/process";
 import type { SessionFeedDeps } from "../../../src/assistant/session-feed";
 import type { VoiceDeps } from "../../../src/assistant/voice";
@@ -56,6 +56,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
   readonly doneCard?: boolean;
+  /** The switch `approvalCard` is on: Approve / Reject / Ask, and what an edit changes (diff-summary.ts). */
+  readonly approvalCard?: boolean;
   /** The speech process (`kesha`) the daemon runs for a voice note and a spoken recap; the scenario injects a fake. */
   readonly voice?: VoiceDeps;
 }
@@ -96,7 +98,7 @@ export interface Daemon {
   stop(): Promise<void>;
 }
 
-export async function startDaemon(options: { readonly voice?: VoiceDeps } = {}): Promise<Daemon> {
+export async function startDaemon(options: { readonly voice?: VoiceDeps; readonly approvalCard?: boolean } = {}): Promise<Daemon> {
   const base = realpathSync(mkdtempSync(path.join(tmpdir(), "keryx-scenario-")));
   const dir = path.join(base, "broker");
   mkdirSync(dir);
@@ -108,6 +110,7 @@ export async function startDaemon(options: { readonly voice?: VoiceDeps } = {}):
 
   const api = new FakeBotApi();
   if (saveAssistantTelegramConfig({ chatId: api.chatId, allowedUserIds: [OWNER_ID], topicName: "scenario assistant" }, dir).ok !== true) throw new Error("scenario setup: telegram config refused");
+  if (options.approvalCard === true && setAssistantConfigValue("switches.approvalCard", "on", dir).ok !== true) throw new Error("scenario setup: the switch was refused");
   const stopDaemon = new AbortController();
   const ticks: AssistantTick[] = [];
   const daemon = runAssistant({
@@ -143,7 +146,7 @@ export async function startDaemon(options: { readonly voice?: VoiceDeps } = {}):
 }
 
 export async function startWorld(options: WorldOptions): Promise<World> {
-  const daemon = await startDaemon(options.voice === undefined ? {} : { voice: options.voice });
+  const daemon = await startDaemon({ ...(options.voice === undefined ? {} : { voice: options.voice }), ...(options.approvalCard === undefined ? {} : { approvalCard: options.approvalCard }) });
   const { api, dir, base, configDir, threadId } = daemon;
 
   // The chat: a real ACP server in the assistant profile, its model a replay of the recording (or, with
