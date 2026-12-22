@@ -11,7 +11,7 @@
   "title": "Orchestrator turn cost: measure every step and move mechanical turns into code",
   "status": "in-progress",
   "createdAt": "2026-12-22T12:34:48.845Z",
-  "updatedAt": "2026-12-22T12:40:36.984Z",
+  "updatedAt": "2026-12-22T12:54:45.997Z",
   "source": {
     "type": "description",
     "ref": null
@@ -99,43 +99,64 @@
       "id": "T5",
       "title": "Transcript reader and fixtures (AC1, AC5)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:50.693Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T6",
       "title": "Step table and verdict rules (AC2, AC3)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:51.028Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T7",
       "title": "keryx skills cost command and docs (AC4, AC6)",
       "kind": "implement",
-      "status": "todo",
+      "status": "done",
       "dependsOn": [],
       "attempts": {
-        "count": 0,
-        "log": []
+        "count": 1,
+        "log": [
+          {
+            "at": "2026-12-22T12:40:51.311Z",
+            "outcome": "started",
+            "detail": "570-T5-T7"
+          }
+        ]
       },
       "acRefs": [],
       "evidenceRefs": [],
-      "budget": {}
+      "budget": {},
+      "disposition": "completed"
     },
     {
       "id": "T8",
@@ -281,6 +302,36 @@
     {
       "at": "2026-12-22T12:40:36.984Z",
       "event": "started"
+    },
+    {
+      "at": "2026-12-22T12:40:50.693Z",
+      "event": "task-attempt",
+      "detail": "T5: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:40:51.028Z",
+      "event": "task-attempt",
+      "detail": "T6: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:40:51.311Z",
+      "event": "task-attempt",
+      "detail": "T7: started (attempt 1) — 570-T5-T7"
+    },
+    {
+      "at": "2026-12-22T12:54:45.443Z",
+      "event": "task-done",
+      "detail": "T5: Transcript reader and fixtures (AC1, AC5)"
+    },
+    {
+      "at": "2026-12-22T12:54:45.735Z",
+      "event": "task-done",
+      "detail": "T6: Step table and verdict rules (AC2, AC3)"
+    },
+    {
+      "at": "2026-12-22T12:54:45.997Z",
+      "event": "task-done",
+      "detail": "T7: keryx skills cost command and docs (AC4, AC6)"
     }
   ],
   "acKinds": {

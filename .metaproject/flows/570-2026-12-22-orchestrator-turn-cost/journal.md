@@ -25,3 +25,15 @@
 - The owner accepted the criteria and asked to start ("Да, начинай").
 - T5, T6 and T7 go to one worker, because they share one data model; each still gets its own boundary commit.
 - Execution metrics not collected. Tests are not run locally (owner's rule): CI is the signal, so red/green is not shown locally.
+- 2026-12-22T12:40:50.693Z - task-attempt: T5: started (attempt 1) — 570-T5-T7
+- 2026-12-22T12:40:51.028Z - task-attempt: T6: started (attempt 1) — 570-T5-T7
+- 2026-12-22T12:40:51.311Z - task-attempt: T7: started (attempt 1) — 570-T5-T7
+
+## 2026-12-22 T5-T7 accepted (DONE_WITH_CONCERNS)
+- Checked by the orchestrator with a separate script: runs, median turns, spend split and totals are equal for both orchestrators (24 and 20 runs). Typecheck and eslint pass. No test has been run yet: CI is the first run.
+- Changed after the report: a script next to a keryx review, keryx flow or gh command gets its own row, and the host task-list calls left the generic MCP row. Before that the script glue was hidden inside `sh: python3`.
+- Kept as the worker decided: only bundled skills; a skill loaded only inside a subagent shows no runs; any damaged line leaves its run out; the period goes by file modification time.
+- Known limits: 52 of about 62,000 message ids appear in more than one session file and count twice; a project path long enough for a shortened folder name is not found.
+- 2026-12-22T12:54:45.443Z - task-done: T5: Transcript reader and fixtures (AC1, AC5)
+- 2026-12-22T12:54:45.735Z - task-done: T6: Step table and verdict rules (AC2, AC3)
+- 2026-12-22T12:54:45.997Z - task-done: T7: keryx skills cost command and docs (AC4, AC6)
