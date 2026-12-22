@@ -42,6 +42,8 @@ const ERRAND_WORDS: CardWords = {
 
 /** A Raise with no assistant chat to tell: the limit is higher, and nothing starts the work again. */
 export const RAISED_ALONE = "It does not go on by itself: the assistant chat could not be told. Open it and ask it to go on with this errand.";
+/** An errand that ended while errands are switched off: nothing sends reports then, and it is kept. */
+export const REPORT_WAITS = "Its report comes once errands are switched on again (KERYX_ASSISTANT_ERRANDS=1).";
 
 const ERRAND_CARD = "errand-limit-";
 const wordsOf = (cardId: string): CardWords => (cardId.startsWith(ERRAND_CARD) ? ERRAND_WORDS : DAY_WORDS);
@@ -133,6 +135,8 @@ export interface LimitAnswerInput {
   readonly where: "telegram" | "desktop";
   /** Whether the assistant chat can hear of a Raise now. Left out where the answer comes from that chat's own view. */
   readonly chatTakesMessages?: () => boolean;
+  /** False with errands switched off: the report of an errand that ends is then not sent. */
+  readonly errandsOn?: boolean;
 }
 
 /** The owner answered the card on one surface. `message` is what they are told. */
@@ -147,5 +151,6 @@ export function answerLimitCard(input: LimitAnswerInput): { readonly ok: boolean
   const settled = registry.settle(id, "answered", { by: "owner", where, reason: words.done });
   if (!settled.ok) return { ok: false, message: lateAnswerNotice(registry.get(id) ?? record) };
   const alone = choice === "raise" && id.startsWith(ERRAND_CARD) && input.chatTakesMessages?.() === false;
+  if (input.errandsOn === false && (choice === "finish" || choice === "cancel")) return { ok: true, message: `${choice === "finish" ? "The errand ends as done." : "The errand is cancelled."} ${REPORT_WAITS}` };
   return { ok: true, message: alone ? `The errand's limit goes up. ${RAISED_ALONE}` : words.told };
 }

@@ -139,13 +139,13 @@ export function createLimitGuard(options: LimitGuardOptions): LimitGuard {
     return true;
   };
 
-  const watch = createErrandWatch(options.errands ?? NO_ERRANDS, { registry, state: () => state, save, now: time, event });
+  const watch = createErrandWatch(options.errands ?? NO_ERRANDS, { registry, state: () => state, save, now: time, event, reports: options.errandsOn !== false });
   /** Read once, as every switch is. */
   const checking = limitsOn(options.env ?? process.env);
   /** Why no errand's limit is checked by this process; undefined when they are. */
   const errandsOff = !checking ? "spend limits are off now" : options.errands === undefined || options.errandsOn === false ? "errands are off now" : undefined;
   /** No errand is left paused at a limit nobody checks. */
-  let released = checking || options.errandsOn === false;
+  let released = errandsOff === undefined;
 
   /** The state without its card; one that is in Telegram is kept aside until its buttons are gone. */
   const withoutCard = ({ card, ...rest }: LimitState): LimitState =>

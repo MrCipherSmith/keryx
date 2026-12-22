@@ -14,7 +14,7 @@
 // crash in between costs the owner nothing.
 
 import { randomBytes } from "node:crypto";
-import { type LimitChoice, limitChoiceOf, nextLimit, openErrandLimitRecord, RAISED_ALONE } from "./limit-card";
+import { type LimitChoice, limitChoiceOf, nextLimit, openErrandLimitRecord, RAISED_ALONE, REPORT_WAITS } from "./limit-card";
 import { DEFAULT_WARN_AT, type ErrandCard, type ErrandLimitState, type LimitState, reached, type ToldOnce, usd } from "./limits";
 import type { RequestRecord, RequestRegistry } from "./request-registry";
 
@@ -130,7 +130,7 @@ export interface ErrandBook {
   pause(id: string, reason: string): boolean;
   /** One write: the limit is at least `limitUsd`, and the errand is active again; then the chat is told. Done before, the limit does not change. */
   raise(id: string, limitUsd: number): "chat-told" | "chat-not-told" | "failed";
-  /** Limits are off: every errand paused at its limit is active again. False when one could not be written. */
+  /** Its limit is not checked any more: every errand paused at its limit is active again. False when one could not be written. */
   release(): boolean;
   end(id: string, how: "finish" | "cancel"): Promise<boolean>;
 }
@@ -142,6 +142,8 @@ export interface ErrandWatchHost {
   readonly save: (next: LimitState) => boolean;
   readonly now: () => number;
   readonly event: (kind: string, detail: string) => void;
+  /** The report of an errand that ends is sent; not with errands switched off, where it waits. */
+  readonly reports: boolean;
 }
 
 /** A line for the owner about one errand. */
@@ -215,7 +217,7 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
    * Cards whose answer took effect while the state could not be written: they are still in it, and must not act again. The
    * value is what `apply` returned.
    */
-  const applied = new Map<string, boolean>();
+  const applied = new Map<string, { readonly last?: string }>();
 
   const entryOf = (id: string): ErrandLimitState => state().errands?.[id] ?? {};
   const put = (id: string, entry: ErrandLimitState | undefined, closing: LimitState["closing"] = state().closing): boolean => {
@@ -242,13 +244,15 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
     if (registry.settle(card.id, "withdrawn", { by: "keryx", where: "keryx", reason }).ok) dropCard(id);
   };
 
-  /** Returns whether the card must say that nothing goes on by itself. */
-  const apply = async (id: string, card: ErrandCard, choice: LimitChoice | undefined): Promise<boolean> => {
+  /** `last`: what the closed card must add to the answer. */
+  const apply = async (id: string, card: ErrandCard, choice: LimitChoice | undefined): Promise<{ readonly last?: string }> => {
     const raised = choice === "raise" ? book.raise(id, card.raiseTo) : undefined;
     if (raised === "failed") notes.set(id, "The last Raise could not be written.");
-    else if ((choice === "finish" || choice === "cancel") && !(await book.end(id, choice))) notes.set(id, `The last ${choice === "finish" ? "Finish" : "Cancel"} could not be written.`);
+    const ended = choice === "finish" || choice === "cancel" ? await book.end(id, choice) : undefined;
+    if (ended === false) notes.set(id, `The last ${choice === "finish" ? "Finish" : "Cancel"} could not be written.`);
     if (choice !== undefined) event("errand-limit-answer", `${choice} ${id}`);
-    return raised === "chat-not-told";
+    if (raised === "chat-not-told") return { last: RAISED_ALONE };
+    return ended === true && !host.reports ? { last: REPORT_WAITS } : {};
   };
 
   const pauseDue = (): boolean => {
@@ -278,9 +282,9 @@ export function createErrandWatch(book: ErrandBook, host: ErrandWatchHost): Erra
         if (card === undefined) continue;
         const record = recordOf(id, card);
         if (record.state === "open") continue;
-        const alone = applied.get(card.id) ?? (await apply(id, card, limitChoiceOf(record)));
-        applied.set(card.id, alone);
-        if (dropCard(id, alone ? RAISED_ALONE : undefined)) applied.delete(card.id);
+        const done = applied.get(card.id) ?? (await apply(id, card, limitChoiceOf(record)));
+        applied.set(card.id, done);
+        if (dropCard(id, done.last)) applied.delete(card.id);
       }
     },
     close(reason) {

@@ -80,6 +80,7 @@ import {
 } from "./escalation";
 import { answerDoneCard } from "./done-card";
 import { answerErrandCard } from "./errand-publisher";
+import { errandsEnabled } from "./errands";
 import { type ErrandDeps, errandOfCard } from "./errands";
 import { answerLimitCard, isLimitChoice } from "./limit-card";
 import { projectName } from "./naming";
@@ -640,7 +641,7 @@ export function createCallbackHandler(deps: CallbackDeps): CallbackHandler {
     }
     if (isLimitChoice(parsed.verb)) {
       const registry = deps.requests ?? RequestRegistry.load(fileRequestStore(deps.dir)).registry;
-      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages }).message);
+      await notice(query.id, answerLimitCard({ registry, id: parsed.requestId, choice: parsed.verb, where: "telegram", chatTakesMessages, errandsOn: errandsEnabled(deps.errands?.env ?? process.env) }).message);
       return;
     }
     const status = requestStatus(parsed.requestId, deps.dir);

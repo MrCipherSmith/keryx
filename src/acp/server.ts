@@ -863,7 +863,7 @@ export async function runAcpServer(options: AcpServerOptions): Promise<void> {
   const errandLinks = errandStore === undefined ? undefined : createErrandLinks(errandStore, (message) => options.logError(`acp: ${message}`));
   /** Why an errand's own limit stops work (ADR-0006 S5); undefined with errands or limits off. */
   const errandLimit = errandStore === undefined ? undefined : errandStops(errandStore);
-  // Limits are off, and no assistant process is there to take the pauses back: a running one does it itself, or has limits on.
+  // Limits are off, and no assistant process is there to take the pauses back: a running one does it itself, or checks the limits.
   if (errandStore !== undefined && !limitsOn(errandStore.env) && runningPid(errandStore.dir, options.assistant?.processIsAlive ?? assistantProcessIsAlive) === null) releaseLimitPauses(errandStore);
   /** What the turn costs is the errand's too: the ledger knows the turn by its id. A turn counts for one errand, the first. */
   const countTurnFor = (turn: AcpActiveTurn, errandId: string): void => {

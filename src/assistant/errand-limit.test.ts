@@ -9,7 +9,7 @@ import { FakeBotApi } from "../remote/fake-bot-api";
 import { type ErrandAtWork, type ErrandBook, type ErrandSpendNow, errandStop, type LimitedErrand, stoppedByErrand } from "./errand-limit";
 import { callbackData, type CardVerb, parseCallbackData } from "./escalation";
 import { ERRAND_NAME_MAX } from "./errands";
-import { answerLimitCard, type LimitChoice, nextLimit, RAISED_ALONE } from "./limit-card";
+import { answerLimitCard, type LimitChoice, nextLimit, RAISED_ALONE, REPORT_WAITS } from "./limit-card";
 import { createLimitGuard, type LimitGuard } from "./limit-guard";
 import { readLimitState } from "./limits";
 import { chatSpent, dec, limitOf, LIMITS_ON } from "./limits.test-helpers";
@@ -162,7 +162,8 @@ describe("switched off after a pause", () => {
     const guard = createLimitGuard({ dir, dataDir: dir, env: LIMITS_ON, now: () => clock, registry: registry(), errands: book, errandsOn: false });
     guards.push(guard);
     await guard.tick({ telegram: { bot: api, telegram: TELEGRAM, dir } });
-    expect(changes).toEqual([`cancel ${B}`]);
+    expect(changes).toEqual([`cancel ${B}`, "release"]);
+    expect(api.message(sent('"Docs" is paused')[0]?.messageId ?? 0)?.text).toContain(REPORT_WAITS);
     expect(openCards()).toEqual([]);
     expect(api.message(sent('"Notes" is paused')[0]?.messageId ?? 0)?.text).toContain("errands are off now");
   });

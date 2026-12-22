@@ -269,8 +269,10 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   call names another errand: else a stopped errand's session would work on under a name without a limit. `newSession` and
   another session pass.
 - **Limits or errands switched off after a pause.** The assistant process takes the answers already given, then closes
-  the open cards. With limits off it makes every errand active that its limit had paused; the chat server does so at its
-  start only when no assistant process runs, as a running one may have limits on. The pause says that the limit made it, and
+  the open cards and makes every errand active that its limit had paused, as it checks no errand's limit any more. A chat
+  with limits on still refuses such an errand's sends by its spend. The chat server takes the pauses back, at its start and
+  with limits off, only when no assistant process runs, as a running one may check the limits. A Finish or Cancel taken with
+  errands off says that the report comes once they are on again. The pause says that the limit made it, and
   a pause for another reason stays.
 - **Which turns end.** A turn about a session's reply makes no model call while its errand is stopped; the text stays in the
   chat's history. A turn the owner began goes on, only its sends for the errand are refused: it may be about
@@ -296,7 +298,7 @@ S1 (from P5) and P3. S4 follows P3. S5 comes last.
   `KERYX_SPEND_LEDGER` to anything but on, or unsets it, and for one that sets or unsets the variable of a config switch
   (`switches.*`), whatever the value, as `config set switches.*` does. Those keep their released reading (`1` and `0`
   override the setting, anything else leaves it), since Keryx Desktop reads `KERYX_ASSISTANT_SERVICE` that way by itself. The
-  floor looks behind wrappers (`sudo env …`, `nohup`, `time`) and asks whatever command follows, as it may start keryx. `KERYX_ASSISTANT` is not in it: it only turns the relay
+  floor looks behind wrappers (`sudo env …`, `nohup`, `time`), at every word of an `env` line whatever its options, and asks whatever command follows, as it may start keryx. `KERYX_ASSISTANT` is not in it: it only turns the relay
   on or off. An `expect -c 'spawn keryx …'` is read as the keryx command it starts, and `set env(NAME)` there as the
   variable. Not seen: a braced block of an expect script (`if 1 {spawn …}`), `array set env {…}`, and the rest of S2's list.
 - **Open.** `keryx assistant spend --by errand` does not exist; `errands show <id>` prints one errand's spend.

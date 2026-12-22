@@ -10,7 +10,7 @@ import { saveAssistantTelegramConfig } from "../assistant/config-write";
 import { continueText, createDoneCardPublisher, doneCardHold, listDoneCards, queueDoneCard } from "../assistant/done-card";
 import { createErrandBook } from "../assistant/errand-book";
 import { type Errand, ERRANDS_ENV, finishErrand, limitErrand, linkErrandSend, pauseErrand, readErrand, startErrand } from "../assistant/errands";
-import { answerLimitCard, type LimitChoice, RAISED_ALONE } from "../assistant/limit-card";
+import { answerLimitCard, type LimitChoice, RAISED_ALONE, REPORT_WAITS } from "../assistant/limit-card";
 import { createLimitGuard, type LimitGuard } from "../assistant/limit-guard";
 import { runAssistant } from "../assistant/process";
 import { chatSpent, damageLedger, limitOf, LIMITS_ON } from "../assistant/limits.test-helpers";
@@ -315,6 +315,54 @@ test("Keryx Desktop with limits off leaves the pauses to an assistant process th
   expect(get(notes.id).state).toBe("active");
 }, 30_000);
 
+/** The assistant process with errands off, until `done` holds. */
+async function runWithErrandsOff(limits: string, done: () => boolean, what: string): Promise<void> {
+  const controller = new AbortController();
+  const env = { ...ON, [ERRANDS_ENV]: "0", KERYX_ASSISTANT_LIMITS: limits };
+  const running = runAssistant({ dir: box.dir, pollMs: 10, signal: controller.signal, addressBook: () => ({ stop: () => Promise.resolve() }), limits: { env, dataDir: box.dataDir }, errands: { env, dataDir: box.dataDir } });
+  try {
+    await until(done, what);
+  } finally {
+    controller.abort();
+    await running;
+  }
+}
+
+for (const limits of ["0", "1"]) {
+  test(`the background assistant started with errands off and limits ${limits === "0" ? "off" : "on"} leaves no errand paused at its limit`, async () => {
+    const [notes, held] = [errandAt("Notes", 2, "alpha-s1"), errandAt("Held", 2, "beta-s1", beta)];
+    pauseErrand(held.id, "waiting for a review", errands());
+    sessionSpent("alpha-s1", 2.1);
+    await assistant().tick();
+    expect(get(notes.id).state).toBe("paused");
+    await runWithErrandsOff(limits, () => get(notes.id).state === "active", "the pause taken back");
+    expect(get(held.id).state).toBe("paused");
+    // Keryx Desktop checks by its own switches: with limits on it refuses by the spend, without a pause.
+    const { h } = connect([send("c1", { text: "more", errand: notes.id }), textRound("Done.")], { ...ON, KERYX_ASSISTANT_LIMITS: limits });
+    await drive(h, await chatOf(h), "go on");
+    expect(sends(h)).toEqual(limits === "0" ? ["more"] : []);
+  }, 30_000);
+}
+
+test("a Raise given before errands were switched off counts, and the chat, which has no errand tools now, is told nothing", async () => {
+  const notes = errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  answer("raise");
+  await runWithErrandsOff("1", () => get(notes.id).state === "active" && cards().length === 0, "the Raise taken");
+  expect(get(notes.id).limitUsd).toBe(4);
+  expect(told()).toEqual([]);
+}, 30_000);
+
+test("Cancel pressed with errands off does not promise the report now", async () => {
+  errandAt("Notes", 2, "alpha-s1");
+  sessionSpent("alpha-s1", 2.1);
+  await assistant().tick();
+  const handler = createCallbackHandler({ bot: api, telegram: TELEGRAM, dir: box.dir, deadlineMs: 60_000, errands: { ...errands(), env: { ...ON, [ERRANDS_ENV]: "0" } } });
+  await handler.handle([press(api, "cancel", cards()[0]?.id ?? "")]);
+  expect(api.answeredCallbacks.at(-1)?.text).toBe(`The errand is cancelled. ${REPORT_WAITS}`);
+});
+
 test("the background assistant started with errands off takes a Cancel given before", async () => {
   const notes = errandAt("Notes", 2, "alpha-s1");
   sessionSpent("alpha-s1", 2.1);
@@ -322,15 +370,7 @@ test("the background assistant started with errands off takes a Cancel given bef
   answer("cancel");
   const docs = errandAt("Docs", 2, "alpha-s2");
   sessionSpent("alpha-s2", 5);
-  const controller = new AbortController();
-  const off = { ...ON, [ERRANDS_ENV]: "0" };
-  const running = runAssistant({ dir: box.dir, pollMs: 10, signal: controller.signal, addressBook: () => ({ stop: () => Promise.resolve() }), limits: { env: off, dataDir: box.dataDir }, errands: { env: off, dataDir: box.dataDir } });
-  try {
-    await until(() => get(notes.id).state === "cancelled", "the Cancel taken");
-  } finally {
-    controller.abort();
-    await running;
-  }
+  await runWithErrandsOff("1", () => get(notes.id).state === "cancelled", "the Cancel taken");
   expect(cards()).toEqual([]);
   // Errands are off: no other errand is looked at.
   expect(get(docs.id).state).toBe("active");

@@ -418,7 +418,7 @@ export function pauseErrand(id: string, reason: string, deps: ErrandDeps = {}, b
 }
 
 /**
- * Limits are off: every errand its limit had paused is active again. One paused for another reason stays paused. False when
+ * Nobody checks limits any more: every errand its limit had paused is active again. One paused for another reason stays paused. False when
  * one could not be written, so that the caller tries again.
  */
 export function releaseLimitPauses(deps: ErrandDeps = {}): boolean {
@@ -433,7 +433,7 @@ export function releaseLimitPauses(deps: ErrandDeps = {}): boolean {
       return { ok: true, value: { ...rest, state: "active", activityAt: at } };
     });
     if (!released.ok) all = false;
-    else if (resumed) journal(deps, id, "resumed", { reason: "spend limits are off" });
+    else if (resumed) journal(deps, id, "resumed", { reason: "its limit is not checked now" });
   }
   return all;
 }
