@@ -3,7 +3,7 @@
 // integration contract through the real `runAgentTurn` driver, not just the
 // pure decision function (already covered by `permission-mode.test.ts`).
 
-import { FORWARDED_TAG, forwardedTurn } from "../assistant/forwarded-message";
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterAll, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -1724,16 +1724,17 @@ test("without a host exemption every MCP call after untrusted text still asks", 
 });
 
 test("a forwarded Telegram line in a trust or auto turn asks for the action it leads to; the operator's own line does not", async () => {
-  const asks = async (mode: "trust" | "auto", text: string): Promise<{ asked: number; ran: boolean }> => {
+  const asks = async (mode: "trust" | "auto", text: string): Promise<{ asked: number; ran: boolean; stored: string }> => {
+    const history: NormalizedMessage[] = [];
     const { tool, ran } = fakeTool("shell_exec", "shell");
     let asked = 0;
     const io: AgentIO = { write: () => {}, permissionMode: () => mode, requestApproval: async () => { asked += 1; return false; } };
-    const { line, options } = forwardedTurn(text);
-    await runAgentTurn(io, { provider: scriptedProvider(callScript("shell_exec", '{"command":"touch forwarded-file"}')), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, [], line, options);
-    return { asked, ran: ran() };
+    await runAgentTurn(io, { provider: scriptedProvider(callScript("shell_exec", '{"command":"touch forwarded-file"}')), providerId: "s", modelId: "m", tools: [tool], systemInstruction: "sys", idSeq }, history, text);
+    return { asked, ran: ran(), stored: String(history.find((message) => message.role === "user")?.content) };
   };
   for (const mode of ["trust", "auto"] as const) {
-    expect(await asks(mode, `${FORWARDED_TAG} touch it`)).toEqual({ asked: 1, ran: false });
-    expect(await asks(mode, "touch it")).toEqual({ asked: 0, ran: true });
+    expect(await asks(mode, `${FORWARDED_TAG} touch it`)).toMatchObject({
+      asked: 1, ran: false, stored: expect.stringMatching(/from telegram:forwarded-message: [^\n]*\]\ntouch it\n\[end of external content/) });
+    expect(await asks(mode, "touch it")).toEqual({ asked: 0, ran: true, stored: "touch it" });
   }
 });

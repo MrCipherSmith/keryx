@@ -543,11 +543,3 @@ test("a forwarded line is never a command or a status question: it waits as a li
   expect(r.queue()).toHaveLength(2);
   expect(r.replies).toHaveLength(1);
 });
-
-test("the shell runs a tagged line with its untrusted block and the options that go with it", () => {
-  // The OpenTUI shell is not mounted by a unit test: the call site is pinned, the behaviour is in forwarded-message.test.ts.
-  const source = readFileSync(new URL("./tui-shell.ts", import.meta.url), "utf8");
-  expect(source).toContain("const forwarded = forwardedTurn(line);");
-  expect(source).toMatch(/: forwarded\.line;/);
-  expect(source).toMatch(/runAgentTurn\(foregroundIo, deps, history, modelLine, \{\s*\.\.\.forwarded\.options,/);
-});

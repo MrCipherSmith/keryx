@@ -7,6 +7,7 @@ import { decideReviewGate, findReviewGateState, MAX_REVIEW_GATE_STALLS, nextStep
 import { desktopQuestionRun, ENV_AUTONOMOUS_ANSWERS_FILE } from "../review/autonomous-answers";
 import { REFUSED_EARLIER, asksForReviewAuto, noteOperatorRefusal, operatorDenied, recordOperatorDenial, refusalFingerprint, reviewAutoActive, reviewAutoGrants, setReviewSystem } from "../review/review-system";
 import { classifyApprovalCause } from "./approval-cause";
+import { forwardedTurn } from "../assistant/forwarded-message";
 import { shellReadOnly } from "../assistant/shell-answerable";
 import type { ApprovalCause } from "./approval-cause";
 // Interactive agent-mode driver (flow 033 / SA-01 Flow A).
@@ -2805,6 +2806,13 @@ export async function runAgentTurn(
   userLine: string,
   options: RunAgentTurnOptions = {},
 ): Promise<RunAgentTurnResult> {
+  // A message forwarded in Telegram is outside text on whatever path its line got here. A host that already split it
+  // (the ACP server) says so with `untrustedPrompt`.
+  if (options.untrustedPrompt !== true) {
+    const forwarded = forwardedTurn(userLine);
+    userLine = forwarded.line;
+    options = { ...options, ...forwarded.options };
+  }
   if (options.externalContext) {
     options = { ...options, untrustedPrompt: true, operatorText: options.operatorText ?? userLine };
     userLine = `${userLine}\n\n${options.externalContext}`;

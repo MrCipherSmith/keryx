@@ -4,8 +4,7 @@
 // The mark is a tag in the text itself, put on where the Telegram update is read (callbacks.ts; src/remote/hub.ts). Every hop after that
 // carries plain text only: the mailbox file, the app or the assistant service that sends it back as a prompt, their
 // queues, and a restart of any of them. An older app therefore keeps the mark too. Where the turn starts (the ACP server;
-// the full-screen shell, `forwardedTurn`) keryx turns what follows
-// the tag into the untrusted block a page or a session's reply comes in (`splitForwarded`), so the turn starts as one
+// `runAgentTurn` for every other host, through `forwardedTurn`) keryx turns what follows the tag into the untrusted block a page or a session's reply comes in (`splitForwarded`), so the turn starts as one
 // that holds outside text. Text that only looks tagged is treated the same way, which can only make a turn stricter.
 
 import { renderAcpPrompt } from "../acp/prompt-content";
@@ -37,7 +36,7 @@ export function splitForwarded(blocks: readonly unknown[]): unknown[] {
   });
 }
 
-/** One submitted line as a shell turn takes it: a tagged one with its untrusted block and the latch that goes with it. */
+/** One submitted line as `runAgentTurn` takes it: a tagged one with its untrusted block and the latch that goes with it. */
 export function forwardedTurn(line: string): { line: string; options: { untrustedPrompt?: true; operatorText?: string } } {
   if (!line.includes(FORWARDED_TAG)) return { line, options: {} };
   const { text, trustedText } = renderAcpPrompt(splitForwarded([{ type: "text", text: line }]));

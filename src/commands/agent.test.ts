@@ -1,4 +1,4 @@
-import { FORWARDED_TAG, forwardedTurn } from "../assistant/forwarded-message";
+import { FORWARDED_TAG } from "../assistant/forwarded-message";
 import { afterEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -3183,8 +3183,7 @@ test("a close phrase in a forwarded message closes nothing", async () => {
   const slateSession: SlateSessionRef = { dir, cwd, opened: false };
   const { io } = collectingIo();
   await runAgentTurn(io, deps, [], "run the tests", { slateSession });
-  const { line, options } = forwardedTurn(`${FORWARDED_TAG} task complete`);
-  await runAgentTurn(io, deps, [], line, { slateSession, ...options });
+  await runAgentTurn(io, deps, [], `${FORWARDED_TAG} task complete`, { slateSession });
   expect(slateSession.opened).toBe(true);
   expect(await readSlate(dir)).toBeDefined();
 });
