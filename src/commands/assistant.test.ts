@@ -940,7 +940,7 @@ describe("config show", () => {
     config: {
       deadlineSeconds: number;
       relayDesktopSessions: boolean;
-      switches: { addressBook: boolean; service: boolean; capabilities: boolean };
+      switches: { addressBook: boolean; service: boolean; capabilities: boolean; doneCard: boolean };
       switchesFromEnv: Record<string, boolean>;
       tiers: { triage: string; judgement: string };
       breaker: { consecutive: number; flood: number };
@@ -961,7 +961,7 @@ describe("config show", () => {
       config: {
         deadlineSeconds: 0,
         relayDesktopSessions: true,
-        switches: { addressBook: true, service: true, capabilities: false },
+        switches: { addressBook: true, service: true, capabilities: false, doneCard: false },
         switchesFromEnv: {},
         tiers: { triage: "light", judgement: "standard" },
         breaker: { consecutive: 3, flood: 20 },
@@ -986,7 +986,7 @@ describe("config show", () => {
     expect(view.config).toEqual({
       deadlineSeconds: 300,
       relayDesktopSessions: true,
-      switches: { addressBook: true, service: true, capabilities: false },
+      switches: { addressBook: true, service: true, capabilities: false, doneCard: false },
       switchesFromEnv: {},
       tiers: { triage: "standard", judgement: "standard" },
       breaker: { consecutive: 3, flood: 20 },

@@ -48,8 +48,9 @@ export interface ChatBridge {
   /**
    * A turn keryx started to relay a project session's reply or request (`assistant-project-replies.ts`): nobody's
    * message is mirrored, and the reply goes to the machine topic and to the topic of `session`, the project session.
+   * `silent`: a done card (done-card.ts) already tells Telegram, so nothing of the turn is mirrored but its `note`s.
    */
-  followUpStarted(session: string | undefined): MirroredTurn;
+  followUpStarted(session: string | undefined, silent?: boolean): MirroredTurn;
   /** The chat drives `session` now (it sent it a text): the assistant process gives it a topic. */
   drivenSession(session: DrivenSession): void;
   /**
@@ -155,7 +156,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
    * session's topic. `fromSessionTopic`: the turn's message was written in that topic, so the turn's status, its quote
    * and its voice note go there. `noteEmpty`: an empty reply is said, since someone in the topic waits for it. `voice`:
    * the reply is spoken too. `target`: the message the turn answers. The turn's live status (turn-status.ts) is
-   * recorded only while mirroring.
+   * recorded only while mirroring. `silent`: neither the status nor the reply goes to Telegram.
    */
   const mirroredTurn = (
     session: string | undefined,
@@ -164,6 +165,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
     voice: boolean,
     sessionId: string | undefined,
     target: TurnReplyTarget | undefined,
+    silent = false,
   ): MirroredTurn => {
     let reply = "";
     let broken = false;
@@ -171,7 +173,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
     let status: TurnStatusRecorder | undefined;
     let turnId: string | undefined;
     const origin = fromSessionTopic ? session : undefined;
-    if (mirroring()) {
+    if (!silent && mirroring()) {
       quietly(() => {
         const id = newTurnId();
         status = createTurnStatusRecorder({ ...(dir === undefined ? {} : { dir }), turnId: id, ...(origin === undefined ? {} : { session: origin }), ...(target === undefined ? {} : { reply: target }) });
@@ -221,7 +223,7 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
         const broke = !cancelled && (failed || failure !== undefined);
         // The status ends first, so its message is final before the reply below it is posted.
         record((recorder) => recorder.finish(cancelled ? "stopped" : broke ? "failed" : "done"));
-        if (!mirroring()) return;
+        if (silent || !mirroring()) return;
         const turn = { ...(target === undefined ? {} : { reply: target }), ...(turnId === undefined ? {} : { turnId }), ...(fromSessionTopic ? { fromSessionTopic: true } : {}) };
         quietly(() => {
           // The machine topic gets the reply, and the session's topic a copy, so both read the whole conversation.
@@ -251,9 +253,9 @@ export function createChatBridge(options: AcpAssistantOptions = {}, pid: number 
       return mirroredTurn(origin?.session, origin?.session !== undefined, fromTopic, origin?.voice === true, sessionId, target);
     },
 
-    followUpStarted(session) {
+    followUpStarted(session, silent = false) {
       // Nobody wrote the turn's message: only the assistant's relay of the project's reply is mirrored.
-      return mirroredTurn(session, false, true, false, undefined, undefined);
+      return mirroredTurn(session, false, true, false, undefined, undefined, silent);
     },
 
     drivenSession(session) {

@@ -33,6 +33,7 @@ import { readLiveTelegram, startTelegramPoller } from "./callbacks";
 import { currentDeadlineMs, loadAssistantConfig } from "./config";
 import { createDigestClock, type DigestClock, type DigestClockOptions } from "./digest-clock";
 import { flushAccepted, flushDrivenSessions, flushMirror, flushVoice } from "./chat-mailbox";
+import { createDoneCardPublisher } from "./done-card";
 import { closeGoneTopics, GONE_CHECK_MS } from "./topic-cleanup";
 import { ensureWriteHerePinned } from "./telegram-topic";
 import { createTurnStatusPublisher } from "./turn-status-message";
@@ -294,7 +295,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
       (addressBookEnabled(process.env, options.dir) ? startAddressBookRefresher(options.dir === undefined ? {} : { dir: options.dir }) : undefined);
 
     // The request journal, followed: a session's process settling a record a Telegram card shows wakes the loop, and a
-    // press reads the record fresh from it. This process never writes a record (ADR-0001, slice 3).
+    // press reads the record fresh from it. It writes only the records of the done cards, which it opens
+    // itself (done-card.ts); every other record is its session's (ADR-0001, slice 3).
     const requests = RequestRegistry.load(fileRequestStore(options.dir), {
       onJournalError: (message) => options.onTelegramEvent?.("request-journal", message),
     }).registry;
@@ -361,6 +363,8 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
     };
     /** The live status message of each assistant-chat turn (turn-status-message.ts). */
     const turnStatus = createTurnStatusPublisher();
+    /** The cards of driven turns that ended (done-card.ts). */
+    const doneCards = createDoneCardPublisher();
     const digestClock = createDigestClock({
       isAlive,
       ...(options.signal === undefined ? {} : { signal: options.signal }),
@@ -463,6 +467,10 @@ export async function runAssistant(options: RunAssistantOptions = {}): Promise<R
             await turnStatus.flush(topicDeps);
             await flushMirror(mirrorDeps);
             await flushAccepted(topicDeps);
+            // A card that cannot be posted must not keep the rest of the tick, the sweep included, from running.
+            await doneCards.flush({ ...topicDeps, registry: requests }).catch((error: unknown) => {
+              options.onTelegramEvent?.("done-card-flush-failed", error instanceof Error ? error.message : String(error));
+            });
             // Not awaited: project folders that do not answer can hold its reads for seconds, and the sweep and the
             // cards must not wait for them. One runs at a time, and it never throws.
             void digestClock.tick({ bot: telegram.bot, telegram: current });

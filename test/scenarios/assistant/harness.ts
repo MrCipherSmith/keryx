@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { ASSISTANT_PROJECT_REPLIES_CAPABILITY } from "../../../src/acp/assistant-project-replies";
 import { ASSISTANT_SESSION_CONTROL_CAPABILITY } from "../../../src/acp/assistant-session-control";
-import { ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
+import { ASSISTANT_SEND_TARGET_SESSION_CAPABILITY, ASSISTANT_SEND_TO_PROJECT_CAPABILITY } from "../../../src/acp/assistant-tools";
 import { KERYX_ACP_EXTENSION_METHODS } from "../../../src/acp/profile";
 import type { Frame } from "../../../src/acp/server-harness.test-helpers";
 import { removeFixtureFiles, shellHarness, updates, type ShellHarness } from "../../../src/acp/shell-profile.test-helpers";
@@ -56,6 +56,8 @@ export interface WorldOptions {
   readonly permissionWaitMs?: number;
   /** The chat records its model calls in the spend ledger (ADR-0006 S1), in the broker directory: `keryx assistant spend --dir` reads it there. */
   readonly spendLedger?: boolean;
+  /** The switch `doneCard` is on: a driven turn that ends is one card in Telegram (done-card.ts). */
+  readonly doneCard?: boolean;
   /** The speech process (`kesha`) the daemon runs for a voice note and a spoken recap; the scenario injects a fake. */
   readonly voice?: VoiceDeps;
 }
@@ -68,6 +70,8 @@ export interface World extends Daemon {
   readonly modelRequests: { messages: { role: string; content: unknown }[] }[];
   /** The owner types `text` in the assistant's Telegram topic; Desktop takes it and sends it as the chat's next prompt. `forwarded`: they forward somebody else's message. */
   ownerSaysInTelegram(text: string, how?: { forwarded?: boolean }): Promise<{ promptId: number }>;
+  /** Desktop takes the next message keryx hands the chat (from the topic, or a card's button) and sends it as a prompt. */
+  desktopTakesMessage(): Promise<{ text: string; promptId: number }>;
   /** The owner sends a voice note (`bytes` are what Telegram serves for it); Desktop takes the transcript the daemon queued and prompts with it. */
   ownerSendsVoiceInTelegram(bytes?: Uint8Array): Promise<{ promptId: number; prompt: string }>;
   /** The chat turn `promptId` ended (its prompt reply frame). */
@@ -170,7 +174,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
           assistantSetSessionModel: true,
           ...(options.askUser === true ? { askUser: true } : {}),
           ...(options.operatorCards === true ? { operatorCards: true } : {}),
-          ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
+          ...(options.projects === true ? { [ASSISTANT_SEND_TO_PROJECT_CAPABILITY]: true, [ASSISTANT_SEND_TARGET_SESSION_CAPABILITY]: true, [ASSISTANT_PROJECT_REPLIES_CAPABILITY]: true } : {}),
           ...(options.sessionControl === true ? { [ASSISTANT_SESSION_CONTROL_CAPABILITY]: true } : {}),
         },
       },
@@ -188,6 +192,7 @@ export async function startWorld(options: WorldOptions): Promise<World> {
         relayAvailable: () => true,
         pollMs: 10,
         followUpGraceMs: 0,
+        ...(options.doneCard === true ? { env: { ...process.env, KERYX_ASSISTANT_DONE_CARD: "1" } } : {}),
         ...(options.permissionWaitMs === undefined ? {} : { permissionWaitMs: options.permissionWaitMs }),
       },
     },
@@ -211,6 +216,10 @@ export async function startWorld(options: WorldOptions): Promise<World> {
     chat,
     sessionId,
     modelRequests: replay.requests,
+    async desktopTakesMessage() {
+      const { promptId, prompt } = await takeIncoming("");
+      return { promptId, text: prompt };
+    },
     async ownerSaysInTelegram(text, how) {
       api.pushMessage({ fromId: OWNER_ID, text, threadId, ...(how?.forwarded === true ? { forwarded: true } : {}) });
       return takeIncoming(text);

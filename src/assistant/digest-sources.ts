@@ -26,6 +26,7 @@ import { addressBookEnabled, discoverAddressBook, readAddressBook, type AddressB
 import { recoverPending } from "./broker";
 import { loadAssistantConfig } from "./config";
 import { buildDigest, isProjectDigest, type Digest, type DigestExpired, type DigestInput, type DigestProblem, type DigestRun, type DigestSession, type DigestSpend, type DigestWaiting, type DigestWithheld } from "./digest";
+import { isDoneRecord } from "./done-card";
 import { fileRequestStore, RequestRegistry, type RequestRecord } from "./request-registry";
 import { readSessionTopics } from "./session-topics";
 import { fileShellAuditStore, readShellAudit } from "./shell-audit";
@@ -229,8 +230,9 @@ function collectRequests(options: DigestSourceOptions, relayOn: boolean, problem
   if (malformed.length > 0) problems.missing("request-inbox", [...malformed].sort().join("\n"), "request inbox", `${malformed.length} waiting request${malformed.length === 1 ? "" : "s"} cannot be read`);
 
   const isAlive = options.isAlive ?? processIsAlive;
-  const open = registry.list({ state: "open" });
-  const lapsed = registry.list({ state: "expired" }).filter((record) => inWindow(record.history.at(-1)?.at ?? ""));
+  // A done card (done-card.ts) offers a choice about work that ended: nothing waits on it, and it is in Telegram already.
+  const open = registry.list({ state: "open" }).filter((record) => !isDoneRecord(record));
+  const lapsed = registry.list({ state: "expired" }).filter((record) => !isDoneRecord(record) && inWindow(record.history.at(-1)?.at ?? ""));
   // The inbox keeps every row, answered ones too, so it is read only when there is something to look up in it.
   const relayed = new Set<string>();
   if (relayOn && [...open, ...lapsed].some((record) => record.source.kind !== "assistant-chat")) {
