@@ -1,0 +1,350 @@
+{
+  "schemaVersion": 2,
+  "gates": {
+    "tasks": true,
+    "review": true,
+    "owner": true,
+    "folderCommitted": true
+  },
+  "id": "566",
+  "slug": "review-round-continuation",
+  "title": "Review round continuation: a new head before publication is a new pass of the same round",
+  "status": "in-progress",
+  "createdAt": "2026-12-22T09:50:17.653Z",
+  "updatedAt": "2026-12-22T09:56:43.326Z",
+  "source": {
+    "type": "description",
+    "ref": null
+  },
+  "acChecksum": "sha256:229a1198ac2257b3b3ed3755a9d49d140cbfd3ac7426014be9d3a0232d05c19f",
+  "acConfirmed": {},
+  "pr": {
+    "url": null
+  },
+  "baseBranch": "main",
+  "owner": {
+    "value": "MrCipherSmith",
+    "basis": "stated",
+    "source": "`--owner` flag on `flow init`"
+  },
+  "outcomeAuthor": "agent",
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "Collect remaining context",
+      "kind": "context",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "completed"
+    },
+    {
+      "id": "T2",
+      "title": "Implement per plan",
+      "kind": "implement",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T3",
+      "title": "Add/adjust tests and make them pass",
+      "kind": "test",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T4",
+      "title": "Self-review and prepare draft PR",
+      "kind": "review",
+      "origin": "scaffold",
+      "status": "done",
+      "dependsOn": [],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {},
+      "disposition": "skipped",
+      "dispositionReason": "scaffold row superseded by T5-T11 in tasks.md"
+    },
+    {
+      "id": "T5",
+      "title": "Core: round-continuation rules, review.json passes, store pass column, session options, R6 settings, R4 advance gate, catch-up command",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T1"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T6",
+      "title": "Publication: base-only move is current (R2), head-moved without old base, catch-up primary (R3), answers by finding id",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T7",
+      "title": "Watcher: push/review_requested routing by publication state, on_head_move, base-only not a move",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T8",
+      "title": "Desktop: session card follows round with catch-up turn, Review panel actions, publish dialog, PR card, Rust allow-list",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T9",
+      "title": "Skill: review-orchestrator Head moved uses catch-up (both copies) and preflight tests",
+      "kind": "implement",
+      "status": "todo",
+      "dependsOn": [
+        "T5"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T10",
+      "title": "Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides",
+      "kind": "docs",
+      "status": "todo",
+      "dependsOn": [
+        "T6",
+        "T7",
+        "T8",
+        "T9"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    },
+    {
+      "id": "T11",
+      "title": "Verify: AC-to-test map, push, draft PR, CI green",
+      "kind": "verify",
+      "status": "todo",
+      "dependsOn": [
+        "T10"
+      ],
+      "attempts": {
+        "count": 0,
+        "log": []
+      },
+      "acRefs": [],
+      "evidenceRefs": [],
+      "budget": {}
+    }
+  ],
+  "history": [
+    {
+      "at": "2026-12-22T09:50:17.653Z",
+      "event": "created"
+    },
+    {
+      "at": "2026-12-22T09:56:27.697Z",
+      "event": "task-added",
+      "detail": "T5: Core: round-continuation rules, review.json passes, store pass column, session options, R6 settings, R4 advance gate, catch-up command"
+    },
+    {
+      "at": "2026-12-22T09:56:27.963Z",
+      "event": "task-added",
+      "detail": "T6: Publication: base-only move is current (R2), head-moved without old base, catch-up primary (R3), answers by finding id"
+    },
+    {
+      "at": "2026-12-22T09:56:28.223Z",
+      "event": "task-added",
+      "detail": "T7: Watcher: push/review_requested routing by publication state, on_head_move, base-only not a move"
+    },
+    {
+      "at": "2026-12-22T09:56:28.512Z",
+      "event": "task-added",
+      "detail": "T8: Desktop: session card follows round with catch-up turn, Review panel actions, publish dialog, PR card, Rust allow-list"
+    },
+    {
+      "at": "2026-12-22T09:56:28.764Z",
+      "event": "task-added",
+      "detail": "T9: Skill: review-orchestrator Head moved uses catch-up (both copies) and preflight tests"
+    },
+    {
+      "at": "2026-12-22T09:56:29.006Z",
+      "event": "task-added",
+      "detail": "T10: Docs: CHANGELOG Unreleased line, desktop-app and cli-reference guides"
+    },
+    {
+      "at": "2026-12-22T09:56:29.256Z",
+      "event": "task-added",
+      "detail": "T11: Verify: AC-to-test map, push, draft PR, CI green"
+    },
+    {
+      "at": "2026-12-22T09:56:41.882Z",
+      "event": "frozen",
+      "detail": "16 criteria; checksum recorded"
+    },
+    {
+      "at": "2026-12-22T09:56:42.223Z",
+      "event": "started"
+    },
+    {
+      "at": "2026-12-22T09:56:42.474Z",
+      "event": "task-done",
+      "detail": "T1: Collect remaining context"
+    },
+    {
+      "at": "2026-12-22T09:56:42.755Z",
+      "event": "task-done",
+      "detail": "T2: Implement per plan"
+    },
+    {
+      "at": "2026-12-22T09:56:43.029Z",
+      "event": "task-done",
+      "detail": "T3: Add/adjust tests and make them pass"
+    },
+    {
+      "at": "2026-12-22T09:56:43.326Z",
+      "event": "task-done",
+      "detail": "T4: Self-review and prepare draft PR"
+    }
+  ],
+  "acKinds": {
+    "AC1": {
+      "kind": "exec",
+      "check": "bun test src/review/round-continuation.test.ts src/review/review-catch-up.test.ts"
+    },
+    "AC2": {
+      "kind": "exec",
+      "check": "bun test src/review/review-catch-up.test.ts src/review/prior-round.test.ts"
+    },
+    "AC3": {
+      "kind": "exec",
+      "check": "bun test src/review/review-catch-up.test.ts"
+    },
+    "AC4": {
+      "kind": "exec",
+      "check": "bun test src/review/desk-publication.test.ts src/review/review-entity.test.ts"
+    },
+    "AC5": {
+      "kind": "exec",
+      "check": "bun test src/review/review-advance.test.ts src/review/round-continuation.test.ts"
+    },
+    "AC6": {
+      "kind": "exec",
+      "check": "bun test src/review/round-continuation.test.ts"
+    },
+    "AC7": {
+      "kind": "exec",
+      "check": "bun test src/review/review-advance.test.ts src/review/review-catch-up.test.ts src/review/session-attempt.test.ts"
+    },
+    "AC8": {
+      "kind": "exec",
+      "check": "sh -c 'cd apps/desktop && bun test src/review/SessionReviewActivity.dom.test.tsx src/review/updateRound.test.ts'"
+    },
+    "AC9": {
+      "kind": "exec",
+      "check": "bun test src/review/desk-publication.test.ts"
+    },
+    "AC10": {
+      "kind": "exec",
+      "check": "bun test src/review/watcher-follow.test.ts src/review/head-move.test.ts"
+    },
+    "AC11": {
+      "kind": "exec",
+      "check": "bun test src/review/watcher-follow.test.ts"
+    },
+    "AC12": {
+      "kind": "exec",
+      "check": "bun test src/review/review-state.test.ts src/commands/review-state.test.ts"
+    },
+    "AC13": {
+      "kind": "exec",
+      "check": "sh -c 'cd apps/desktop && bun test src/reviews/ReviewPanel.dom.test.tsx src/review'"
+    },
+    "AC14": {
+      "kind": "exec",
+      "check": "bun test src/gdskills/review-orchestrator-preflight.test.ts src/gdskills/skill-sync.test.ts src/gdskills/review-orchestrator-skill-parity.test.ts"
+    },
+    "AC15": {
+      "kind": "invariant",
+      "check": "sh -c 'grep -q \"catch-up\" CHANGELOG.md && grep -q \"review catch-up\" docs/docs/cli-reference.md && grep -qi \"pass\" docs/docs/desktop-app.md'"
+    },
+    "AC16": {
+      "kind": "judged"
+    }
+  }
+}
