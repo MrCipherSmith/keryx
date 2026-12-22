@@ -37,6 +37,7 @@ import { projectIdentity, sanitizeForDisplay } from "../lib/project-registry";
 import { withTurnOutputBudget } from "./assistant-output-budget";
 import type { AssistantProject } from "./assistant-project-refresh";
 import { PROJECT_REPLY_FOLLOWS } from "./assistant-project-replies";
+import type { AskProjectFn, StopProjectFn } from "./assistant-session-control";
 import type { AcpClientRequestOutcome } from "./client-requests";
 import { KERYX_ACP_EXTENSION_METHODS } from "./profile";
 import type { AcpClientCapabilities } from "./protocol";
@@ -147,6 +148,12 @@ export interface SendToProjectRequest {
    * that session only and says whether the project could run it.
    */
   readonly model?: string;
+  /**
+   * `project_session_stop` with `thenSend` (Send now): Keryx Desktop stops the running turn of `projectSessionId` (the
+   * view's shown session when absent) and sends `text` first. Only for a client that declares session control.
+   */
+  readonly stop?: true;
+  readonly projectSessionId?: string;
 }
 
 /** Where a new session's model came from: the call, the project's saved default, or the asking chat. */
@@ -222,6 +229,12 @@ export interface AcpAssistantToolsInput {
   readonly now?: () => number;
   /** The project sessions of the project at folder `project` this chat sent work to, by id. */
   readonly drivenSessionsOf?: (project: string) => readonly string[];
+  /**
+   * `project_session_ask` and `project_session_stop` (`assistant-session-control.ts`): present only when the client
+   * declared `_meta.keryx.assistantSessionControl`; absent → both refuse.
+   */
+  readonly askProject?: AskProjectFn;
+  readonly stopProject?: StopProjectFn;
 }
 
 /** How `project_request_answer` may answer one request: the chat itself, or only with the operator's confirmation card. */
@@ -424,6 +437,7 @@ function sendResult(
         note: paused
           ? `waits in the paused queue of the session in ${where}; it is not sent until the operator resumes that project's queue, and is lost if the session closes first`
           : `waits in the queue of the session in ${where} until that session is free (its running turn or command ends); it is sent then, and is lost if the session closes first`,
+        busyHint: BUSY_HINT,
         ...followUp,
       }),
       isError: false,
@@ -431,6 +445,11 @@ function sendResult(
   }
   return { output: JSON.stringify({ sent: true, project: entry.path, newSession, ...sessionPart, ...followUp }), isError: false };
 }
+
+/** What a queued send's result says to do next instead of sending again. */
+export const BUSY_HINT =
+  "the session is busy: to learn what it is doing, use project_session_ask (answers now, touches nothing); to interrupt it, " +
+  "use project_session_stop (the operator confirms; with thenSend your text goes next)";
 
 /** The model a send asked a new session to run on, or why it asked for none. */
 type ModelPick = { readonly value: string; readonly source: ModelSource } | { readonly dropped: string };
@@ -590,6 +609,8 @@ function projectSessionSendTool(deps: AcpAssistantToolsInput, now: () => number 
         "session took the text now; `sent: false, queued: true` when the session was busy and the text waits in its queue " +
         "until the session is free; and `paused: true` beside that when the project's queue is paused, so the text is not " +
         "sent until the operator resumes that queue. A queued text is lost if that session closes first: tell the operator which. " +
+        "Do not send a text only to learn what a busy session is doing (it would wait in the queue): ask it with " +
+        "project_session_ask, which answers at once; to interrupt it, use project_session_stop (with thenSend to send next). " +
         "When that project's session waits on a question or permission card the text is not sent: the result is " +
         "`sent: false, queued: false` with `pendingRequests`; answer them with project_request_answer, or pass force: true to queue it anyway. " +
         "When the result carries `reply`, the session's answer is not in it: it comes back to you by itself as a later turn of " +
@@ -767,10 +788,10 @@ function answerWords(answer: AnswerInput): string {
 
 /** The longest answer and request text a confirmation card shows (the request view is bounded the same way). */
 const ANSWER_SHOWN_MAX = 1_000;
-const DETAIL_SHOWN_MAX = 4_000;
+export const DETAIL_SHOWN_MAX = 4_000;
 
 /** Text for a confirmation card: control characters stripped, line breaks kept, bounded with a visible cut. */
-function cardText(text: string, max: number): string {
+export function cardText(text: string, max: number): string {
   const clean = text
     .split("\n")
     .map((line) => sanitizeForDisplay(line))
@@ -789,7 +810,7 @@ export const CONFIRMATION_TOKEN_TTL_MS = 30 * 60_000;
 export const CONFIRMATION_TOKENS_MAX = 64;
 
 /** The confirmation cards a tool issued and that are not yet used or declined: token → what the operator was shown. */
-function confirmationTokens(now: () => number): {
+export function confirmationTokens(now: () => number): {
   issue(token: string, key: string): void;
   /** The key a token was issued for, once: a used, unknown or expired token gives undefined. */
   redeem(token: string): string | undefined;
