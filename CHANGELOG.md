@@ -5,6 +5,11 @@ All notable changes to `keryx` are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- A new PR head before publication is now a pass of the same review round, not a new round: `keryx review catch-up` reviews the delta from the previous pass (the whole range if history was rewritten), with the round's launch settings, and Desktop offers **Catch up to** the new commit in the round's session in place of **Update review**. A move of the base alone no longer blocks publication. (#1741)
+- A new round opens only after the round is published or skipped (**Skip publication** closes it) and the author answers with a new head or a new review request. `keryx review advance` refuses otherwise, with `round-unpublished`, `awaiting-author` or `pr-closed`. (#1741)
+
 ### Fixed
 
 - Review verification and the premise judge apply their verdicts again. A reviewer's id that already carried its own prefix (`review-logic-w1:F-001`) was prefixed twice when the findings were gathered, so a verifier naming the finding as it was shown was refused as "unknown-finding" (5 of 5 in one review). Ids are now prefixed once. A claim with a bare id such as `F-001` is still refused, because every wave numbers its findings from one, but the refusal now lists the full ids it could mean. The review skills now give the verifier that full id: it often starts before the findings are gathered, when the id they asked for did not exist yet. Run `keryx skills install` in a project to get them.

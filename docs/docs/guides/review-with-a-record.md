@@ -258,6 +258,13 @@ What the skill does not do: it does not run as a subagent of another orchestrato
 by default, it does not fix code, and it does not shrink the reviewer set to fit a
 budget.
 
+## Rounds and passes
+
+A round is one answer to the author. Until it is published or skipped, a new PR head is a new pass of the same round
+(`keryx review catch-up`): the round number and finding ids stay. A new round opens only after publication or a skip and
+an author response, a new head or a new review request (`keryx review advance`). A move of the base alone is neither.
+See the [CLI reference](../cli-reference.md) for the flags and refusal codes.
+
 ## Stopping, continuing and restarting a review
 
 A review you start in Desktop runs in a session. Its card in the session and its row in the Reviews panel carry the
