@@ -6842,11 +6842,16 @@ attempt. `--reviewers a,b` limits the answer; `--json` prints the whole result.
 manifest, validates it against `reviewer-input.schema.json`, writes it to `<package>/inputs/<reviewer>-w<n>.json`, fills
 each driver's `model` from `review tier`, and runs every reviewer as a read-only `keryx shell --print` child, at most
 `maxParallel` at once (`plan.json` `launchOptions.maxParallel`, else the Desktop or session review options, else 10).
-Each reply is saved to the driver's `result`. An empty or rate-limited reviewer is retried once after a wait, and a
+Each reply is saved to the driver's `result`: the reviewer's final text, then a `KERYX_USAGE` line with its token use,
+which `review ledger build` adds up. A reviewer's session is temporary, so it does not appear among the project's
+sessions or on the agent bus. An empty or rate-limited reviewer is retried once after a wait, and a
 failing reviewer does not stop the others. Then `next` runs again. With `--json`, `--run` prints `{schemaVersion,
 package, maxParallel, results, notRun, next}`; each entry of `results` has `reviewer` and `status` (`ok`, `empty`,
 `rate_limited` or `failed`). It exits 1 when a reviewer failed, was empty or was rate-limited, or when the plan is not
-confirmed; in the last case nothing is spawned. Inside keryx shell the `review_dispatch` tool does the same through
+confirmed; in the last case nothing is spawned. `--run` needs the session model, which `review tier` routes every
+reviewer's model from. keryx shell and Desktop name it for the commands they run; from a plain terminal set
+`KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL`, otherwise `--run` says so once, spawns nothing and exits 1
+(`outcome: "blocked"` with `--json`). Inside keryx shell the `review_dispatch` tool does the same through
 `spawn_subagent`.
 
 When the plan covers what is dispatched (`keryx review estimate` asks for no confirmation, or

@@ -87,6 +87,8 @@ export type DispatchWaveDeps = {
   resolveModel: (dispatch: NextDispatch) => Promise<ResolvedModel>;
   /** Runs every item, at most `maxParallel` in flight, and answers by id (both front ends pass the wave scheduler's). */
   runWave: <T, R>(items: readonly { id: string; value: T }[], maxParallel: number, run: (value: T) => Promise<R>) => Promise<Map<string, R>>;
+  /** Asked once, when there is something to dispatch and before any input is built: why no reviewer could run, if so. */
+  blocked?: () => string | undefined;
   /** Injected wait for the backoff before the retry. Default: a timer. */
   wait?: (ms: number) => Promise<void>;
   /** Default: the real `reviewNext`. */
@@ -126,9 +128,9 @@ export type DispatchWaveResult = {
   next: NextResult;
 };
 
-/** Raised when the operator's plan does not cover the wave: nothing is spawned. */
+/** Raised when the wave may not start (the operator's plan does not cover it, or no reviewer could run): nothing is spawned. */
 export class DispatchWaveRefused extends Error {
-  constructor(message: string, readonly next: NextResult) {
+  constructor(message: string, readonly next: NextResult, readonly outcome: "plan-unconfirmed" | "blocked" = "plan-unconfirmed") {
     super(message);
     this.name = "DispatchWaveRefused";
   }
@@ -201,6 +203,9 @@ export async function dispatchWave(options: DispatchWaveOptions, deps: DispatchW
   if (before.dispatches.length === 0) {
     return { schemaVersion: DISPATCH_WAVE_SCHEMA_VERSION, package: packageDir, maxParallel, results: [], notRun: [...before.notRun], next: before };
   }
+
+  const blocked = deps.blocked?.();
+  if (blocked !== undefined) throw new DispatchWaveRefused(`${blocked}; nothing was spawned`, before, "blocked");
 
   const projectRoot = projectRootOfPackage(packageDir);
   const manifest = JSON.parse(await readFile(path.join(packageDir, "slices", "manifest.json"), "utf8")) as SliceManifest;

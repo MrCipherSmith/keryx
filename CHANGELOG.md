@@ -7,7 +7,7 @@ All notable changes to `keryx` are documented here. The format follows
 
 ### Added
 
-- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once.
+- A whole wave of reviewers is dispatched in one step: the `review_dispatch` tool in keryx shell and Desktop, `keryx review next --run` outside a session. keryx builds and checks every reviewer input, picks the models, runs the reviewers read-only, saves their replies and retries an empty or rate-limited one once. From a plain terminal, `--run` needs `KERYX_SESSION_PROVIDER` and `KERYX_SESSION_MODEL` and says so once if they are missing; its reviewers' sessions are temporary and their token use is counted in the round's spend.
 
 ### Fixed
 

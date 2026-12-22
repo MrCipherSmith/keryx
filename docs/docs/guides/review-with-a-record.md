@@ -262,7 +262,9 @@ keryx dispatches a wave itself, so nobody writes reviewer payloads by hand.
   again while the answer's `next` still lists dispatches. It is denied wherever `spawn_subagent` is denied, and
   unattended runs do not have it.
 - **Outside a session**, run `keryx review next --package <dir> --run`. Each reviewer runs as its own read-only
-  `keryx shell --print`.
+  `keryx shell --print`, with a temporary session that does not join the project's sessions or the agent bus. From a
+  plain terminal, name the model the reviewers' models are routed from:
+  `KERYX_SESSION_PROVIDER=<provider> KERYX_SESSION_MODEL=<model> keryx review next --package <dir> --run`.
 
 Both do the same steps. keryx builds each reviewer input from its driver and the slice manifest, validates it against
 `reviewer-input.schema.json` and writes it to `<package>/inputs/<reviewer>-w<n>.json`. It fills each driver's model from
