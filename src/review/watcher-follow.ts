@@ -66,11 +66,9 @@ function storeReviews(project: string, key: WatcherKey): FollowReviews {
       return { runs, records: (await allRecords()).filter((record) => record.pr.number === deskKey.number) };
     },
     policies: async () => {
-      const { readReviewRows } = await import("./desk-run-store");
-      const stored = new Map<number, OnHeadMove>();
-      for (const row of readReviewRows(key.repositoryId, key.viewer)) {
-        stored.set(row.number, parseOnHeadMove(row.onHeadMove, row.attempts.at(-1)?.source === "scheduled" ? "scheduled" : "manual"));
-      }
+      // Runs on every poll with an open candidate PR, so it reads the stored choices only, never the attempts.
+      const { readHeadMovePolicies } = await import("./desk-run-store");
+      const stored = readHeadMovePolicies(key.repositoryId, key.viewer);
       // review.json is where `keryx review state --on-head-move` records the choice; it wins over the store's column.
       const newest = [...await allRecords()].sort((a, b) => a.updatedAt.localeCompare(b.updatedAt));
       for (const record of newest) stored.set(record.pr.number, parseOnHeadMove(record.onHeadMove, record.source === "scheduled" ? "scheduled" : "manual"));

@@ -6,7 +6,7 @@ import path from "node:path";
 import { readProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, type DeskReviewOptions } from "./desk-run-options";
 import { PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED } from "./desk-publication-types";
-import { DeskRunStore, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
+import { DeskRunStore, readHeadMovePolicies, scheduledRunOutcomes, SESSION_ATTEMPT_CANCEL, SESSION_ATTEMPT_CONTINUE } from "./desk-run-store";
 import type { DeskFinish, DeskRun } from "./desk-run-types";
 import { applyDeskLifecycle } from "./desk-run-lifecycle";
 import { laterPassOf, newerRoundOf } from "./update-round";
@@ -1306,4 +1306,28 @@ test("a decided session attempt's round is left as the decision found it", async
   store.recordSession("/project", key, registered, undefined, undefined, 9);
   // The store's own count orders the round (1); the package's PR round (3) is kept as the label and not replaced by 9.
   expect(store.byId(id)?.run).toMatchObject({ round: 1, prRound: 3, closure: "closed", decision: { action: "close" } });
+});
+
+test("head-move policies are the stored choices of one account's Reviews, read without attempts", () => {
+  for (const [number, viewer] of [[12, key.viewer], [13, key.viewer], [14, other.viewer]] as const) {
+    store.atomic(() => store.requestManual("/project", { ...key, number, viewer }, revision, null));
+  }
+  const db = new Database(path.join(directory, "runs.sqlite"));
+  db.run("UPDATE reviews SET on_head_move='follow' WHERE pr=13");
+  db.close();
+  const expected: [number, "ask" | "follow"][] = [[12, "ask"], [13, "follow"]];
+  expect([...store.headMovePolicies(key.repositoryId, key.viewer.toUpperCase())].sort()).toEqual(expected);
+  expect([...readHeadMovePolicies(key.repositoryId, key.viewer, directory)].sort()).toEqual(expected);
+  expect(store.headMovePolicies("elsewhere", key.viewer).size).toBe(0);
+  const missing = path.join(directory, "none");
+  expect(readHeadMovePolicies(key.repositoryId, key.viewer, missing).size).toBe(0);
+  expect(existsSync(missing)).toBe(false);
+});
+
+test("flow 566 R2: a base-only move on an unpublished round is a retry of the same round and pass", () => {
+  const first = store.request("/project", key, revision)!;
+  store.end(store.byId(first)!, finish);
+  const rebased = store.atomic(() => store.request("/project", key, { ...revision, baseSha: "e".repeat(40) }))!;
+  expect(rebased).not.toBe(first);
+  expect(store.byId(rebased)?.run).toMatchObject({ round: 1, pass: 1, previousRunId: first });
 });

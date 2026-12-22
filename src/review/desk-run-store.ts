@@ -8,6 +8,7 @@ import type { ReviewBoardSnapshot } from "./board-types";
 import { ensureKeryxConfigDir, keryxDataDir, readConfigFile } from "../lib/config-dir";
 import { processPresence, type ProcessIdentity } from "../lib/hub-machine/process-identity";
 import { deskOptionsKey, parseDeskReviewOptions, type DeskReviewOptions } from "./desk-run-options";
+import type { OnHeadMove } from "./head-move";
 import { isPublicationVerdict, PUBLICATION_DRAFT, PUBLICATION_RECEIPT, PUBLICATION_SKIPPED, receiptVerdict, type PublicationOutcome, type PublicationVerdict } from "./desk-publication-types";
 import { canContinueDeskRun, DESK_RUN_SCOPE, type DeskReviewAction } from "./desk-run-types";
 import { summarizeReviewerAssignments } from "./reviewer-activity";
@@ -124,9 +125,9 @@ type RequestedRow = { requested: number };
 /**
  * Rounds follow time; a round is one answer to the author (flow 566, R1/R4), so the next round opens only once the
  * current round is published or skipped (`closed`) and the author answered it: another head, or a new review request
- * (`requested`). A base-only move is no answer (R2). A continuation joins its predecessor's round and pass; the same range
- * as the current round's last pass is a retry of that pass, whatever its settings. On an unpublished round any other range
- * (a new head, or a return to an earlier one) is the round's next pass. A request superseded before it started counts for
+ * (`requested`). A base-only move is no revision change (R2). A continuation joins its predecessor's round and pass; the
+ * same head as the current round's last pass is a retry of that pass, whatever its base or settings. On an unpublished round
+ * any other head (a new one, or a return to an earlier one) is the round's next pass. A request superseded before it started counts for
  * none of this, so the next request takes its place. Rows placed before passes (D-R1) are never renumbered; they read as
  * pass 1.
  */
@@ -153,7 +154,7 @@ function roundFor(placed: PlacedAttempt[], run: Pick<PlacedAttempt, "base" | "he
     const answered = !!run.requested || !inLastPass.some(attempt => attempt.head === run.head);
     return answered ? { round: top + 1, pass: 1, previous } : { round: top, pass: lastPass, previous };
   }
-  const retry = inLastPass.some(attempt => attempt.base === run.base && attempt.head === run.head);
+  const retry = inLastPass.some(attempt => attempt.head === run.head);
   return { round: top, pass: retry ? lastPass : lastPass + 1, previous };
 }
 
@@ -865,6 +866,15 @@ export class DeskRunStore {
     return [...reviews.values()];
   }
 
+  /** The stored `on_head_move` of one account's Reviews in one repository, by PR number. Reads no attempts and no
+   * publication files; a read-only store that predates Reviews has none. */
+  headMovePolicies(repositoryId: string, viewer: string): Map<number, OnHeadMove> {
+    if (!this.db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviews'").get()) return new Map();
+    const rows = this.db.query<{ pr: number; onHeadMove: OnHeadMove }, [string, string]>(
+      "SELECT pr, on_head_move AS onHeadMove FROM reviews WHERE repo=? AND viewer=?").all(repositoryId, viewer);
+    return new Map(rows.map(({ pr, onHeadMove }) => [pr, onHeadMove]));
+  }
+
   activeReviewNumbers({ repositoryId, viewer }: Pick<DeskRunKey, "repositoryId" | "viewer">): number[] {
     return this.db.query<{ pr: number }, [string, string]>(`
       SELECT DISTINCT pr FROM runs WHERE repo=? AND viewer=?
@@ -1193,6 +1203,13 @@ export function readLocalActiveReviewNumbers(key: Pick<DeskRunKey, "repositoryId
   if (!existsSync(path.join(deskRunRoot(), "runs.sqlite"))) return [];
   const store = new DeskRunStore(deskRunRoot(), true);
   try { return store.activeReviewNumbers(key); } finally { store.close(); }
+}
+
+/** {@link DeskRunStore.headMovePolicies} on a read-only store; a missing store is not created. */
+export function readHeadMovePolicies(repositoryId: string, viewer: string, root = deskRunRoot()): Map<number, OnHeadMove> {
+  if (!existsSync(path.join(root, "runs.sqlite"))) return new Map();
+  const store = new DeskRunStore(root, true);
+  try { return store.headMovePolicies(repositoryId, viewer); } finally { store.close(); }
 }
 
 /** A missing store has no Reviews and is not created. An existing store is opened writable, so a database

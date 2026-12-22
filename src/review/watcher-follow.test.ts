@@ -1,9 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseRuleRequest } from "../commands/review-rules";
 import type { ReviewBoardSnapshot, ReviewCard } from "./board-types";
+import { DeskRunStore, deskRunRoot } from "./desk-run-store";
 import type { DeskRevision, DeskRun, DeskRunKey } from "./desk-run-types";
 import type { OnHeadMove } from "./head-move";
 import { applyReviewRuleAction } from "./review-rules";
@@ -162,6 +164,32 @@ describe("AC10: on_head_move decides what the watcher queues", () => {
       }
     }
     expect(calls).toEqual([]);
+  });
+
+  test("the default reader takes the stored choice without reading attempts of an ask or ignore PR", async () => {
+    configureWatcher(cwd, key, 1);
+    const store = new DeskRunStore();
+    for (const number of [7, 8, 9]) {
+      store.atomic(() => store.requestManual(cwd, { ...key, number }, { baseSha: sha("b"), headSha: sha("1") }, null));
+    }
+    store.close();
+    const db = new Database(join(deskRunRoot(), "runs.sqlite"));
+    db.run("UPDATE reviews SET on_head_move='ignore' WHERE pr=8");
+    db.run("UPDATE reviews SET on_head_move='follow' WHERE pr=9");
+    db.close();
+    const history = spyOn(DeskRunStore.prototype, "history");
+    const rows = spyOn(DeskRunStore.prototype, "reviewRows");
+    try {
+      const { advance } = recorder();
+      await followWatchedPullRequests(cwd, key, [card(), card({ number: 8 }), card({ number: 10 })], advance);
+      expect(history).not.toHaveBeenCalled();
+      await followWatchedPullRequests(cwd, key, [card(), card({ number: 9 })], advance);
+      expect(history.mock.calls.map(([deskKey]) => deskKey.number)).toEqual([9]);
+      expect(rows).not.toHaveBeenCalled();
+    } finally {
+      history.mockRestore();
+      rows.mockRestore();
+    }
   });
 
   test("the card's Follow review toggle reads as follow; otherwise the stored value applies", async () => {
